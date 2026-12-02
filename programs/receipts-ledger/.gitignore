@@ -1,0 +1,7 @@
+/.lake/
+/svm-test/target/
+.DS_Store
+# Keypairs: never commit
+/.keys/
+*-keypair.json
+id.json

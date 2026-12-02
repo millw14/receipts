@@ -1,0 +1,13 @@
+name = "receipts-ledger"
+version = "0.1.0"
+defaultTargets = ["Receipts"]
+
+# toly's Lean 4 -> Solana sBPF v3 compiler + SDK.
+# Pinned to an exact commit (upstream changes many times a day): bump it on purpose.
+[[require]]
+name = "lean-svm"
+git = "https://github.com/aeyakovenko/lean-svm"
+rev = "f68a71760ee34ae2425d243d77af594bf718e8d4"
+
+[[lean_lib]]
+name = "Receipts"
