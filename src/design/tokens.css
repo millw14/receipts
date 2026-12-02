@@ -1,0 +1,169 @@
+/*
+ * Receipts design tokens — the complete `--r-*` namespace (DESIGN v1.1 §5.8).
+ *
+ * This file declares ONLY `--r-*` names. It never declares a legacy app token
+ * name, because the app's 23 legacy names stay in `src/app/globals.css`'s
+ * `@theme` block, where only their VALUES are re-pointed at these (§8.0). The
+ * two halves share no name until Wave 4, which is why a grep for the legacy
+ * prefix in this file is a Wave 0 gate.
+ *
+ * Imported by the root `src/app/layout.tsx` BEFORE `globals.css`, so every
+ * `--r-*` has resolved by the time the alias layer reads it.
+ *
+ * NOT declared here, on purpose:
+ *   --r-ff-doto|news|mono|ui|stencil|hand  next/font's `variable:` declares these
+ *                                          on <html>; a :root rule here would
+ *                                          race the generated one (§5.8, §5.10).
+ *   --r-ch, --r-content-w, --r-title-fit    local per element, never on :root (§5.8).
+ */
+
+:root {
+  /* ---- Paper family (§5.1, §5.8) ---- */
+  --r-paper: #ECEAE4;
+  --r-paper-hi: #FAF9F4;
+  --r-paper-lo: #E1DEE3;
+  --r-dot: #BDB6CB;
+  --r-rule: #CFC9D8;
+  --r-hair: rgb(34 29 43 / .14);
+  --r-hair-2: rgb(34 29 43 / .24);
+
+  /* ---- Ink family (§5.1, §5.8). --r-ink-4 is decorative only, never text (§8.0, §9.4). ---- */
+  --r-ink: #221D2B;
+  --r-ink-2: #4A4453;
+  --r-ink-3: #655E70;
+  --r-ink-4: #A49FAD;
+  --r-preheat: #B8B0C8;
+  --r-outline: #16112B;
+  --r-print-ink: #201C2C;
+
+  /* ---- Violet family (§5.1, §5.8) ---- */
+  --r-violet: #443493;
+  --r-violet-deep: #302171;
+  --r-violet-night: #171038;
+  --r-graphite: #55505E;
+  --r-world-ink: #3E2F8F;
+
+  /* ---- Outcome and accent (§5.1, §5.8). --r-hi is fill under ink, never a text colour. ---- */
+  --r-long: #0E6B45;
+  --r-short: #B5301C;
+  --r-void: #2B2633;
+  --r-hi: #F0F24A;
+  --r-hi-ink: #221D2B;
+
+  /* ---- Plies, carbon and the end of the roll (§5.1, §5.8). There is no --r-footer. ---- */
+  --r-ply-white: #FAF9F4;
+  --r-canary: #F3EDB8;
+  --r-pink: #F2D9DD;
+  --r-carbon: #DAD6DE;
+  --r-endroll: #D86A7C;
+
+  /* ---- Stamp tones: the four tones StampMark accepts (§5.1, §5.8) ---- */
+  --r-stamp-violet: #443493;
+  --r-stamp-long: #0E6B45;
+  --r-stamp-short: #B5301C;
+  --r-stamp-void: #2B2633;
+
+  /* ---- Units (§5.8) ---- */
+  /* Geometry units, deliberately unclamped: clamping one would break every
+     position in the artboard. Type is floored per role instead (§5.9). */
+  --r-u: calc(100vw / 1920);
+  --r-um: calc(100vw / 390);
+  --r-cell: calc(16 * var(--r-u));
+  /* A media query, not a min(): the two branches cross at 1920 and the 1/150
+     branch must win ABOVE the breakpoint, where it is the smaller of the two,
+     so min() would pick 1/150 at every width (§5.8). */
+  --r-hole-cell: calc(100vw / 120);
+  /* Intro-scale control geometry. It resolves to --r-u everywhere; only the
+     mobile nav strip overrides it, to 0.7px, so a 48u button resolves into a
+     48px bar without being re-authored (§7.3, §9.1). Nothing else sets it. */
+  --r-k: var(--r-u);
+  /* A px string set on <html> from JS, updated on a width change and on a
+     height change >= 120px; spacer heights use it, never dvh (§4.16). The
+     value below is only the pre-hydration default. */
+  --r-vh: 1vh;
+
+  /* ---- Type scale: the 19 roles of §5.9, desktop artboard (>= 1240px) ----
+     Each is a max() of a u expression and a px floor. Line-height is always
+     `calc(<LH> * var(--r-fs-role))`, so leading floors with the size and never
+     with the viewport; the 19 LH ratios are §5.9's and §9.1's shared column. */
+  --r-fs-hero-title: max(calc(176 * var(--r-u)), 112px);
+  --r-fs-beat-title: max(calc(84 * var(--r-u)), 52px);
+  --r-fs-card-title: max(calc(64 * var(--r-u)), 44px);
+  --r-fs-footer-title: max(calc(120 * var(--r-u)), 80px);
+  /* The one role with no u term: NAV.brandSize is one constant for the intro
+     card, the mobile strip and the app header, so the hand-off cannot resize
+     the brand mid-cross-fade (§5.9). */
+  --r-fs-brand: 20px;
+  --r-fs-hud: max(calc(22 * var(--r-u)), 18px);
+  --r-fs-eyebrow-num: max(calc(40 * var(--r-u)), 28px);
+  --r-fs-caption: max(calc(28 * var(--r-u)), 20px);
+  --r-fs-rule-dots: max(calc(20 * var(--r-u)), 18px);
+  --r-fs-hero-italic: max(calc(76 * var(--r-u)), 50px);
+  --r-fs-subline: max(calc(22 * var(--r-u)), 16px);
+  --r-fs-body: max(calc(24 * var(--r-u)), 16px);
+  --r-fs-receipt: max(calc(14 * var(--r-u)), 12px);
+  --r-fs-label: max(calc(13 * var(--r-u)), 11px);
+  --r-fs-field: max(calc(18 * var(--r-u)), 14px);
+  --r-fs-eyebrow: max(calc(32 * var(--r-u)), 24px);
+  --r-fs-hand: max(calc(46 * var(--r-u)), 30px);
+  --r-fs-stamp: max(calc(40 * var(--r-u)), 28px);
+  --r-fs-stamp-sm: max(calc(34 * var(--r-u)), 24px);
+
+  /* ---- Shadows: hard, never blurred (§5.4) ---- */
+  --r-sh-1: 2px 2px 0 rgb(34 29 43 / .10);
+  --r-sh-2: 4px 4px 0 rgb(34 29 43 / .10);
+  --r-sh-3: 5px 6px 0 rgb(34 29 43 / .12);
+  --r-sh-stub: 4px 5px 0 rgb(34 29 43 / .10);
+  --r-sh-lift: 0 3px 0 rgb(34 29 43 / .08);
+  --r-sh-press: none;
+
+  /* ---- Eases (§5.5). The same curves are exported as arrays from tokens.ts,
+     which is what src/intro/eases.ts registers as CustomEases; --r-ease-smooth
+     and feed(n) are JS-side only and have no CSS token. ---- */
+  --r-ease-ink: cubic-bezier(.12, .55, .25, 1);
+  --r-ease-pen: cubic-bezier(.45, 0, .2, 1);
+  --r-ease-slam: cubic-bezier(.6, 0, .95, .45);
+  --r-ease-toss: cubic-bezier(.7, 0, .84, .3);
+  --r-ease-rail: cubic-bezier(.6, 0, .4, 1);
+  --r-ease-rail-long: cubic-bezier(.355, 0, .645, 1);
+  --r-ease-drift: cubic-bezier(.17, 0, .95, 1);
+}
+
+/* The hole cell widens rather than the paper frame on an ultrawide (§5.8). */
+@media (min-width: 1920px) {
+  :root {
+    --r-hole-cell: calc(100vw / 150);
+  }
+}
+
+/*
+ * Mobile artboard (< 1240px, §9.1). All NINETEEN type roles are redeclared,
+ * not nine: a role left undeclared here would keep its desktop rule and
+ * resolve `176 * var(--r-um)` — 112px at every phone width. Each role takes
+ * --r-um and its OWN mobile floor, because a mobile floor is not the desktop
+ * floor. The 19 line-height ratios are unchanged; only the size rules differ.
+ */
+@media (max-width: 1239.98px) {
+  :root {
+    --r-fs-hero-title: max(calc(64 * var(--r-um)), 52px);
+    --r-fs-beat-title: max(calc(40 * var(--r-um)), 34px);
+    --r-fs-card-title: max(calc(34 * var(--r-um)), 30px);
+    --r-fs-footer-title: max(calc(52 * var(--r-um)), 52px);
+    /* Identical to desktop: one NAV.brandSize for both artboards (§9.1). */
+    --r-fs-brand: 20px;
+    --r-fs-hud: max(calc(20 * var(--r-um)), 18px);
+    --r-fs-eyebrow-num: max(calc(28 * var(--r-um)), 24px);
+    --r-fs-caption: max(calc(20 * var(--r-um)), 18px);
+    --r-fs-rule-dots: max(calc(18 * var(--r-um)), 18px);
+    --r-fs-hero-italic: max(calc(30 * var(--r-um)), 26px);
+    --r-fs-subline: max(calc(16 * var(--r-um)), 15px);
+    --r-fs-body: max(calc(16 * var(--r-um)), 15px);
+    --r-fs-receipt: max(calc(13 * var(--r-um)), 12px);
+    --r-fs-label: max(calc(11 * var(--r-um)), 11px);
+    --r-fs-field: max(calc(15 * var(--r-um)), 14px);
+    --r-fs-eyebrow: max(calc(24 * var(--r-um)), 22px);
+    --r-fs-hand: max(calc(27 * var(--r-um)), 26px);
+    --r-fs-stamp: max(calc(26 * var(--r-um)), 24px);
+    --r-fs-stamp-sm: max(calc(22 * var(--r-um)), 20px);
+  }
+}
