@@ -56,7 +56,9 @@ export type StoryFrom = (mark: number, nowMs: number, seed?: number) => StoryVal
 // ---- bus + loop -------------------------------------------------------
 export interface LadderState { V: number; chapter: ChapterId; p: number; T: number; mode: Mode }
 export interface BusMap {
-  raf: { t: number; dt: number; norm: number };               // dt clamped to 1/60 s, norm = dt/0.016
+  // dt is seconds clamped to 1/60 and norm is `dt / (1/60)` — DESIGN §3.6's FrameState, which
+  // overrides §4's `norm = dt/0.016` (a 0.4 % difference). loop.ts's FRAME is the one constant.
+  raf: { t: number; dt: number; norm: number };
   resize: { w: number; h: number; dpr: number; mobile: boolean };
   pointer: { x: number; y: number; nx: number; ny: number; coarse: boolean; overHole: boolean };
   progress: LadderState;
