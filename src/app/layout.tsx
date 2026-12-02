@@ -1,22 +1,59 @@
 import type { Metadata, Viewport } from "next";
-import { Big_Shoulders_Stencil, Doto, Host_Grotesk, Martian_Mono } from "next/font/google";
+import { Big_Shoulders_Stencil, Doto, Martian_Mono, Nanum_Pen_Script, Newsreader } from 'next/font/google';
 import "@/design/tokens.css";
 import "./globals.css";
 
-const host = Host_Grotesk({ subsets: ["latin"], variable: "--ff-host", display: "swap" });
-const martian = Martian_Mono({
+/*
+ * Five of the six families (DESIGN §5.3, §5.8). The sixth, Host Grotesk, is
+ * declared in `src/app/(app)/layout.tsx` instead: it is the app's body face and
+ * never appears in the intro, so declaring it in the app group keeps it out of
+ * the intro's bundle while still preloading it for every app route.
+ *
+ * The `variable:` names are the whole type system's resolution path — CSS reads
+ * them and so does canvas text through `--r-ff-*` (§5.10) — which is why
+ * `tokens.css` deliberately does NOT declare them: next/font emits them on
+ * <html> and a `:root` rule there would race the generated one.
+ *
+ * Preloading is on for exactly Doto, Newsreader and Martian Mono, the three
+ * families on the loader's PAPER line (§5.3). Stencil and the hand swap in.
+ * Three preloads is a greppable acceptance, so keep the literal out of here.
+ */
+const doto = Doto({
   subsets: ["latin"],
-  variable: "--ff-martian",
-  axes: ["wdth"],
+  variable: "--r-ff-doto",
+  axes: ["ROND"],
+  preload: true,
   display: "swap",
 });
-const doto = Doto({ subsets: ["latin"], variable: "--ff-doto", display: "swap" });
+const news = Newsreader({
+  subsets: ["latin"],
+  variable: "--r-ff-news",
+  style: ["normal", "italic"],
+  axes: ["opsz"],
+  preload: true,
+  display: "swap",
+});
+const martian = Martian_Mono({
+  subsets: ["latin"],
+  variable: "--r-ff-mono",
+  axes: ["wdth"],
+  preload: true,
+  display: "swap",
+});
 const stencil = Big_Shoulders_Stencil({
   subsets: ["latin"],
-  variable: "--ff-stencil",
+  variable: "--r-ff-stencil",
   weight: ["800"],
+  preload: false,
   display: "swap",
   adjustFontFallback: false,
+});
+const hand = Nanum_Pen_Script({
+  subsets: ["latin"],
+  variable: "--r-ff-hand",
+  weight: "400",
+  preload: false,
+  display: "swap",
 });
 
 const site = process.env.NEXT_PUBLIC_SITE_URL ?? "http://localhost:3000";
@@ -68,7 +105,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html
       lang="en"
-      className={`${host.variable} ${martian.variable} ${doto.variable} ${stencil.variable} h-full`}
+      className={`${doto.variable} ${news.variable} ${martian.variable} ${stencil.variable} ${hand.variable} h-full`}
     >
       <body className="flex min-h-full flex-col">
         {children}
