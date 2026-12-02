@@ -41,8 +41,12 @@ yarn-error.log*
 *.tsbuildinfo
 next-env.d.ts
 
-# local database (PGlite)
+# local database (PGlite). /.data/ is the integrator's; .pglite/ is the
+# per-owner database inside each build worktree (BUILD-PLAN v1.1 §1 rule 10).
+# Unignored, every owner's `git status` is thousands of lines of page files
+# and an owner can commit a database by accident.
 /.data/
+.pglite/
 
 # keypairs: never commit (root .keys/ from scripts/gen-keys.ts, programs/*/.keys/)
 .keys/
