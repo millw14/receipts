@@ -1,9 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import { Big_Shoulders_Stencil, Doto, Host_Grotesk, Martian_Mono } from "next/font/google";
-import { DemoPill } from "@/components/chrome/DemoPill";
-import { Footer } from "@/components/chrome/Footer";
-import { Nav } from "@/components/chrome/Nav";
-import { Providers } from "@/components/Providers";
+import "@/design/tokens.css";
 import "./globals.css";
 
 const host = Host_Grotesk({ subsets: ["latin"], variable: "--ff-host", display: "swap" });
@@ -43,23 +40,39 @@ export const metadata: Metadata = {
 };
 
 export const viewport: Viewport = {
-  themeColor: "#0a0a09",
-  colorScheme: "dark",
+  themeColor: "#ECEAE4",
+  colorScheme: "light",
 };
 
+/**
+ * The root layout (DESIGN v1.1 §8.1, BUILD-PLAN §3).
+ *
+ * It keeps four things and nothing else: `<html>`, `<body>`, the font
+ * declarations, and the DOM grain host. Providers, Nav, Footer and DemoPill
+ * live in `src/app/(app)/layout.tsx` so the intro group renders no app chrome.
+ *
+ * `colorScheme` is `'light'` and `themeColor` is `--r-paper` `#ECEAE4`: a dark
+ * colour scheme on a paper page inverts the native form controls and the
+ * scrollbar.
+ *
+ * `tokens.css` is imported BEFORE `globals.css` so every `--r-*` has resolved
+ * by the time the app's `@theme` alias layer reads it (§8.0).
+ *
+ * `#r-grain` is the host element for the runtime-generated grain tile of §5.7.
+ * It carries no styling here on purpose: `src/design/grain.ts` (owner `dsys`,
+ * Wave 1a) sets its position, blob background and `pointer-events: none` when
+ * it attaches, so an unmounted grain layer is inert rather than a stray
+ * full-viewport overlay.
+ */
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html
       lang="en"
       className={`${host.variable} ${martian.variable} ${doto.variable} ${stencil.variable} h-full`}
     >
-      <body className="flex min-h-full flex-col bg-ink text-bone antialiased">
-        <Providers>
-          <Nav />
-          <main className="flex-1">{children}</main>
-          <Footer />
-          <DemoPill />
-        </Providers>
+      <body className="flex min-h-full flex-col">
+        {children}
+        <div id="r-grain" aria-hidden="true" />
       </body>
     </html>
   );

@@ -9,7 +9,11 @@ import { SectionHead } from "@/components/ui/SectionHead";
 
 export default function Home() {
   return (
-    <>
+    // `data-route="app-feed"` is DESIGN §8.1/§8.2's greppable marker for this
+    // route: the feed itself is client-rendered, so the proxy acceptance needs
+    // something in the SSR'd markup to assert on. An unstyled block wrapper
+    // changes no geometry.
+    <div data-route="app-feed">
       <Hero />
       <Ticker />
       <Tape />
@@ -29,6 +33,6 @@ export default function Home() {
           <LeaderTable limit={5} showSorts={false} />
         </div>
       </section>
-    </>
+    </div>
   );
 }
