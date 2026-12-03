@@ -665,7 +665,7 @@ const BAND_CSS = `
   font-family: var(--r-ff-hand), cursive;
   font-size: var(--r-fs-eyebrow);
   line-height: 1.05;
-  rotate: -2deg;
+  rotate: -3deg; /* the Caller's angle, paper.css .r-hand[data-voice="caller"] */
   -webkit-text-stroke: 0.012em currentColor;
 }
 
