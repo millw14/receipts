@@ -461,6 +461,31 @@ export interface PrinterKit extends PrinterProp {
   profileAt(z: number): { y: number; z: number };
   /** The arc's fitted radius, so the accept can check 17.8 ± 0.1 without refitting. */
   readonly arcRadius: number;
+  /**
+   * This prop's own world-space AABB, over its SOLID meshes — body, teeth, controls, badge —
+   * and nothing else.
+   *
+   * It grades the prop against DESIGN §3.4's shadow box, whose y-max is 14 so that the bulge
+   * apex at 13.85 casts. `core`'s `ladder.test.ts` grades the BOX; it reads `keys.ts` and
+   * would pass with this printer deleted, so the prop has to be measured against it from here.
+   *
+   * MEASURED, AND THE TOP IS NOT THE BULGE APEX. `max.y` is **14.055301666259766**, not the
+   * 13.853328328461815 crown: cue 3's two hinge barrels are r 0.220 with their axes ON the
+   * shell line at z −11.400, where the arc reads 13.835301..., so their crowns stand
+   * 14.055301... — 0.201973 m over the apex and **0.055302 m outside `keys.ts`'s y-max of 14**
+   * for K0, K5 and K6. Every input is DESIGN's own (the arc through (0, 9) and (−19, 12.5),
+   * cue 3's z −11.4 and r 0.22), so this is arithmetic, not a modelling choice, and it is
+   * logged for `core` rather than fixed here: sinking the axis to the groove floor would read
+   * 13.995301 and burying it to flush would delete a P0 cue. BUILD-PLAN §5's "13.85 ± 0.02"
+   * clause grades the CROWN, which `profileAt(-12.2).y` reports, not this box.
+   *
+   * Outlines and anchors are excluded on purpose. The anchors are empty `Object3D`s and the
+   * `LineSegments2` outlines are a SCREEN-space expansion of edges the meshes already own, so
+   * including either would measure something other than the geometry. Visibility is ignored
+   * too: `setLod` hides the teeth, the controls and the badge, and the box must not move when
+   * the tier does.
+   */
+  worldAABB(): THREE.Box3;
   /** DESIGN §9.3 mechanism 8. L2 drops the FEED, the LED and the badge detail. */
   setLod(level: 0 | 1 | 2): void;
   readonly triangles: number;
@@ -541,13 +566,31 @@ export function createPrinterKit(m: Mats): PrinterKit {
   }
 
   // ---- note 10: the four feet ------------------------------------------------------------
+  /**
+   * §1.3 insets each foot FOOT_INSET (0.6) from the two body faces it is nearest, and the
+   * FOOT (1.2) box then runs INWARD from there — on z exactly as on x. The body is
+   * z −19 .. 0, so:
+   *
+   *   front pair  outer edge z −0.600, inward is −Z  →  box z −1.800 .. −0.600
+   *   rear  pair  outer edge z −18.400, inward is +Z →  box z −18.400 .. −17.200
+   *
+   * The rear span is the 12-03 fix. This loop ran BOTH pairs from `zc` to `zc − FOOT`, which
+   * is inward only at the front; at the back it put the rear pair at z −19.600 .. −18.400,
+   * 0.600 m BEHIND the z −19 back face and outside the body. Hidden at K0/M0 and visible at
+   * K5/K6, and it widened the cast-shadow silhouette that `mat`'s §1.7 stipple band grades.
+   */
   const xIn = HALF_W - FOOT_INSET;
   const zFront = -FOOT_INSET;
+  const zRear = -(DEPTH - FOOT_INSET);
+  const zSpans: ReadonlyArray<readonly [number, number]> = [
+    [zFront - FOOT, zFront],
+    [zRear, zRear + FOOT],
+  ];
   for (const sx of [-1, 1]) {
-    for (const zc of [zFront, -(DEPTH - FOOT_INSET)]) {
+    for (const [z0, z1] of zSpans) {
       const x1 = sx * xIn;
       const x0 = x1 - sx * FOOT;
-      body.box(V(Math.min(x0, x1), 0, zc - FOOT), V(Math.max(x0, x1), UNDERSIDE_Y, zc));
+      body.box(V(Math.min(x0, x1), 0, z0), V(Math.max(x0, x1), UNDERSIDE_Y, z1));
     }
   }
 
@@ -694,6 +737,12 @@ export function createPrinterKit(m: Mats): PrinterKit {
     arcRadius: ARC_R,
     triangles,
     profileAt(z: number) { return { z, y: topArcY(z) }; },
+    worldAABB() {
+      root.updateWorldMatrix(true, true);
+      const box = new THREE.Box3();
+      for (const o of [bodyMesh, teeth, controlMesh, badge]) box.expandByObject(o);
+      return box;
+    },
     setLod(level) {
       const detail = level < 2;
       controlMesh.visible = detail;
