@@ -10,7 +10,12 @@
  *     `kitB`'s and `kitA`'s real modules, so `stub.test.ts`'s "stub derived placements" block
  *     grades the shipped constants instead of a second copy of them. Verified identical before
  *     the swap: 6.0 / 24.5, candleY(8) 14.2, candleY(-4) 3.4, candleZ(31) 68.1, slipY(0) 0.45,
- *     slipY(24) 10.53, SLIP_TOP_REST [0, 10.95, 92].
+ *     slipY(24) 10.53, SLIP_TOP_REST [0, 10.95, 92]. **`SLIP_TOP_REST` HAS SINCE MOVED**, and
+ *     the re-export is why nothing here had to change with it: DESIGN §4.11 was amended on
+ *     2026-12-03 and `kit/spike.ts` now derives it as (0.760519, 10.695197, 92.185529), the
+ *     middle of slip 24's leading top edge. The old triple sat on the pin's yaw axis and so
+ *     could not swing. This file's `createSpike` reads the shipped constant for its `slipTop`
+ *     anchor, so the stub followed the amendment with no change to the factory.
  *
  *   - THE ELEVEN PROP FACTORIES BELOW ARE NO LONGER REACHABLE THROUGH `@/stage/stub`.
  *     `stub/index.ts` forwards all eleven to `kitA`'s and `kitB`'s real modules, so no importer
@@ -284,8 +289,10 @@ export const createFinishTapes: CreateFinishTapes = (m) => {
 // ---- spike: base disc r 1.20 x 0.30 at (0, 0, 92.0); pin r 0.15 x 15.0; 25 slips ----
 /**
  * DESIGN §1.3: slip `i` sits at `y = 0.45 + 0.42·i`, so y 0.45 (slip 0) .. 10.53 (slip 24), and
- * §4.11's `slipTop` rest point is (0, 10.95, 92.0) with 25 slips.
- * REPOINTED at C1b-a to `kitB`'s real `kit/spike.ts` (rule 11).
+ * §4.11's `slipTop` rest point is (0.760519, 10.695197, 92.185529) with 25 slips — AMENDED
+ * 2026-12-03 from (0, 10.95, 92.0), which sat on the pin's yaw axis and could not swing.
+ * REPOINTED at C1b-a to `kitB`'s real `kit/spike.ts` (rule 11), which is why the number here
+ * is a re-export and not a second copy to keep in step.
  */
 export { SLIP_TOP_REST, slipY };
 

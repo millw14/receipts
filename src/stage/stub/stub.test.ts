@@ -142,10 +142,17 @@ describe('stub derived placements', () => {
     expect(candleZ(39)).toBeCloseTo(76.9, 6);
   });
 
-  it('slip stack reaches the 10.95 rest top', () => {
+  it('slip stack reaches 10.53 and slipTop rests off the pin axis', () => {
     expect(slipY(0)).toBeCloseTo(0.45, 6);
     expect(slipY(24)).toBeCloseTo(10.53, 6);
-    expect(SLIP_TOP_REST[1]).toBeCloseTo(10.95, 6);
+    // DESIGN §4.11, AMENDED 2026-12-03 (ERRATA): the middle of slip 24's leading top edge.
+    // Was (0, 10.95, 92.0) — which is `slipY(25)` ON the pin's yaw axis, and so could not
+    // move when a flicked slip swings, contradicting §4.11's own leader-line promise.
+    expect(SLIP_TOP_REST[0]).toBeCloseTo(0.760519, 6);
+    expect(SLIP_TOP_REST[1]).toBeCloseTo(10.695197, 6);
+    expect(SLIP_TOP_REST[2]).toBeCloseTo(92.185529, 6);
+    // The property the number exists for: a real lever arm about the pin at (x 0, z 92).
+    expect(Math.hypot(SLIP_TOP_REST[0], SLIP_TOP_REST[2] - 92)).toBeCloseTo(0.782822, 6);
   });
 
   it('cast specs carry nine palette slots and the right head heights', () => {

@@ -16,7 +16,7 @@
  * ```
  *
  * ---------------------------------------------------------------------------------------
- * FOUR THINGS IN HERE ARE DECISIONS, NOT TRANSCRIPTIONS. Each is flagged at its site too.
+ * FIVE THINGS IN HERE ARE DECISIONS, NOT TRANSCRIPTIONS. Each is flagged at its site too.
  *
  *  1. **`uBite` 0.74, not 0.60.** Ruled 2026-12-03 (ERRATA; DESIGN §1.7's table row now
  *     reads "die-cut card (flat gate / board before they rise), spike slips, spindle
@@ -52,6 +52,14 @@
  *     cannot reach z 92, so that command cannot demonstrate a live `slipTop` on ANY correct
  *     build. `flickAt(x, y, camera)` is the API `$SCR/tools/flick.js` and the corrected
  *     accept use; see the result write-up.
+ *
+ *  5. **`slipTop` rests at (0.761, 10.695, 92.186), not at (0, 10.95, 92.0).** DESIGN §4.11
+ *     was AMENDED on 2026-12-03 (ERRATA): its old triple sat on the pin's yaw axis, where the
+ *     §1.3 impulse can move nothing, so it contradicted the same paragraph's promise that the
+ *     proof card's leader line follows a flicked slip. The anchor is now the middle of the
+ *     topmost slip's leading top edge — local `(0, SLIP_T/2, SLIP_D/2)`, the point §4.11's
+ *     own prose describes — and `SLIP_TOP_REST` is DERIVED from that construction rather than
+ *     quoted. See `SLIP_TOP_REST` and `slipTop` below for the arithmetic and the measurements.
  * ---------------------------------------------------------------------------------------
  */
 import * as THREE from 'three';
@@ -96,6 +104,25 @@ export const SLIP_PITCH_STEP_DEG = -0.3;
 /** `'SPKE'` as big-endian ASCII — DESIGN §1.3 names this seed for the yaw jitter. */
 export const SLIP_SEED = 0x53504b45;
 
+/**
+ * The 25 rest yaws in RADIANS: DESIGN §1.3's `18°·i` plus the seeded ±7°, drawn once per slip
+ * in index order from `mulberry32(SLIP_SEED)`. Computed at module load so that `SLIP_TOP_REST`
+ * below is DERIVED from the same draw `createSpike` builds its frames from — one sequence, not
+ * two copies of it that can silently disagree. Slip 24's draw is +4.29044588515535°, so its
+ * rest yaw is 436.2904458851554° (76.2904458851554° mod 360).
+ */
+export const SLIP_REST_YAW: readonly number[] = (() => {
+  const rand = mulberry32(SLIP_SEED);
+  return Array.from({ length: SLIP_COUNT }, (_, i) => THREE.MathUtils.degToRad(
+    SLIP_YAW_STEP_DEG * i + (rand() * 2 - 1) * SLIP_YAW_JITTER_DEG,
+  ));
+})();
+
+/** DESIGN §1.3's pitch law in RADIANS: `−4° − 0.3°·i`, so −11.2° at slip 24. */
+export function slipPitch(i: number): number {
+  return THREE.MathUtils.degToRad(SLIP_PITCH0_DEG + SLIP_PITCH_STEP_DEG * i);
+}
+
 /** DESIGN §1.3: position springs k 14 / c 2.2, rotation springs k 22 / c 2.6. */
 export const SPRING = { posK: 14, posC: 2.2, rotK: 22, rotC: 2.6 } as const;
 /** DESIGN §1.3 / §4.11: the edge-triggered impulse, about the pin axis (local +Y). */
@@ -106,17 +133,62 @@ export const YAW_LIMIT_RAD = THREE.MathUtils.degToRad(150);
 export const PIN_TRAVEL_M = 0.06;
 
 /**
- * DESIGN §4.11: `spikeTop` at rest with 25 slips is **(0, 10.95, 92.0)** — `slipY(24)` =
- * 10.53 plus 0.42 along the TOPMOST SLIP'S OWN +Y. §4.11 calls that 0.42 "the leading edge
- * at the top of the slip's 1.60 m depth tilted −11.2° about X"; the geometric reading of
- * that phrase gives 0.8·sin 11.2° = 0.155 m, which does NOT reproduce 10.95. The printed
- * figure (0, 10.95, 92.0) is the one the accept measures and the one the proof card's arrow
- * is drawn to, so 0.42 is carried as the offset and the prose is treated as a gloss. The
- * offset is pre-rotated into the slip's frame (see `slipTop` below), so the anchor sits
- * exactly on the pin axis at rest and swings off it when that slip is flicked.
+ * `slipTop`'s offset in the TOPMOST SLIP'S OWN frame: the middle of its **leading top edge**,
+ * which is `(0, SLIP_T/2, SLIP_D/2)` = (0, 0.01, 0.80) — the point DESIGN §4.11's prose
+ * already described as "its leading edge at the top of the slip's 1.60 m depth".
  */
-export const SLIP_TOP_OFFSET = 0.42;
-export const SLIP_TOP_REST: readonly [number, number, number] = [0, 10.95, 92.0];
+export const SLIP_TOP_LOCAL: readonly [number, number, number] = [0, SLIP_T / 2, SLIP_D / 2];
+
+/**
+ * `spikeTop` at rest with all 25 slips. DESIGN §4.11, **AMENDED 2026-12-03** from
+ * `(0, 10.95, 92.0)`, which was unsatisfiable together with the sentence beside it.
+ *
+ * DERIVED here, not transcribed: this is exactly the transform `createSpike` builds below —
+ * root at `SPIKE_AT`, frame at `(0, slipY(24), 0)` with Euler `'YXZ'` `(pitch, restYaw, 0)`,
+ * child at `SLIP_TOP_LOCAL`. Written out, with slip 24's pitch −11.2° and rest yaw
+ * 76.2904458851554°:
+ *
+ * ```
+ * rise = SLIP_D/2·sin 11.2° + SLIP_T/2·cos 11.2° = 0.1553875 + 0.0098096 = 0.1651970 m
+ * arm  = SLIP_D/2·cos 11.2° − SLIP_T/2·sin 11.2° = 0.7847641 − 0.0019423 = 0.7828218 m
+ * y = slipY(24) + rise = 10.53 + 0.1651970                              = 10.6951970
+ * x = arm · sin 76.2904458851554° = 0.7828218 · 0.9715096               =  0.7605189
+ * z = 92 + arm · cos 76.2904458851554° = 92 + 0.7828218 · 0.2370001     = 92.1855289
+ * ```
+ *
+ * so **(0.760518885711107, 10.69519703252947, 92.18552887893854)** — §4.11's printed
+ * (0.761, 10.695, 92.186) to every decimal it prints. That `arm` is the whole point: the
+ * anchor is 0.7828218 m off the pin's yaw axis, so a flick of Δyaw sweeps it
+ * `2·arm·sin(Δyaw/2)` — 0.5039 m at the measured 37.549° flick, 0.0683 m at the accept's 5°
+ * floor.
+ *
+ * **WHY `(0, 10.95, 92.0)` IS GONE.** It was never a leading edge: 10.95 is `slipY(25)`, the
+ * stack law run one slip PAST the top, and x 0 / z 92 put it exactly ON the pin's yaw axis,
+ * which the §1.3 impulse rotates about. A yaw fixes every point with x = 0, z = 92, so no
+ * construction can honour both that triple and §4.11's own promise that the leader line
+ * "stays attached … while a flicked slip swings on its springs". DESIGN was amended rather
+ * than the code bent. The old docblock's derivation never reproduced its own number either:
+ * 0.8·sin 11.2° = 0.1554 m, not 0.42.
+ */
+export const SLIP_TOP_REST: readonly [number, number, number] = (() => {
+  const i = SLIP_COUNT - 1;
+  const v = new THREE.Vector3(SLIP_TOP_LOCAL[0], SLIP_TOP_LOCAL[1], SLIP_TOP_LOCAL[2])
+    .applyEuler(new THREE.Euler(slipPitch(i), SLIP_REST_YAW[i], 0, 'YXZ'));
+  return [SPIKE_AT[0] + v.x, SPIKE_AT[1] + slipY(i) + v.y, SPIKE_AT[2] + v.z];
+})();
+
+/**
+ * The rise of `slipTop` above the topmost slip's own stack height — 0.1651970 m, read back off
+ * the derivation above rather than quoted. It replaces the old hand-written `0.42`, whose
+ * stated derivation (0.8 · sin 11.2°) gave 0.155 m and not 0.42: the 0.42 was the stacking
+ * STEP of `slipY`, borrowed to force the printed 10.95.
+ */
+export const SLIP_TOP_OFFSET = SLIP_TOP_REST[1] - SPIKE_AT[1] - slipY(SLIP_COUNT - 1);
+
+/** The lever arm of `slipTop` about the pin's yaw axis (x 0, z 92): 0.7828218 m. */
+export const SLIP_TOP_ARM = Math.hypot(
+  SLIP_TOP_REST[0] - SPIKE_AT[0], SLIP_TOP_REST[2] - SPIKE_AT[2],
+);
 
 /** DESIGN §1.8: `printer` `#D8D3CC` (L* 84.8) — the base disc and the pin. */
 export const PRINTER_LIT = '#D8D3CC';
@@ -450,7 +522,6 @@ export const createSpike = ((m: Mats, names: string[], seed: number): KitBSpikeP
   root.add(structureLines);
 
   // ---- the 25 slip frames -------------------------------------------------------------
-  const rand = mulberry32(SLIP_SEED);
   interface Slip {
     i: number;
     frame: THREE.Object3D;
@@ -462,9 +533,10 @@ export const createSpike = ((m: Mats, names: string[], seed: number): KitBSpikeP
   }
   const slips: Slip[] = [];
   for (let i = 0; i < SLIP_COUNT; i += 1) {
-    const jitter = (rand() * 2 - 1) * SLIP_YAW_JITTER_DEG;
-    const restYaw = THREE.MathUtils.degToRad(SLIP_YAW_STEP_DEG * i + jitter);
-    const pitch = THREE.MathUtils.degToRad(SLIP_PITCH0_DEG + SLIP_PITCH_STEP_DEG * i);
+    // DESIGN §1.3's yaw and pitch laws, from the module-level draw `SLIP_TOP_REST` is derived
+    // from — so the anchor's rest triple and the frame it hangs on can never disagree.
+    const restYaw = SLIP_REST_YAW[i];
+    const pitch = slipPitch(i);
     const frame = new THREE.Object3D();
     frame.name = `spike.frame${i}`;
     // 'YXZ': the object's matrix is Ry(yaw) · Rx(pitch), so yaw is about the PIN axis and
@@ -566,18 +638,26 @@ export const createSpike = ((m: Mats, names: string[], seed: number): KitBSpikeP
   /**
    * `slipTop` — the live point DESIGN §4.11 registers as `spikeTop`.
    *
-   * A child of the TOPMOST SLIP'S frame, so it is re-read every frame by whoever projects it
-   * and it swings with that slip's springs. Its local offset is `R_rest⁻¹ · (0, 0.42, 0)`,
-   * which is what puts it exactly on the pin axis at (0, 10.95, 92.0) at rest while leaving
-   * it off-axis in the slip's own frame — so a yaw impulse about the pin MOVES it. An offset
-   * of (0, 0.42, 0) in the slip's frame would have given the right rest triple and a
-   * `slipTop` that a flick cannot budge, which is the exact failure the accept tests for.
+   * A child of the TOPMOST SLIP'S frame at `SLIP_TOP_LOCAL` = `(0, SLIP_T/2, SLIP_D/2)`, the
+   * middle of that slip's leading top edge. So it is re-read every frame by whoever projects
+   * it, and it SWINGS: the point sits `SLIP_TOP_ARM` = 0.7828218 m off the pin's yaw axis, so
+   * a Δyaw about the pin sweeps it `2·arm·sin(Δyaw/2)` — 0.5039 m at the measured 37.549°
+   * flick, 0.0683 m at the accept's 5° floor. At rest it is `SLIP_TOP_REST`.
+   *
+   * **WHAT WAS HERE BEFORE, AND WHY ITS COMMENT WAS BACKWARDS.** The offset used to be
+   * `R_rest⁻¹ · (0, 0.42, 0)`, and the comment claimed the pre-rotation was what made the
+   * anchor movable while a plain `(0, 0.42, 0)` child would be stuck. It is the other way
+   * round. The pre-rotation is the exact inverse of THIS frame's own rest rotation, so the
+   * net rest → flicked transform is `Ry(Δyaw)` applied to the ROOT-frame vector
+   * `(0, 0.42, 0)` — parallel to the yaw axis, hence fixed. Measured over a 37.549° flick:
+   * the old anchor moved **2.7755575615628914e−17 m** (exactly 2·2⁻⁵⁶; `ulp(92)/peak` = 512,
+   * so float noise, not displacement), while the plain `(0, 0.42, 0)` child the comment
+   * called immovable moved **0.0525 m** — the pre-rotation was what cancelled that child's
+   * 0.0816 m lever arm. Only a local offset with a real XZ component swings, which is this
+   * one, at 0.7828218 m.
    */
   const topFrame = slips[SLIP_COUNT - 1].frame;
-  const topRestQuat = new THREE.Quaternion().setFromEuler(
-    new THREE.Euler(slips[SLIP_COUNT - 1].pitch, slips[SLIP_COUNT - 1].restYaw, 0, 'YXZ'),
-  );
-  const topLocal = new THREE.Vector3(0, SLIP_TOP_OFFSET, 0).applyQuaternion(topRestQuat.clone().invert());
+  const topLocal = new THREE.Vector3(SLIP_TOP_LOCAL[0], SLIP_TOP_LOCAL[1], SLIP_TOP_LOCAL[2]);
   const slipTop = named('slipTop', topFrame, topLocal);
 
   // ---- the CPU skin -------------------------------------------------------------------
