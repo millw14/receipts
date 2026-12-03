@@ -217,9 +217,19 @@ export function edgePointsFor(
 // §2.3's score lines
 // ---------------------------------------------------------------------------
 
-/** A closed ring of `n` segments about a bone's axis, at `t` along it and radius `r`. */
+/**
+ * A closed ring of `n` segments about a bone's axis, at `t` along it and radius `r`.
+ *
+ * fig2: `shape: 'hex'` (the default) runs the ring round the SAME flat-top hexagon the tube is
+ * built from (vertex on the bone's local +X, `zScale` on the ring's second axis), with `n`
+ * split across the six sides so every hex corner is a polyline vertex. The first build drew a
+ * CIRCLE of the circumradius: at a hex's flats that circle stands 13 % of r off the surface,
+ * which is the hoop the art pass saw wider than her hips at K1. A hex ring at `r` × 1.02 sits
+ * 2 % proud everywhere. `'circle'` stays for the garters, whose own mesh is a round torus.
+ */
 export function ringPoints(
   rig: Rig, bone: Exclude<BoneName, 'root'>, t: number, r: number, n: number, zScale = 1,
+  shape: 'hex' | 'circle' = 'hex',
 ): SkinPoint[] {
   const seg = rig.segment[bone];
   const b = rig.bones[bone];
@@ -232,14 +242,38 @@ export function ringPoints(
     .cross(seg.dir).normalize().applyMatrix4(rot);
   const c = seg.dir.clone().multiplyScalar(t * seg.len).applyMatrix4(m);
   const bi = rig.boneIndex[bone];
-  const at = (k: number): THREE.Vector3 => {
-    const ang = (k / n) * Math.PI * 2;
-    return c.clone().addScaledVector(a1, Math.cos(ang) * r).addScaledVector(a2, Math.sin(ang) * r * zScale);
-  };
+  const onCircle = (ang: number): THREE.Vector3 => c.clone()
+    .addScaledVector(a1, Math.cos(ang) * r).addScaledVector(a2, Math.sin(ang) * r * zScale);
+  const ring: THREE.Vector3[] = [];
+  if (shape === 'circle') {
+    for (let k = 0; k <= n; k += 1) ring.push(onCircle((k / n) * Math.PI * 2));
+  } else {
+    const corners = Array.from({ length: 7 }, (_, j) => onCircle((j / 6) * Math.PI * 2));
+    for (let j = 0; j < 6; j += 1) {
+      const per = Math.floor(n / 6) + (j < n % 6 ? 1 : 0);
+      for (let k = 0; k < per; k += 1) ring.push(corners[j].clone().lerp(corners[j + 1], k / per));
+    }
+    ring.push(corners[6]);
+  }
   const pts: SkinPoint[] = [];
   for (let k = 0; k < n; k += 1) {
-    pts.push({ p: at(k), b1: bi, w1: 1, b2: bi, w2: 0 });
-    pts.push({ p: at(k + 1), b1: bi, w1: 1, b2: bi, w2: 0 });
+    pts.push({ p: ring[k], b1: bi, w1: 1, b2: bi, w2: 0 });
+    pts.push({ p: ring[k + 1], b1: bi, w1: 1, b2: bi, w2: 0 });
+  }
+  return pts;
+}
+
+/** An open polyline through `local` points in an Object3D's frame, skinned 1.0 to `bone`. */
+export function polylinePoints(
+  rig: Rig, bone: Exclude<BoneName, 'root'>, frame: THREE.Object3D, local: THREE.Vector3[],
+): SkinPoint[] {
+  frame.updateWorldMatrix(true, false);
+  const bi = rig.boneIndex[bone];
+  const w = local.map((p) => p.clone().applyMatrix4(frame.matrixWorld));
+  const pts: SkinPoint[] = [];
+  for (let k = 0; k + 1 < w.length; k += 1) {
+    pts.push({ p: w[k], b1: bi, w1: 1, b2: bi, w2: 0 });
+    pts.push({ p: w[k + 1], b1: bi, w1: 1, b2: bi, w2: 0 });
   }
   return pts;
 }

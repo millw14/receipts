@@ -287,6 +287,21 @@ function swivelForWristY(
 ): { deg: number; rot: THREE.Quaternion; short: number } {
   const handName = (side === 'L' ? 'handL' : 'handR') as Exclude<BoneName, 'root'>;
   const wrist = new THREE.Vector3().setFromMatrixPosition(rig.bones[handName].matrixWorld);
+  return leastSwivelToY(wrist, shoulder, tip, minY);
+}
+
+/**
+ * The closed form above, for ANY point carried rigidly round the shoulder→`axisEnd` axis:
+ * the wrist for `solveArmToTip`, the ELBOW for `solveArmToWrist`'s `minElbowY` (fig2).
+ */
+function leastSwivelToY(
+  point: THREE.Vector3,
+  shoulder: THREE.Vector3,
+  axisEnd: THREE.Vector3,
+  minY: number,
+): { deg: number; rot: THREE.Quaternion; short: number } {
+  const wrist = point;
+  const tip = axisEnd;
   const none = { deg: 0, rot: new THREE.Quaternion(), short: 0 };
   if (wrist.y >= minY) return none;
 
@@ -320,8 +335,19 @@ function swivelForWristY(
   };
 }
 
-/** The wrist (hand bone origin) on a point, for an arm that is not holding the pen. */
-export function solveArmToWrist(rig: Rig, side: 'L' | 'R', target: THREE.Vector3): ArmSolve {
+/**
+ * The wrist (hand bone origin) on a point, for an arm that is not holding the pen.
+ *
+ * `minElbowY` (fig2, the 1b-b art pass's left-forearm MAJOR): the floor the ELBOW must clear,
+ * met by the least swivel about shoulder→wrist — the same closed form, and the same reason,
+ * as `solveArmToTip`'s `minWristY`. The wrist is ON that axis, so it cannot move. The Caller's
+ * shoulder is only 0.173 m above the desk top, so §2.6's pole alone hangs her resting elbow
+ * 32 mm UNDER the top and 25 mm inside its front edge (forearm tube up to 69.5 mm into the
+ * slab, measured); a floor at desk top + the forearm's elbow radius lays the forearm ON it.
+ */
+export function solveArmToWrist(
+  rig: Rig, side: 'L' | 'R', target: THREE.Vector3, minElbowY?: number,
+): ArmSolve {
   const upperName = (side === 'L' ? 'upperArmL' : 'upperArmR') as Exclude<BoneName, 'root'>;
   const foreName = (side === 'L' ? 'forearmL' : 'forearmR') as Exclude<BoneName, 'root'>;
   const upperBone = rig.bones[upperName];
@@ -344,6 +370,24 @@ export function solveArmToWrist(rig: Rig, side: 'L' | 'R', target: THREE.Vector3
   _parentQ.setFromRotationMatrix(_m.extractRotation(upperBone.matrixWorld));
   foreBone.quaternion.copy(_parentQ.clone().invert().multiply(fore));
 
+  let swivelDeg = 0;
+  let elbowShort = 0;
+  if (minElbowY !== undefined) {
+    foreBone.updateWorldMatrix(true, false);
+    const elbow = new THREE.Vector3().setFromMatrixPosition(foreBone.matrixWorld);
+    const s = leastSwivelToY(elbow, shoulder, target, minElbowY);
+    swivelDeg = s.deg;
+    elbowShort = s.short;
+    if (s.deg !== 0) {
+      // Re-point only the upper arm; the forearm's LOCAL rotation is invariant under a rigid
+      // turn of the whole arm about an axis through the shoulder.
+      const worldUp = upper.clone();
+      upperBone.parent!.updateWorldMatrix(true, false);
+      _parentQ.setFromRotationMatrix(_m.extractRotation(upperBone.parent!.matrixWorld));
+      upperBone.quaternion.copy(_parentQ.clone().invert().multiply(s.rot.clone().multiply(worldUp)));
+    }
+  }
+
   const wrist = rig.bones[(side === 'L' ? 'handL' : 'handR') as BoneName];
   wrist.updateWorldMatrix(true, false);
   const tip = new THREE.Vector3().setFromMatrixPosition(wrist.matrixWorld);
@@ -356,8 +400,9 @@ export function solveArmToWrist(rig: Rig, side: 'L' | 'R', target: THREE.Vector3
     // This solve puts the WRIST on the target, so the wrist height is the target's and there
     // is no hand frame between them to swivel against.
     wristY: tip.y,
-    swivelDeg: 0,
-    wristShort: 0,
+    swivelDeg,
+    // For this solve, what the ELBOW floor could not reach (the wrist is exact).
+    wristShort: elbowShort,
   };
 }
 

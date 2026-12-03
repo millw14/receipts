@@ -46,6 +46,17 @@ import type { Slot } from './cast';
 /** DESIGN §2.3: a regular hexagon. */
 export const HEX_SIDES = 6;
 
+/** How far the pelvis tube runs BELOW the thigh roots, metres (the sheets' 0.03 m). */
+export const PELVIS_BURY = 0.03;
+
+/**
+ * Terminal-ring caps are 6-triangle fans to an apex on the tube's axis, raised by this
+ * fraction of the ring's circumradius: a low faceted dome at the crown, the mitten tip and the
+ * toe (`end`), and a shallower one at a chain's root (`start`: the pelvis seat, and the clavicle
+ * and thigh roots, which are buried in the torso anyway).
+ */
+export const CAP_APEX = { start: 0.15, end: 0.30 } as const;
+
 /** Radii within this (metres) merge a joint's two rings into one. */
 export const RING_MERGE_EPS = 0.002;
 /** Segment directions within this (degrees) merge a joint's two rings into one. */
@@ -150,6 +161,30 @@ export function planRings(rig: Rig, spec: FigureSpec, chain: ChainName): RingPla
     const { a1, a2 } = ringAxes(seg.dir);
     const world = new THREE.Matrix4().copy(rig.bones[bone].matrixWorld);
     const rot = new THREE.Matrix4().extractRotation(world);
+
+    // THE PELVIS DROP RING (fig2; caller.svg / auditor.svg "RING AND SEAM FIXES" note 5). §2.3's
+    // pelvis tube stops at the hip plane while §2.2 hangs the thigh roots BELOW it (0.040 m on
+    // the Caller, 0.0476 on the Auditor), so a band of background showed between the hem and
+    // the trousers on every frame he stands in. The sheets extend the pelvis 0.03 m below the
+    // hip plane at r@0 — but they also moved the thigh roots UP onto that plane, which this rig
+    // (on §2.2's offsets) does not. So the drop is measured from where the thighs actually
+    // hang: thigh root + 0.03 m, i.e. the sheets' 0.03 m of burial, kept. 1.0 to the pelvis.
+    if (bone === 'pelvis') {
+      const thighY = rig.bones.thighL.position.y;           // pelvis-local, already scaled
+      const drop = -thighY + PELVIS_BURY;
+      out.push({
+        bone,
+        t: -drop / seg.len,
+        center: seg.dir.clone().multiplyScalar(-drop).applyMatrix4(world),
+        a1: a1.clone().applyMatrix4(rot),
+        a2: a2.clone().applyMatrix4(rot),
+        r: radiusAt(rr, 0),
+        zScale: zScaleOf(bone),
+        b1: rig.boneIndex[bone], w1: 1, b2: rig.boneIndex[bone], w2: 0,
+        slot: slotOfBand(id, bone, 0),
+        fillet: false,
+      });
+    }
 
     for (const t of ts) {
       // A joint's second ring: skip it when the parent's last ring already covers it.
@@ -277,26 +312,38 @@ export function chainGeometry(rig: Rig, spec: FigureSpec, chain: ChainName): Cha
     }
   }
 
-  // Caps: a 4-triangle fan on the first and last ring. §2.3 forbids caps BETWEEN segments,
-  // not at the two ends of a tube.
-  const cap = (ring: RingPlan, flip: boolean) => {
-    const pts: THREE.Vector3[] = [];
-    for (let k = 0; k < HEX_SIDES; k += 1) pts.push(ringPoint(ring, k, new THREE.Vector3()));
-    e1.copy(pts[1]).sub(pts[0]);
-    e2.copy(pts[2]).sub(pts[0]);
-    n.copy(e1).cross(e2).normalize();
-    if (flip) n.negate();
-    const ids = pts.map((p) => pushVert(p, n, ring));
+  // Caps: a 6-triangle fan from the first and the last ring to an apex on the axis. §2.3
+  // forbids caps BETWEEN segments, not at the two ends of a chain.
+  //
+  // fig2: the first build fanned the ring onto itself with the vertex normal computed one way
+  // and the winding the other, so every end cap was front-facing but SHADED AS IF IT FACED
+  // INWARD — the Auditor's crown read as a dark open hex, "a hex bolt", at K5 and from any
+  // raised view. Here each facet's normal is its own geometric normal, and the winding is
+  // checked against the outward axis rather than assumed, so a cap cannot face in again.
+  const apexP = new THREE.Vector3();
+  const out = new THREE.Vector3();
+  const cap = (ring: RingPlan, neighbour: RingPlan, apexK: number) => {
+    out.copy(ring.center).sub(neighbour.center).normalize();      // away from the tube
+    apexP.copy(ring.center).addScaledVector(out, apexK * ring.r);
     quadSlot.push(ring.slot);
     quadStart.push(index.length);
-    for (let k = 1; k + 1 < HEX_SIDES; k += 1) {
-      if (flip) index.push(ids[0], ids[k], ids[k + 1]);
-      else index.push(ids[0], ids[k + 1], ids[k]);
+    for (let k = 0; k < HEX_SIDES; k += 1) {
+      const p0 = ringPoint(ring, k, new THREE.Vector3());
+      const p1 = ringPoint(ring, k + 1, new THREE.Vector3());
+      e1.copy(p1).sub(p0);
+      e2.copy(apexP).sub(p0);
+      n.copy(e1).cross(e2).normalize();
+      const flip = n.dot(out) < 0;
+      if (flip) n.negate();
+      const a = pushVert(p0, n, ring);
+      const b = pushVert(p1, n, ring);
+      const c = pushVert(apexP, n, ring);
+      if (flip) index.push(a, c, b); else index.push(a, b, c);
     }
   };
-  if (rings.length > 0) {
-    cap(rings[0], true);
-    cap(rings[rings.length - 1], false);
+  if (rings.length > 1) {
+    cap(rings[0], rings[1], CAP_APEX.start);
+    cap(rings[rings.length - 1], rings[rings.length - 2], CAP_APEX.end);
   }
 
   // Groups: reorder the index buffer so each slot is one contiguous run — one draw per slot

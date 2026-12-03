@@ -1,67 +1,108 @@
 /**
- * src/stage/figure/accessories.ts — DESIGN §2.3's accessory table. Owner `fig`.
+ * src/stage/figure/accessories.ts — DESIGN §2.3's accessory table, plus §1.3's pen. Owner `fig`.
  *
- * Six items, each with its own row in §2.3: the bob, the headphones, the visor, the nose
- * wedge, the sleeve garters and the pencil. Every one is RIGIDLY parented to a bone rather
- * than skinned — the bone's own `matrixWorld` carries them, which is both exact and free, and
- * none of them crosses a joint, so there is nothing for skin weights to do.
+ * Every item is RIGIDLY parented rather than skinned — the parent's own `matrixWorld` carries
+ * it, which is exact and free, and none of them crosses a joint.
  *
- * THE HAIR PROFILE IS THE ONE THAT CARRIES A DESIGN DECISION. §2.3 says "extruded SVG profile,
- * 0.20 thick; fringe edge at head-local y +0.052" and §2.1 says the read at 40 px is "a blunt
- * bob with a straight fringe". A SOLID slab 0.20 deep would bury the face: the head's own Z
- * extent is only 2 × 0.0865 × 0.86 = 0.149 m, so a 0.20 slab is 25 mm proud of the face on
- * both sides. So the profile carries a NOTCH — the face opening, x ±0.080, from the fringe
- * edge at y +0.052 down to y −0.020 — and the hair is solid everywhere else. The side lobes
- * outboard of the notch (|x| 0.080 → 0.105) are the bob hanging past the cheeks, which is what
- * makes the 40 px silhouette wider than the head and not a helmet.
+ * HEAD-LOCAL Y IS CENTRE-RELATIVE (fig2 polish, the art pass's first BLOCKER). The head bone's
+ * origin is the CHIN; §2.2 marks the ovoid centre at +0.11. §2.3's numbers — headphones at
+ * y +0.004, nose at +0.010, fringe at +0.052 — read from the root land on the jaw, the chin and
+ * mid-face, which is what shipped: cups on her jaw, a band round her neck, his visor worn as a
+ * collar. `design/figures/{caller,auditor}.svg` ("HEAD-LOCAL ORIGIN") resolve it: the numbers
+ * are measured from the centre. So every head accessory here is authored about the centre, and
+ * `buildPaper` parents them to one `headCentre` Object3D at bone-local (0, 0.11, 0) instead of
+ * to the bone. `HEAD_CENTRE_Y` is that 0.11.
  *
- * `POINTS.hair` is the SAME polygon as `design/figures/caller.svg`'s 1:2 hair profile. The SVG
- * is §2.0's silhouette authority and this array is what the mesh is built from; `figure.test`
- * asserts the two agree point for point, so the drawing cannot drift from the geometry.
+ * THE CALLER'S HAIR is caller.svg's "HAIR — bob + fringe": a SIDE profile (z, y) extruded
+ * 0.200 along X — not, as first built, a front profile extruded along Z, which from any angle
+ * but dead front is a 0.21 × 0.29 × 0.20 crate. A straight side extrusion is a slab that
+ * covers the face as well as the cheeks, so the slab is cut in three along X: two CHEEK PANELS
+ * (|x| ≥ `FACE_WINDOW`) carry the whole profile down to the jaw, and a CAP between them carries
+ * only the part above the fringe edge and behind the face, so the face plane shows below the
+ * fringe. The panels' two side faces are chamfered 6 mm, so the slab edges catch the light as
+ * cut card; the cap is 6 mm wider than the window so it fills the panels' inner chamfers and
+ * no two surfaces are coplanar.
  *
- * THE AUDITOR HAS NO HAIR MESH. §2.1 tabulates no hair ink for him, §2.7's silhouette key for
- * him is "visor brim wedge above the head line; waistcoat V; long forearms", and the visor
- * ring sits where a bob would. The `hair` palette slot still carries an ink so the nine-slot
- * record is never short, exactly as `visor` does on the Caller.
+ * THE AUDITOR'S HAIR is auditor.svg's "HAIR — crop (derived)": the same construction, one
+ * piece, no face window (the crop's own lower edge runs from the temple back to the nape).
+ * Extruded 0.162 along X, NOT the sheet's 0.195 — measured, not chosen: the crop sits inside
+ * the visor ring, whose outer wall is r 0.104, and a 0.195 slab's back corners at the ring's
+ * height (|z| 0.069) reach r 0.111 even after the chamfer, so four dark tabs stuck out through
+ * the eyeshade. At 0.162 the worst corner is r 0.1026, inside the wall. The cost is the head's
+ * widest ring (x 0.0855 at y ≈ 0) showing 4 mm past the hair at the temple, where it reads as
+ * an ear.
  */
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { Slot } from './cast';
 import { DEG, type Rig } from './rig';
 
-/** §2.3: the bob is 0.20 m thick, extruded symmetrically about the head's own Z. */
+/** §2.2: "head 0.24 (centre +0.11)". Every head accessory below is authored about it. */
+export const HEAD_CENTRE_Y = 0.11;
+
+/** §2.3: the bob is 0.20 m thick — the LATERAL extrusion (caller.svg note 13). */
 export const HAIR_THICK = 0.20;
-/** §2.3: "fringe edge at head-local y +0.052". */
+/** §2.3: "fringe edge at head-local y +0.052" — centre-relative. */
 export const FRINGE_Y = 0.052;
+/** The fringe edge's forward reach, caller.svg's profile point 0. */
+export const FRINGE_Z = 0.072;
+/** Half-width of the face window between the two cheek panels. The face's front flat is
+ *  ±0.042 at mid-face; 0.058 frames it with the hex's two oblique faces. */
+export const FACE_WINDOW = 0.058;
+/** The 6 mm chamfer on the hair slab's side faces. */
+export const HAIR_CHAMFER = 0.006;
 
 /**
- * The bob profile in HEAD-LOCAL metres, counter-clockwise, closed implicitly. Thirteen points:
- * nine on the outer bob, four on the face notch.
+ * caller.svg "HAIR — bob + fringe", side profile, (z, y) metres about the head centre, z
+ * forward. 16 points, read off the sheet's 1:2 path (1 unit = 2 mm, centre at (119.5, 531)).
+ * Point 0 is the fringe edge; the crown is +0.142 (crown +0.130 + the 0.012 shell); the bob
+ * ends at chin level, −0.110, behind the jaw.
  */
 export const HAIR_PROFILE: ReadonlyArray<readonly [number, number]> = [
-  [-0.105, -0.020],
-  [-0.105, 0.190],
-  [-0.088, 0.235],
-  [-0.045, 0.262],
-  [0.000, 0.268],
-  [0.045, 0.262],
-  [0.088, 0.235],
-  [0.105, 0.190],
-  [0.105, -0.020],
-  [0.080, -0.020],
-  [0.080, FRINGE_Y],
-  [-0.080, FRINGE_Y],
-  [-0.080, -0.020],
+  [0.072, 0.052], [0.070, 0.090], [0.056, 0.122], [0.026, 0.140],
+  [-0.010, 0.142], [-0.044, 0.132], [-0.070, 0.108], [-0.082, 0.070],
+  [-0.086, 0.010], [-0.085, -0.050], [-0.083, -0.110], [-0.030, -0.114],
+  [0.012, -0.112], [0.034, -0.070], [0.052, -0.010], [0.065, 0.028],
 ];
+
+/**
+ * The CAP between the cheek panels: the profile's crown and back (points 0–11), closed through
+ * the inside of the head to the underside of the fringe. Its two interior edges run inside the
+ * head ovoid (checked against the ring radii at y −0.114, −0.05 and +0.052), so only the
+ * fringe's 2 cm lip and the bob's hem at the nape are seen from below.
+ */
+export const HAIR_CAP_PROFILE: ReadonlyArray<readonly [number, number]> = [
+  ...HAIR_PROFILE.slice(0, 12),
+  [-0.012, FRINGE_Y],
+];
+
+/** auditor.svg "HAIR — crop (derived)", side profile, (z, y) about the centre. 14 points. */
+export const CROP_PROFILE: ReadonlyArray<readonly [number, number]> = [
+  [0.066, 0.064], [0.060, 0.102], [0.038, 0.130], [0.002, 0.138],
+  [-0.036, 0.130], [-0.062, 0.106], [-0.076, 0.066], [-0.080, 0.012],
+  [-0.076, -0.018], [-0.040, -0.022], [-0.004, -0.016], [0.032, 0.006],
+  [0.054, 0.034], [0.063, 0.050],
+];
+/** The crop's X extrusion — see the header for why it is not the sheet's 0.195. */
+export const CROP_THICK = 0.162;
 
 /** §2.3's headphone row: cylinders r 0.050 × 0.030 at head-local (±0.093, +0.004, 0). */
 export const CUP = { r: 0.050, h: 0.030, x: 0.093, y: 0.004 } as const;
 /** §2.3: "a half-torus band, tube r 0.012, major r 0.098". */
 export const BAND = { tube: 0.012, major: 0.098 } as const;
 
-/** §2.3's visor row. */
+/**
+ * §2.3's visor row, plus auditor.svg's derived vertical placement (§2.3 gives none): the ring's
+ * bottom at centre +0.085, just above `head.eyes`, its top at +0.129, flush with the crown.
+ */
 export const VISOR = {
   inner: 0.082, outer: 0.104, height: 0.044, brim: 0.100, tiltDeg: 15,
+  bottomY: 0.085, topY: 0.129, thick: 0.004,
 } as const;
+/** The brim's width at bearing `a` (0 = the figure's left, π/2 = straight ahead, π = right):
+ *  the full 0.100 forward, tapering to 12 mm at the temples — an eyeshade's crescent, not a
+ *  hat brim round the ears. */
+export const brimWidth = (a: number): number => VISOR.brim * (0.12 + 0.88 * Math.sin(a));
 
 /** §2.3's nose wedge: 0.052 long, base 0.030 × 0.022, at head-local (0, +0.010, +0.038). */
 export const NOSE = { len: 0.052, w: 0.030, h: 0.022, at: [0, 0.010, 0.038] as const } as const;
@@ -72,24 +113,73 @@ export const GARTER = { tube: 0.006, at: 0.78 } as const;
 /** §2.3: pencil, hex prism, length 0.14, across-flats 0.009. */
 export const PENCIL = { len: 0.14, acrossFlats: 0.009 } as const;
 
+/**
+ * §1.3's P0 pen: "r 0.0045 × 0.14, in her right hand (socket handR.pen), violet barrel,
+ * highlighter clip". The tip is the socket's origin; the barrel runs back through the mitten
+ * along `PEN_AXIS`, which aims from a grip point in the paddle (hand-local (0, −0.04, 0)) to
+ * the socket at (0, −0.02, +0.13) — the +Z/−Y pen axis `ik.ts` already solves the tip on.
+ * The last 12 mm is a ballpoint cone. The clip is 0.030 × 0.004, 0.02 m from the back end.
+ */
+export const PEN = { r: 0.0045, len: 0.14, cone: 0.012, clipLen: 0.030, clipW: 0.004, clipFromBack: 0.02 } as const;
+/** Unit vector, hand-local, from the barrel's back end toward the tip. */
+export const PEN_AXIS = new THREE.Vector3(0, 0.02, 0.13).normalize();
+
 export interface Accessory {
   mesh: THREE.Mesh;
   slot: Slot;
   bone: THREE.Object3D;
 }
 
-const hairShape = (): THREE.Shape => {
+/** A closed (z, y) profile as a THREE.Shape in shape-space (x = z, y = y). */
+const profileShape = (pts: ReadonlyArray<readonly [number, number]>): THREE.Shape => {
   const s = new THREE.Shape();
-  s.moveTo(HAIR_PROFILE[0][0], HAIR_PROFILE[0][1]);
-  for (let i = 1; i < HAIR_PROFILE.length; i += 1) s.lineTo(HAIR_PROFILE[i][0], HAIR_PROFILE[i][1]);
+  s.moveTo(pts[0][0], pts[0][1]);
+  for (let i = 1; i < pts.length; i += 1) s.lineTo(pts[i][0], pts[i][1]);
   s.closePath();
   return s;
 };
 
-/** The bob. Extruded along +Z then re-centred, so it straddles the head symmetrically. */
+/**
+ * Extrude a side profile along X between `x0` and `x1`. Shape space is (z, y); ExtrudeGeometry
+ * extrudes along shape +Z, and a −90° turn about Y sends shape-x to world +Z and the extrusion
+ * to world −X. With `chamfer`, the two side faces are inset by it and joined to the walls by a
+ * 45° chamfer, so the walls stay exactly on the authored profile.
+ */
+function sideExtrude(
+  pts: ReadonlyArray<readonly [number, number]>, x0: number, x1: number, chamfer: number,
+): THREE.BufferGeometry {
+  const width = x1 - x0;
+  const depth = width - 2 * chamfer;
+  const g = new THREE.ExtrudeGeometry(profileShape(pts), chamfer > 0 ? {
+    depth, bevelEnabled: true, bevelThickness: chamfer, bevelSize: chamfer, bevelOffset: -chamfer,
+    bevelSegments: 1, curveSegments: 1,
+  } : { depth, bevelEnabled: false, curveSegments: 1 });
+  g.translate(0, 0, -depth / 2);
+  g.rotateY(-Math.PI / 2);
+  g.translate((x0 + x1) / 2, 0, 0);
+  g.deleteAttribute('uv');
+  return g;
+}
+
+/** The Caller's bob: two chamfered cheek panels and the cap between them, one geometry. */
 export function hairMesh(): THREE.Mesh {
-  const g = new THREE.ExtrudeGeometry(hairShape(), { depth: HAIR_THICK, bevelEnabled: false, curveSegments: 1 });
-  g.translate(0, 0, -HAIR_THICK / 2);
+  const half = HAIR_THICK / 2;
+  const parts = [
+    sideExtrude(HAIR_PROFILE, FACE_WINDOW, half, HAIR_CHAMFER),
+    sideExtrude(HAIR_PROFILE, -half, -FACE_WINDOW, HAIR_CHAMFER),
+    sideExtrude(HAIR_CAP_PROFILE, -(FACE_WINDOW + HAIR_CHAMFER), FACE_WINDOW + HAIR_CHAMFER, 0),
+  ];
+  const g = mergeGeometries(parts, false)!;
+  for (const p of parts) p.dispose();
+  g.name = 'hair';
+  const mesh = new THREE.Mesh(g);
+  mesh.name = 'hair';
+  return mesh;
+}
+
+/** The Auditor's crop: one chamfered slab, `CROP_THICK` wide. */
+export function cropMesh(): THREE.Mesh {
+  const g = sideExtrude(CROP_PROFILE, -CROP_THICK / 2, CROP_THICK / 2, HAIR_CHAMFER);
   g.name = 'hair';
   const mesh = new THREE.Mesh(g);
   mesh.name = 'hair';
@@ -106,10 +196,14 @@ export function cupMesh(side: 1 | -1): THREE.Mesh {
   return mesh;
 }
 
-/** The band: a half torus over the crown, in the head's own XY plane. */
+/**
+ * The band: a half torus over the crown, ear to ear in the head's own XY plane — the torus's
+ * own arc already runs x +R → −R over y ≥ 0. (The first build turned it 90° about Y, which
+ * ran it front to back.) At major r 0.098 its top is at +0.114, inside the bob's +0.142 crown,
+ * so the band is a SCORE line on the hair (`buildPaper`'s band arc) more than a mesh.
+ */
 export function bandMesh(): THREE.Mesh {
   const g = new THREE.TorusGeometry(BAND.major, BAND.tube, 6, 12, Math.PI);
-  g.rotateY(Math.PI / 2);
   g.translate(0, CUP.y, 0);
   const mesh = new THREE.Mesh(g);
   mesh.name = 'band';
@@ -117,11 +211,25 @@ export function bandMesh(): THREE.Mesh {
 }
 
 /**
- * The eyeshade visor: a truncated cone RING (a band around the head, inner 0.082 to outer
- * 0.104, 0.044 tall) plus the brim, a plate projecting 0.100 forward over the front 180° and
- * tilted 15° down. Built by hand rather than from a LatheGeometry so the brim's underside and
- * its rim are real faces and the 65° edge pass finds the brim's front edge — §2.3's first
- * Auditor score line.
+ * Flat-shaded indexed geometry from a triangle soup: every face gets its own three vertices
+ * (so `computeVertexNormals` gives the face normal) and a trivial index (so `hardEdges`, which
+ * welds by position, can still measure each edge's dihedral).
+ */
+function flatIndexed(pos: number[], idx: number[]): THREE.BufferGeometry {
+  const out: number[] = [];
+  for (const i of idx) out.push(pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]);
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(out, 3));
+  g.setIndex(Array.from({ length: idx.length }, (_, i) => i));
+  g.computeVertexNormals();
+  return g;
+}
+
+/**
+ * The eyeshade visor, about the head centre: a ring band (inner 0.082, outer 0.104) from
+ * y +0.085 to +0.129, and a brim off the band's bottom edge over the FRONT half — bearing
+ * a ∈ [0, π] with z = sin a ≥ 0, centred on +Z (the first build ran −π/2 → π/2, which centres
+ * on +X and stuck the brim out of his left ear) — tilted 15° down, 4 mm of card.
  */
 export function visorMesh(): THREE.Mesh {
   const seg = 16;
@@ -129,7 +237,6 @@ export function visorMesh(): THREE.Mesh {
   const idx: number[] = [];
   const push = (x: number, y: number, z: number) => { pos.push(x, y, z); return pos.length / 3 - 1; };
 
-  // The band: four rings of `seg` points — outer top/bottom and inner top/bottom.
   const ring = (r: number, y: number): number[] => {
     const ids: number[] = [];
     for (let i = 0; i < seg; i += 1) {
@@ -138,11 +245,12 @@ export function visorMesh(): THREE.Mesh {
     }
     return ids;
   };
-  const h = VISOR.height / 2;
-  const ot = ring(VISOR.outer, h);
-  const ob = ring(VISOR.outer, -h);
-  const it = ring(VISOR.inner, h);
-  const ib = ring(VISOR.inner, -h);
+  const yT = VISOR.topY;
+  const yB = VISOR.bottomY;
+  const ot = ring(VISOR.outer, yT);
+  const ob = ring(VISOR.outer, yB);
+  const it = ring(VISOR.inner, yT);
+  const ib = ring(VISOR.inner, yB);
   const quad = (a: number, b: number, c: number, d: number) => { idx.push(a, b, c, a, c, d); };
   for (let i = 0; i < seg; i += 1) {
     const j = (i + 1) % seg;
@@ -152,33 +260,32 @@ export function visorMesh(): THREE.Mesh {
     quad(ob[i], ib[i], ib[j], ob[j]);       // bottom annulus
   }
 
-  // The brim: the front half, swept out to outer + 0.100 and dropped by the 15° tilt.
-  const bs = 8;
+  const bs = 10;
   const tilt = Math.tan(VISOR.tiltDeg * DEG);
   const inner: number[] = [];
   const outer: number[] = [];
   const innerU: number[] = [];
   const outerU: number[] = [];
-  const thick = 0.004;                      // the brim is 4 mm of card
   for (let i = 0; i <= bs; i += 1) {
-    const a = -Math.PI / 2 + (i / bs) * Math.PI;   // the front 180°, centred on +Z
+    const a = (i / bs) * Math.PI;
     const cx = Math.cos(a); const cz = Math.sin(a);
-    const r0 = VISOR.outer; const r1 = VISOR.outer + VISOR.brim;
-    inner.push(push(cx * r0, -h, cz * r0));
-    outer.push(push(cx * r1, -h - VISOR.brim * tilt, cz * r1));
-    innerU.push(push(cx * r0, -h - thick, cz * r0));
-    outerU.push(push(cx * r1, -h - VISOR.brim * tilt - thick, cz * r1));
+    const r0 = VISOR.outer;
+    const w = brimWidth(a);
+    const r1 = r0 + w;
+    inner.push(push(cx * r0, yB, cz * r0));
+    outer.push(push(cx * r1, yB - w * tilt, cz * r1));
+    innerU.push(push(cx * r0, yB - VISOR.thick, cz * r0));
+    outerU.push(push(cx * r1, yB - w * tilt - VISOR.thick, cz * r1));
   }
   for (let i = 0; i < bs; i += 1) {
     quad(inner[i], outer[i], outer[i + 1], inner[i + 1]);         // brim top
     quad(innerU[i + 1], outerU[i + 1], outerU[i], innerU[i]);     // brim underside
     quad(outer[i], outerU[i], outerU[i + 1], outer[i + 1]);       // brim front rim
   }
+  quad(inner[0], innerU[0], outerU[0], outer[0]);                 // the two brim ends
+  quad(inner[bs], outer[bs], outerU[bs], innerU[bs]);
 
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  g.setIndex(idx);
-  g.computeVertexNormals();
+  const g = flatIndexed(pos, idx);
   g.name = 'visor';
   const mesh = new THREE.Mesh(g);
   mesh.name = 'visor';
@@ -228,5 +335,50 @@ export function pencilMesh(): THREE.Mesh {
   g.name = 'pencil';
   const mesh = new THREE.Mesh(g);
   mesh.name = 'pencil';
+  return mesh;
+}
+
+/** The rotation that takes +Y onto `PEN_AXIS`, so a Y-axis cylinder lies along the pen. */
+const penFrame = (): THREE.Quaternion => new THREE.Quaternion()
+  .setFromUnitVectors(new THREE.Vector3(0, 1, 0), PEN_AXIS);
+
+/**
+ * §1.3's pen barrel, in the `handR.pen` socket's frame: a 6-sided prism r 0.0045 and a 12 mm
+ * ballpoint cone, 0.14 m in all, the cone's point EXACTLY at the socket origin.
+ */
+export function penMesh(): THREE.Mesh {
+  const barrelLen = PEN.len - PEN.cone;
+  const barrel = new THREE.CylinderGeometry(PEN.r, PEN.r, barrelLen, 6, 1);
+  barrel.translate(0, -(PEN.cone + barrelLen / 2), 0);       // +Y toward the tip, tip at 0
+  const cone = new THREE.CylinderGeometry(PEN.r, 0.0006, PEN.cone, 6, 1);
+  cone.rotateX(Math.PI);                                       // wide end back, point forward
+  cone.translate(0, -PEN.cone / 2, 0);
+  const parts = [barrel.toNonIndexed(), cone.toNonIndexed()];
+  for (const p of parts) p.deleteAttribute('uv');
+  const merged = mergeGeometries(parts, false)!;
+  barrel.dispose(); cone.dispose(); for (const p of parts) p.dispose();
+  merged.applyQuaternion(penFrame());
+  // Re-index trivially so the 65° edge pass can weld and measure it (see `flatIndexed`).
+  merged.setIndex(Array.from({ length: merged.getAttribute('position').count }, (_, i) => i));
+  merged.computeVertexNormals();
+  merged.name = 'pen';
+  const mesh = new THREE.Mesh(merged);
+  mesh.name = 'pen';
+  return mesh;
+}
+
+/** The pen's highlighter clip: 0.030 × 0.004, 1.5 mm proud, 0.02 m from the back end. */
+export function penClipMesh(): THREE.Mesh {
+  const g = new THREE.BoxGeometry(PEN.clipW, PEN.clipLen, 0.0015);
+  // Centre 0.02 m + half the clip from the back end, on the barrel's −Z flat (the side
+  // facing away from the palm, so it is the face of the pen the camera sees).
+  const fromTip = PEN.len - PEN.clipFromBack - PEN.clipLen / 2;
+  // A three hex cylinder has a VERTEX ridge on ±Z, so the clip sits r + half its thickness out.
+  g.translate(0, -fromTip, -(PEN.r + 0.00075));
+  g.applyQuaternion(penFrame());
+  g.deleteAttribute('uv');
+  g.name = 'penClip';
+  const mesh = new THREE.Mesh(g);
+  mesh.name = 'penClip';
   return mesh;
 }
