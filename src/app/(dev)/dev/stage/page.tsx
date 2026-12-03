@@ -27,6 +27,14 @@
  *
  * ONE rAF. `stage.mount()` starts `loop.ts` and nothing here adds a second driver; the HUD
  * reads the frame state on the bus at a priority after render.
+ *
+ * THE HUD. Its second line is the LADDER's state at this scroll position, labelled so. A URL
+ * `?T=` adds a third line naming the T the kit worlds pin (kitA, kitb and kitC hold it unless
+ * `&pin=0`; `road` and `test` are re-timed by the scroll on frame 1), because a still rendered
+ * at T 31.30 under a HUD that read only `T 0.00` was misread in review. Under `?shot=1` the HUD
+ * is `hidden`: an acceptance frame is the picture and nothing else (it sat inside the textL
+ * hole's bottom-right at 1440 × 900). It stays in the DOM, so an `--eval` can still read its
+ * text.
  */
 import { useEffect, useRef, useState } from 'react';
 import { installDebug, uninstallDebug } from '@/stage/debug';
@@ -50,6 +58,8 @@ interface Q {
   world: string;
   key: KeyId | null;
   T: number | null;
+  /** `&pin=0` releases a kit world's `?T=` pin (the kit worlds' own convention). */
+  pin: boolean;
   chapter: string | null;
   still: KeyId | null;
   tier: Tier | null;
@@ -66,6 +76,7 @@ function readQuery(): Q {
     world: q.get('world') ?? 'test',
     key: (q.get('key') as KeyId | null) || null,
     T: t === null || t === '' || Number.isNaN(Number(t)) ? null : Number(t),
+    pin: q.get('pin') !== '0',
     chapter: q.get('chapter'),
     still: (q.get('still') as KeyId | null) || null,
     tier: readFlags().tier,
@@ -103,9 +114,11 @@ function applyOnly(world: World, only: string[] | null): void {
 
 export default function DevStagePage() {
   const hostRef = useRef<HTMLDivElement | null>(null);
+  const hudRef = useRef<HTMLDivElement | null>(null);
   const [status, setStatus] = useState('booting');
   const [hud, setHud] = useState<{ V: number; T: number; chapter: string; totalV: number } | null>(null);
   const [totalV, setTotalV] = useState(17);
+  const [urlT, setUrlT] = useState<string>('');
 
   useEffect(() => {
     const host = hostRef.current;
@@ -113,6 +126,9 @@ export default function DevStagePage() {
 
     const q = readQuery();
     const flags = readFlags();
+    // A DOM property, not React state: the HUD is never painted into a `?shot=1` frame, and
+    // the first paint before this effect is long gone by the time any shot is taken.
+    if (hudRef.current) hudRef.current.hidden = flags.shot;
     const mode: Mode = q.mobile || window.innerWidth < ARTBOARD_BREAKPOINT ? 'mobile' : 'desktop';
 
     const stage = getStage({ mode, tier: q.tier ?? undefined, shot: flags.shot });
@@ -202,6 +218,11 @@ export default function DevStagePage() {
         world.render(stage.renderer);
       }
       setStatus(`${q.world} · ${mode} · ${stage.tier} · dpr ${stage.dpr}`);
+      if (q.T !== null) {
+        setUrlT(q.pin
+          ? `\npinned  T ${q.T.toFixed(2)}  (?T=; kit worlds hold it, &pin=0 releases)`
+          : `\n?T=${q.T.toFixed(2)} released by &pin=0: the ladder T drives`);
+      }
     })();
 
     const offHud = stage.bus.on('progress', (s) => {
@@ -229,6 +250,7 @@ export default function DevStagePage() {
       <div style={{ height: `${totalV * 100}vh`, pointerEvents: 'none' }} />
 
       <div
+        ref={hudRef}
         data-rcpt-hud=""
         style={{
           position: 'fixed', right: 8, bottom: 8, zIndex: 60,
@@ -237,7 +259,8 @@ export default function DevStagePage() {
         }}
       >
         {status}
-        {hud ? `\nV ${hud.V.toFixed(3)} / ${hud.totalV}  T ${hud.T.toFixed(2)}  ${hud.chapter}` : ''}
+        {hud ? `\nladder  V ${hud.V.toFixed(3)} / ${hud.totalV}  T ${hud.T.toFixed(2)}  ${hud.chapter}` : ''}
+        {urlT}
       </div>
     </>
   );

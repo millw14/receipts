@@ -173,8 +173,12 @@ function clampToHole(r: Rect, hole: Rect): Rect | null {
  * by T's sun, shadowed by the previous one's. A measurement pass can afford one shadow
  * render; a census of a frame that never existed is not affordable. On an unchanged scene the
  * map re-renders to the same texels: the intact K0 census reads 79.0232 before and after.
+ *
+ * Exported for `debug.test.ts`, which pins the order (shadow refresh and full clear BEFORE the
+ * world draws). Without it, commenting both lines out left vitest and tsc green; only an in-page
+ * census could see the stale frame come back.
  */
-function renderNow(stage: StageImpl): World | null {
+export function renderNow(stage: Pick<StageImpl, 'active' | 'renderer'>): World | null {
   const world = stage.active;
   if (!world) return null;
   const r = stage.renderer;
