@@ -575,6 +575,14 @@ export function createPrintBlocksKit(
       bite: BITE.paper,
       grain: GRAIN.paper,
       decal: { map: sh.tex, printFront: own ?? uPrintFront, s0, s1 },
+      // A decal quad is a patch of the SAME sheet, 0.01 m proud, so it has to answer the light
+      // the same way the sheet does. §1.3 gives `tape.glow` to the hanging face only, and the
+      // header is the one block that lives there. Without this the header quad was a dark
+      // rectangle punched through a glowing tape at K0: measured L* 37.11 against the tape's
+      // own 99.22, a 1.68:1 read where §4's hero calls for 11.82:1. The glow line is gated on
+      // `back`, so on the road blocks (+Y, lit at every T in §1.6's table) it is inert anyway;
+      // asking for it only here keeps §1.3's "one surface" literal.
+      glow: id === 'header',
     });
     const mesh = count > 0
       ? new THREE.InstancedMesh(geo, mat, count)

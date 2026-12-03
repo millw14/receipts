@@ -252,14 +252,46 @@ export function createTapeKit(m: Mats): TapeKit {
     uv.push(u, v);
     return i;
   };
-  const quad = (a: number, b: number, c: number, d: number) => { idx.push(a, b, c, a, c, d); };
+  /**
+   * Emit a triangle in whichever order agrees with the normal its own vertices carry.
+   *
+   * Not a convenience. Shipped with a hand-written order, EVERY face of this strip came out
+   * wound inside out: three culls `FrontSide` by winding but shades by the vertex normal, so
+   * the printable face was culled and the camera saw the 0.02 m back face THROUGH it, with a
+   * normal pointing at the sun. The visible result at K0 was a hanging tape at L* 41.95 — the
+   * §1.8 `tape` SHADE — where §4's hero calls for `tape.glow` #FDFBF4 at L* 98.6, an 11.82:1
+   * read against the printer that was instead measuring 5.0:1. `uGlow` was 1 the whole time
+   * and the glow line is gated on `back`, which is 0 on the face we were actually seeing.
+   *
+   * Deriving the order from the data makes that class of bug unreachable: a later edit to the
+   * ring order, to the tear, or to `nSign` cannot silently invert a face again.
+   */
+  const emit = (a: number, b: number, c: number) => {
+    const P = (i: number) => new THREE.Vector3(pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]);
+    const wind = new THREE.Vector3().subVectors(P(b), P(a)).cross(new THREE.Vector3().subVectors(P(c), P(a)));
+    const want = new THREE.Vector3(nor[a * 3], nor[a * 3 + 1], nor[a * 3 + 2]);
+    if (wind.dot(want) < 0) idx.push(a, c, b);
+    else idx.push(a, b, c);
+  };
+  const quad = (a: number, b: number, c: number, d: number) => { emit(a, b, c); emit(a, c, d); };
 
   const ss = stations();
   const total = ss[ss.length - 1] - ss[0];
 
   // Four rails per station: top-left, top-right, bottom-left, bottom-right, where "bottom" is
   // the back of the sheet, TAPE_T along −normal.
-  interface Ring { tl: number; tr: number; bl: number; br: number }
+  /**
+   * Eight vertices per station, not four: the two edge rails get their OWN ±X normals rather
+   * than borrowing the sheet's. A rail that borrows the sheet normal is a 0.02 m sliver lit as
+   * if it faced the way the sheet does, and — worse — `emit` cannot orient it, because the
+   * winding normal it would be compared against is perpendicular to the borrowed one.
+   */
+  interface Ring {
+    tl: number; tr: number; bl: number; br: number;
+    xrT: number; xrB: number; xlT: number; xlB: number;
+  }
+  const PX = new THREE.Vector3(1, 0, 0);
+  const NX = new THREE.Vector3(-1, 0, 0);
   const rings: Ring[] = ss.map((s) => {
     const f = tapePathAt(s);
     const n = f.normal.clone().normalize();
@@ -271,6 +303,10 @@ export function createTapeKit(m: Mats): TapeKit {
       tr: push(new THREE.Vector3(TAPE_HALF, f.pos.y, f.pos.z), n, 1, v),
       bl: push(new THREE.Vector3(-TAPE_HALF, back.y, back.z), nb, 0, v),
       br: push(new THREE.Vector3(TAPE_HALF, back.y, back.z), nb, 1, v),
+      xrT: push(new THREE.Vector3(TAPE_HALF, f.pos.y, f.pos.z), PX, 1, v),
+      xrB: push(new THREE.Vector3(TAPE_HALF, back.y, back.z), PX, 1, v),
+      xlT: push(new THREE.Vector3(-TAPE_HALF, f.pos.y, f.pos.z), NX, 0, v),
+      xlB: push(new THREE.Vector3(-TAPE_HALF, back.y, back.z), NX, 0, v),
     };
   });
 
@@ -279,8 +315,8 @@ export function createTapeKit(m: Mats): TapeKit {
     const b = rings[i + 1];
     quad(a.tl, a.tr, b.tr, b.tl);            // printable face
     quad(a.br, a.bl, b.bl, b.br);            // back face
-    quad(a.tr, a.br, b.br, b.tr);            // +X edge rail
-    quad(a.bl, a.tl, b.tl, b.bl);            // −X edge rail
+    quad(a.xrT, a.xrB, b.xrB, b.xrT);        // +X edge rail
+    quad(a.xlB, a.xlT, b.xlT, b.xlB);        // −X edge rail
   }
 
   // ---- §1.3's serrated tear: 16 teeth, depth 0.35, at z 84 ------------------------------
@@ -297,12 +333,12 @@ export function createTapeKit(m: Mats): TapeKit {
       const tTL = push(new THREE.Vector3(xl, FLAT_Y, vz), up, 0, 1);
       const tTR = push(new THREE.Vector3(xr, FLAT_Y, vz), up, 1, 1);
       const tTC = push(new THREE.Vector3(xc, FLAT_Y, FLAT_Z1), up, 0.5, 1);
-      idx.push(tTL, tTR, tTC);
+      emit(tTL, tTR, tTC);
       const yb = FLAT_Y - TAPE_T;
       const bTL = push(new THREE.Vector3(xl, yb, vz), down, 0, 1);
       const bTR = push(new THREE.Vector3(xr, yb, vz), down, 1, 1);
       const bTC = push(new THREE.Vector3(xc, yb, FLAT_Z1), down, 0.5, 1);
-      idx.push(bTR, bTL, bTC);
+      emit(bTR, bTL, bTC);
       // The two slanted cut edges, so the tear has thickness in silhouette.
       const el = new THREE.Vector3(-(FLAT_Z1 - vz), 0, -(xc - xl)).normalize();
       const er = new THREE.Vector3(FLAT_Z1 - vz, 0, -(xr - xc)).normalize();
