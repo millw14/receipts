@@ -64,13 +64,13 @@ export const STIPPLE_BAND_M = 1.0;
 export const STIPPLE_EDGE_GAIN = 2.0;
 
 /**
- * Stipple: metres of world per Worley tile.
+ * Stipple: metres of the receiver's own space per Worley tile.
  *
  * DERIVATION. `worley.ts` puts 8 cells in a tile, so one speck is one eighth of this. A torn
  * ink speck on a thermal roll is a fibre clump of 3–4 cm at the 13 m printer's scale, so
- * 8 × 3.75 cm = 0.30 m. Fixed in WORLD space, never scaled by depth: that is what makes the
- * stipple stay on the ground under the one-centimetre dolly of `mat`'s accept (4). A
- * screen-space or depth-tracked scale measures identically in a still and swims.
+ * 8 × 3.75 cm = 0.30 m. Fixed in OBJECT space (DESIGN §1.7), never scaled by depth: that is
+ * what makes the stipple stay on the ground under the one-centimetre dolly of `mat`'s accept
+ * (4). A screen-space or depth-tracked scale measures identically in a still and swims.
  */
 export const STIPPLE_TILE_M = 0.3;
 
@@ -144,6 +144,11 @@ varying vec3 vNView;
 varying vec3 vNWorld;
 varying vec3 vWorld;
 varying float vViewDepth;
+// DESIGN §1.7's cast-shadow stipple reads an OBJECT-space Worley, so the spray is stuck to
+// the receiving surface and cannot crawl when that surface moves. The grain is world-space
+// by the same section, which is why both frames are carried.
+varying vec3 vObject;
+varying vec3 vNObject;
 
 void main() {
   #include <beginnormal_vertex>
@@ -168,6 +173,10 @@ void main() {
   vNView = transformedNormal;
   vNWorld = transformNormalByInverseViewMatrix(transformedNormal, viewMatrix);
   vWorld = worldPosition.xyz;
+  // transformed and objectNormal are post-skinning object space: for an InstancedMesh of
+  // candles every instance gets the same spray, which is what "does not crawl" means here.
+  vObject = transformed;
+  vNObject = objectNormal;
   vViewDepth = -mvPosition.z;
 
   #include <shadowmap_vertex>
@@ -228,6 +237,8 @@ varying vec3 vNView;
 varying vec3 vNWorld;
 varying vec3 vWorld;
 varying float vViewDepth;
+varying vec3 vObject;    // stipple: DESIGN §1.7's object-space Worley
+varying vec3 vNObject;
 
 // ---------------------------------------------------------------------------
 // 4 x 4 ordered Bayer threshold, arithmetic: no array, no dynamic index, no fetch.
@@ -323,7 +334,9 @@ void main() {
 
     // DESIGN §1.7's early-out, BEFORE the Worley fetch: it skips about 94 % of pixels.
     if (edgeBand >= 0.001) {
-      float spray = triplanar(uWorleyTex, vWorld, N, ${STIPPLE_TILE_M.toFixed(4)});
+      // OBJECT space, per DESIGN §1.7, with the object-space normal picking the triplanar
+      // plane so the spray is isotropic on a rotated receiver as well as on the flat road.
+      float spray = triplanar(uWorleyTex, vObject, normalize(vNObject), ${STIPPLE_TILE_M.toFixed(4)});
       shadow = pow(mix(1.0, shadow * (0.1 + 0.9 * spray), edgeBand), 2.0);
     }
   }
@@ -341,11 +354,14 @@ void main() {
   vec3 color     = mix(shade_lin, lit_lin, f);
   // --------------------------------------------------------------------------------------
 
-  // The sun's colour and intensity, from directionalLights[0] and nothing else (DESIGN §1.7).
-  // There is NO ambient term: the shade side is the world ink above (§1.6).
-#if NUM_DIR_LIGHTS > 0
-  color *= directionalLights[0].color;
-#endif
+  // NO LIGHT-COLOUR TERM, AND NO AMBIENT. DESIGN §1.7's law ends at the line above, and
+  // §1.8 tabulates lit / shade / back as ABSOLUTE sRGB values — tape lit is #F3F0E8,
+  // L* 94.8, and that is what the acceptance measures in the frame. Multiplying by
+  // directionalLights[0].color (#FFFDF6 × intensity 1.0) pulls every surface 0.5 L* dark
+  // and couples §1.8's whole table to a light-intensity number a world owner may change, so
+  // the sun's colour lives where §1.5 puts it: in the sky's sun disc. The light exists for
+  // shadow and for nothing else; uSunDir is the single source of ndl (see syncSun).
+  // There is no ambient term either: the shade side is the world ink above (§1.6).
 
   // DESIGN §1.8: tape.glow is emissive-flat on a backlit sheet face — N.L < 0 and the sun
   // behind the sheet, which for a camera-facing front face is exactly back.
