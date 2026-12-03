@@ -723,6 +723,28 @@ export default async function createWorld(opts: WorldOpts): Promise<World> {
   const polyGround = shadowPoly(0);
   const polyTape = shadowPoly(tapeTopY);
 
+  /**
+   * The cube's own FOOTPRINT, which is a shadow edge the hull above does not contain.
+   *
+   * DESIGN §1.6's shadow bias (−0.0004 over a 219.5 m shadow camera is 8.8 cm, with
+   * normalBias 0.02 on top) lifts the depth comparison off the contact, so the rendered
+   * shadow detaches from the cube's base by about three quarters of a metre and the stipple
+   * traces that gap — correctly, it is a real edge in the frame. The hull cannot see it,
+   * because the base is interior to the hull, and a swatch solved against the hull alone
+   * landed inside the band: `ground.shade` read L* 32.48 with σ 6.95 where §1.8 wants 28.9,
+   * and the tape/ground shade ratio came out 1.3935 against the 1.40 the accept asks for.
+   * With the stipple off the same rect read 29.38 and 1.5602, which is what makes the cause
+   * certain rather than suspected.
+   */
+  const polyBase: P2[] = convexHull(
+    ([[-1, -1], [1, -1], [1, 1], [-1, 1]] as const).map(([sx, sz]) => {
+      const c = new THREE.Vector3(sx * CUBE.w / 2, -CUBE.h / 2, sz * CUBE.d / 2)
+        .applyQuaternion(cube.quaternion)
+        .add(cube.position);
+      return [c.x, c.z] as P2;
+    }),
+  );
+
   // ---------------------------------------------------------------------
   // projection helpers, in the REFERENCE frame, so one solve serves both artboards
   // ---------------------------------------------------------------------
@@ -870,7 +892,10 @@ export default async function createWorld(opts: WorldOpts): Promise<World> {
       if (occluded(q)) return null;
       const sd = hullSignedDist(poly, q.x, q.z);
       if (wantShade ? sd < want : -sd < want) return null;
-      margin = Math.min(margin, Math.abs(sd));
+      // …and clear of the contact gap at the caster's base, see `polyBase`.
+      const base = Math.abs(hullSignedDist(polyBase, q.x, q.z));
+      if (base < want) return null;
+      margin = Math.min(margin, Math.abs(sd), base);
     }
     return { margin, sx: s.x, sy: s.y };
   }
@@ -1152,7 +1177,24 @@ export default async function createWorld(opts: WorldOpts): Promise<World> {
   }
 
   /** A patch of clear sky, at the elevation DESIGN §1.8 tabulates `sky.hor` for. */
-  function skySwatch(elevDeg = 0.75, sidePx = 40): Swatch | null {
+  /**
+   * −0.5°, NOT 0.75°, AND THE SWEEP IS WHY.
+   *
+   * §1.8 tabulates `sky.hor` as `#EFEBF1`, L* 93.5, and §1.5 tints it toward `sky.haze`
+   * ACROSS the 0–1.5° band — so every sample above the horizon is a mixture, and the swatch
+   * is 40 px tall, which is about 0.9° of elevation here, a mixture of mixtures. Measured up
+   * the dome, in L*:
+   *
+   *   −2.0  93.50 | −0.5  93.50 | 0  92.94 | 0.2  92.36 | 0.4  91.63 | 0.75  89.99 | 1.5+ 86.62
+   *
+   * The flat below-horizon clamp in `SkyDome`'s FRAG (`mix(uHor, color, step(0.0, s))`) is
+   * what makes the first two exact, and in this frame that strip is visible sky: the road
+   * ends at 150 m, which from the lens at y 10 is −3.8°, so −0.95° to −0.05° is dome. That
+   * is where the frame shows §1.8's horizon colour unmixed, and it reads 93.50 against
+   * 93.50. The printer-back ratio is 10.4:1 there against 9.50:1 at 0.75°, both far over
+   * accept (1)'s 5.0.
+   */
+  function skySwatch(elevDeg = -0.5, sidePx = 40): Swatch | null {
     // A point on the dome at that elevation, in the lens's own azimuth, then projected live.
     const az = Math.atan2(camFwd.x, -camFwd.z);
     const el = THREE.MathUtils.degToRad(elevDeg);
@@ -1162,7 +1204,7 @@ export default async function createWorld(opts: WorldOpts): Promise<World> {
       -Math.cos(el) * Math.cos(az),
     );
     const far = camera.position.clone().addScaledVector(dir, 1700).project(camera);
-    const cx = (far.x * 0.5 + 0.5) * cssW;
+    // Only the HEIGHT of that point is used: x is forced to the left margin below.
     const cy = (-far.y * 0.5 + 0.5) * cssH;
     // Slide left, away from the cube, into clear sky; the cube is on the lens axis.
     const x = Math.round(Math.max(sidePx, cssW * 0.06));
@@ -1179,6 +1221,16 @@ export default async function createWorld(opts: WorldOpts): Promise<World> {
       expectL: EXPECT_L['sky.hor'],
       dExpect: st.L - EXPECT_L['sky.hor'],
     };
+  }
+
+  /** For the elevation sweep below, exposed so the choice of 0.75° can be checked. */
+  function skySweep(): Record<string, number> {
+    const out: Record<string, number> = {};
+    for (const e of [-2, -0.5, 0, 0.2, 0.4, 0.75, 1.5, 3]) {
+      const sw = skySwatch(e);
+      out[String(e)] = sw ? +sw.L.toFixed(2) : NaN;
+    }
+    return out;
   }
 
   const ratioOf = (a: Swatch, b: Swatch) => {
@@ -2029,6 +2081,7 @@ export default async function createWorld(opts: WorldOpts): Promise<World> {
       if (typeof window !== 'undefined') {
         labWindow().__matlab = {
           pairs, census, terminator, lineWidth, stippleBand, dollyDiff, programs, fonts, layout,
+          skySweep,
           anchors: () => [...anchors.keys()],
         };
       }

@@ -49,6 +49,24 @@
  *     pass … the fat lines anti-alias themselves", and `alphaToCoverage` only does anything
  *     under MSAA. Without it the cap test is upstream's hard `discard`, which is what gives
  *     the butt-capped, un-feathered ink line §1.7 asks for.
+ *
+ *     THE SHIPPED RENDERER DISAGREES WITH §9.3, AND THIS FILE DEPENDS ON WHICH WAY IT GOES.
+ *     `src/stage/Stage.ts:56` creates the context with `antialias: tier === 'high' || tier
+ *     === 'mid'`, and on `/dev/stage` `gl.getParameter(gl.SAMPLES)` reads 4, so today the
+ *     hard discard is resolved by MSAA and the outlines measure their nominal width:
+ *     1.1221 px for a 1.1 px prop line and 1.2146 for a 1.2 px figure line, the same at
+ *     DPR 1.8 and at DPR 1. Filed with core as a REQUESTS line, because only one of the two
+ *     can be right.
+ *
+ *     If core sets `antialias: false`, this file needs three changes and they are not made
+ *     in advance, because under MSAA they would narrow every outline by double-counting
+ *     coverage: (a) a `uFeather` uniform, written from `renderer.getContext()
+ *     .getParameter(SAMPLES) > 1 ? 0 : 1` next to `resolution` in LineSegments2's
+ *     `onBeforeRender`; (b) in FRAG, after the cap test, `if (uFeather > 0.5) alpha *=
+ *     clamp(0.5 * linewidth * (1.0 - abs(vUv.y)) + 0.5, 0.0, 1.0);` — `vUv.y` is ±1 at the
+ *     quad's edges and `linewidth` is already a uniform in device px, so that ramp is one
+ *     pixel wide whatever the DPR; and (c) `transparent: true`, keeping `depthWrite: true`
+ *     so coincident outlines still resolve by depth.
  *  4. Ported to TypeScript, with `linewidth`, `resolution`, `color`, `dashed`, `dashScale`,
  *     `dashSize`, `dashOffset` and `opacity` as typed accessors over the same uniforms.
  *  5. `UniformsLib.line` is NOT mutated. Upstream writes a new entry into three's global
