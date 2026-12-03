@@ -496,10 +496,22 @@ export function createPrinterKit(m: Mats): PrinterKit {
   // ---- the two side panels, as triangulated end caps -------------------------------------
   const contour = pts.map((p) => new THREE.Vector2(p.z, p.y));
   const faces = THREE.ShapeUtils.triangulateShape(contour, []);
+  /**
+   * `triangulateShape` hands back triangles in the CONTOUR'S OWN winding, and that winding is
+   * whatever order `profilePoints()` happens to walk the section in — not something to assume.
+   *
+   * The mapping, worked out on a unit triangle rather than guessed: a contour that is CCW in
+   * (z, y) gives A(0,0) B(1,0) C(0,1), which this loop emits as (x, 0, 0), (x, 0, 1), (x, 1, 0);
+   * (B − A) × (C − A) = (−1, 0, 0). So a CCW contour yields a −X face normal, and the cap at
+   * +X needs the REVERSED order. Shipped without this both caps came out inward-facing, and
+   * with the material at `FrontSide` the printer's right panel was simply a hole — the
+   * background showed through it inside the outline, which is how I caught it in the K0 still.
+   */
+  const flip = !THREE.ShapeUtils.isClockWise(contour);
   for (const [i0, i1, i2] of faces) {
-    const a = pts[i0];
+    const a = pts[flip ? i2 : i0];
     const b = pts[i1];
-    const c = pts[i2];
+    const c = pts[flip ? i0 : i2];
     body.tri(V(HALF_W, a.y, a.z), V(HALF_W, b.y, b.z), V(HALF_W, c.y, c.z));
     body.tri(V(-HALF_W, c.y, c.z), V(-HALF_W, b.y, b.z), V(-HALF_W, a.y, a.z));
   }
