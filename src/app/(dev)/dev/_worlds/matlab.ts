@@ -87,10 +87,13 @@ import { SILHOUETTE_WIDTH_PX, silhouetteFor } from '@/stage/materials/Silhouette
 import { SKY, createSkyDome } from '@/stage/materials/SkyDome';
 import {
   CANVAS_FONT_TUPLES,
+  type CanvasFontVerdict,
   canvasFont,
   canvasFontsReady,
+  canvasFontsVerified,
   ensureCanvasFonts,
 } from '@/stage/textures/canvasText';
+import { createWorleyTexture } from '@/stage/textures/worley';
 import { INK_LSTAR, PAPER_LSTAR, lStar, luminance, srgbToLinear } from '@/stage/debug';
 import type { WorldOpts } from './test';
 
@@ -166,8 +169,8 @@ export const LENS_PSI_DEG = 120;
  * surface in DESIGN §1.8's palette is `ground` lit at L* 74.1 — everything else is ink
  * (< 45) or paper (> 78). So the lit road has to be held to about a sixth of the frame, and
  * the rest of it has to be cube, cast shadow, tape and sky. At 46 m a cube yawed 45° to the
- * lens is 0.7071 × 22 = 15.6 m across the frame — 765 of 1440 px — and 11 m tall puts its top
- * edge 32 px below the frame's top, which is where accept (1)'s back-face-over-sky ratio is
+ * lens is 0.7071 × 22 = 15.6 m across the frame — 765 of 1440 px — and 11 m tall (10.1 above the road, CUBE_SINK_M) puts its top
+ * edge 72 px below the frame's top (32 before the sink), which is where accept (1)'s back-face-over-sky ratio is
  * read. Its two camera-facing faces then hold about 16 % of the frame each: one paper, one
  * ink, and the census starts from there.
  *
@@ -180,6 +183,23 @@ export const LENS_PSI_DEG = 120;
 export const CUBE = { w: 11, h: 11, d: 11 } as const;
 /** Left of centre: the shadow sweeps right, and it needs the width to do it in. */
 export const CUBE_AT = { lat: -2, depth: 38 } as const;
+
+/**
+ * How far the cube stands IN the road, in metres: its base is CUBE_SINK_M below y 0 and its top
+ * at CUBE.h − CUBE_SINK_M. ERRATA 2026-12-03 18:24: accept (5)'s bench cube "moves so its top
+ * edge stays in frame at 1920 × 1080".
+ *
+ * WHY DOWN, AND WHY NOT BACK. `setFocalLength` fixes the HORIZONTAL field, so 16:9 keeps
+ * tan(half-height) × 0.9 of 16:10's: 10.13° against 11.25°. The lens is pitched 9.26° down
+ * (y 10 looking at y 2.5 from 46.0 m), so ANY point at the camera's own height sits 9.26°
+ * above centre, and a top edge 1 m above it at 30 m sits at 9.26 + 1.90 = 11.16° — out of a
+ * 16:9 frame however far back the cube goes, because moving it back only shrinks the 1.90°
+ * toward 0 and never below the 9.26°. Bringing the top to 10.1 m (0.1 m above the lens, so the
+ * top face stays unseen and the silhouette stays the lit face's own top edge, which is the
+ * edge `lineWidth()` reads) puts it at 9.26 + atan(0.1 / 30.2) = 9.45°: about 36 CSS px inside
+ * the 1920 × 1080 frame and 72 inside 1440 × 900, against 32 before.
+ */
+export const CUBE_SINK_M = 0.9;
 
 /**
  * The sphere. Its radius is SET by accept (3), not chosen.
@@ -473,7 +493,7 @@ export default async function createWorld(opts: WorldOpts): Promise<World> {
     mats.make({ lit: LAB_COLOURS.printer, bite: BITE.structure, grain: GRAIN.clean }),
   );
   cube.name = 'printer.body';
-  cube.position.copy(atLat(CUBE_AT.lat, CUBE_AT.depth, CUBE.h / 2));
+  cube.position.copy(atLat(CUBE_AT.lat, CUBE_AT.depth, CUBE.h / 2 - CUBE_SINK_M));
   cube.rotation.y = cubeYaw;
   cube.castShadow = true;
   cube.receiveShadow = true;
@@ -715,6 +735,9 @@ export default async function createWorld(opts: WorldOpts): Promise<World> {
           const c = new THREE.Vector3(half.x * sx, half.y * sy, half.z * sz)
             .applyQuaternion(cube.quaternion)
             .add(cube.position);
+          // Only the part of the cube above the plane casts onto it (CUBE_SINK_M): a corner
+          // below it is replaced by the point where its vertical edge meets the plane.
+          c.y = Math.max(c.y, planeY);
           dropToPlane(c, sun, planeY, drop);
           out.push([drop.x, drop.z]);
         }
@@ -1103,7 +1126,8 @@ export default async function createWorld(opts: WorldOpts): Promise<World> {
           if (!q) { ok = false; break; }
           const ql = q.clone().applyMatrix4(invCube);
           const mx = backFace.halfU - Math.abs(ql.dot(backFace.lu));
-          const my = CUBE.h / 2 - Math.abs(ql.y);
+          // Above the ROAD, not above the buried base (CUBE_SINK_M).
+          const my = Math.min(CUBE.h / 2 - ql.y, ql.y + CUBE.h / 2 - CUBE_SINK_M);
           if (mx < 0.03 || my < 0.03) { ok = false; break; }
           margin = Math.min(margin, mx, my);
         }
@@ -1805,7 +1829,7 @@ export default async function createWorld(opts: WorldOpts): Promise<World> {
     const setGrain = (on: boolean) => grainy.forEach((g) => { g.u.value = on ? g.k : 0; });
 
     const along = nLit.clone().cross(UP).normalize();
-    const topMid = nLit.clone().multiplyScalar(CUBE.w / 2).add(cube.position).setY(CUBE.h);
+    const topMid = nLit.clone().multiplyScalar(CUBE.w / 2).add(cube.position).setY(CUBE.h - CUBE_SINK_M);
     const propA = topMid.clone().addScaledVector(along, -0.3 * CUBE.w);
     const propB = topMid.clone().addScaledVector(along, 0.3 * CUBE.w);
     // A figure edge: the swatch card's top edge, card over whatever is behind it.
@@ -2226,18 +2250,124 @@ export default async function createWorld(opts: WorldOpts): Promise<World> {
     };
   }
 
-  /** Accept (4), second half: two frames one centimetre of dolly apart. */
-  function dollyDiff(metres = 0.01): { d8: number; d32: number; meanAbs: number; metres: number } {
+  /**
+   * Accept (4b): two frames one centimetre of dolly apart, GRADED ON THE STIPPLE BAND ONLY
+   * (ERRATA 2026-12-03 18:24).
+   *
+   * The band is the population accept (4a) grades: every pixel the stipple moves by more than
+   * 2 bytes at the base camera (stipple on vs off, the same `diffPx(on, off, 2)`). `d8` / `d32`
+   * are the share of THOSE pixels that change by more than 8 / 32 bytes between the two dolly
+   * frames. Over the whole frame the same 1 cm also moves every outline and grain pixel, and a
+   * stipple that crawled across its whole band would still read under 2 % of a frame it covers
+   * 1 % of — the old figure could not fail. `frame8` keeps that old number on the record.
+   *
+   * `control: true` is the POSITIVE CONTROL: frame b is drawn with the stipple's Worley swapped
+   * for a different-seed tile — a stipple that does not hold still — and must read far above 2 %.
+   */
+  function dollyDiff(metres = 0.01, opts: { control?: boolean } = {}): {
+    d8: number; d32: number; meanAbs: number; metres: number; bandPx: number; frame8: number; control: boolean;
+    /**
+     * THE METRIC'S OWN FLOOR. A pattern glued to the receiver still moves on screen when the
+     * lens dollies: `motionPx` is the median image motion of the band's own receiver points
+     * (unprojected, re-projected through the dollied lens), and `floor8` is `d8` between frame
+     * a and frame a RESAMPLED by that motion — what a perfectly stable stipple would score.
+     */
+    motionPx: number; floor8: number; floor32: number;
+  } {
+    const was = inkUniforms.uStipple.value;
+    setStippleEnabled(false);
+    const off = framebuffer();
+    setStippleEnabled(true);
     const a = framebuffer();
     camera.position.copy(baseCam).addScaledVector(camFwd, metres);
     camera.updateMatrixWorld(true);
+    const keepTex = inkUniforms.uWorleyTex.value;
+    let swapped: THREE.DataTexture | null = null;
+    if (opts.control) {
+      swapped = createWorleyTexture({ seed: 0x0badc0de });
+      inkUniforms.uWorleyTex.value = swapped;
+    }
     const b = framebuffer();
+    inkUniforms.uWorleyTex.value = keepTex;
+    swapped?.dispose();
     camera.position.copy(baseCam);
     camera.updateMatrixWorld(true);
-    if (!a || !b) return { d8: NaN, d32: NaN, meanAbs: NaN, metres };
-    const r8 = diffPx(a, b, 8);
-    const r32 = diffPx(a, b, 32);
-    return { d8: r8.pct, d32: r32.pct, meanAbs: r8.meanAbs, metres };
+    inkUniforms.uStipple.value = was;
+    const nil = {
+      d8: NaN, d32: NaN, meanAbs: NaN, metres, bandPx: 0, frame8: NaN, control: !!opts.control,
+      motionPx: NaN, floor8: NaN, floor32: NaN,
+    };
+    if (!a || !b || !off) return nil;
+    const band = diffPx(a, off, 2).idx;
+    if (!band.length) return nil;
+
+    // The band's receiver points, through both lenses (every 13th pixel is plenty for a median).
+    const mvx: number[] = [];
+    const mvy: number[] = [];
+    const pts: THREE.Vector3[] = [];
+    for (let k = 0; k < band.length; k += 13) {
+      const i = band[k];
+      const hit = receiverAt(i % a.w, Math.floor(i / a.w), a.h);
+      if (hit) pts.push(hit.p);
+    }
+    const p0 = pts.map((p) => p.clone().project(camera));
+    camera.position.copy(baseCam).addScaledVector(camFwd, metres);
+    camera.updateMatrixWorld(true);
+    pts.forEach((p, k) => {
+      const q = p.clone().project(camera);
+      mvx.push(((q.x - p0[k].x) / 2) * a.w);
+      mvy.push(((q.y - p0[k].y) / 2) * a.h);
+    });
+    camera.position.copy(baseCam);
+    camera.updateMatrixWorld(true);
+    const med = (v: number[]) => { const t = [...v].sort((x, y) => x - y); return t.length ? t[t.length >> 1] : 0; };
+    const mx = med(mvx);
+    const my = med(mvy);
+    const sample = (x: number, y: number, ch: number) => {
+      const x0 = Math.max(0, Math.min(a.w - 2, Math.floor(x)));
+      const y0 = Math.max(0, Math.min(a.h - 2, Math.floor(y)));
+      const fx = x - x0;
+      const fy = y - y0;
+      const at = (xx: number, yy: number) => a.buf[(yy * a.w + xx) * 4 + ch];
+      return (at(x0, y0) * (1 - fx) + at(x0 + 1, y0) * fx) * (1 - fy)
+        + (at(x0, y0 + 1) * (1 - fx) + at(x0 + 1, y0 + 1) * fx) * fy;
+    };
+    let f8 = 0;
+    let f32 = 0;
+    for (const i of band) {
+      const x = i % a.w;
+      const y = Math.floor(i / a.w);
+      let dmax = 0;
+      for (let ch = 0; ch < 3; ch += 1) dmax = Math.max(dmax, Math.abs(sample(x - mx, y - my, ch) - a.buf[i * 4 + ch]));
+      if (dmax > 8) f8 += 1;
+      if (dmax > 32) f32 += 1;
+    }
+    let c8 = 0;
+    let c32 = 0;
+    let sum = 0;
+    for (const i of band) {
+      const o = i * 4;
+      const d = Math.max(
+        Math.abs(a.buf[o] - b.buf[o]),
+        Math.abs(a.buf[o + 1] - b.buf[o + 1]),
+        Math.abs(a.buf[o + 2] - b.buf[o + 2]),
+      );
+      sum += d;
+      if (d > 8) c8 += 1;
+      if (d > 32) c32 += 1;
+    }
+    return {
+      d8: (c8 / band.length) * 100,
+      d32: (c32 / band.length) * 100,
+      meanAbs: sum / band.length,
+      metres,
+      bandPx: band.length,
+      frame8: diffPx(a, b, 8).pct,
+      control: !!opts.control,
+      motionPx: Math.hypot(mx, my),
+      floor8: (f8 / band.length) * 100,
+      floor32: (f32 / band.length) * 100,
+    };
   }
 
   /**
@@ -2294,6 +2424,17 @@ export default async function createWorld(opts: WorldOpts): Promise<World> {
       glow: true,
       decal: { map: tex, printFront, s0: 0, s1: 1 },
     });
+    // The plane's normal is +Z and the camera is at +Z. Pointing uSunDir at −Z puts the sun
+    // squarely BEHIND the sheet: ndl = −1, so `back` = 1 − step(0, −1) = 1 and f = 0. This is
+    // the hanging face's own geometry, reduced to its essentials.
+    //
+    // SET BEFORE THE CLONE (ERRATA 2026-12-03 18:24). `ShaderMaterial.clone()` deep-copies its
+    // uniforms, so the control arm's `uSunDir` is a SNAPSHOT of the shared one at clone time and
+    // never sees a later write: set after the clone, the control rendered at the lab's own sun,
+    // where `back` is 0 on this face. `sunAtRender` below reports both arms' value.
+    const keep = inkUniforms.uSunDir.value.clone();
+    inkUniforms.uSunDir.value.set(0, 0, -1);
+
     // `Material.clone()` is typed as `Material` in three's d.ts although it returns `this`'s
     // constructor; the cast is the type only, not a behaviour change.
     const before = mat.clone() as THREE.ShaderMaterial;
@@ -2314,12 +2455,6 @@ export default async function createWorld(opts: WorldOpts): Promise<World> {
     cam2.position.set(0, 0, 2);
     cam2.lookAt(0, 0, 0);
 
-    // The plane's normal is +Z and the camera is at +Z. Pointing uSunDir at −Z puts the sun
-    // squarely BEHIND the sheet: ndl = −1, so `back` = 1 − step(0, −1) = 1 and f = 0. This is
-    // the hanging face's own geometry, reduced to its essentials.
-    const keep = inkUniforms.uSunDir.value.clone();
-    inkUniforms.uSunDir.value.set(0, 0, -1);
-
     const read = (m: THREE.ShaderMaterial): { bare: number[]; ink: number[] } => {
       quad.material = m;
       r.render(scene2, cam2);
@@ -2333,6 +2468,10 @@ export default async function createWorld(opts: WorldOpts): Promise<World> {
       return { bare: at(16, 8), ink: at(48, 8) };
     };
 
+    const sunAtRender = {
+      now: (mat.uniforms.uSunDir.value as THREE.Vector3).toArray(),
+      before: (before.uniforms.uSunDir.value as THREE.Vector3).toArray(),
+    };
     const now = read(mat);
     const old = read(before);
     inkUniforms.uSunDir.value.copy(keep);
@@ -2353,6 +2492,8 @@ export default async function createWorld(opts: WorldOpts): Promise<World> {
     const same = (a: number[], b: number[]) => a.every((v, i) => v === b[i]);
     const out = {
       patchedLine,
+      sunAtRender,
+      bothArmsBackLit: [sunAtRender.now, sunAtRender.before].every((v) => v[0] === 0 && v[1] === 0 && v[2] === -1),
       bare: { now: now.bare, before: old.bare, wantGlowColor: want },
       ink: { now: now.ink, before: old.ink, wantShadeLawInk: wantInk },
       // (a) — the half that must NOT move.
@@ -2387,14 +2528,42 @@ export default async function createWorld(opts: WorldOpts): Promise<World> {
     };
   }
 
-  function fonts(): {
+  /**
+   * Accept (6). `checks` is the v1.1 read, kept on the record; it CANNOT fail (see
+   * `canvasFontsVerified`). `verified` is ERRATA 2026-12-03 18:24's: membership with status
+   * "loaded" AND a `measureText` advance ≥ 2 % off the generic fallback's, per tuple.
+   *
+   * `control` is its POSITIVE CONTROL, run in the same call: `--r-ff-<ghost>` (default `news`)
+   * is overridden on `<html>` with a family no stylesheet declares, the eight tuples are
+   * verified again, and the variable is restored. The renamed family's tuples must come back
+   * `ok: false` and every other tuple must not move. `checksUnderGhost` is what v1.1's
+   * `document.fonts.check()` says about the SAME ghost — the blind spot, measured.
+   */
+  function fonts(ghost: 'doto' | 'mono' | 'news' | 'hand' | 'stencil' = 'news'): {
     ready: boolean[]; tuples: number; doto: string; newsItalic: string; checks: boolean[]; italicFirst: boolean;
+    verified: CanvasFontVerdict[]; ok: boolean;
+    control: { ghost: string; stack: string; verified: CanvasFontVerdict[]; ghostFails: boolean; othersHold: boolean; checksUnderGhost: boolean[] };
   } {
     const doto = canvasFont('doto', 850, 24);
     const newsItalic = canvasFont('news', 400, 48, 'italic');
     const checks = typeof document !== 'undefined' && document.fonts
       ? [document.fonts.check(doto), document.fonts.check(newsItalic)]
       : [];
+    const verified = canvasFontsVerified();
+
+    const root = document.documentElement;
+    const name = `--r-ff-${ghost}`;
+    const prior = root.style.getPropertyValue(name);
+    const stack = `"rcpt-ghost-${ghost}", ${ghost === 'mono' || ghost === 'doto' ? 'monospace' : 'serif'}`;
+    root.style.setProperty(name, stack);
+    const ghosted = canvasFontsVerified();
+    const g1 = canvasFont(ghost, 400, 48);
+    const g2 = canvasFont(ghost, 400, 48, 'italic');
+    const checksUnderGhost = document.fonts ? [document.fonts.check(g1), document.fonts.check(g2)] : [];
+    if (prior) root.style.setProperty(name, prior);
+    else root.style.removeProperty(name);
+
+    const isGhost = (i: number) => CANVAS_FONT_TUPLES[i][0] === ghost;
     return {
       ready: canvasFontsReady(),
       tuples: CANVAS_FONT_TUPLES.length,
@@ -2402,6 +2571,16 @@ export default async function createWorld(opts: WorldOpts): Promise<World> {
       newsItalic,
       checks,
       italicFirst: newsItalic.startsWith('italic '),
+      verified,
+      ok: verified.length === CANVAS_FONT_TUPLES.length && verified.every((v) => v.ok),
+      control: {
+        ghost,
+        stack,
+        verified: ghosted,
+        ghostFails: ghosted.length > 0 && ghosted.every((v, i) => !isGhost(i) || !v.ok),
+        othersHold: ghosted.every((v, i) => isGhost(i) || v.ok === verified[i]?.ok),
+        checksUnderGhost,
+      },
     };
   }
 
