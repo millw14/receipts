@@ -1,0 +1,362 @@
+/**
+ * src/stage/figure/cast.ts — the two `FigureSpec`s, their rest poses and the slot inks.
+ * Owner `fig`.
+ *
+ * DESIGN §2.0 (proportion canon), §2.1 (cast and the NINE inks), §2.2 (skeleton and the two
+ * rest poses), §2.3 (ring radii per bone and the Auditor's per-bone factors).
+ *
+ * WHAT IS LOAD-BEARING HERE AND WHY IT IS NOT "JUST DATA".
+ *
+ *   1. `palette` is NINE slots in a fixed spelling — `hair, skin, top, top2, bottom, cuff,
+ *      shoes, accent, visor` — because `types.ts` declares that record and a `Record` with a
+ *      missing key is a type error, not a runtime surprise. `top2` equals `top` on the Caller
+ *      (one torso layer) and `visor` is unused on her; both carry a real ink rather than a
+ *      sentinel so no consumer has to branch on undefined.
+ *
+ *   2. `SLOT_BITE` is the §1.7 `uBite` of each slot, per figure, and it is PER FIGURE because
+ *      the same slot is a different material on the two of them: the Caller's `top` is the
+ *      sweater, which declares an explicit shade and therefore bypasses the shade law (bite
+ *      0.00), while the Auditor's `top` is the shirt, which is cloth (0.55). A single
+ *      slot→bite map would have to be wrong for one of them.
+ *
+ *   3. `SLOT_SHADE` carries ONLY the four explicit shades of §2.1. Every other slot derives
+ *      its shade from `mix(lit × 0.26, INK, uBite)` in the shader, and `shadeOf()` reproduces
+ *      it exactly — `cast.test` checks the derived ones against §2.1's printed hexes rather
+ *      than restating them, so a drift in `mat`'s law is caught here instead of on screen.
+ *
+ * THREE CONFLICTS IN THE SPEC, RECORDED RATHER THAN SMOOTHED OVER (all three measured, see
+ * `figure.test.ts`'s `spec conflicts` block, which asserts the arithmetic of each):
+ *
+ *   A. §1.7's bite table gives `highlighter (hiWorld)` 0.42, and §1.7's own prose two
+ *      paragraphs above lists `highlighter` among the materials that "declare an explicit
+ *      `shade` … bypass the law entirely". §2.1 settles it for the figures: the headphone
+ *      cups and the garters print "bite 0.00" with an explicit shade `#9C9A3A`. So `accent`
+ *      is 0.00 here. The 0.42 row is unreachable for any surface §2 names.
+ *
+ *   B. §1.7 has NO row for the `outline` ink `#16112B` that §2.1 gives the shoes, and §2.1's
+ *      shade column does not tabulate them either. 0.00 is the only value that keeps the
+ *      shoe's shade darker than its lit colour: at the cloth bite 0.55 the law returns linear
+ *      blue 0.1539 against the lit 0.0242 — a shaded shoe 6.4× BRIGHTER than a lit one. At
+ *      0.00 it returns 0.0063, which is 0.26 × lit as the law intends.
+ *
+ *   C. §2.2's rest-offset chain sums to a crown at 1.75 m (0.92 + 0.10 + 0.20 + 0.20 + 0.09 +
+ *      0.24), while §2.0's canon puts the Caller's crown at 6.75 HH = 1.62 m. The offsets win
+ *      here, because `road` attaches the phone to `handR.phone` and `core` aliases
+ *      `auditor.head`: those transforms have to be where §2.2 puts them or two other owners'
+ *      anchors move. The 0.13 m is logged for the integrator, not absorbed.
+ */
+import type { BoneName, FigureSpec, Pose, Vec3 } from '../types';
+
+/** DESIGN §2.0: one head-height, in metres. 1.62 / 6.75 and 1.86 / 7.40. */
+export const HH = { caller: 0.240, auditor: 0.2514 } as const;
+
+/** The nine `FigureSpec.palette` slots, in DESIGN §2.1's own order. */
+export const SLOTS = [
+  'hair', 'skin', 'top', 'top2', 'bottom', 'cuff', 'shoes', 'accent', 'visor',
+] as const;
+export type Slot = (typeof SLOTS)[number];
+
+/**
+ * DESIGN §2.2's rest offsets, metres, for the CALLER. `boneScale` scales each per bone.
+ * Identical to `stub/figure.ts`'s table by construction: `rig.test` compares them element by
+ * element, so the real rig cannot drift away from the transforms Wave 0 published.
+ */
+export const REST_OFFSET: Record<Exclude<BoneName, 'root'>, Vec3> = {
+  pelvis: [0, 0.92, 0],
+  spine: [0, 0.10, 0],
+  chest: [0, 0.20, 0],
+  neck: [0, 0.20, 0],
+  head: [0, 0.09, 0],
+  clavL: [0.04, 0.16, 0],
+  clavR: [-0.04, 0.16, 0],
+  upperArmL: [0.15, 0, 0],
+  upperArmR: [-0.15, 0, 0],
+  forearmL: [0, -0.28, 0],
+  forearmR: [0, -0.28, 0],
+  handL: [0, -0.24, 0],
+  handR: [0, -0.24, 0],
+  thighL: [0.085, -0.04, 0],
+  thighR: [-0.085, -0.04, 0],
+  shinL: [0, -0.42, 0],
+  shinR: [0, -0.42, 0],
+  footL: [0, -0.42, 0],
+  footR: [0, -0.42, 0],
+};
+
+/** DESIGN §2.2: the seated pelvis sits at 0.52 instead of 0.92. */
+export const PELVIS_SEATED_Y = 0.52;
+
+/**
+ * Segment length and the LOCAL direction the segment runs, per bone. For every bone but the
+ * four tips it is the child's offset, so the tube cannot disagree with the skeleton; the tips
+ * carry §2.2's own "Length" column — head 0.24 (+Y), hand 0.17 (−Y), foot 0.23 TOWARD +Z, and
+ * the clavicle's 0.15 is its own length because `upperArm` hangs off it sideways at 0.15.
+ */
+export const SEGMENT: Record<Exclude<BoneName, 'root'>, { dir: Vec3; len: number }> = {
+  pelvis: { dir: [0, 1, 0], len: 0.10 },
+  spine: { dir: [0, 1, 0], len: 0.20 },
+  chest: { dir: [0, 1, 0], len: 0.20 },
+  neck: { dir: [0, 1, 0], len: 0.09 },
+  head: { dir: [0, 1, 0], len: 0.24 },
+  clavL: { dir: [1, 0, 0], len: 0.15 },
+  clavR: { dir: [-1, 0, 0], len: 0.15 },
+  upperArmL: { dir: [0, -1, 0], len: 0.28 },
+  upperArmR: { dir: [0, -1, 0], len: 0.28 },
+  forearmL: { dir: [0, -1, 0], len: 0.24 },
+  forearmR: { dir: [0, -1, 0], len: 0.24 },
+  handL: { dir: [0, -1, 0], len: 0.17 },
+  handR: { dir: [0, -1, 0], len: 0.17 },
+  thighL: { dir: [0, -1, 0], len: 0.42 },
+  thighR: { dir: [0, -1, 0], len: 0.42 },
+  shinL: { dir: [0, -1, 0], len: 0.42 },
+  shinR: { dir: [0, -1, 0], len: 0.42 },
+  footL: { dir: [0, 0, 1], len: 0.23 },
+  footR: { dir: [0, 0, 1], len: 0.23 },
+};
+
+/** DESIGN §2.3's "Rings" column: 5, 3 or 2 rings per bone. */
+export const RING_COUNT: Record<Exclude<BoneName, 'root'>, 2 | 3 | 5> = {
+  pelvis: 3, spine: 3, chest: 5, neck: 2, head: 5,
+  clavL: 2, clavR: 2,
+  upperArmL: 5, upperArmR: 5,
+  forearmL: 5, forearmR: 5,
+  handL: 3, handR: 3,
+  thighL: 5, thighR: 5,
+  shinL: 5, shinR: 5,
+  footL: 3, footR: 3,
+};
+
+/**
+ * DESIGN §2.3's ring placement: "rings at 0, 0.06L, 0.5L, 0.94L, L for a 5-ring bone (a 3-ring
+ * bone drops the two fillet rings; a 2-ring bone is 0, L)". The 0.06 and 0.94 rings are the
+ * JOINT FILLET rings, and they are the ones weighted 50/50 in `skin.ts`.
+ */
+export const RING_T: Record<2 | 3 | 5, readonly number[]> = {
+  2: [0, 1],
+  3: [0, 0.5, 1],
+  5: [0, 0.06, 0.5, 0.94, 1],
+};
+
+/** §2.3's radius column, linear between the 0 / 50 % / 100 % values. In `cast.ts` and not in
+ *  `skin.ts` so that `rig.ts` can read it without the two modules importing each other. */
+export function radiusAt(r: readonly [number, number, number], t: number): number {
+  if (t <= 0.5) return r[0] + (r[1] - r[0]) * (t / 0.5);
+  return r[1] + (r[2] - r[1]) * ((t - 0.5) / 0.5);
+}
+
+/** DESIGN §2.3: the head's five rings are scaled on Z by 0.86 — an ovoid, not a ball. */
+export const HEAD_Z_SCALE = 0.86;
+
+/** DESIGN §2.3: the mitten paddle is the hex tube scaled on Z to 0.45. */
+export const HAND_Z_SCALE = 0.45;
+
+/** DESIGN §2.2's "Auditor ×" column — BONE LENGTHS, bone for bone. */
+export const AUDITOR_BONE_SCALE: Partial<Record<BoneName, number>> = {
+  pelvis: 1.12, spine: 1.12, chest: 1.10, neck: 1.05, head: 1.04,
+  clavL: 1.05, clavR: 1.05,
+  upperArmL: 1.18, upperArmR: 1.18,
+  forearmL: 1.21, forearmR: 1.21,
+  handL: 1.12, handR: 1.12,
+  thighL: 1.19, thighR: 1.19,
+  shinL: 1.19, shinR: 1.19,
+  footL: 1.17, footR: 1.17,
+};
+
+/**
+ * DESIGN §2.3's "Auditor ×" column — RING RADII, which is a DIFFERENT column from the bone
+ * lengths above and disagrees with it on every row. The head's 0.988 is the one §2.3 writes a
+ * whole paragraph defending: a uniform 1.047 would give him the Caller's head proportion on a
+ * taller body and cost one of §2.7's four silhouette reads.
+ */
+export const AUDITOR_RING_SCALE: Record<Exclude<BoneName, 'root'>, number> = {
+  pelvis: 0.90, spine: 0.93, chest: 0.95, neck: 0.95, head: 0.988,
+  clavL: 1.00, clavR: 1.00,
+  upperArmL: 0.88, upperArmR: 0.88,
+  forearmL: 0.86, forearmR: 0.86,
+  handL: 0.95, handR: 0.95,
+  thighL: 0.92, thighR: 0.92,
+  shinL: 0.90, shinR: 0.90,
+  footL: 1.05, footR: 1.05,
+};
+
+/** DESIGN §2.3's ring-radius table, CALLER, circumradius in metres at 0 / 50 % / 100 %. */
+export const CALLER_RINGS: Record<Exclude<BoneName, 'root'>, readonly [number, number, number]> = {
+  pelvis: [0.170, 0.165, 0.150],
+  spine: [0.150, 0.146, 0.142],
+  chest: [0.142, 0.165, 0.178],
+  neck: [0.058, 0.056, 0.054],
+  head: [0.050, 0.0865, 0.044],
+  clavL: [0.052, 0.048, 0.044],
+  clavR: [0.052, 0.048, 0.044],
+  upperArmL: [0.050, 0.044, 0.038],
+  upperArmR: [0.050, 0.044, 0.038],
+  forearmL: [0.038, 0.033, 0.027],
+  forearmR: [0.038, 0.033, 0.027],
+  handL: [0.030, 0.034, 0.026],
+  handR: [0.030, 0.034, 0.026],
+  thighL: [0.085, 0.074, 0.060],
+  thighR: [0.085, 0.074, 0.060],
+  shinL: [0.060, 0.048, 0.034],
+  shinR: [0.060, 0.048, 0.034],
+  footL: [0.034, 0.042, 0.030],
+  footR: [0.034, 0.042, 0.030],
+};
+
+const scaleRings = (
+  src: Record<Exclude<BoneName, 'root'>, readonly [number, number, number]>,
+  k: Record<Exclude<BoneName, 'root'>, number>,
+): Record<Exclude<BoneName, 'root'>, readonly [number, number, number]> => {
+  const out = {} as Record<Exclude<BoneName, 'root'>, readonly [number, number, number]>;
+  for (const b of Object.keys(src) as Array<Exclude<BoneName, 'root'>>) {
+    const [a, m, z] = src[b];
+    out[b] = [a * k[b], m * k[b], z * k[b]];
+  }
+  return out;
+};
+
+/** The Auditor's radii: §2.3's Caller column × §2.3's ring factor, computed, never retyped. */
+export const AUDITOR_RINGS = scaleRings(CALLER_RINGS, AUDITOR_RING_SCALE);
+
+// ---------------------------------------------------------------------------
+// The nine inks (DESIGN §2.1), their bites (§1.7) and the four explicit shades
+// ---------------------------------------------------------------------------
+
+/** §1.7's bite rows, by name, so a slot's value is traceable to a row and not to a literal. */
+export const SLOT_BITE: Record<'caller' | 'auditor', Record<Slot, number>> = {
+  caller: {
+    hair: 0.00,     // §1.7 "hair" — explicit shade
+    skin: 0.26,     // §1.7 "skin"
+    top: 0.00,      // §1.7 "sweater" — explicit shade
+    top2: 0.00,     // = top; she has one torso layer
+    bottom: 0.55,   // §1.7 "trousers"
+    cuff: 0.55,     // §2.1's RULED 12-03: paper cuffs are worn CLOTH, not the die-cut stub
+    shoes: 0.00,    // conflict B above: §1.7 has no row for the `outline` ink
+    accent: 0.00,   // conflict A above: the highlighter declares an explicit shade
+    visor: 0.55,    // unused on her; carries the cuff's row so the slot is never undefined
+  },
+  auditor: {
+    hair: 0.00,
+    skin: 0.26,
+    top: 0.55,      // §1.7 "shirt"
+    top2: 0.55,     // §1.7 "waistcoat"
+    bottom: 0.00,   // §2.1: his trousers are the explicit `#1B1247`
+    cuff: 0.55,
+    shoes: 0.00,
+    accent: 0.00,
+    visor: 0.55,    // §1.7 "visor", and §2.1's RULED 12-03 keeps it at cloth
+  },
+};
+
+/** DESIGN §2.1's "Colours — shade" column, the EXPLICIT entries only. */
+export const SLOT_SHADE: Record<'caller' | 'auditor', Partial<Record<Slot, string>>> = {
+  caller: { hair: '#1B1247', top: '#2A1F63', top2: '#2A1F63', accent: '#9C9A3A' },
+  auditor: { hair: '#1B1247', bottom: '#1B1247', accent: '#9C9A3A' },
+};
+
+/**
+ * DESIGN §2.1's nine lit inks for the Caller. `top2` = `top`: one torso layer. `visor` is
+ * unused and carries the cuff ink.
+ */
+export const CALLER: FigureSpec = {
+  id: 'caller',
+  boneScale: {},
+  seated: true,
+  build: 'paper',
+  headHeight: HH.caller,
+  rings: CALLER_RINGS,
+  palette: {
+    hair: '#302171',
+    skin: '#EDE5DA',
+    top: '#443493',
+    top2: '#443493',
+    bottom: '#6F6A9E',
+    cuff: '#E6E1EC',
+    shoes: '#16112B',
+    accent: '#E9E64A',
+    visor: '#E6E1EC',
+  },
+};
+
+/** DESIGN §2.1. §2.1 tabulates no hair ink for the Auditor; the table's one hair ink is used. */
+export const AUDITOR: FigureSpec = {
+  id: 'auditor',
+  boneScale: AUDITOR_BONE_SCALE,
+  seated: false,
+  build: 'paper',
+  headHeight: HH.auditor,
+  rings: AUDITOR_RINGS,
+  palette: {
+    hair: '#302171',
+    skin: '#EDE5DA',
+    top: '#F7F3EA',
+    top2: '#5B5590',
+    bottom: '#302171',
+    cuff: '#E6E1EC',
+    shoes: '#16112B',
+    accent: '#E9E64A',
+    visor: '#E6E1EC',
+  },
+};
+
+/**
+ * The forward lean added to §2.2's `spine X +8`, degrees — A MEASURED DEVIATION FROM §2.2,
+ * reported as one.
+ *
+ * At §2.2's own +8 the Caller's right shoulder sits **646.3 mm** from the farthest of §2.6's
+ * pen points, against a maximum tip reach of **530.2 mm** (`maxTipReach`, the exact bound of
+ * the analytic solve). The pad is 116 mm out of reach at rest, so no solver puts the pen on
+ * the paper and §2.5's own first row — "0 → 7.4 … pen hovering 4.5 cm above the pad" — cannot
+ * be posed either. §2.5's authored `spine X +8 → +11` closes 3° of it.
+ *
+ * +22 is the smallest even value that puts EVERY pen point inside the reach with margin:
+ * measured, the farthest point goes from 533.2 mm at +18 (3.0 mm over, still clamped) to
+ * **508.6 mm at +22**, which is 21.5 mm inside the bound, with the elbow at 147° rather than
+ * locked at 179.8°. At +26 the margin is 45 mm and the elbow 132°, but her eye height falls to
+ * 0.951 m; +22 is the least lean that works.
+ *
+ * THE CAUSE IS NOT IN THIS FILE. It is the combination of §2.2's seated root at z 8.36,
+ * `kit/desk.ts`'s pad centre at z 8.95 with a 0.30 m pad, and §2.6's baselines at v 0.060 to
+ * 0.088 FROM THE TOP EDGE — which put the three lines at z 9.012 to 9.040, the far third of a
+ * pad whose far edge is 0.74 m from her hip. Two of those three numbers belong to other
+ * owners, so this is filed for the orchestrator rather than fixed here.
+ */
+export const SEATED_LEAN_FIX_DEG = 22;
+
+/** DESIGN §2.2's "Caller seated rest pose", degrees, XYZ. */
+export const CALLER_REST: Pose = {
+  rootPos: [-8.40, 0, 8.36],
+  rootYaw: 0,
+  bones: {
+    thighL: [-88, 0, 0], thighR: [-88, 0, 0],
+    shinL: [92, 0, 0], shinR: [92, 0, 0],
+    footL: [-4, 0, 0], footR: [-4, 0, 0],
+    spine: [8 + SEATED_LEAN_FIX_DEG, 0, 0], chest: [6, 0, 0], head: [14, 0, 0],
+    // §2.2's pose block does not list the neck, but §2.5's first Caller move reads
+    // "neck X +4 → +8" at T 6.3 — a move's `from` is the rest value by definition, so the
+    // seated neck rests at +4. Taken from §2.5 rather than invented.
+    neck: [4, 0, 0],
+  },
+};
+
+/**
+ * DESIGN §2.2's "Auditor standing rest pose". §2.2 writes the crossed arms as `upperArm X −35,
+ * Y ∓30 (inward)`: the figure faces +Z with its left at +X, so inward for the LEFT arm is a
+ * negative yaw and for the RIGHT a positive one.
+ */
+export const AUDITOR_REST: Pose = {
+  rootPos: [4.80, 0, 30.20],
+  rootYaw: -90,
+  bones: {
+    pelvis: [0, 0, 2],
+    upperArmL: [-35, -30, 0], upperArmR: [-35, 30, 0],
+    forearmL: [-115, 0, 0], forearmR: [-115, 0, 0],
+  },
+};
+
+/** DESIGN §2.2: "feet 0.22 apart" standing — §2.7's "Stance" row for the Auditor. */
+export const AUDITOR_STANCE = 0.22;
+
+/** The rest pose that goes with a spec, so a consumer never pairs the wrong two. */
+export function restFor(spec: FigureSpec): Pose {
+  return spec.id === 'caller' ? CALLER_REST : AUDITOR_REST;
+}
