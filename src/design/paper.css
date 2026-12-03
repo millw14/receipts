@@ -333,9 +333,32 @@
   font-size: calc(var(--r-btn-h) * 0.42);
 }
 
+/*
+ * THE LABEL ROLL (§7.3). The roll is a HOVER affordance, so EXACTLY ONE LABEL
+ * IS VISIBLE AT REST and the clip window hides the other.
+ *
+ * THE DEFECT THIS REPLACES, and it was in every button in the intro and the app:
+ * the window was 38px over a `.btn-roll` whose two stacked spans totalled
+ * 34.78px (17.39 each). 34.78 < 38, so `overflow: hidden` hid NOTHING and both
+ * labels rendered stacked at rest — the component was exactly inverted. The
+ * window was never the problem; the CHILDREN'S HEIGHT was.
+ *
+ * So each child is exactly ONE CLIP WINDOW tall and the roll is two of them.
+ * `.btn-label` is a flex item of `.btn`, which has a definite `height`, and a
+ * stretched flex item's cross size is definite for percentage resolution — so
+ * `height: 200%` on the roll resolves against the window, and `50%` on each
+ * child resolves against the roll. Nothing here hard-codes a pixel height, so
+ * it holds at intro scale, at app scale and at the mobile nav's `--r-k: 0.7px`.
+ *
+ * `align-items: flex-start` is load-bearing: centring a 2x-tall roll in a 1x
+ * window would show half of EACH label instead of all of one. The children
+ * carry the centring instead, each inside its own window-tall row.
+ *
+ * The 0.45s `pen` timing is unchanged — it was never the defect.
+ */
 .btn-label {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   padding: 0 var(--r-btn-pad);
   font-family: var(--r-ff-mono), ui-monospace, monospace;
   font-variation-settings: "wdth" 100;
@@ -344,15 +367,20 @@
   letter-spacing: 0.08em;
   text-transform: uppercase;
   white-space: nowrap;
-  /* The label rolls to its duplicate on hover, 0.45s `pen` (§7.3). */
   overflow: hidden;
   position: relative;
 }
 .btn-roll {
   display: block;
+  flex: 0 0 auto;
+  height: 200%;
   transition: transform 0.45s var(--r-ease-pen);
 }
-.btn-roll > span { display: block; }
+.btn-roll > span {
+  display: flex;
+  align-items: center;
+  height: 50%;
+}
 .btn:hover .btn-roll,
 .btn[data-force~="hover"] .btn-roll {
   transform: translateY(-50%);
