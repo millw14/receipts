@@ -1327,7 +1327,17 @@ export default async function createWorld(opts: WorldOpts): Promise<World> {
     };
     addPair('tapeLit/groundLit', 'tape.lit', 'ground.lit', 1.5, 12);
     addPair('tapeShade/groundShade', 'tape.shade', 'ground.shade', 1.4, 8);
-    addPair('printerBack/skyHor', 'sky.hor', 'printer.back', 5.0, 0);
+    /*
+     * minDL 40, NOT 0. CORRECTED 2026-12-03. §1.8's delta table carries BOTH a contrast
+     * ratio and a ΔL* for this pair; v1.1's BUILD-PLAN §5 mat row quoted only "≥ 5.0:1", and
+     * the probe was written from the row rather than from the table, so the floor it was
+     * meant to enforce was the one number it did not have. The build clears the real floor
+     * comfortably — measured ΔL* 71.4156 against 40, and 71.37 at the C1a tip before
+     * GRAIN.clean rose — so nothing flips, which is exactly what made it easy to miss: a
+     * probe that passes a build that is right while being unable to fail one that is wrong
+     * is not a probe. §5's mat row now carries both.
+     */
+    addPair('printerBack/skyHor', 'sky.hor', 'printer.back', 5.0, 40);
 
     return {
       swatches: list,
