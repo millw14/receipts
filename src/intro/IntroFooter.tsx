@@ -3,9 +3,11 @@
  * src/intro/IntroFooter.tsx — the end of the roll. Owner `domC`. DESIGN §4.14.
  *
  * The last run of a thermal roll: a `--r-paper` field with the dot grid, one Doto line, one
- * button, the pink end-of-roll warning stripe that real rolls print over their last metres
- * (two bands, 28u and 14u, each with a 1u ink hairline on its upper edge), four lines of
- * small print, and the tear. Nothing is below the tear — the document ends there.
+ * button, four lines of small print, and the tear. Nothing is below the tear — the document
+ * ends there. ERRATA 19:19 removed §4.14's end-of-roll warning stripes (two `--r-endroll`
+ * bands, 28u and 14u): two saturated salmon bars were the loudest colour on the page, outside
+ * the palette of paper, violet ink, and green/red for outcome only. The small print stays at
+ * its authored y.
  *
  * IN FLOW, NOT IN V. Like the plies it is a normal-flow sibling after the spacer column and
  * owns exactly ONE ScrollTrigger, `id: 'footer'` (§4.13's documented exception), which
@@ -139,10 +141,6 @@ export function IntroFooter({ copy, onOpenApp, href = '/app' }: IntroFooterProps
               className="r-foot-open"
             />
           </div>
-        </div>
-        <div className="r-foot-stripes" aria-hidden="true">
-          <div className="r-foot-stripe r-foot-stripe-1" />
-          <div className="r-foot-stripe r-foot-stripe-2" />
         </div>
         <div className="r-foot-print">
           {copy.smallPrint.map((line) => <p key={line}>{keepHyphens(bindSeparators(line))}</p>)}
@@ -292,19 +290,12 @@ const CSS = String.raw`
 /* §4.14: 48u with a 40 px floor. */
 .r-foot-open { --r-k: max(var(--f-u), 40px / 48); }
 
-/* The end-of-roll stripes: 28u, a 20u gap of paper, 14u. 1u ink hairline on each upper edge. */
-.r-foot-stripes { margin-top: calc(68 * var(--f-u)); }
-.r-foot-stripe {
-  width: 100%;
-  background: var(--r-endroll);
-  box-shadow: inset 0 max(calc(1 * var(--f-u)), 1px) 0 var(--r-ink);
-}
-.r-foot-stripe-1 { height: calc(28 * var(--f-u)); }
-.r-foot-stripe-2 { height: calc(14 * var(--f-u)); margin-top: calc(20 * var(--f-u)); }
-
 .r-foot-print {
   width: min(var(--r-content-w), 100% - 32 * var(--f-u));
-  margin: calc(34 * var(--f-u)) auto 0;
+  /* §4.14's y for the small print: the stripes' 68u + 28u + 20u + 14u and the 34u after them.
+     The stripes are gone (ERRATA 19:19); the paper they stood on is kept, so the tear and the
+     footer's trigger land where they did. */
+  margin: calc(164 * var(--f-u)) auto 0;
   display: grid;
   row-gap: calc(15 * var(--f-u));
   font-family: var(--r-ff-mono), ui-monospace, monospace;

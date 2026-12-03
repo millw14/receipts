@@ -125,7 +125,9 @@ const CSS = String.raw`
   padding: calc(18 * var(--q-u)) 0;
   border: 0;
   background: transparent;
-  color: inherit;
+  /* ERRATA 19:19: the questions sit a step back in --r-ink-2 italic; hover and the open row
+     take the full ink. */
+  color: var(--r-ink-2);
   text-align: left;
   cursor: pointer;
   font-family: var(--r-ff-news), Georgia, serif;
@@ -143,8 +145,7 @@ const CSS = String.raw`
   font-style: normal;
   font-size: var(--r-fs-label);
   letter-spacing: 0.08em;
-  /* Full strength: ink-3 at 0.7 on the pink ply measured 2.70:1; at 1, 4.58:1 from the
-     computed colours (AA for text). */
+  /* The question's own ink at full strength (ink-3 at 0.7 on the pink ply measured 2.70:1). */
   color: inherit;
 }
 .r-faq-mark {

@@ -495,19 +495,28 @@ const CSS = `
   .r-ply-stub-label { --em: 0.73; letter-spacing: 0.08em; }
 }
 
-/* §7.8 perforation: 1u dashed --r-rule (3u/3u), punched holes r 0.6u at 6u pitch. */
+/* §7.8 perforation: 1u dashed --r-rule (3u/3u), punched holes at 6u pitch. ERRATA 19:19: the
+   hole's radius is max(1.5u, 1.5px) (was 0.6u, under half a pixel at 1440, so it never read as
+   a punch). The punched area is the full radius; its hair edge is 0.5 px outside it (was 1 px),
+   so neighbouring holes keep a gap at the 4.5 px pitch of 1440. The strip is tall enough for
+   the hole and still adds a net 2u to the flow, as the authored 4u strip with its -2u margin
+   did. */
 .r-ply-perf {
+  --perf-r: max(calc(1.5 * var(--p-u)), 1.5px);
+  --perf-h: max(calc(4 * var(--p-u)), calc(2 * var(--perf-r) + 2px));
   position: relative;
   z-index: 1;
-  height: calc(4 * var(--p-u));
-  margin-bottom: calc(-2 * var(--p-u));
-  translate: 0 calc(-2 * var(--p-u));
+  height: var(--perf-h);
+  margin-bottom: calc(2 * var(--p-u) - var(--perf-h));
+  translate: 0 calc(-0.5 * var(--perf-h));
   background-repeat: repeat-x, repeat-x;
   background-position: 0 50%, 0 50%;
-  background-size: calc(6 * var(--p-u)) max(calc(1 * var(--p-u)), 1px), calc(6 * var(--p-u)) calc(4 * var(--p-u));
+  background-size: calc(6 * var(--p-u)) var(--perf-h), calc(6 * var(--p-u)) max(calc(1 * var(--p-u)), 1px);
+  /* The holes are the top layer, so they punch through the rule; the 3u dash is centred
+     between two holes (on the tile's edge) and its 3u gap on the hole. */
   background-image:
-    repeating-linear-gradient(to right, var(--r-rule) 0 calc(3 * var(--p-u)), transparent calc(3 * var(--p-u)) calc(6 * var(--p-u))),
-    radial-gradient(circle at calc(3 * var(--p-u)) 50%, var(--r-paper-lo) 0 calc(0.6 * var(--p-u)), var(--r-hair) calc(0.6 * var(--p-u)) calc(0.6 * var(--p-u) + 1px), transparent calc(0.6 * var(--p-u) + 1px));
+    radial-gradient(circle at calc(3 * var(--p-u)) 50%, var(--r-paper-lo) 0 var(--perf-r), var(--r-hair) var(--perf-r) calc(var(--perf-r) + 0.5px), transparent calc(var(--perf-r) + 0.5px)),
+    linear-gradient(to right, var(--r-rule) 0 calc(1.5 * var(--p-u)), transparent calc(1.5 * var(--p-u)) calc(4.5 * var(--p-u)), var(--r-rule) calc(4.5 * var(--p-u)));
 }
 
 .r-ply-field {

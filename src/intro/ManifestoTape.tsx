@@ -2,13 +2,31 @@
 /**
  * src/intro/ManifestoTape.tsx — the manifesto, printed and torn. Owner `domC`. DESIGN §4.12.
  *
- * A 560u `--r-paper-hi` tape that PRINTS downward out of a fixed `--r-violet-deep` slot bar at
- * the top of the hole's centre-right column, HANGS while the signature draws on, and is TORN
- * at the bar and DROPPED. It never flies: the only upward motion anywhere in this file is
- * none — the tear is a 5° rotation about the tape's top-left corner, which sits ON the slot
- * line (so every other point of the paper swings down, never up), and the drop is y +120 % at
- * 9°. The paper is also clipped to the hole: nothing of it can paint above the slot line or
- * below the hole's bottom edge, and it fades out over the drop's last 30 %.
+ * A `--r-paper-hi` tape that PRINTS downward out of a fixed `--r-violet-deep` slot bar at the
+ * top of the hole's RIGHT part, HANGS while the signature draws on, and is TORN at the bar and
+ * DROPPED. It never flies: the only upward motion anywhere in this file is none — the tear is
+ * a 5° rotation about the tape's top-RIGHT corner, which sits ON the slot line (so every other
+ * point of the paper swings down, never up), and the drop is y +120 % at 9°. The paper is also
+ * clipped to the hole: nothing of it can paint above the slot line, below the hole's bottom
+ * edge or past its right edge, and it fades out over the drop's last 30 %.
+ *
+ * WHERE IT HANGS (ERRATA 2026-12-03 19:18). The spike is the hero of 7b, so while the proof
+ * card is on screen — the whole of the manifesto's life — the tape never overlaps the card or
+ * the slip band, hole fx .41 → .59 (`SLIP_BAND_FX`, the band K7 is graded to: ERRATA 18:10,
+ * measured .4114 → .5887). Its column is the hole's right part, from the band's right edge
+ * to the hole's right edge, 8u in from each: 560u wide (§4.12) where that part is wide enough,
+ * and the part's own width where it is not (≈ 0.26 of the viewport ≤ 1920, so 374 px at 1440
+ * and 332 px at 1280). The tear turns about the top-RIGHT corner, counter-clockwise, at §4.12's
+ * 5° and 9°: every point of the paper moves right and down, away from the spike, never left
+ * into the band. The clip's left edge is the band's edge, so nothing can paint into it.
+ *
+ * FITTING A NARROWER COLUMN. The rows are set in Martian at §5's narrow receipt width, wdth
+ * 87.5 (§5: receipt lines take wdth 87.5–100), at the receipt role's size and its 12 px floor.
+ * The longest row, "If you were right, you'll have the receipt." (43 characters), measures
+ * 335 px at 12 px — wider than the column at 1280 and 1366 — so a text row that does not fit
+ * WRAPS onto a second line, the way a narrower roll prints a long line, instead of shrinking
+ * below the floor or running into the slips. The print counts LINES, not rows: a wrapped row
+ * feeds two lines on its step. Leader rows and the signing row never wrap.
  *
  * ONE PAUSED TIMELINE ON `7b`, positions in `7b`'s p, converted from §4.12's desktop V through
  * the ladder's own `7b` row (so the mobile ladder lands the same beats at the same p):
@@ -23,9 +41,10 @@
  *
  * THE STEPS. 21 rows print in 18 steps: each single `-` rule prints on the same step as the
  * row above it (a rule is drawn, not typed) and each `=` double rule takes a step of its own.
- * Every step advances the tape by exactly its rows, and a row's INK lands only once the paper
- * under it has fed (`--m-ink`, set when the step's `ink` advance is ~90 % through), so no row
- * is ever shown cut through its x-height while the paper is still moving.
+ * Every step advances the tape by exactly its rows' LINES (a wrapped row is two), and a row's
+ * INK lands only once the paper under it has fed (`--m-ink`, in lines, set when the step's
+ * `ink` advance is ~90 % through), so no row is ever shown cut through its x-height while the
+ * paper is still moving.
  *
  * COPY. `lines` is §4.12's block verbatim, one string per row. A row of `=` renders as the
  * double dot rule and a row of `-` as the single (§4.12 "Type"): drawn square dots, side
@@ -35,7 +54,7 @@
  * at ~85 % of its length.
  */
 import { gsap } from 'gsap';
-import { useMemo, type CSSProperties } from 'react';
+import { useEffect, useMemo, useState, type CSSProperties } from 'react';
 import { GLYPH_PATHS } from '@/design/glyphs/paths';
 import { HOLE_CELLS } from '@/stage/camera/keys';
 import { prefersReducedMotion } from '@/stage/quality';
@@ -71,6 +90,26 @@ export function manifestoSteps(lines: readonly string[]): number[] {
     else rowsPerStep.push(1);
   });
   return rowsPerStep;
+}
+
+/**
+ * The slip band at K7 in HOLE fractions (§3.1's K7 row, ERRATA 2026-12-03 18:10: the band
+ * covers fx .41 → .59 at the graded span, measured .4114 → .5887). ERRATA 19:18: while the
+ * proof card is on screen the manifesto stays right of it.
+ */
+export const SLIP_BAND_FX = [0.41, 0.59] as const;
+
+/** The space between the tape and the band's edge, and between the tape and the hole's right edge. */
+export const MANIFESTO_GAP_U = 8;
+
+/** Lines per row, measured from layout: a row that wrapped is 2 (or more) lines of the 24u baseline. */
+function measureLines(root: HTMLElement): number[] {
+  const print = root.querySelector<HTMLElement>('.r-mf-print');
+  if (!print) return [];
+  const lh = parseFloat(getComputedStyle(print).lineHeight);
+  return Array.from(print.querySelectorAll<HTMLElement>('.r-mf-row')).map((r) => (
+    Number.isFinite(lh) && lh > 0 ? Math.max(1, Math.round(r.offsetHeight / lh)) : 1
+  ));
 }
 
 const DESKTOP = createLadder('desktop');
@@ -132,15 +171,36 @@ function SigRow({ text }: { text: string }) {
 export function ManifestoTape({ lines }: ManifestoTapeProps) {
   const rows = useMemo(() => lines.map(classify), [lines]);
   const steps = useMemo(() => manifestoSteps(lines), [lines]);
-  const ref = useIntroTrack<HTMLDivElement>('7b', (root) => buildTimeline(root, steps, rows.length), { deps: [steps.join(',')] });
+  // The lines each row takes at the column's current width. The timeline is rebuilt when they
+  // change (a resize across a wrap, or the font arriving), never per frame.
+  const [lineKey, setLineKey] = useState(() => rows.map(() => 1).join(','));
+  const ref = useIntroTrack<HTMLDivElement>('7b', (root) => buildTimeline(root, steps), { deps: [steps.join(','), lineKey] });
 
+  useEffect(() => {
+    const root = ref.current;
+    const print = root?.querySelector<HTMLElement>('.r-mf-print');
+    if (!root || !print || typeof ResizeObserver !== 'function') return undefined;
+    const read = () => setLineKey(measureLines(root).join(','));
+    read();
+    const ro = new ResizeObserver(read);
+    ro.observe(print);
+    return () => ro.disconnect();
+  }, [ref, rows.length]);
+
+  const totalLines = lineKey.split(',').reduce((a, b) => a + Number(b), 0);
+  // The leader block is as wide as its longest row (36 characters for SCORED), so every row's
+  // right edge is inside the box and the block centres on its real width. 35ch cut it by one.
+  const leadCh = rows.reduce((n, r) => ((r.kind === 'text' && r.lead) || r.kind === 'sig' ? Math.max(n, r.text.length) : n), 0);
   const c = HOLE_CELLS.textL;
   const style = {
     '--m-hole-top': `calc(${c.top ?? 7} * var(--r-hole-cell))`,
     '--m-hole-l': `calc(${c.left} * var(--r-hole-cell))`,
     '--m-hole-w': `calc(100vw - ${c.left + c.right} * var(--r-hole-cell))`,
     '--m-hole-b': `calc(${c.bottom ?? 0} * var(--r-hole-cell))`,
-    '--m-rows': rows.length,
+    '--m-band-r': SLIP_BAND_FX[1],
+    '--m-gap-u': MANIFESTO_GAP_U,
+    '--m-lines': totalLines,
+    '--m-lead-ch': leadCh || 35,
   } as CSSProperties;
 
   return (
@@ -189,7 +249,7 @@ function SlotBar() {
 // The timeline
 // ---------------------------------------------------------------------------
 
-function buildTimeline(root: HTMLDivElement, steps: number[], rowCount: number): gsap.core.Timeline {
+function buildTimeline(root: HTMLDivElement, steps: number[]): gsap.core.Timeline {
   const B = MANIFESTO_BEATS;
   const tape = root.querySelector<HTMLElement>('.r-mf-tape');
   const drop = root.querySelector<HTMLElement>('.r-mf-drop');
@@ -199,16 +259,26 @@ function buildTimeline(root: HTMLDivElement, steps: number[], rowCount: number):
   tl.set({}, {}, 1);
   if (!tape || !drop || !slot) return tl;
 
+  // Steps in LINES: each step feeds the lines of its rows (a wrapped row is two).
+  const rowLines = measureLines(root);
+  let r = 0;
+  const stepLines = steps.map((n) => {
+    let sum = 0;
+    for (let k = 0; k < n; k += 1) { sum += rowLines[r] ?? 1; r += 1; }
+    return sum;
+  });
+  const lineCount = stepLines.reduce((a, b) => a + b, 0);
+
   /** The chapter gate: a hair of p, so a park at p 0 or p 1 is fully closed. */
   const GATE = 0.012;
-  /** Every row inked, and the signature's overhang below the last row with them. */
-  const ALL_INK = rowCount + 2;
+  /** Every line inked, and the signature's overhang below the last row with them. */
+  const ALL_INK = lineCount + 2;
   const tear = B.tear1 - B.hang1;
   const fade0 = B.tear1 - 0.3 * tear;
 
   if (prefersReducedMotion()) {
     // §4.12: full height from the start, the signature drawn, the tear a 0.15 s-equivalent fade.
-    gsap.set(tape, { '--m-shown': rowCount, '--m-ink': ALL_INK });
+    gsap.set(tape, { '--m-shown': lineCount, '--m-ink': ALL_INK });
     gsap.set(sig, { strokeDasharray: 1, strokeDashoffset: 0 });
     gsap.set([slot, drop], { autoAlpha: 0 });
     tl.fromTo(slot, { autoAlpha: 0 }, { autoAlpha: 1, duration: GATE, ease: 'none' }, 0)
@@ -225,7 +295,7 @@ function buildTimeline(root: HTMLDivElement, steps: number[], rowCount: number):
   // The pre-state is the closed printer: what a never-entered or parked-at-0 chapter shows.
   gsap.set([slot, drop], { autoAlpha: 0 });
   gsap.set(tape, { '--m-shown': 0, '--m-ink': 0, '--torn': 0 });
-  gsap.set(drop, { rotation: 0, yPercent: 0, transformOrigin: '0% 0%' });
+  gsap.set(drop, { rotation: 0, yPercent: 0, transformOrigin: '100% 0%' });
   gsap.set(sig, { strokeDasharray: 1, strokeDashoffset: 1 });
 
   // ---- GATE: the bar and the (still empty) paper open at 7b's start -------------------------
@@ -234,14 +304,14 @@ function buildTimeline(root: HTMLDivElement, steps: number[], rowCount: number):
   // ---- PRINT: 18 row-aligned steps, each an `ink`-eased advance -----------------------------
   // The paper feeds smoothly; the ink of the step's rows lands at half the advance, where the
   // `ink` curve has fed ~90 % of it, so a row is never shown cut through its x-height.
-  const dp = (B.print1 - B.print0) / Math.max(steps.length, 1);
+  const dp = (B.print1 - B.print0) / Math.max(stepLines.length, 1);
   let shown = 0;
-  steps.forEach((n, k) => {
+  stepLines.forEach((n, k) => {
     const from = shown;
     shown += n;
     const at = B.print0 + k * dp;
     tl.fromTo(tape, { '--m-shown': from }, { '--m-shown': shown, duration: dp * 0.8, ease: ink }, at)
-      .set(tape, { '--m-ink': k === steps.length - 1 ? ALL_INK : shown }, at + dp * 0.4);
+      .set(tape, { '--m-ink': k === stepLines.length - 1 ? ALL_INK : shown }, at + dp * 0.4);
   });
 
   // ---- HANG: the signature draws on, stroke by stroke -------------------------------------
@@ -253,12 +323,13 @@ function buildTimeline(root: HTMLDivElement, steps: number[], rowCount: number):
   });
 
   // ---- TEAR at the bar, then DROP, then GONE ------------------------------------------------
-  // The pivot is the tape's top-left corner, ON the slot line: a clockwise turn about it moves
-  // every other point of the paper down, so no part of it can rise into the slot.
+  // The pivot is the tape's top-RIGHT corner, ON the slot line: a counter-clockwise turn about
+  // it moves every other point of the paper down and to the right — never up into the slot,
+  // and never left into the slip band (ERRATA 19:18). §4.12's 5° and 9°, mirrored.
   tl.set(tape, { '--torn': 1 }, B.hang1)
-    .fromTo(drop, { rotation: 0 }, { rotation: 5, duration: 0.12 * tear, ease: 'none' }, B.hang1)
+    .fromTo(drop, { rotation: 0 }, { rotation: -5, duration: 0.12 * tear, ease: 'none' }, B.hang1)
     .fromTo(drop, { yPercent: 0 }, { yPercent: 120, duration: 0.88 * tear, ease: toss }, B.hang1 + 0.12 * tear)
-    .fromTo(drop, { rotation: 5 }, { rotation: 9, duration: 0.88 * tear, ease: toss }, B.hang1 + 0.12 * tear)
+    .fromTo(drop, { rotation: -5 }, { rotation: -9, duration: 0.88 * tear, ease: toss }, B.hang1 + 0.12 * tear)
     .fromTo(drop, { autoAlpha: 1 }, { autoAlpha: 0, duration: B.tear1 - fade0, ease: 'none' }, fade0)
     // ---- the empty printer leaves with the spike's -----------------------------------------
     .fromTo(slot, { autoAlpha: 1 }, { autoAlpha: 0, duration: B.slotOut1 - B.slotOut0, ease: 'none' }, B.slotOut0);
@@ -274,6 +345,15 @@ const CSS = String.raw`
 .r-mf {
   --m-u: var(--r-u);
   --m-row: calc(var(--r-fs-receipt) * 1.71);   /* the 24u baseline (14 x 1.71 = 23.94u) */
+  /* ERRATA 19:18: the hole's right part, from the slip band's right edge (hole fx .59) to the
+     hole's right edge, 8u in from each; the tape is 560u (§4.12) or that part's width. */
+  --m-gap: calc(var(--m-gap-u, 8) * var(--m-u));
+  --m-zone-l: calc(var(--m-hole-l) + var(--m-band-r, .59) * var(--m-hole-w) + var(--m-gap));
+  --m-zone-r: calc(var(--m-hole-l) + var(--m-hole-w) - var(--m-gap));
+  --m-w: min(calc(560 * var(--m-u)), calc(var(--m-zone-r) - var(--m-zone-l)));
+  /* How far the clip reaches past the column on each side: to the band's edge on the left
+     and to the hole's edge on the right (negative insets). */
+  --m-reach: calc((var(--m-w) - (var(--m-zone-r) - var(--m-zone-l))) / 2 - var(--m-gap));
   position: fixed;
   inset: 0;
   z-index: var(--r-z-card, 3);
@@ -283,16 +363,18 @@ const CSS = String.raw`
 .r-mf-col {
   position: absolute;
   top: var(--m-hole-top);
-  /* Centre-right of the hole: centred on 75 % of its width, 560u wide. */
-  left: calc(var(--m-hole-l) + 0.75 * var(--m-hole-w) - 280 * var(--m-u));
-  width: calc(560 * var(--m-u));
+  left: calc((var(--m-zone-l) + var(--m-zone-r) - var(--m-w)) / 2);
+  width: var(--m-w);
   height: calc(100% - var(--m-hole-top));
 }
 .r-mf-slot {
   position: absolute;
   z-index: 2;
-  left: calc(-16 * var(--m-u));
-  width: calc(100% + 32 * var(--m-u));
+  /* The bar overhangs the tape by the zone's gap less 2u, so it stays 2u clear of the slip
+     band (ERRATA 19:18); at the authored 16u it reached 8u into the band. */
+  --m-over: calc(var(--m-gap) - 2 * var(--m-u));
+  left: calc(-1 * var(--m-over));
+  width: calc(100% + 2 * var(--m-over));
   top: calc(-10 * var(--m-u));
   height: calc(16 * var(--m-u));
   fill: var(--r-violet-deep);
@@ -302,25 +384,26 @@ const CSS = String.raw`
 /* Closed until the timeline's chapter gate opens them (autoAlpha), so nothing of the printer
    paints before hydration or outside 7b. */
 .r-mf-slot, .r-mf-drop { visibility: hidden; }
-/* The paper lives in the hole: clipped at the slot line above, the hole's bottom edge below
-   and its sides, so a torn tape can neither rise into the slot nor fall onto the page. */
+/* The paper lives in the hole's right part: clipped at the slot line above, the hole's bottom
+   and right edges, and the slip band's edge on the left, so a torn tape can neither rise into
+   the slot, nor fall onto the page, nor cross the spike. */
 .r-mf-clip {
   position: absolute;
   inset: 0;
   z-index: 1;
-  clip-path: inset(0 calc(280 * var(--m-u) - 0.25 * var(--m-hole-w)) var(--m-hole-b) calc(280 * var(--m-u) - 0.75 * var(--m-hole-w)));
+  clip-path: inset(0 var(--m-reach) var(--m-hole-b) var(--m-reach));
 }
-/* The drop wrapper turns about the tape's top-left corner (on the slot line) and carries the
+/* The drop wrapper turns about the tape's top-right corner (on the slot line) and carries the
    tape down. */
 .r-mf-drop {
   position: relative;
-  transform-origin: 0% 0%;
+  transform-origin: 100% 0%;
   will-change: transform;
   /* --r-sh-2 as a filter: the tape's own mask (the torn edge) would clip a box-shadow. */
   filter: drop-shadow(4px 4px 0 rgb(34 29 43 / .10));
 }
 .r-mf-tape {
-  --m-shown: 21;
+  --m-shown: var(--m-lines, 21);
   --m-ink: 99;
   --m-pad-t: calc(28 * var(--m-u));
   --m-pad-b: calc(36 * var(--m-u));
@@ -333,11 +416,11 @@ const CSS = String.raw`
   background: var(--r-paper-hi);
   /* The tear. Until it, the top edge is whole and hidden under the slot's lip. At the tear
      --torn goes to 1 and the top 6u takes the lip's own outline: one V notch per tooth, the
-     tiles laid from the slot's left edge (-16u) at its pitch (592u / 6), so the paper that
-     leaves is the exact complement of the teeth that tore it. */
+     tiles laid from the slot's left edge (-16u) at its pitch (the slot's width, tape + 32u, / 6),
+     so the paper that leaves is the exact complement of the teeth that tore it. */
   --torn: 0;
   --tt: calc(var(--torn) * 6 * var(--m-u));
-  --tooth: calc(592 / 6 * var(--m-u));
+  --tooth: calc((100% + 32 * var(--m-u)) / 6);
   /* The LEADING (bottom) edge is the last tear on the roll: 8u teeth at 16u, like the spike
      sheet's. */
   -webkit-mask:
@@ -351,20 +434,23 @@ const CSS = String.raw`
   --m-notch: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 6' preserveAspectRatio='none'%3E%3Cpath d='M0 0L50 6L100 0V6H0Z'/%3E%3C/svg%3E");
 }
 .r-mf-print {
-  padding: var(--m-pad-t) calc(40 * var(--m-u)) var(--m-pad-b);
+  padding: var(--m-pad-t) calc(12 * var(--m-u)) var(--m-pad-b);
   font-family: var(--r-ff-mono), ui-monospace, monospace;
-  font-variation-settings: "wdth" 100;
+  /* §5: receipt lines take Martian at wdth 87.5-100; the narrow till face fits the column. */
+  font-variation-settings: "wdth" 87.5;
   font-size: var(--r-fs-receipt);
   line-height: 1.71;
-  letter-spacing: 0.02em;
+  letter-spacing: 0;
   text-align: center;
-  white-space: pre;
+  /* A text row wider than the column wraps (balanced), as a narrower roll prints it. */
+  white-space: pre-wrap;
+  text-wrap: balance;
   /* Ink only on whole rows: the paper may be mid-feed, the print never is. */
   clip-path: inset(0 -50% calc(100% - var(--m-pad-t) - var(--m-ink) * var(--m-row)) -50%);
 }
-.r-mf-row { margin: 0; height: var(--m-row); }
-/* Leader rows: flush left inside a centred block, so the "by" column aligns. */
-.r-mf-lead { text-align: left; width: 35ch; margin-inline: auto; }
+.r-mf-row { margin: 0; min-height: var(--m-row); }
+/* Leader rows: flush left inside a centred block, so the "by" column aligns. Never wrapped. */
+.r-mf-lead { text-align: left; width: calc(var(--m-lead-ch, 35) * 1ch); margin-inline: auto; white-space: pre; }
 
 /* §4.12 rules: drawn square dots, side 0.16em of --r-fs-rule-dots, pitch 0.36em, --r-ink-3. */
 .r-mf-rule {
@@ -386,7 +472,7 @@ const CSS = String.raw`
 .r-mf-rule-2 i { top: calc(50% - var(--dot) - 0.11 * var(--r-fs-rule-dots)); }
 .r-mf-rule-2 i + i { display: block; top: calc(50% + 0.11 * var(--r-fs-rule-dots)); }
 
-.r-mf-sig { position: relative; text-align: left; width: 35ch; margin-inline: auto; }
+.r-mf-sig { position: relative; text-align: left; width: calc(var(--m-lead-ch, 35) * 1ch); margin-inline: auto; white-space: pre; }
 /* The signing line: the underscores stay in the text, transparent, and the line is drawn as a
    1u ink hairline. The blank is a zero-height inline-block, so its top edge IS the baseline;
    the rule hangs 0.12em under it, where an underscore would print. */
@@ -431,8 +517,10 @@ const CSS = String.raw`
 @media (max-width: 1239.98px) {
   .r-mf { --m-u: var(--r-um); }
   .r-mf-col { left: calc(50% - 170 * var(--m-u)); width: calc(340 * var(--m-u)); }
-  .r-mf-print { padding-inline: calc(16 * var(--m-u)); font-size: 11px; }
+  /* The receipt role at its mobile size and 12 px floor (was a raw 11 px); long rows wrap. */
+  .r-mf-print { padding-inline: calc(16 * var(--m-u)); }
   /* No hole on the mobile artboard: the paper is clipped at the slot line only. */
   .r-mf-clip { clip-path: inset(0 -100vw -100vh -100vw); }
+  .r-mf-slot { --m-over: calc(16 * var(--m-u)); }
 }
 `;
