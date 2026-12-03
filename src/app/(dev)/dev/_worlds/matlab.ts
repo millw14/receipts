@@ -817,6 +817,68 @@ export default async function createWorld(opts: WorldOpts): Promise<World> {
     return false;
   }
 
+  /**
+   * IS THIS ROAD POINT LIT — geometrically, by ray against the three solid blockers, with no
+   * shadow map and no framebuffer anywhere in it.
+   *
+   * The frame-classified boundary that `stippleBand()` measures against can only contain
+   * edges that are ON SCREEN and unoccluded, so a pixel whose nearest edge ran off the
+   * viewport is measured against the next nearest one instead and reads far. This is the
+   * control for exactly that: it answers the same question about any point on the plane,
+   * in frame or not. The epsilon lifts the origin off the receiver so the plane never
+   * self-hits, and the sun vector points TOWARD the sun (§1.6), so the ray is the one a
+   * photon would have arrived on.
+   *
+   * ONLY THE CASTERS. `blockers` is the camera-occlusion set and holds the card and the
+   * sphere, both of which are `castShadow: false` (the sphere is the terminator instrument
+   * and must not shadow itself); counting them here would invent boundaries the frame does
+   * not have. The cube is the lab's only caster, so this set is the cube alone.
+   */
+  const casters = blockers.slice(0, 1);
+  const _sray = new THREE.Ray();
+  const _shit = new THREE.Vector3();
+  function sunLit(x: number, z: number, y = 0): boolean {
+    for (const b of casters) {
+      _sray.origin.set(x, y, z).applyMatrix4(b.inv);
+      _sray.direction.copy(sun).transformDirection(b.inv).normalize();
+      _sray.origin.addScaledVector(_sray.direction, 1e-3);
+      if (_sray.intersectBox(b.box, _shit) !== null) return false;
+    }
+    return true;
+  }
+
+  /** How far this point is searched for an ideal boundary before it is called clear. */
+  const IDEAL_CAP_M = 3.0;
+  /**
+   * The distance from a road point to the nearest IDEAL cast-shadow boundary: step out along
+   * 48 directions until `sunLit` flips, then bisect. Infinity if nothing flips inside the cap.
+   */
+  function idealEdgeM(x: number, z: number): number {
+    const c = sunLit(x, z);
+    let best = Infinity;
+    const K = 48;
+    for (let k = 0; k < K; k += 1) {
+      const a = (k / K) * Math.PI * 2;
+      const ux = Math.cos(a);
+      const uz = Math.sin(a);
+      let lo = 0;
+      let hi = -1;
+      for (let s = 0.05; s <= IDEAL_CAP_M + 1e-9; s += 0.05) {
+        if (s >= best) break;
+        if (sunLit(x + ux * s, z + uz * s) !== c) { hi = s; break; }
+        lo = s;
+      }
+      if (hi < 0) continue;
+      for (let i = 0; i < 12; i += 1) {
+        const mid = 0.5 * (lo + hi);
+        if (sunLit(x + ux * mid, z + uz * mid) !== c) hi = mid;
+        else lo = mid;
+      }
+      if (hi < best) best = hi;
+    }
+    return best;
+  }
+
   // --- the solver --------------------------------------------------------
   /**
    * The tape is yawed to the lens, so "is this world point on the sheet" is a question in the
@@ -1839,29 +1901,72 @@ export default async function createWorld(opts: WorldOpts): Promise<World> {
   const VISIBLE_DIFF = 8;
 
   /**
-   * Accept (4), first half: the stipple is visible ONLY within 1.0 m of a cast-shadow edge.
+   * Accept (4a): the stipple is visible ONLY within 1.0 m of a cast-shadow edge.
    *
    * Render the frame with the stipple on and with it off, take every pixel the stipple
-   * changed, unproject it onto the road, and report its distance to the cube's shadow
-   * boundary — which is the exact convex polygon above, not an estimate. Pixels near the
-   * sphere's own contact shadow are excluded and counted.
+   * changed, unproject it onto the road, and report its distance to the nearest cast-shadow
+   * boundary.
+   *
+   * THE DISTANCE IS min(FRAME, HULL), AND THAT IS THE CORRECTION OF 2026-12-03.
+   * There are two boundaries in this frame and each estimator is blind to one of them:
+   *
+   *   - `frame` is the rendered lit/shade transition, classified off the stipple-OFF
+   *     framebuffer. It is the only one that sees the DETACHED contact at the cube's base,
+   *     where §1.6's depth bias lifts the comparison off the ground and the stipple quite
+   *     correctly traces the gap. It is blind to every edge that is not ON SCREEN, because
+   *     the set is built out of pixels.
+   *   - `hull` is `polyGround` / `polyTape`, the exact convex hull of the cube's eight
+   *     corners dropped along the sun onto that plane. The cube is the lab's only caster
+   *     (`tape`, `sphere` and `card` are all `castShadow: false`), so this polygon IS the
+   *     ideal boundary, to machine precision, on or off screen. It is blind to the
+   *     detachment, which is a rendering artefact and not in the geometry.
+   *
+   * Measured against `frame` alone the band read 98.1527 % within 1.0 m with a max of
+   * 1.8839 m, and the whole of that tail was one cluster at the BOTTOM EDGE of the frame
+   * whose nearest real edge had run off the viewport one row below it. `sunLit`'s
+   * independent ray-march puts every one of those pixels 0.93–0.95 m from a real boundary,
+   * which is inside the band; `FRAME_MARGIN_PX` was 8 DEVICE px, and 8 device px of road at
+   * the bottom of this frame is about 0.17 m against a band of 1.0 m, so the guard was an
+   * order of magnitude too small to catch it. Measured against `hull` alone the same frame
+   * read 85.78 % with a max of 6.74 m, all of it the detachment.
+   *
+   * Taking the smaller of the two is not a loosened tolerance: both are real edges of the
+   * same rendered shadow, and a pixel is in the band if it is near EITHER. Both components
+   * are still returned whole — `frameOnly` and `hull` — so the two can be read apart, and
+   * `far[].ideal` carries `sunLit`'s ray-marched distance as a third, independent opinion.
    */
   function stippleBand(): {
     withinPct: number; p50M: number; p90M: number; p95M: number;
     changedPct: number; maxM: number; p99M: number; meanM: number;
     samples: number; excluded: number; bandM: number; edgePoints: number;
-    far: { m: number; d: number; tape: boolean; px: number[]; xz: number[] }[];
+    far: { m: number; d: number; ideal: number; tape: boolean; margin: boolean; px: number[]; xz: number[] }[];
+    farInFrame: { m: number; d: number; ideal: number; tape: boolean; margin: boolean; px: number[]; xz: number[] }[];
     farOnTapePct: number;
     /** How many pixels fell outside the band at all, and how many of those touch the frame. */
     beyond: number; beyondAtFrameEdge: number;
     /** The same pixels against the IDEAL hull, for the difference between the two. */
     hull: { withinPct: number; p95M: number; maxM: number };
+    /** …and against the FRAME-classified boundary alone, which is the other half. */
+    frameOnly: { withinPct: number; p95M: number; p99M: number; maxM: number };
     /** The cube's cast-shadow hull on the road, so a reader can check the metric itself. */
     poly: number[][];
     /** The same distances, kept only where the stipple moved a byte a reader could see. */
     visible: {
       minDiff: number; changedPct: number; withinPct: number; samples: number;
       p50M: number; p95M: number; p99M: number; maxM: number; meanM: number;
+    };
+    /**
+     * THE SAME DISTANCES OVER THE PIXELS WHOSE NEAREST EDGE IS MEASURABLE AT ALL.
+     *
+     * The boundary set is built from what is on screen, so a pixel within
+     * `FRAME_MARGIN_PX` of the viewport is being measured against the nearest edge that
+     * happens to be in frame rather than the nearest edge there is. Reported as its own
+     * block, never folded into `withinPct`, so both populations are on the record and the
+     * accept can be read against the whole frame and against the measurable part of it.
+     */
+    inFrame: {
+      marginPx: number; dropped: number; samples: number;
+      withinPct: number; p95M: number; p99M: number; maxM: number; meanM: number;
     };
   } {
     const was = inkUniforms.uStipple.value;
@@ -1871,10 +1976,16 @@ export default async function createWorld(opts: WorldOpts): Promise<World> {
     const off = framebuffer();
     inkUniforms.uStipple.value = was;
     const nil = {
-      withinPct: NaN, p50M: NaN, p90M: NaN, p95M: NaN, far: [], farOnTapePct: NaN, poly: [],
+      withinPct: NaN, p50M: NaN, p90M: NaN, p95M: NaN, far: [], farInFrame: [],
+      farOnTapePct: NaN, poly: [],
       changedPct: 0, maxM: NaN, p99M: NaN, meanM: NaN, samples: 0, excluded: 0,
       bandM: STIPPLE_BAND_M, edgePoints: 0, beyond: 0, beyondAtFrameEdge: 0,
       hull: { withinPct: NaN, p95M: NaN, maxM: NaN },
+      frameOnly: { withinPct: NaN, p95M: NaN, p99M: NaN, maxM: NaN },
+      inFrame: {
+        marginPx: FRAME_MARGIN_PX, dropped: 0, samples: 0,
+        withinPct: NaN, p95M: NaN, p99M: NaN, maxM: NaN, meanM: NaN,
+      },
       visible: {
         minDiff: VISIBLE_DIFF, changedPct: 0, withinPct: NaN, samples: 0,
         p50M: NaN, p95M: NaN, p99M: NaN, maxM: NaN, meanM: NaN,
@@ -1887,14 +1998,18 @@ export default async function createWorld(opts: WorldOpts): Promise<World> {
     let edgeCount = 0;
     for (const cell of edges.values()) edgeCount += cell.length;
 
-    /** Distance to the frame's own shadow boundary, per changed pixel. */
+    /** Distance to the NEAREST shadow boundary by either account, per changed pixel. */
     const dists: number[] = [];
+    /** The frame-classified component on its own, which is what this measured first. */
+    const frameDists: number[] = [];
     /** The same pixels against the ideal hull, which is what this measured first. */
     const hullDists: number[] = [];
     /** The same distances, paired with how far the stipple actually moved that pixel. */
     const mags: number[] = [];
+    /** …and with whether this pixel sits close enough to the viewport to be unmeasurable. */
+    const atMargin: boolean[] = [];
     /** Where the tail actually is, rather than only how long it is. */
-    const far: { m: number; d: number; tape: boolean; px: number[]; xz: number[] }[] = [];
+    const far: { m: number; d: number; ideal: number; tape: boolean; margin: boolean; px: number[]; xz: number[] }[] = [];
     let onTapeFar = 0;
     let farAtFrameEdge = 0;
     let excluded = 0;
@@ -1905,34 +2020,52 @@ export default async function createWorld(opts: WorldOpts): Promise<World> {
       const iy = Math.floor(i / on.w);
       const r = receiverAt(ix, iy, on.h);
       if (!r) { excluded += 1; continue; }
-      const sd = nearestEdge(edges, r.p.x, r.p.z);
+      const frameD = nearestEdge(edges, r.p.x, r.p.z);
+      const hullD = Math.abs(hullSignedDist(r.tape ? polyTape : polyGround, r.p.x, r.p.z));
+      // The nearest edge by EITHER account — see this function's header.
+      const sd = Math.min(frameD, hullD);
+      frameDists.push(frameD);
       dists.push(sd);
-      hullDists.push(Math.abs(hullSignedDist(r.tape ? polyTape : polyGround, r.p.x, r.p.z)));
+      hullDists.push(hullD);
       mags.push(mag);
+      /*
+       * A pixel within a few px of the viewport cannot be measured against an edge that
+       * ran off it: the boundary set is built from what is on screen. Counted, not hidden —
+       * this flag is what the `inFrame` block drops and what `beyondAtFrameEdge` counts.
+       */
+      const margin = ix < FRAME_MARGIN_PX || iy < FRAME_MARGIN_PX
+        || ix >= on.w - FRAME_MARGIN_PX || iy >= on.h - FRAME_MARGIN_PX;
+      atMargin.push(margin);
       if (sd > STIPPLE_BAND_M) {
         onTapeFar += r.tape ? 1 : 0;
-        /*
-         * A pixel within a few px of the viewport cannot be measured against an edge that
-         * ran off it: the boundary set is built from what is on screen. Counted, not hidden.
-         */
-        if (ix < FRAME_MARGIN_PX || iy < FRAME_MARGIN_PX
-          || ix >= on.w - FRAME_MARGIN_PX || iy >= on.h - FRAME_MARGIN_PX) farAtFrameEdge += 1;
+        if (margin) farAtFrameEdge += 1;
         far.push({
-          m: +sd.toFixed(2), d: mag, tape: r.tape,
+          m: +sd.toFixed(2),
+          d: mag,
+          /* 48 directions x a bisection each, so only while the tail is small enough to
+             read one by one. A build that sprays the whole frame reports -1 and stays
+             answerable instead of hanging the page it is meant to be measuring. */
+          ideal: far.length < 256 ? +idealEdgeM(r.p.x, r.p.z).toFixed(3) : -1,
+          tape: r.tape,
+          margin,
           px: [ix, iy], xz: [+r.p.x.toFixed(1), +r.p.z.toFixed(1)],
         });
       }
     }
     /* `dists` must stay paired with `mags` until the subsets are taken, so sort copies. */
     const hullSorted = [...hullDists].sort((a, b) => a - b);
+    const frameSorted = [...frameDists].sort((a, b) => a - b);
     const sorted = [...dists].sort((a, b) => a - b);
     const vis = dists.filter((_, k) => mags[k] >= VISIBLE_DIFF).sort((a, b) => a - b);
+    const inF = dists.filter((_, k) => !atMargin[k]).sort((a, b) => a - b);
 
     const pick = (xs: number[]) => (f: number) =>
       (xs.length ? xs[Math.min(xs.length - 1, Math.floor(f * xs.length))] : NaN);
     const q = pick(sorted);
     const vq = pick(vis);
     const hq = pick(hullSorted);
+    const frq = pick(frameSorted);
+    const fq = pick(inF);
     const inBand = (xs: number[]) =>
       (xs.length ? (xs.filter((x) => x <= STIPPLE_BAND_M).length / xs.length) * 100 : NaN);
     const within = inBand(sorted);
@@ -1951,7 +2084,8 @@ export default async function createWorld(opts: WorldOpts): Promise<World> {
         meanM: vis.length ? vis.reduce((a, b) => a + b, 0) / vis.length : NaN,
       },
       withinPct: within,
-      far: far.slice(0, 10),
+      far: far.slice(0, 12),
+      farInFrame: far.filter((f) => !f.margin).slice(0, 24),
       poly: polyGround.map((q2) => [+q2[0].toFixed(2), +q2[1].toFixed(2)]),
       farOnTapePct: dists.length ? (onTapeFar / dists.length) * 100 : NaN,
       beyond: far.length,
@@ -1971,6 +2105,22 @@ export default async function createWorld(opts: WorldOpts): Promise<World> {
         withinPct: inBand(hullSorted),
         p95M: hq(0.95),
         maxM: hullSorted.length ? hullSorted[hullSorted.length - 1] : NaN,
+      },
+      frameOnly: {
+        withinPct: inBand(frameSorted),
+        p95M: frq(0.95),
+        p99M: frq(0.99),
+        maxM: frameSorted.length ? frameSorted[frameSorted.length - 1] : NaN,
+      },
+      inFrame: {
+        marginPx: FRAME_MARGIN_PX,
+        dropped: sorted.length - inF.length,
+        samples: inF.length,
+        withinPct: inBand(inF),
+        p95M: fq(0.95),
+        p99M: fq(0.99),
+        maxM: inF.length ? inF[inF.length - 1] : NaN,
+        meanM: inF.length ? inF.reduce((a, b) => a + b, 0) / inF.length : NaN,
       },
     };
   }

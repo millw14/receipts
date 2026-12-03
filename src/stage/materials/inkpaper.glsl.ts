@@ -400,7 +400,7 @@ void main() {
     // item 10, which states it a second time and costs it at that same 94 %. This is the
     // complement of §1.7's form, so the comparison is >= and the constant is unchanged.
     //
-    // RESTORED 2026-12-03 (ERRATA, orchestrator). This line shipped as `>= 0.02` — 20× the
+    // RESTORED 2026-12-03 (ERRATA, orchestrator). This line shipped as >= 0.02 — 20× the
     // spec — with a comment that justified it as "a quarter of one 8-bit step". That
     // arithmetic was wrong twice over. The deepest the spray can reach at a threshold τ is
     // 1 − (1 − 0.9 τ)², so at τ = 0.02 it is 0.03568 of the LINEAR value: on §1.8's shaded
