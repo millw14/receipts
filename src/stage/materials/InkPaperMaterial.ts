@@ -1,0 +1,335 @@
+/**
+ * src/stage/materials/InkPaperMaterial.ts — the one material every prop and figure renders
+ * through. Owner `mat`.
+ *
+ * The GLSL is `inkpaper.glsl.ts`; this file is the uniform wiring, the `uBite` table of
+ * DESIGN §1.7, the shared uniform objects of BUILD-PLAN §4's `InkUniforms`, and the cache that
+ * makes `Mats.make()` cheap.
+ *
+ * THREE THINGS THAT ARE NOT NEGOTIABLE HERE.
+ *
+ *  1. **One program.** `mat`'s §5 accept (3) measures it. Every per-material value in §1.7 and
+ *     §1.8 is a uniform; the shader SOURCE is one string, shared by reference, so three gives
+ *     every plain InkPaper material the same `customFragmentShaderID` and therefore the same
+ *     program. `inkPaperShaderStats()` reports the distinct source/define/side/blend tuples
+ *     across every material this module has made, which is the checkable form of the claim.
+ *     `PRINT_DECAL` and `OUTCOME_INK` are deliberate extra programs (see the GLSL header).
+ *  2. **Shade is absolute.** `bite` mixes the lit colour's 0.26 floor toward `WORLD_INK`, and
+ *     a material with an explicit `shade` bypasses the law entirely. There is no `shadeTint`
+ *     field and no `SHADE_TINT` constant in this module (§1.7, and §1.8's retired-colour grep).
+ *  3. **`uSunDir` is the one light direction.** `InkUniforms.uSunDir` is a single shared object
+ *     in WORLD space, pointing TOWARD the sun. The sun's COLOUR and intensity come from
+ *     `directionalLights[0]`, which is what §1.7 means by "reads `directionalLights[0]` only".
+ *     Call `syncSun(light)` once per frame after moving the light and the two cannot disagree;
+ *     a world that moves the light and forgets is the one way to get a lit frame with the
+ *     shadows on the wrong side, with no error anywhere.
+ */
+import * as THREE from 'three';
+import type {
+  CreateInkPaperMaterial, InkPaperParams, InkUniforms, Mats, Vec3,
+} from '../types';
+import { sharedGrainTexture } from '../textures/grain';
+import { sharedWorleyTexture } from '../textures/worley';
+import {
+  INKPAPER_FRAG, INKPAPER_VERT, INKPAPER_VERT_DECAL, SHADE_LIT_FLOOR, TAPE_GLOW_HEX,
+  TERMINATOR, TERMINATOR_WIDTH, WORLD_INK_LINEAR,
+} from './inkpaper.glsl';
+
+/**
+ * DESIGN §1.1 / §1.7 / §1.8: `world.ink` `#3E2F8F` in LINEAR Rec. 709 — the value the shader
+ * multiplies by. The same three numbers `src/stage/stub/materials.ts` exported in Wave 0.
+ */
+export const WORLD_INK: Vec3 = WORLD_INK_LINEAR as unknown as Vec3;
+
+/**
+ * DESIGN §1.7's ink-bite table, verbatim. A material whose row says "0.00 (explicit shade)"
+ * passes `shade` instead and never reads a bite at all.
+ */
+export const BITE = {
+  /** ground, old roads */
+  ground: 0.9,
+  /** printer body, gate, stamp body, board, spike base and pin */
+  structure: 0.94,
+  /** tape, print decals, paper props, stubs, spike slips */
+  paper: 0.6,
+  /** die-cut card (flat gate / board before they rise) */
+  diecut: 0.74,
+  /** shirt, waistcoat, trousers, visor */
+  cloth: 0.55,
+  /** highlighter (`hiWorld`) */
+  highlighter: 0.42,
+  /** skin */
+  skin: 0.26,
+  /** clouds, hair, sweater, candle green, candle red, stamp inks — all pass `shade` */
+  explicit: 0,
+} as const;
+
+/** DESIGN §1.7's grain intensities, by the same rows. */
+export const GRAIN = {
+  /** printer body and candles: "so the massing reads clean" (σ_L* ≈ 1) */
+  clean: 0.25,
+  /** paper surfaces (σ_L* ≈ 4) */
+  paper: 0.5,
+  /** figures (σ_L* ≈ 7) */
+  figure: 1,
+  /** flat crowd dolls */
+  doll: 0.6,
+} as const;
+
+/**
+ * The per-frame uniforms every InkPaper material shares BY REFERENCE. BUILD-PLAN §4's
+ * `InkUniforms`.
+ *
+ * Shared objects, not copies: `setLineResolution()` and `syncSun()` write one `uniform` and
+ * all thirty-odd materials see it. `UniformsUtils.merge` clones, so `createInkPaperMaterial`
+ * re-points these five back onto the merged set after the clone — see the comment there.
+ */
+export const inkUniforms: InkUniforms = {
+  /** WORLD space, TOWARD the sun. DESIGN §1.6's loader start: az −18°, elevation 10°. */
+  uSunDir: {
+    value: new THREE.Vector3(
+      Math.cos(THREE.MathUtils.degToRad(10)) * Math.sin(THREE.MathUtils.degToRad(-18)),
+      Math.sin(THREE.MathUtils.degToRad(10)),
+      -Math.cos(THREE.MathUtils.degToRad(10)) * Math.cos(THREE.MathUtils.degToRad(-18)),
+    ).normalize(),
+  },
+  /** DEVICE px (CSS size × DPR). DESIGN §1.7: line widths are "in device px". */
+  uResolution: { value: new THREE.Vector2(1, 1) },
+  uGrainTex: { value: null },
+  uWorleyTex: { value: null },
+  /** Global stipple gate. DESIGN §9.3: off on the Low and Mobile tiers. */
+  uStipple: { value: 1 },
+};
+
+/**
+ * DESIGN §1.6's azimuth convention: `atan2(x, −z)` of the direction TOWARD the sun, 0° behind
+ * the printer, −90° from −X; elevation from the ground. Exported so a world never has to
+ * re-derive the trigonometry, and so `uSunDir` and the `DirectionalLight` are built from one
+ * formula.
+ */
+export function sunDirFrom(azDeg: number, elevDeg: number, out = new THREE.Vector3()): THREE.Vector3 {
+  const az = THREE.MathUtils.degToRad(azDeg);
+  const el = THREE.MathUtils.degToRad(elevDeg);
+  return out.set(Math.cos(el) * Math.sin(az), Math.sin(el), -Math.cos(el) * Math.cos(az)).normalize();
+}
+
+/** Write `uSunDir` directly, in world space, pointing toward the sun. */
+export function setSunDirection(dir: THREE.Vector3): void {
+  inkUniforms.uSunDir.value.copy(dir).normalize();
+}
+
+/**
+ * The one safe way to move the sun: position the light, then call this.
+ *
+ * It copies the light's own direction (`position − target.position`, normalised) into
+ * `uSunDir`, so the shader's terminator and the shadow map can never disagree about where the
+ * sun is.
+ */
+export function syncSun(light: THREE.DirectionalLight): void {
+  inkUniforms.uSunDir.value
+    .copy(light.position)
+    .sub(light.target.position)
+    .normalize();
+}
+
+/** DESIGN §9.3's tier table: stipple on for High and Mid, off for Low and Mobile. */
+export function setStippleEnabled(on: boolean): void {
+  inkUniforms.uStipple.value = on ? 1 : 0;
+}
+
+/** Attach the two generated tiles. Idempotent; safe to call on every world build. */
+export function attachInkTextures(): void {
+  inkUniforms.uGrainTex.value ??= sharedGrainTexture();
+  inkUniforms.uWorleyTex.value ??= sharedWorleyTexture();
+}
+
+// ---------------------------------------------------------------------------
+// the factory
+// ---------------------------------------------------------------------------
+
+interface Made {
+  material: THREE.ShaderMaterial;
+  vert: string;
+  frag: string;
+  defines: string;
+  side: THREE.Side;
+  transparent: boolean;
+}
+
+const made: Made[] = [];
+
+const GLOW = new THREE.Color(TAPE_GLOW_HEX);
+
+/**
+ * BUILD-PLAN §4's `createInkPaperMaterial`.
+ *
+ * Defaults are DESIGN §1.7's: `bite` 0.60 (the paper row), terminator 0.105 over 0.020, grain
+ * 0.5, stipple on, `receiveShadow` true.
+ */
+export const createInkPaperMaterial: CreateInkPaperMaterial = (p: InkPaperParams) => {
+  attachInkTextures();
+
+  const decal = p.decal !== undefined;
+  const outcome = p.outcome !== undefined;
+
+  const defines: Record<string, string> = {};
+  if (decal) defines.PRINT_DECAL = '';
+  if (outcome) defines.OUTCOME_INK = '';
+
+  const vert = decal ? INKPAPER_VERT_DECAL : INKPAPER_VERT;
+  const frag = INKPAPER_FRAG;
+
+  const locals: Record<string, THREE.IUniform> = {
+    uLit: { value: new THREE.Color(p.lit) },
+    uShade: { value: new THREE.Color(p.shade ?? 0x000000) },
+    uHasShade: { value: p.shade === undefined ? 0 : 1 },
+    uBite: { value: p.bite ?? BITE.paper },
+    uTerminator: { value: p.terminator ?? TERMINATOR },
+    uTerminatorWidth: { value: p.terminatorWidth ?? TERMINATOR_WIDTH },
+    uGrainK: { value: p.grain ?? GRAIN.paper },
+    uStippleOn: { value: p.stipple === false ? 0 : 1 },
+    // DESIGN §1.6: "Figures cast shadows but do not receive them." The contract's
+    // `receiveShadow` default is true; `NO_SHADOW` is this uniform, not a define.
+    uShadowOn: { value: p.receiveShadow === false ? 0 : 1 },
+    uGlow: { value: p.glow ? 1 : 0 },
+    uGlowColor: { value: GLOW.clone() },
+    uUnlit: { value: p.unlit ? 1 : 0 },
+    uDither: { value: p.dither ?? 1 },
+  };
+
+  if (decal) {
+    locals.uDecalMap = { value: p.decal!.map };
+    locals.uDecalS0 = { value: p.decal!.s0 };
+    locals.uDecalS1 = { value: p.decal!.s1 };
+  }
+  if (outcome) {
+    locals.uStandIn = { value: new THREE.Color(p.outcome!.standIn) };
+  }
+
+  // `merge` deep-clones every uniform, which is right for the locals and WRONG for the five
+  // shared objects: a clone would give this material a private copy of `uSunDir` and it would
+  // silently stop following the light. They are re-pointed at the originals afterwards. The
+  // decal's `printFront` and the outcome's `uOutcomeInk` are the caller's own objects for the
+  // same reason — kitA drives one `uPrintFront` for the whole tape.
+  const uniforms = THREE.UniformsUtils.merge([THREE.UniformsLib.lights, locals]);
+  uniforms.uSunDir = inkUniforms.uSunDir;
+  uniforms.uResolution = inkUniforms.uResolution;
+  uniforms.uGrainTex = inkUniforms.uGrainTex;
+  uniforms.uWorleyTex = inkUniforms.uWorleyTex;
+  uniforms.uStipple = inkUniforms.uStipple;
+  if (decal) uniforms.uPrintFront = p.decal!.printFront;
+  if (outcome) uniforms.uOutcomeInk = p.outcome!.uOutcomeInk;
+
+  const material = new THREE.ShaderMaterial({
+    name: 'InkPaper',
+    vertexShader: vert,
+    fragmentShader: frag,
+    uniforms,
+    defines,
+    lights: true,
+    // Opaque, always. The dither is an ordered discard precisely so that a 0.35-dithered
+    // candle does not flip `transparent` and buy a second program (§9.3's `opaque` bit is
+    // part of three's program cache key).
+    transparent: false,
+    fog: false,
+  });
+
+  made.push({ material, vert, frag, defines: JSON.stringify(defines), side: material.side, transparent: false });
+  return material;
+};
+
+/**
+ * The checkable form of "ONE InkPaper program".
+ *
+ * three keys a `ShaderMaterial`'s program on its two shader SOURCES, its define set, and the
+ * side/blend booleans; nothing else in `createInkPaperMaterial` varies between materials. So
+ * if `variants` is 1, every material this module has made resolves to one program, and
+ * `renderer.info.programs` carries exactly one InkPaper entry however many other shaders
+ * (sky, lines, silhouette, shadow depth) are in the frame.
+ */
+export function inkPaperShaderStats(): {
+  materials: number;
+  variants: number;
+  keys: string[];
+} {
+  const keys = new Set<string>();
+  for (const m of made) {
+    keys.add([
+      m.vert === INKPAPER_VERT ? 'vert' : 'vertDecal',
+      m.frag === INKPAPER_FRAG ? 'frag' : 'fragOther',
+      m.defines,
+      String(m.material.side),
+      String(m.material.transparent),
+    ].join('|'));
+  }
+  return { materials: made.length, variants: keys.size, keys: [...keys] };
+}
+
+/** Drop the registry `inkPaperShaderStats()` reads. For HMR and `stage.dispose()`. */
+export function resetInkPaperRegistry(): void {
+  made.length = 0;
+}
+
+/**
+ * BUILD-PLAN §4's `Mats`, cached by params key.
+ *
+ * Every kit factory takes `m: Mats` and calls `m.make(p)`; two props asking for the same
+ * paper get the SAME `ShaderMaterial`, which is what keeps the draw-call budget of §9.3
+ * reachable (three batches by material) and what makes `renderer.info.programs` short.
+ *
+ * The key is the params object's own fields, in a fixed order. `decal` and `outcome` carry
+ * live uniform objects, so a material with either is never cached — two decals that shared a
+ * material would share a print front.
+ */
+export function createMats(): Mats {
+  const cache = new Map<string, THREE.ShaderMaterial>();
+  return {
+    make(p: InkPaperParams): THREE.ShaderMaterial {
+      if (p.decal !== undefined || p.outcome !== undefined) return createInkPaperMaterial(p);
+      const key = JSON.stringify([
+        new THREE.Color(p.lit).getHex(),
+        p.shade === undefined ? null : new THREE.Color(p.shade).getHex(),
+        p.bite ?? BITE.paper,
+        p.terminator ?? TERMINATOR,
+        p.terminatorWidth ?? TERMINATOR_WIDTH,
+        p.grain ?? GRAIN.paper,
+        p.stipple !== false,
+        p.receiveShadow !== false,
+        p.glow === true,
+        p.unlit === true,
+        p.dither ?? 1,
+      ]);
+      let m = cache.get(key);
+      if (!m) {
+        m = createInkPaperMaterial(p);
+        cache.set(key, m);
+      }
+      return m;
+    },
+  };
+}
+
+/** The shade the law produces for a set of params, in LINEAR RGB — §1.8's "Shade" column.
+ *
+ *  Pure arithmetic, no renderer: it is the same five lines as the GLSL, so a world can print
+ *  what the shader is about to draw and `mat`'s contrast table is checkable without a frame.
+ *  `back` is 1 on a face turned from the sun.
+ */
+export function shadeOf(p: InkPaperParams, back = 0): [number, number, number] {
+  const lit = new THREE.Color(p.lit);
+  if (p.shade !== undefined) {
+    const s = new THREE.Color(p.shade);
+    return [s.r, s.g, s.b];
+  }
+  const bite = p.bite ?? BITE.paper;
+  const drop = 1 - 0.38 * back;
+  const mixOne = (l: number, ink: number) =>
+    (l * SHADE_LIT_FLOOR + (ink - l * SHADE_LIT_FLOOR) * bite) * drop;
+  return [
+    mixOne(lit.r, WORLD_INK_LINEAR[0]),
+    mixOne(lit.g, WORLD_INK_LINEAR[1]),
+    mixOne(lit.b, WORLD_INK_LINEAR[2]),
+  ];
+}
+
+export { WORLD_INK_LINEAR };

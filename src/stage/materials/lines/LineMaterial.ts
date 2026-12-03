@@ -1,0 +1,314 @@
+/**
+ * src/stage/materials/lines/LineMaterial.ts
+ *
+ * ---------------------------------------------------------------------------
+ * MIT FORK — ATTRIBUTION. DO NOT REMOVE.
+ *
+ * Forked from three.js, `examples/jsm/lines/LineMaterial.js`, at the revision shipped in
+ * **three@0.187.0 (r187)** — the exact version in this repository's `package.json`, so the
+ * upstream file is readable beside this one at
+ * `node_modules/three/examples/jsm/lines/LineMaterial.js`.
+ *
+ * The MIT License
+ * Copyright © 2010-2026 three.js authors
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy of this
+ * software and associated documentation files (the "Software"), to deal in the Software
+ * without restriction, including without limitation the rights to use, copy, modify, merge,
+ * publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons
+ * to whom the Software is furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all copies or
+ * substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED,
+ * INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR
+ * PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE
+ * FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+ * OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+ * DEALINGS IN THE SOFTWARE.
+ * ---------------------------------------------------------------------------
+ *
+ * CHANGES FROM UPSTREAM r187, all of them:
+ *
+ *  1. **THE REASON THE FORK EXISTS: `resolution` is the DRAWING BUFFER, in device pixels.**
+ *     Upstream's `LineSegments2.onBeforeRender` writes `renderer.getViewport()`, which three
+ *     reports in CSS pixels. The forked vertex shader resolves the half-width as
+ *     `offset *= linewidth; offset /= resolution.y;` — so with a CSS-pixel resolution a
+ *     `linewidth` of 1.1 draws 1.1 CSS px, which is **2.2 device px at DPR 2**. DESIGN §1.7
+ *     specifies "width in device px against `uResolution × DPR`" and `mat`'s BUILD-PLAN §5
+ *     accept (5) measures 1.1 px on props at `--dpr 2` **and** at `--dpr 1`, which is only
+ *     true if the width is in device pixels. `LineSegments2` here writes
+ *     `renderer.getDrawingBufferSize()` instead, and `setLineResolution(w, h, dpr)` in
+ *     `EdgeLines.ts` writes `w * dpr, h * dpr` for the same reason. This is the single
+ *     behavioural difference; the shader arithmetic is upstream's, untouched.
+ *  2. `WORLD_UNITS` is DROPPED, shader and accessor both. Every outline in DESIGN §1.7 is
+ *     specified in device px; a world-units path would be 120 lines of dead shader and a
+ *     second program for anyone who set the flag by accident.
+ *  3. `USE_ALPHA_TO_COVERAGE` is DROPPED. DESIGN §9.3 mechanism 9 is "No MSAA on the main
+ *     pass … the fat lines anti-alias themselves", and `alphaToCoverage` only does anything
+ *     under MSAA. Without it the cap test is upstream's hard `discard`, which is what gives
+ *     the butt-capped, un-feathered ink line §1.7 asks for.
+ *  4. Ported to TypeScript, with `linewidth`, `resolution`, `color`, `dashed`, `dashScale`,
+ *     `dashSize`, `dashOffset` and `opacity` as typed accessors over the same uniforms.
+ *  5. `UniformsLib.line` is NOT mutated. Upstream writes a new entry into three's global
+ *     `UniformsLib` and a new `ShaderLib['line']`; a fork that did the same would fight the
+ *     copy in `node_modules` if anything ever imported both. The uniforms are built locally.
+ */
+import {
+  Color, ShaderMaterial, UniformsLib, UniformsUtils, Vector2,
+  type ColorRepresentation, type ShaderMaterialParameters,
+} from 'three';
+
+/** Upstream's vertex shader, with the `WORLD_UNITS` branch removed. */
+const VERT = /* glsl */ `
+#include <common>
+#include <color_pars_vertex>
+#include <logdepthbuf_pars_vertex>
+#include <clipping_planes_pars_vertex>
+
+uniform float linewidth;
+uniform vec2 resolution;
+
+attribute vec3 instanceStart;
+attribute vec3 instanceEnd;
+
+attribute vec3 instanceColorStart;
+attribute vec3 instanceColorEnd;
+
+varying vec2 vUv;
+
+#ifdef USE_DASH
+  uniform float dashScale;
+  attribute float instanceDistanceStart;
+  attribute float instanceDistanceEnd;
+  varying float vLineDistance;
+#endif
+
+float trimSegmentAlpha( const in vec4 start, const in vec4 end ) {
+  // the interpolation factor that trims the segment so it ends between the camera plane and
+  // the near plane
+  float a = projectionMatrix[ 2 ][ 2 ];
+  float b = projectionMatrix[ 3 ][ 2 ];
+  float nearEstimate = ( a > 0.0 ) ? ( - b / ( a + 1.0 ) ) : ( - 0.5 * b / a );
+  return ( nearEstimate - start.z ) / ( end.z - start.z );
+}
+
+void main() {
+  #ifdef USE_COLOR
+    vColor.xyz = ( position.y < 0.5 ) ? instanceColorStart : instanceColorEnd;
+  #endif
+
+  float aspect = resolution.x / resolution.y;
+
+  vec4 start = modelViewMatrix * vec4( instanceStart, 1.0 );
+  vec4 end = modelViewMatrix * vec4( instanceEnd, 1.0 );
+
+  #ifdef USE_DASH
+    float lineDistanceStart = dashScale * instanceDistanceStart;
+    float lineDistanceEnd = dashScale * instanceDistanceEnd;
+  #endif
+
+  vUv = uv;
+
+  // segments that terminate in or behind the camera plane need ndc-space care
+  bool perspective = ( projectionMatrix[ 2 ][ 3 ] == - 1.0 );
+
+  if ( perspective ) {
+    if ( start.z < 0.0 && end.z >= 0.0 ) {
+      float alpha = trimSegmentAlpha( start, end );
+      end.xyz = mix( start.xyz, end.xyz, alpha );
+      #ifdef USE_DASH
+        lineDistanceEnd = mix( lineDistanceStart, lineDistanceEnd, alpha );
+      #endif
+    } else if ( end.z < 0.0 && start.z >= 0.0 ) {
+      float alpha = trimSegmentAlpha( end, start );
+      start.xyz = mix( end.xyz, start.xyz, alpha );
+      #ifdef USE_DASH
+        lineDistanceStart = mix( lineDistanceEnd, lineDistanceStart, alpha );
+      #endif
+    }
+  }
+
+  #ifdef USE_DASH
+    vLineDistance = ( position.y < 0.5 ) ? lineDistanceStart : lineDistanceEnd;
+  #endif
+
+  vec4 clipStart = projectionMatrix * start;
+  vec4 clipEnd = projectionMatrix * end;
+
+  vec3 ndcStart = clipStart.xyz / clipStart.w;
+  vec3 ndcEnd = clipEnd.xyz / clipEnd.w;
+
+  vec2 dir = ndcEnd.xy - ndcStart.xy;
+  dir.x *= aspect;
+  dir = normalize( dir );
+
+  vec2 offset = vec2( dir.y, - dir.x );
+  dir.x /= aspect;
+  offset.x /= aspect;
+
+  if ( position.x < 0.0 ) offset *= - 1.0;
+
+  // butt caps: the quad is extended by half a width past each end (DESIGN 1.7)
+  if ( position.y < 0.0 ) {
+    offset += - dir;
+  } else if ( position.y > 1.0 ) {
+    offset += dir;
+  }
+
+  offset *= linewidth;
+
+  // RECEIPTS FORK: resolution is the DRAWING BUFFER in device px, so linewidth is in device
+  // px and measures the same at DPR 1 and DPR 2. Upstream passes the CSS viewport here.
+  offset /= resolution.y;
+
+  vec4 clip = ( position.y < 0.5 ) ? clipStart : clipEnd;
+  offset *= clip.w;
+  clip.xy += offset;
+
+  gl_Position = clip;
+
+  vec4 mvPosition = ( position.y < 0.5 ) ? start : end;   // an approximation, as upstream
+
+  #include <logdepthbuf_vertex>
+  #include <clipping_planes_vertex>
+}
+`;
+
+/** Upstream's fragment shader, with `WORLD_UNITS` and `USE_ALPHA_TO_COVERAGE` removed. */
+const FRAG = /* glsl */ `
+uniform vec3 diffuse;
+uniform float opacity;
+uniform float linewidth;
+
+#ifdef USE_DASH
+  uniform float dashOffset;
+  uniform float dashSize;
+  uniform float gapSize;
+  varying float vLineDistance;
+#endif
+
+varying vec2 vUv;
+
+#include <common>
+#include <color_pars_fragment>
+#include <logdepthbuf_pars_fragment>
+#include <clipping_planes_pars_fragment>
+
+void main() {
+  float alpha = opacity;
+  vec4 diffuseColor = vec4( diffuse, alpha );
+
+  #include <clipping_planes_fragment>
+
+  #ifdef USE_DASH
+    if ( vUv.y < - 1.0 || vUv.y > 1.0 ) discard;                                  // endcaps
+    if ( mod( vLineDistance + dashOffset, dashSize + gapSize ) > dashSize ) discard;
+  #endif
+
+  // round the cap region off at the half-width, hard: no feathering, so the ink edge is an
+  // ink edge (DESIGN 1.7's butt caps)
+  if ( abs( vUv.y ) > 1.0 ) {
+    float a = vUv.x;
+    float b = ( vUv.y > 0.0 ) ? vUv.y - 1.0 : vUv.y + 1.0;
+    if ( a * a + b * b > 1.0 ) discard;
+  }
+
+  #include <logdepthbuf_fragment>
+  #include <color_fragment>
+
+  gl_FragColor = vec4( diffuseColor.rgb, alpha );
+
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+  #include <premultiplied_alpha_fragment>
+}
+`;
+
+export interface LineMaterialParameters extends ShaderMaterialParameters {
+  color?: ColorRepresentation;
+  /** DEVICE pixels. DESIGN §1.7: 1.1 on props, 1.2 on figures, 1.5 on the plumb, 0.9 on slips. */
+  linewidth?: number;
+  dashed?: boolean;
+  dashScale?: number;
+  dashSize?: number;
+  dashOffset?: number;
+  gapSize?: number;
+}
+
+export class LineMaterial extends ShaderMaterial {
+  readonly isLineMaterial = true;
+
+  constructor(parameters: LineMaterialParameters = {}) {
+    const { color, linewidth, dashed, dashScale, dashSize, dashOffset, gapSize, ...rest } = parameters;
+
+    super({
+      ...rest,
+      uniforms: UniformsUtils.merge([
+        UniformsLib.common,
+        {
+          worldUnits: { value: 0 },
+          linewidth: { value: 1 },
+          resolution: { value: new Vector2(1, 1) },
+          dashOffset: { value: 0 },
+          dashScale: { value: 1 },
+          dashSize: { value: 1 },
+          gapSize: { value: 1 },
+        },
+      ]),
+      vertexShader: VERT,
+      fragmentShader: FRAG,
+      clipping: true,
+    });
+
+    this.type = 'LineMaterial';
+
+    if (color !== undefined) this.color = color;
+    if (linewidth !== undefined) this.linewidth = linewidth;
+    if (dashed !== undefined) this.dashed = dashed;
+    if (dashScale !== undefined) this.dashScale = dashScale;
+    if (dashSize !== undefined) this.dashSize = dashSize;
+    if (dashOffset !== undefined) this.dashOffset = dashOffset;
+    if (gapSize !== undefined) this.gapSize = gapSize;
+  }
+
+  get color(): Color { return this.uniforms.diffuse.value as Color; }
+  set color(value: ColorRepresentation) {
+    const c = this.uniforms.diffuse.value as Color;
+    if (value instanceof Color) c.copy(value);
+    else c.set(value);
+  }
+
+  /** DEVICE pixels — see change 1 in the header. */
+  get linewidth(): number { return this.uniforms.linewidth.value as number; }
+  set linewidth(value: number) { this.uniforms.linewidth.value = value; }
+
+  /** The DRAWING BUFFER size in device px, not the CSS viewport. */
+  get resolution(): Vector2 { return this.uniforms.resolution.value as Vector2; }
+  set resolution(value: Vector2) { (this.uniforms.resolution.value as Vector2).copy(value); }
+
+  get dashed(): boolean { return 'USE_DASH' in (this.defines ?? {}); }
+  set dashed(value: boolean) {
+    if (value === this.dashed) return;
+    this.defines ??= {};
+    if (value) this.defines.USE_DASH = '';
+    else delete this.defines.USE_DASH;
+    this.needsUpdate = true;
+  }
+
+  get dashScale(): number { return this.uniforms.dashScale.value as number; }
+  set dashScale(value: number) { this.uniforms.dashScale.value = value; }
+
+  get dashSize(): number { return this.uniforms.dashSize.value as number; }
+  set dashSize(value: number) { this.uniforms.dashSize.value = value; }
+
+  get dashOffset(): number { return this.uniforms.dashOffset.value as number; }
+  set dashOffset(value: number) { this.uniforms.dashOffset.value = value; }
+
+  get gapSize(): number { return this.uniforms.gapSize.value as number; }
+  set gapSize(value: number) { this.uniforms.gapSize.value = value; }
+
+  override get opacity(): number { return (this.uniforms?.opacity.value as number) ?? 1; }
+  override set opacity(value: number) { if (this.uniforms) this.uniforms.opacity.value = value; }
+}
