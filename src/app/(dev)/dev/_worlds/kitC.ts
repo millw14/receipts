@@ -50,7 +50,9 @@
  * `kit/oldRoads.ts`, `kit/crowd.ts`, `kit/coins.ts`, their materials through `Mats.make`,
  * and §1.7's two depth passes. Real and NOT mine, included so the `heroHole` census is a
  * census of a frame and not of an empty sky: `kitA`'s printer, tape, print blocks and desk,
- * and `kitA`'s `sunAt` — imported, never copied. Scaffolding: the ground plane (`road` owns
+ * and `cam`'s production sun (`camera/light.ts`'s `sunAt`, the one the rig fits the shadow
+ * to) — imported, never copied, so the ERRATA 21:26 azimuth reaches this frame and the rig
+ * alike. Scaffolding: the ground plane (`road` owns
  * the real one with its dot grid and its 120→250 m far fade) and the absence of `kitB`'s
  * props and both figures.
  *
@@ -58,6 +60,7 @@
  */
 import * as THREE from 'three';
 import { KEYS, FILM_GAUGE, distanceOf, nearFor } from '@/stage/camera/keys';
+import { sunAt } from '@/stage/camera/light';
 import { TIER_SHADOW_RES } from '@/stage/quality';
 import {
   BITE, GRAIN, attachInkTextures, createMats, setStippleEnabled, sunDirFrom, syncSun,
@@ -73,7 +76,6 @@ import { createOldRoads, type KitCOldRoadsProp } from '@/stage/kit/oldRoads';
 import { createCrowd, type KitCCrowdProp } from '@/stage/kit/crowd';
 import { createCoins, type KitCCoinsProp } from '@/stage/kit/coins';
 import type { BuildCtx, CameraKey, IntroData, KeyId, Mats, Tier, World } from '@/stage/types';
-import { sunAt } from './kitA';
 import type { WorldOpts } from './test';
 
 /** DESIGN §1.3: the ground is a 600 × 600 plane at y 0; lit `#BDB5AE`, bite 0.90. */
