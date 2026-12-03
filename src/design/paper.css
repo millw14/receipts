@@ -171,22 +171,60 @@
 .r-num-sign { margin-right: 0.06em; }
 
 /*
- * §7.13's substituted decimal point, verbatim.
+ * §7.13's substituted point — a decimal point or a sentence stop — drawn as ONE
+ * RENDERED DOTO DOT (ERRATA 2026-12-03 18:57). It is used ONLY beside Doto:
+ * Newsreader, Martian Mono and the hand faces print their own period glyph.
  *
- * 0.16em is ONE DOTO DOT CELL: Doto's matrix is 5 x 7 dots across the em-square's
- * drawing area, so a dot's diameter at size S is S x 0.16. The point therefore
- * has exactly the size and colour of the dots the digits are built from, sits ON
- * the baseline rather than below it, and cannot be read as a comma — which in
- * Doto is a two-dot descending pair.
+ * As first built it was a 0.16em square, which is not a dot at all: Doto's dot
+ * PITCH is 0.10em and its dot is smaller than that, so the 0.16em point rendered
+ * about 1.8x a Doto dot and read as a blot beside "Call it." and "142.31".
+ *
+ * MEASURED FROM DOTO'S OWN GLYPHS, not derived from the pitch: '1' rasterised
+ * at a 1000px em (canvas, the loaded face, ROND 0), its bottom row read off as
+ * runs of inked rows and columns — `__dsysDot()` on /dev/_views/dsys prints it:
+ *
+ *     wght   dot (square, w = h)   bottom row's ink      pitch
+ *     850    0.086 em              0.007 -> 0.093 em     0.100 em
+ *     820    0.084 em              0.008 -> 0.092 em
+ *     760    0.080 em              0.010 -> 0.090 em
+ *
+ * The dot grows linearly with the weight axis (0.080 + (wght - 760) / 15000 em,
+ * exact at all three), so the size is a function of the weight the point sits
+ * beside, and nothing else changes: the margins are §7.13's `0 .10em` and the
+ * point's bottom edge is the baseline (`vertical-align: baseline` on an empty
+ * inline-block), as §7.13's acceptance grades at 20, 44 and 96 px.
+ *
+ * Two measured facts this does NOT change, filed for a ruling rather than
+ * chased here (the ruling covered the size): Doto's bottom dot row is b =
+ * 0.05em - d/2 ABOVE the baseline (0.007 / 0.008 / 0.010 em), so the point sits
+ * that far below the digits' bottom dots; and Doto's glyphs start their ink b
+ * into a 0.60em advance and end it 0.10em + b before the next, so with equal
+ * `.10em` margins the point sits 0.207em after the glyph before it and 0.107em
+ * before the glyph after it. Raising the point by b would breach the 1 px
+ * acceptance at 44 and 96 px (1.14 / 1.16 px), because the digit run's box
+ * bottom it is graded against already sits 0.8 px off the true baseline at 44.
+ *
+ * The weight comes from `--r-dp-wght`. DotoNum's root and `Burn` publish their
+ * weight as `data-doto-wght`, picked up below; any other Doto title that is not
+ * at wght 820 sets `--r-dp-wght` itself (the size error at the wrong weight is
+ * at most 0.004em).
  */
 .r-dp {
+  --r-dp-d: calc(0.08em + (var(--r-dp-wght, 820) - 760) * 1em / 15000);
   display: inline-block;
-  width: 0.16em;
-  height: 0.16em;
-  margin: 0 0.1em; /* total advance .36em */
+  width: var(--r-dp-d);
+  height: var(--r-dp-d);
+  margin: 0 0.1em;
   background: currentColor;
   vertical-align: baseline;
 }
+[data-doto-wght="850"] { --r-dp-wght: 850; }
+[data-doto-wght="820"] { --r-dp-wght: 820; }
+[data-doto-wght="760"] { --r-dp-wght: 760; }
+/* `Burn` renders the title and the stop is composed BESIDE it (§4.4). */
+[data-doto-wght="850"] ~ .r-dp { --r-dp-wght: 850; }
+[data-doto-wght="820"] ~ .r-dp { --r-dp-wght: 820; }
+[data-doto-wght="760"] ~ .r-dp { --r-dp-wght: 760; }
 
 /*
  * THE ABSENT STATE (§7.13, added 2026-12-03).
@@ -318,20 +356,59 @@
     color 0.4s var(--r-ease-pen),
     transform 0.3s var(--r-ease-pen);
 }
-.r-num[data-burn="pre"] .r-num-g {
+/* Only the digits that CHANGED (`data-fresh`, set by DotoNum against the last lit
+   value) take the pre-state, so a live tick re-burns the changed digits and an
+   unchanged digit does not flicker toward wght 120 for a frame. */
+.r-num[data-burn="pre"] .r-num-g[data-fresh] {
   font-weight: 120;
   color: var(--r-preheat);
 }
-/* Below 24px the burn is too subtle, so changed digits roll as an odometer
-   instead: y -100% -> 0, 0.3s `pen` (§5.6 item 3). The clip is the roll's
-   window; the pre-state below is what it rolls in from. */
+
+/*
+ * THE ODOMETER (§5.6 item 3; ERRATA 2026-12-03 19:11). Below 24px the burn is too
+ * subtle, so a changed digit rolls instead, 0.3s `pen`: the new digit drops in
+ * from one pitch above while the old one — the `::after`, one pitch below, the
+ * same element — drops out. One transform moves both.
+ *
+ * THE WINDOW CLIPS NO GLYPH. As first built it was `overflow: hidden` on the
+ * digit's own line box, which ends exactly on the baseline: it cut the tails off
+ * the group commas (the HUD printed `477,038,893` as `477.038.893` at some
+ * sub-pixel tops) and shaved the antialiased edge of every dot row it touched.
+ * Now it is a `clip-path` opened past every glyph Doto draws in a number, on the
+ * loaded face (`__dsysDot()` and `__dsysRollClip()` on /dev/_views/dsys):
+ *
+ *     digit ink      0.007 -> 0.693 em above the baseline, inside 0 -> 0.600 em
+ *     comma ink      0.093 em BELOW the baseline (its tail) -> 0.193 above
+ *     window         0.10 em above the 0.70 em line box, 0.16 em below the
+ *                    baseline, 0.12 em either side
+ *
+ * The pitch is what keeps the two parked digits out of that window at rest: the
+ * outgoing one's ink starts 1.25 - 0.693 = 0.557 em below the baseline, and the
+ * incoming one's pre-state ink ends 1.257 em above it. 1.25em also clears the
+ * deeper `0.45em` window a consumer has opened locally (intro.css's HUD tape), so
+ * the parked digit stays hidden there too.
+ */
+.r-num {
+  --r-roll-pitch: 1.25em;
+}
 .r-num-roll {
   display: inline-block;
-  overflow: hidden;
   vertical-align: baseline;
+  overflow: visible;
+  clip-path: inset(-0.1em -0.12em -0.16em -0.12em);
 }
-.r-num[data-burn="pre"] .r-num-roll > .r-num-g {
-  transform: translateY(-100%);
+.r-num-roll > .r-num-g {
+  position: relative;
+}
+.r-num-roll > .r-num-g[data-prev]::after {
+  content: attr(data-prev);
+  position: absolute;
+  left: 0;
+  top: var(--r-roll-pitch);
+  white-space: nowrap;
+}
+.r-num[data-burn="pre"] .r-num-roll > .r-num-g[data-fresh] {
+  transform: translateY(calc(-1 * var(--r-roll-pitch)));
   font-weight: inherit;
   color: inherit;
 }
@@ -972,6 +1049,33 @@
   height: 10px;
   background: var(--r-violet-deep);
   z-index: 61;
+}
+/*
+ * The ONE close control (ERRATA 2026-12-03 19:13): "× CLOSE" on one ghost
+ * button. `top` is a fallback — Sheet.tsx seats it on the first heading's first
+ * line. A 10px label pad at `right: 12px` (+ the 1.5px border) puts the
+ * label's text box on the sheet's 24px content edge, so CLOSE lines up with the
+ * column under it, AND keeps the focus ring (2px outline at 2px offset) 8px
+ * inside the sheet: with the app button's 20px pad the text lands there only at
+ * `right: 4px`, which drew the ring flush with the sheet's edge. `.btn.` because
+ * `.btn[data-scale="app"]` sets the pad at the same specificity, earlier. The
+ * 40px app button gets a measured 44px hit area from `::after` (ERRATA 19:14's
+ * floor).
+ */
+.btn.r-sheet-close {
+  --r-btn-pad: 10px;
+  position: absolute;
+  top: 10px;
+  right: 12px;
+}
+.r-sheet-close::after {
+  content: "";
+  position: absolute;
+  inset: -2px 0;
+}
+.r-sheet-x {
+  margin-right: 0.55em;
+  letter-spacing: 0;
 }
 @keyframes r-sheet-in {
   from { transform: translateY(100%); }
