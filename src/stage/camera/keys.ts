@@ -2,9 +2,11 @@
  * src/stage/camera/keys.ts — the sixteen camera keys. Owner `core`.
  *
  * DESIGN §3.1 (lens model, positions, lookAts, holes, verified anchors) and §3.4 (far planes,
- * shadow AABBs, shadow texel sizes). Every number here is DESIGN v1.1's. `cam`'s
- * `tools/solve.mjs` re-verifies the anchor fractions before the 12-04 12:00 framing lock and
- * may nudge `look` only — never `f`, and never `pos.y` below 1.35.
+ * shadow AABBs, shadow texel sizes). Every number here is DESIGN v1.1's, EXCEPT the `pos` and
+ * `look` of K0 and K7, which DESIGN §3.1:704 opened to a bounded re-solve on 2026-12-03 and
+ * which `cam` re-derived and wrote back (see each row's note). `cam`'s `tools/solve.mjs`
+ * re-verifies the anchor fractions before the 12-04 12:00 framing lock and may nudge `look`
+ * only — never `f`, and never `pos.y` below 1.35.
  *
  * THE EYE-LINE RULE (DESIGN §3.0). Every key that frames a human keeps `pos.y >= 1.35 m`. K1
  * is the one key the rule moved: its derived position had `pos.y 1.23` / `look.y 1.11` at
@@ -32,14 +34,38 @@ export function distanceOf(k: CameraKey): number {
 
 export const KEYS: Keys = {
   // ---- Desktop: DESIGN §3.1's "Desktop keys" table, §3.4's far and AABB columns ----
-  K0: { id: 'K0', pos: [10.00, 2.70, 102.00], look: [0.01, 10.66, -0.50], f: 75, hole: 'hero',  far: 420, shadowBox: [[-14, 0, -20], [22, 14, 104]] },
+  // K0 RE-SOLVED 2026-12-03 under DESIGN §3.1:704's bounded exception (orchestrator ruling
+  // 16:05). `f` 75 and `pos.y` 2.70 are unchanged; `pos` and `look` move. Against the HERO
+  // hole at 1440×900 the printed key missed `base L/R` fy by 0.0339 — 1.69 × DESIGN's ±0.02 —
+  // with every fx already inside 0.0125 (the ruling: "K0's fx are now CORRECT and the
+  // remaining miss is in fy"). This station reads slot (.4992, .3177), apex (.5213, .1227),
+  // baseL (.3385, .7908), baseR (.6594, .7928): worst |err| 0.01771822, inside ±0.02.
+  // The distance is held at 103.1491 m so the `1a` dive still audits 3.599943 doublings/V and
+  // 27.799760 deg/V — `ladder.test.ts:260`'s 3.60 ± 0.01 / 27.8 ± 0.1 stay green.
+  K0: { id: 'K0', pos: [10.10, 2.70, 103.26], look: [0.18, 10.29, 0.87], f: 75, hole: 'hero',  far: 420, shadowBox: [[-14, 0, -20], [22, 14, 104]] },
   K1: { id: 'K1', pos: [-11.82, 1.40, 12.90], look: [-8.07, 1.28, 9.23],  f: 55, hole: 'textR', far: 160, shadowBox: [[-14, 0, -2],  [6, 10, 15]] },
   K2: { id: 'K2', pos: [-16.06, 9.19, 74.18], look: [-4.42, 4.66, 24.08], f: 38, hole: 'textL', far: 300, shadowBox: [[-11, 0, 14],  [13, 16.5, 44]] },
   K3: { id: 'K3', pos: [10.06, 1.42, 43.25],  look: [2.46, 4.58, 26.45],  f: 42, hole: 'textR', far: 240, shadowBox: [[-7, 0, 21],   [11, 10, 45]] },
   K4: { id: 'K4', pos: [-175.00, 9.40, 55.00], look: [0.07, 9.60, 43.47], f: 85, hole: 'textL', far: 420, shadowBox: [[-6, 0, 30],   [8, 16, 86]] },
   K5: { id: 'K5', pos: [11.26, 1.40, 41.97],  look: [4.82, 2.56, 30.16],  f: 55, hole: 'textL', far: 260, shadowBox: [[-9, 0, -20],  [13, 14, 44]] },
   K6: { id: 'K6', pos: [0, 152, 33], look: [7.18, -0.98, 41.19], f: 35, up: [1, 0, 0], hole: 'nav', far: 520, shadowBox: [[-60, 0, -30], [70, 14, 110]] },
-  K7: { id: 'K7', pos: [6.40, 7.20, 112.00],  look: [0.00, 6.10, 92.00],  f: 70, hole: 'textL', far: 260, shadowBox: [[-4, 0, 86],   [6, 16, 98]] },
+  // K7 RE-SOLVED 2026-12-03 under the same exception. `f` 70, up (0,1,0), roll 0, hole textL,
+  // `pos.y` kept at the authored 7.20 (>= the 1.35 floor). The throw goes 21.0278 -> 60.6802 m,
+  // which is what the amended row's 0.89-of-the-hole span costs at f 70, and `look` LEAVES THE
+  // SPIKE'S AXIS: a vertical world line projects to a vertical image line through the principal
+  // point, so a lookAt on the axis pins the band at hole fx 240/912 = .2632 — the frame-centred
+  // branch the ruling refused. The lookAt therefore sits 4.55 m to the side at the spike's own
+  // depth (z 92), and the band's midpoint lands at fx .500047.
+  //
+  // THE fy QUARTET IS STILL NOT REACHABLE AND THIS KEY DOES NOT CLAIM IT IS. Measured minimax
+  // over (axis depth, pitch, pos.y) at 1440×900: 0.0038448770 — the ruling's own figure — but
+  // ONLY at pos.y −5.0304 m (5 m underground, pitch +78.85°, throw 1.77 m). For EVERY camera at
+  // or above the ground plane the minimax is 0.0813 … 0.0891, flat in height, pitch and throw
+  // (0.08128 at y 0, 0.08180 at y 1.35, 0.08400 here, 0.08906 at y 20) = 4.1 × DESIGN's ±0.02
+  // and 2.8 × BUILD-PLAN's ±0.03. Achieved here: base .876105, slip0 .858136, slip24 .254149,
+  // pinTop −.013839 — the SPAN is 0.8899 as authored; the quartet's internal spacing is not,
+  // and no station fixes that. Filed back to the orchestrator.
+  K7: { id: 'K7', pos: [-4.55, 7.20, 152.68], look: [-4.55, 7.06, 92.00], f: 70, hole: 'textL', far: 260, shadowBox: [[-4, 0, 86],   [6, 16, 98]] },
 
   // ---- Mobile: DESIGN §3.1's "Mobile keys" table (390 × 844) ----
   // DESIGN tabulates no `far` or shadow AABB for the mobile keys, because each M-key frames
@@ -80,6 +106,54 @@ export const EYE_LINE_MIN_Y = 1.35;
 /** DESIGN §3.1's lens table, for the dev panel and for `cam`'s solve check. hFOV = 2·atan(17.5/f). */
 export function hFovDeg(f: number): number {
   return (2 * Math.atan(FILM_GAUGE / 2 / f) * 180) / Math.PI;
+}
+
+/**
+ * DESIGN §3.1's **Aspect adaptation**, as a vertical aim offset in fractions of the hole:
+ *
+ *   taller than 16:10  `Δfy = −0.06 × (h/w − 0.625) / 0.175`   (subjects rise into the shorter hole)
+ *   wider than 16:9    `Δfy = +0.04 × (0.5625 − h/w) / 0.0715`
+ *   between the two    0 — "the keys hold as verified"
+ *
+ * MEASURED: this is identically 0 at three of §3.1's four graded artboards (1440 × 900 and
+ * 1280 × 800 are h/w 0.625, the 16:10 edge; 1920 × 1080 is 0.5625, the 16:9 edge) and
+ * +0.00015 at 1366 × 768 (h/w 0.562226), so it moves **no** number in this hand-off's anchor
+ * matrix. It is here because §3.1 declares it and nothing implemented it, and because the
+ * matrix shows the keys do NOT in fact hold across 16:10 → 16:9: every `fy` spread scales by
+ * 1.0947 between 1440 × 900 and 1920 × 1080 while every `fx` is identical to 4 dp. Closing
+ * THAT needs an offset INSIDE the band, which is a DESIGN change and is filed, not invented
+ * here.
+ */
+export function aspectAimFy(aspect: number): number {
+  const r = 1 / aspect;                     // h / w
+  if (r > 0.625) return -0.06 * (r - 0.625) / 0.175;
+  if (r < 0.5625) return 0.04 * (0.5625 - r) / 0.0715;
+  return 0;
+}
+
+/**
+ * `aspectAimFy` converted to the camera tilt that produces it, in degrees, for one key.
+ *
+ * `fy` counts DOWN from the hole's top, and pitching the camera up by δ moves content down the
+ * image, so for a point near the axis `dfy = 0.5 · (h/holeH) · δ / k_v` and therefore
+ * `δ = Δfy · 2 · k_v · holeH/h`, where `k_v = 0.5 · (35/aspect) / f` is the vertical half-tan
+ * `setFocalLength` leaves after fixing the HORIZONTAL fov in landscape.
+ *
+ * `holeH/h` is aspect-only for a cell-proportional hole: `1 − (top + bottom) / (120 · h/w)`.
+ * Holes whose edges are not cell counts (`slot`, `mobile`, `mobileHero`) return 0 — `slot` is
+ * the shut window of a feed cut, and §3.1's mobile branch is "the same keys; hFOV follows
+ * aspect", with no offset.
+ */
+export function aspectTiltDeg(k: CameraKey, aspect: number): number {
+  const dfy = aspectAimFy(aspect);
+  if (dfy === 0) return 0;
+  const cells = HOLE_CELLS[k.hole];
+  if (cells.top === null || cells.bottom === null) return 0;
+  const r = 1 / aspect;
+  const holeFrac = 1 - (cells.top + cells.bottom) / (120 * r);
+  if (holeFrac <= 0) return 0;
+  const kv = 0.5 * (FILM_GAUGE / aspect) / k.f;
+  return ((dfy * 2 * kv * holeFrac) * 180) / Math.PI;
 }
 
 /** DESIGN §3.4's measured shadow texel sizes at 2048², in centimetres. */
