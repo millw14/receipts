@@ -135,6 +135,7 @@ export const createFinishTapes = ((m: Mats): KitBFinishTapesProp => {
   }
   const halves: Half[] = [];
   const stops: THREE.Mesh[] = [];
+  const stopHinges: THREE.Object3D[] = [];
 
   const unit = new THREE.BoxGeometry(RIBBON_T, RIBBON_H, 1);
   unit.translate(0, 0, 0.5);        // origin at the piece's hinge end
@@ -159,14 +160,27 @@ export const createFinishTapes = ((m: Mats): KitBFinishTapesProp => {
       halves.push({ side, which, hinge, mesh, length });
     }
 
+    /**
+     * THE STOP RIBBON GETS A HINGE TOO, AND IT HAS TO. The first version hung the stop mesh
+     * straight off `root` at y 3.4 and baked its outline into root space beside it; `apply`
+     * then moved the MESH and left the OUTLINE at full height. Shot at K3/T 26.4, with the
+     * ribbons still down: a 46 m outlined bar hung in mid-air at y 3.4 and cut diagonally
+     * across the Mark board. Mesh and outline now share one node, so one `position.y` and one
+     * `visible` move both.
+     */
+    const stopHinge = new THREE.Object3D();
+    stopHinge.name = `finishTapes.hinge.stop.${side < 0 ? 'L' : 'R'}`;
+    stopHinge.position.set(side * POLE_X, 0, Z0);
+    root.add(stopHinge);
+
     const stop = new THREE.Mesh(unit, redMat);
     stop.name = `finishTapes.stop.${side < 0 ? 'L' : 'R'}`;
-    stop.position.set(side * POLE_X, STOP_Y, Z0);
     stop.scale.set(1, 1, Z1 - Z0);
     stop.castShadow = true;
     stop.receiveShadow = true;
-    root.add(stop);
+    stopHinge.add(stop);
     stops.push(stop);
+    stopHinges.push(stopHinge);
   }
 
   // ---- outlines: one merged object, static in each piece's own frame ----------------------
@@ -189,7 +203,7 @@ export const createFinishTapes = ((m: Mats): KitBFinishTapesProp => {
   }
   const lineObjs: LineSegments2[] = [];
   for (const h of halves) lineObjs.push(outlineOf(h.mesh, h.hinge, `${h.mesh.name}.outline`));
-  for (const stop of stops) lineObjs.push(outlineOf(stop, root, `${stop.name}.outline`));
+  stops.forEach((stop, i) => lineObjs.push(outlineOf(stop, stopHinges[i], `${stop.name}.outline`)));
 
   // ---- anchors -----------------------------------------------------------------------------
   const anchorAt = (name: string, at: [number, number, number]) => {
@@ -225,10 +239,11 @@ export const createFinishTapes = ((m: Mats): KitBFinishTapesProp => {
     poles.instanceMatrix.needsUpdate = true;
     poles.visible = k > 0;
 
-    // The stop ribbons just rise to y 3.4.
-    for (const stop of stops) {
-      stop.position.y = STOP_Y * k;
-      stop.visible = k > 0;
+    // The stop ribbons just rise to y 3.4, mesh and outline together on one hinge.
+    for (const h of stopHinges) {
+      h.position.y = STOP_Y * k;
+      h.updateMatrix();
+      h.visible = k > 0;
     }
 
     // The target halves rise to y 14.2, then fall: a roll of 90° about their own long axis

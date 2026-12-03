@@ -264,6 +264,13 @@ export default function createWorld(opts: WorldOpts): World {
     const cleared = T >= 27.0;
     gate.root.visible = !(cleared && p.gateRaise <= 0);
     board.root.visible = !(cleared && p.boardRaise <= 0);
+    /**
+     * The plumb hangs off the board's lower edge at (2.4, 4.1, 28.8), so it belongs to the
+     * board the way the stamp belongs to the beam. Shot at K2/T 18.9 before this line: with
+     * the board still flat, the bob sat tucked at world y 3.4 on a 0.1 m line, reading as a
+     * loose dark triangle in the sky at fx .67. It is shown only while the board is up.
+     */
+    plumb.root.visible = p.boardRaise > 0;
     stamp.setDrop(p.drop);
     stamp.setSquash(p.squash);
     /**
@@ -322,6 +329,20 @@ export default function createWorld(opts: WorldOpts): World {
       candles = add(createCandles(m, ctx.story));
       anchors.set('c31top', candles.anchors.c31top);
       anchors.set('spikeTop', spike.slipTop);
+
+      /**
+       * The board and the counter carry REAL data, not placeholder dashes. §1.3's board
+       * prints `SOL-PERP {mark}` over `PHOENIX MARK · SLOT {slot}`, and the two values come
+       * from the world's `IntroData` — `?shot=1` pins `INTRO_SHOT`, so a still is
+       * byte-comparable between owners. `setText` takes two STRINGS, so the grouping of the
+       * nine-digit slot is decided here rather than inside the prop.
+       */
+      // The slot goes in UNGROUPED. §1.3 fixes the board's 5 × 7 dot table and names its two
+      // special glyphs, `.` and `:`; there is no comma in it, and `board.metrics()` reported
+      // `,` as unknown when the grouped form was passed. Comma grouping is §4.1's DOM
+      // treatment (`SLOT {312,447,901}`), not the dot-matrix board's.
+      board.setText(ctx.data.solMark.toFixed(2), String(ctx.data.slot));
+      gate.setCounter(ctx.data.slot, 1);
 
       ctx.registry.add('PRINTER', Promise.resolve('kitb.props'));
 
