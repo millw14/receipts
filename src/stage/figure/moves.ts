@@ -1,0 +1,335 @@
+/**
+ * src/stage/figure/moves.ts — §2.4's motion law and §2.5's two authored scripts. Owner `fig`.
+ *
+ * `travelTime` is §2.4 rule 2 and nothing else: `0.3 s + 0.13 s/cm`. Every duration in both
+ * scripts below is either this function of a distance §2.5 states, or a window §2.5 states
+ * outright; the test checks the derived ones against the stated ones so a typo in either shows
+ * up as a number and not as a mood.
+ *
+ * ──────────────────────────────────────────────────────────────────────────────
+ * FOUR THINGS IN §2.5 THE FROZEN `Move` TYPE CANNOT SAY, AND HOW EACH IS SAID HERE
+ * ──────────────────────────────────────────────────────────────────────────────
+ *
+ * 1. A CASCADE IS TWO MOVES, NOT ONE WITH AN OFFSET. §2.4 rule 3: "the chest leads and the
+ *    head runs the same smoothstep offset +0.35 s. The window printed in §2.5 is the chest's,
+ *    so a cascaded move settles 0.35 s after its stated end." `Move` has no offset field, so
+ *    each cascade is authored as `<id>.chest` over §2.5's window and `<id>.head` over the same
+ *    window + 0.35. That makes the offset visible in the data, keeps the two caps (18° chest,
+ *    30° head) checkable per move, and costs nothing: they are different bones, so they can
+ *    never collide.
+ *
+ * 2. A THERE-AND-BACK IS TWO MOVES. §2.5's startle ("X 0 → −3 → 0 … Two smoothsteps, 0.25 s
+ *    each"), the nod ("+6 → −8 → 0") and the thumb tap ("X −2 → +2 → 0") are each two
+ *    smoothsteps. The FIRST half keeps the bare id, because BUILD-PLAN's accept reads
+ *    `activeAt(35.4)` and expects to find `auditor.tap` there; the second half is `.back`.
+ *
+ * 3. AN IK MOVE OCCUPIES THREE BONES. `Move.ik` names a chain, not bones, so `schedule`
+ *    expands `ik.chain` to its upperArm / forearm / hand and treats all three as driven on all
+ *    three axes. Without that, the Caller's writing (7.4 → 12.03) and her pen-to-rest
+ *    (12.1 → 13.18) would look disjoint to the overlap check whatever they did to the arm.
+ *
+ * 4. TWO MOVES MAY SHARE A BONE ON DIFFERENT AXES, AND §2.5 USES IT ONCE. §2.4 rule 9: "Two
+ *    moves may share a bone only on DIFFERENT Euler axes, and the result is composed
+ *    additively in XYZ order (the Auditor's startle is an additive chest X on top of a chest Y
+ *    cascade)." So `schedule` throws on an overlap of one bone's one AXIS, and
+ *    `sameBoneOverlaps()` lists the legal same-bone pairs so a test can print them instead of
+ *    trusting that there are none. There is exactly one in the Auditor's script and none in
+ *    the Caller's.
+ *
+ * An axis counts as DRIVEN by a move when its `from` and `to` differ on that axis. A move that
+ * writes `from[1] === to[1]` is not holding Y at that value — it is saying nothing about Y,
+ * which is the only reading under which the startle can be additive on a chest the cascade is
+ * already yawing.
+ */
+import * as THREE from 'three';
+import type { BoneName, Euler3, Move, TravelTime } from '../types';
+import { padLines, penSchedule, penTrack, PEN_T0 } from './pen';
+
+/** DESIGN §2.4 rule 2. Path seconds for a hand travel of `cm` centimetres. */
+export const travelTime: TravelTime = (cm) => 0.3 + 0.13 * cm;
+
+/** DESIGN §2.4 rule 3's cascade caps, in degrees. */
+export const CASCADE_CAP = { chest: 18, head: 30 } as const;
+/** DESIGN §2.4 rule 3: the head runs the chest's smoothstep, offset by this. */
+export const HEAD_OFFSET = 0.35;
+/** DESIGN §2.4 rule 5: forearm → head (+0.25) → upper arm (+0.54). */
+export const CASCADE_GESTURE = { head: 0.25, upperArm: 0.54 } as const;
+
+const E = (x = 0, y = 0, z = 0): Euler3 => [x, y, z];
+
+/** The three bones an `ik` chain drives. */
+export function ikBones(chain: 'armL' | 'armR'): BoneName[] {
+  return chain === 'armL'
+    ? ['upperArmL', 'forearmL', 'handL']
+    : ['upperArmR', 'forearmR', 'handR'];
+}
+
+/** The bone→axis pairs a move drives. The unit `schedule` and the overlap report work in. */
+export function drivenAxes(mv: Move): Array<{ bone: BoneName; axis: 0 | 1 | 2 }> {
+  const out: Array<{ bone: BoneName; axis: 0 | 1 | 2 }> = [];
+  for (const [name, fromTo] of Object.entries(mv.bones ?? {}) as Array<[BoneName, { from: Euler3; to: Euler3 }]>) {
+    for (const axis of [0, 1, 2] as const) {
+      if (fromTo.from[axis] !== fromTo.to[axis]) out.push({ bone: name, axis });
+    }
+  }
+  if (mv.ik) {
+    for (const b of ikBones(mv.ik.chain)) {
+      for (const axis of [0, 1, 2] as const) out.push({ bone: b, axis });
+    }
+  }
+  if (mv.overshoot) out.push({ bone: mv.overshoot.bone, axis: 0 });
+  return out;
+}
+
+/** Overlapping (bone, axis) pairs across a script — what `schedule` refuses. */
+export function axisOverlaps(moves: readonly Move[]): Array<[string, string, BoneName, number]> {
+  const bad: Array<[string, string, BoneName, number]> = [];
+  for (let i = 0; i < moves.length; i += 1) {
+    for (let j = i + 1; j < moves.length; j += 1) {
+      const a = moves[i];
+      const b = moves[j];
+      if (!(a.t0 < b.t1 - 1e-9 && b.t0 < a.t1 - 1e-9)) continue;
+      const bs = drivenAxes(b);
+      for (const x of drivenAxes(a)) {
+        if (bs.some((y) => y.bone === x.bone && y.axis === x.axis)) bad.push([a.id, b.id, x.bone, x.axis]);
+      }
+    }
+  }
+  return bad;
+}
+
+/** Overlapping moves that share a BONE but not an axis — §2.4 rule 9's legal case. */
+export function sameBoneOverlaps(moves: readonly Move[]): Array<[string, string, BoneName]> {
+  const out: Array<[string, string, BoneName]> = [];
+  for (let i = 0; i < moves.length; i += 1) {
+    for (let j = i + 1; j < moves.length; j += 1) {
+      const a = moves[i];
+      const b = moves[j];
+      if (!(a.t0 < b.t1 - 1e-9 && b.t0 < a.t1 - 1e-9)) continue;
+      const bs = drivenAxes(b);
+      for (const x of drivenAxes(a)) {
+        if (bs.some((y) => y.bone === x.bone && y.axis !== x.axis)
+          && !bs.some((y) => y.bone === x.bone && y.axis === x.axis)) {
+          if (!out.some(([p, q, r]) => p === a.id && q === b.id && r === x.bone)) out.push([a.id, b.id, x.bone]);
+        }
+      }
+    }
+  }
+  return out;
+}
+
+/** The largest per-axis excursion a move asks of a bone, degrees. */
+export function excursion(mv: Move, bone: BoneName): number {
+  const ft = mv.bones?.[bone];
+  if (!ft) return 0;
+  let m = 0;
+  for (const axis of [0, 1, 2] as const) m = Math.max(m, Math.abs(ft.to[axis] - ft.from[axis]));
+  return m;
+}
+
+/** Every move that re-targets the chest or the head, with its excursion. §2.4 rule 3's cap. */
+export function retargets(moves: readonly Move[]): Array<{ id: string; chest: number; head: number }> {
+  return moves
+    .map((mv) => ({ id: mv.id, chest: excursion(mv, 'chest'), head: excursion(mv, 'head') }))
+    .filter((r) => r.chest > 0 || r.head > 0);
+}
+
+// ---------------------------------------------------------------------------
+// §2.5's two scripts
+// ---------------------------------------------------------------------------
+//
+// EVERY NUMBER BELOW IS RELATIVE TO THE REST POSE, because `types.ts` says so:
+// `export type Euler3 = Vec3;  // degrees, XYZ, relative to rest`. §2.5 tabulates ABSOLUTES
+// ("head X +14 → +24" against a rest of +14), so each cell here is §2.5's value minus the rest
+// value of `cast.ts`, and the comment above each move quotes §2.5 verbatim so the subtraction
+// is auditable line by line. `relOf()` below does the subtraction for the test rather than
+// letting it be a claim.
+//
+// COMPOSITION, which is what makes "relative" well defined (§2.4 rule 9, and `pose.ts`
+// implements it): a bone's Euler on one axis is the value of the LATEST-STARTED move driving
+// that (bone, axis) — not a sum over moves, because a sum would add a finished move's `to` to
+// its successor's and the Auditor's forearm would end at 56° instead of 33°. The sum is across
+// the three AXES, which is exactly the additive XYZ composition rule 9 describes. Since no two
+// moves ever overlap on one (bone, axis), "latest started" is never ambiguous, and successive
+// moves on one axis chain `to → from` so the curve is continuous.
+
+/**
+ * The reach deviation lives in the REST POSE, not in a move: §2.5's row for T 0 → 7.4 is
+ * "Seated rest; pen hovering 4.5 cm above the pad" with an empty bones column, so the hover
+ * has to be posed and not animated — if it were a move, `activeAt(0)` would be non-empty and
+ * §2.4 rule 7's "Head drift only" for that row could never run. See `SEATED_LEAN_FIX_DEG`.
+ */
+export { SEATED_LEAN_FIX_DEG as WRITE_LEAN_DEG } from './cast';
+
+export function callerMoves(padMatrix: THREE.Matrix4): Move[] {
+  const lines = padLines();
+  const sched = penSchedule(lines, PEN_T0);
+  const track = penTrack(lines, PEN_T0, padMatrix);
+
+  return [
+    // §2.5: "6.3 → 8.2 | head, neck | head X +14 → +24; neck X +4 → +8 | Leads the hand by
+    // 1.1 s". Rest: head X +14, neck X +4.
+    {
+      id: 'caller.headLead',
+      t0: 6.3,
+      t1: 8.2,
+      bones: { head: { from: E(0), to: E(10) }, neck: { from: E(0), to: E(4) } },
+    },
+    // §2.5: "Torso: spine X +8 → +11 at 7.4–9.7". Rest spine X is +8 plus the reach fix, and
+    // the move itself is §2.5's literal 3° on top of whatever the rest is.
+    { id: 'caller.lean', t0: 7.4, t1: 9.7, bones: { spine: { from: E(0), to: E(3) } } },
+    // §2.5: "7.4 → 12.03 | upperArmR, forearmR, handR (IK) | Writes 3 lines (§2.6)".
+    { id: 'caller.write', t0: sched.strokes[0][0], t1: sched.end, ik: track },
+    // §2.5: "12.1 → 13.18 | handR | Pen to rest: lifts 6 cm and lays it down (D 1.08)".
+    { id: 'caller.penRest', t0: 12.1, t1: 12.1 + travelTime(6), bones: { handR: { from: E(0), to: E(12) } } },
+    // §2.5: "12.6 → 14.5 | chest, head | World yaw 0 → +48 (chest Y 0 → +18 leads; head Y
+    // 0 → +30 trails +0.35 s); head X +24 → +4". Rest chest Y 0, head X +14.
+    { id: 'caller.turn.chest', t0: 12.6, t1: 14.5, bones: { chest: { from: E(0, 0), to: E(0, 18) } } },
+    {
+      id: 'caller.turn.head',
+      t0: 12.6 + HEAD_OFFSET,
+      t1: 14.5 + HEAD_OFFSET,
+      bones: { head: { from: E(10, 0), to: E(-10, 30) } },
+    },
+    // §2.5: "38.0 → 41.2 | handL (IK), forearmL | Mug lift 22 cm (D 3.16) … lowering
+    // 42.0 → 45.2 | P1". The duration is the law's: travelTime(22) = 3.16, so it ends at
+    // 41.16 rather than §2.5's rounded 41.2.
+    {
+      id: 'caller.mugLift',
+      t0: 38.0,
+      t1: 38.0 + travelTime(22),
+      ik: { chain: 'armL', pole: [0.30, -0.40, 0.10], target: () => new THREE.Vector3(-7.95, 0.97, 9.15) },
+    },
+    {
+      id: 'caller.mugLower',
+      t0: 42.0,
+      t1: 45.2,
+      ik: { chain: 'armL', pole: [0.30, -0.40, 0.10], target: () => new THREE.Vector3(-7.95, 0.75, 9.15) },
+    },
+  ];
+}
+
+export function auditorMoves(): Move[] {
+  return [
+    // §2.5: "17.9 → 19.8 | chest, head | World yaw 0 → −41 (chest Y 0 → −11 leads; head Y
+    // 0 → −30 trails +0.35 s); head X 0 → −12 | Leads the slam".
+    { id: 'auditor.look.chest', t0: 17.9, t1: 19.8, bones: { chest: { from: E(0, 0), to: E(0, -11) } } },
+    {
+      id: 'auditor.look.head',
+      t0: 17.9 + HEAD_OFFSET,
+      t1: 19.8 + HEAD_OFFSET,
+      bones: { head: { from: E(0, 0), to: E(-12, -30) } },
+    },
+    // §2.5: "18.9 → 19.4 | chest | X 0 → −3 → 0 (startle), additive on the cascade's Y | Two
+    // smoothsteps, 0.25 s each". THE one legal same-bone overlap in either script (rule 9).
+    { id: 'auditor.startle', t0: 18.9, t1: 19.15, bones: { chest: { from: E(0), to: E(-3) } } },
+    { id: 'auditor.startle.back', t0: 19.15, t1: 19.4, bones: { chest: { from: E(-3), to: E(0) } } },
+    // §2.5: "19.3 → 22.85 | upperArmL/R, forearmL/R | Arms crossed → hands on hips:
+    // upperArm Z ∓0 → ∓35, X −35 → −10; forearm X −115 → −70 | Cascade: forearm first, upper
+    // arm +0.54". Rest upperArm X −35 (so 0 → +25), forearm X −115 (so 0 → +45).
+    {
+      id: 'auditor.hips.fore',
+      t0: 19.3,
+      t1: 22.85 - CASCADE_GESTURE.upperArm,
+      bones: { forearmL: { from: E(0), to: E(45) }, forearmR: { from: E(0), to: E(45) } },
+    },
+    {
+      id: 'auditor.hips.upper',
+      t0: 19.3 + CASCADE_GESTURE.upperArm,
+      t1: 22.85,
+      bones: {
+        upperArmL: { from: E(0, 0, 0), to: E(25, 0, -35) },
+        upperArmR: { from: E(0, 0, 0), to: E(25, 0, 35) },
+      },
+    },
+    // §2.5: "21.0 → 23.4 | root | yaw −90 → −137 (feet pivot)". `rootYaw` is ABSOLUTE: it is
+    // not an `Euler3` and `Pose.rootYaw` is the world value.
+    { id: 'auditor.pivot', t0: 21.0, t1: 23.4, rootYaw: { from: -90, to: -137 } },
+    // §2.5: "22.0 → 23.9 | chest, head | World yaw −41 → −8 (chest Y −11 → 0, 11°; head Y
+    // −30 → −8, 22°); head X −12 → −24 | Leads the hand".
+    { id: 'auditor.board.chest', t0: 22.0, t1: 23.9, bones: { chest: { from: E(0, -11), to: E(0, 0) } } },
+    {
+      id: 'auditor.board.head',
+      t0: 22.0 + HEAD_OFFSET,
+      t1: 23.9 + HEAD_OFFSET,
+      bones: { head: { from: E(-12, -30), to: E(-24, -8) } },
+    },
+    // §2.5: "22.9 → 25.54 | upperArmR, forearmR, handR | Hand from hip to the visor brim,
+    // 18 cm (D 2.64); pushes the visor up 8° | Starts after the hands-on-hips move ends
+    // (22.85): no bone overlaps". forearm −70 → −104 is rel +45 → +11.
+    {
+      id: 'auditor.visor',
+      t0: 22.9,
+      t1: 22.9 + travelTime(18),
+      bones: {
+        upperArmR: { from: E(25, 0, 35), to: E(-17, -6, 10) },
+        forearmR: { from: E(45), to: E(11) },
+        handR: { from: E(0), to: E(-14) },
+      },
+    },
+    // §2.5: "24.6 → 26.3 | chest, head | World pitch −24 → +18 (chest X 0 → +12 leads; head X
+    // −24 → +6 trails +0.35 s) | Trails the bob's drop by 1.0 s".
+    { id: 'auditor.bob.chest', t0: 24.6, t1: 26.3, bones: { chest: { from: E(0), to: E(12) } } },
+    {
+      id: 'auditor.bob.head',
+      t0: 24.6 + HEAD_OFFSET,
+      t1: 26.3 + HEAD_OFFSET,
+      bones: { head: { from: E(-24, -8), to: E(6, -8) } },
+    },
+    // §2.5: "26.8 → 30.4 | root, pelvis | yaw −137 → +10 in two smoothsteps (26.8–28.6,
+    // 28.6–30.4); pelvis Z ±2 weight shift". Rest pelvis Z +2, so the shift is 0 → −4.
+    { id: 'auditor.turn.a', t0: 26.8, t1: 28.6, rootYaw: { from: -137, to: -63.5 } },
+    {
+      id: 'auditor.turn.b',
+      t0: 28.6,
+      t1: 30.4,
+      rootYaw: { from: -63.5, to: 10 },
+      bones: { pelvis: { from: E(0, 0, 0), to: E(0, 0, -4) } },
+    },
+    // §2.5: "31.4 → 32.0 | head | World pitch +18 → +4 → +12 (head X +6 → −8 → 0, chest held
+    // at +12) | A nod as the target snaps. P1".
+    { id: 'auditor.nod', t0: 31.4, t1: 31.7, bones: { head: { from: E(6, -8), to: E(-8, -8) } } },
+    { id: 'auditor.nod.back', t0: 31.7, t1: 32.0, bones: { head: { from: E(-8, -8), to: E(0, -8) } } },
+    // §2.5: "31.4 → 35.34 | upperArmR, forearmR, handR | Hip → waistcoat pocket → phone at
+    // the chest, 28 cm (D 3.94) … | Torso X +4 at 31.4–33.7".
+    {
+      id: 'auditor.phone',
+      t0: 31.4,
+      t1: 31.4 + travelTime(28),
+      bones: {
+        upperArmR: { from: E(-17, -6, 10), to: E(1, -14, 22) },
+        forearmR: { from: E(11), to: E(33) },
+        handR: { from: E(-14), to: E(-2) },
+      },
+    },
+    { id: 'auditor.torso', t0: 31.4, t1: 33.7, bones: { spine: { from: E(0), to: E(4) } } },
+    // §2.5: "34.4 → 36.2 | head | World pitch +12 → +26 (head X 0 → +14, chest held at +12)".
+    { id: 'auditor.settle', t0: 34.4, t1: 36.2, bones: { head: { from: E(0, -8), to: E(14, -8) } } },
+    // §2.5: "35.4 → 35.96 | forearmR | X −2 → +2 → 0 (thumb tap, 2 cm, D 0.56)". The two
+    // halves sum to travelTime(2) = 0.56 and the FIRST keeps the bare id `auditor.tap`,
+    // because the accept reads `activeAt(35.4)` and looks for exactly that string. §2.5's
+    // own `from` of −2 against the phone move's final +33 is a 2° step at 35.4; it is §2.5's
+    // step, kept rather than smoothed, and reported.
+    { id: 'auditor.tap', t0: 35.4, t1: 35.4 + travelTime(2) / 2, bones: { forearmR: { from: E(31), to: E(35) } } },
+    {
+      id: 'auditor.tap.back',
+      t0: 35.4 + travelTime(2) / 2,
+      t1: 35.4 + travelTime(2),
+      bones: { forearmR: { from: E(35), to: E(33) } },
+    },
+    // §2.5: "36.3 → 38.3 | chest, head | World pitch +26 → −14 (chest X +12 → 0, 12°; head X
+    // +14 → −14, 28°); world yaw −8 → −20 (head Y) | '…copying it.'".
+    { id: 'auditor.up.chest', t0: 36.3, t1: 38.3, bones: { chest: { from: E(12), to: E(0) } } },
+    {
+      id: 'auditor.up.head',
+      t0: 36.3 + HEAD_OFFSET,
+      t1: 38.3 + HEAD_OFFSET,
+      bones: { head: { from: E(14, -8), to: E(-14, -20) } },
+    },
+  ];
+}
+
+/** §2.5's absolute value minus the rest value — the subtraction every comment above claims. */
+export function relOf(absolute: number, rest: number): number {
+  return absolute - rest;
+}
