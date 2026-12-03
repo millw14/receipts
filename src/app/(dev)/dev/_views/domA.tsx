@@ -26,13 +26,12 @@
  * `window.__rcptDomA` is the measurement handle the acceptance commands evaluate.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { HOLE_CELLS } from '@/stage/camera/keys';
 import { createBus } from '@/stage/bus';
 import { createLoadRegistry } from '@/stage/loadRegistry';
 import { startLoop, stopLoop } from '@/stage/loop';
 import { ARTBOARD_BREAKPOINT } from '@/stage/quality';
 import { createLadder } from '@/stage/timeline/ladder';
-import type { AnchorPoint, HoleName, Insets, Mode, WindowState } from '@/stage/types';
+import type { AnchorPoint, Insets, Mode, WindowState } from '@/stage/types';
 import { BUS_PRIORITY, INTRO_FALLBACK, INTRO_SHOT } from '@/stage/types';
 import { configureDirector, disposeDirector, getDirector } from '@/intro/director';
 import { HudTape, type HudTapeCopy } from '@/intro/HudTape';
@@ -246,12 +245,26 @@ function project(name: string): AnchorPoint | null {
 // ---------------------------------------------------------------------------
 
 /**
- * DESIGN §3.1's insets for a state, computed from the viewport and §4.0's RULE — 100vw / 120,
- * and 100vw / 150 ABOVE 1920 px — not from the token. This is the expected side of the accept,
- * so it must not share the implementation's source: a wrong token shows up as a delta here.
+ * DESIGN §3.1's hole table in cells, TYPED BY HAND from the document (top, right, bottom, left):
+ * hero 26 / nav 7 / sides 2 + 2 / bottom 2 / text 40. It is deliberately NOT `HOLE_CELLS`, the
+ * engine's own table: an expected side that imports the implementation's numbers cannot catch a
+ * wrong number in them (the verifier set keys.ts hero.top to 20 and this read 0).
+ */
+const SPEC_CELLS: Partial<Record<WindowState, readonly [number, number, number, number]>> = {
+  hero: [26, 4, 2, 4],
+  nav: [7, 4, 2, 4],
+  textL: [7, 4, 2, 40],
+  textR: [7, 40, 2, 4],
+  full: [0, 0, 0, 0],
+};
+
+/**
+ * DESIGN §3.1's insets for a state, computed from the viewport and §9.6's RULE — 100vw / 120
+ * below 1920 px and 100vw / 150 at and above it ("1920 itself takes the /150 branch") — not from
+ * the token. A wrong token shows up as a delta here.
  */
 function expectedInsets(s: WindowState, w: number, h: number): Insets | null {
-  const cell = w / (w > 1920 ? 150 : 120);
+  const cell = w / (w >= 1920 ? 150 : 120);
   const u = w / 1920;
   if (s === 'closed') {
     const side = w / 2 - CLOSED_HALF_U * u;
@@ -259,9 +272,9 @@ function expectedInsets(s: WindowState, w: number, h: number): Insets | null {
   }
   if (s === 'covered') return { top: h, right: 4 * cell, bottom: 0, left: 4 * cell };
   if (s === 'slot') return { top: h / 2, right: 4 * cell, bottom: h / 2, left: 4 * cell };
-  if (s === 'mobile' || s === 'mobileHero') return null;
-  const c = HOLE_CELLS[s as HoleName];
-  return { top: (c.top ?? 0) * cell, right: c.right * cell, bottom: (c.bottom ?? 0) * cell, left: c.left * cell };
+  const c = SPEC_CELLS[s];
+  if (!c) return null;
+  return { top: c[0] * cell, right: c[1] * cell, bottom: c[2] * cell, left: c[3] * cell };
 }
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
@@ -287,7 +300,7 @@ function measure(engine: PaperWindowEngine | null) {
     state,
     vw: w,
     vh: h,
-    specCell: r2(w / (w > 1920 ? 150 : 120)),
+    specCell: r2(w / (w >= 1920 ? 150 : 120)),
     tokenCell: r2(tokenCell),
     hole,
     expected: exp ? { top: r2(exp.top), right: r2(exp.right), bottom: r2(exp.bottom), left: r2(exp.left) } : null,
@@ -462,11 +475,35 @@ export default function DomAView() {
         const tl2 = engine.cut(to, (dir) => jump.push(dir ?? 0), from);
         tl2.progress(0.3);
         tl2.progress(0.7);
+        // Enter the shut band and back out on the SAME side (the verifier's stale-key case): a
+        // consumer that keys from the last `dir` must end on the side the window shows.
+        const backout = (path: number[]) => {
+          const seen: number[] = [];
+          let side: 1 | -1 = path[0] >= 0.5 ? 1 : -1;
+          const t = engine.cut(to, (dir) => { seen.push(dir ?? 0); side = dir ?? side; }, from);
+          let wrongFrames = 0;
+          let frames = 0;
+          for (let k = 1; k < path.length; k += 1) {
+            const a = path[k - 1];
+            const b2 = path[k];
+            const n = Math.max(1, Math.round(Math.abs(b2 - a) / 0.0025));
+            for (let i = 1; i <= n; i += 1) {
+              const x = a + ((b2 - a) * i) / n;
+              t.progress(x);
+              const h = engine.hole().height;
+              const showing: 1 | -1 = engine.state === to ? 1 : -1;
+              if (h >= HOLE_SHUT_PX) { frames += 1; if (showing !== side) wrongFrames += 1; }
+            }
+          }
+          t.kill();
+          return { path, fires: seen, endSide: side, openFrames: frames, wrongKeyFrames: wrongFrames };
+        };
         const res = {
           durationV: tl.duration(),
           fires,
           jumpFires: jump,
           minHolePx: r2(Math.min(...fires.map((f) => f.holePx))),
+          backout: [backout([0, 0.5, 0.3]), backout([1, 0.5, 0.8]), backout([0, 0.5, 0.3, 0.5, 1])],
         };
         tl.kill();
         tl2.kill();

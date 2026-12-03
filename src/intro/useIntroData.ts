@@ -180,8 +180,15 @@ export function subscribeIntro(fn: () => void): () => void {
   return () => { listeners.delete(fn); };
 }
 
+/**
+ * `no-store` is load-bearing. /api/intro answers `max-age=0, s-maxage=5, stale-while-revalidate=25`
+ * — right for the CDN, wrong for a poll: with the default cache mode the browser answers every
+ * poll after the first from its own cache in ~1 ms (the PREVIOUS response) and revalidates in the
+ * background, so the HUD printed one-tick-stale values under a LIVE chip and the wire carried two
+ * requests per tick. Measured both ways in domAp/polls.mjs.
+ */
 const defaultFetcher = async (url: string, signal: AbortSignal): Promise<unknown> => {
-  const r = await fetch(url, { signal, headers: { accept: 'application/json' } });
+  const r = await fetch(url, { signal, cache: 'no-store', headers: { accept: 'application/json' } });
   if (!r.ok) throw new Error(`HTTP ${r.status}`);
   return r.json();
 };

@@ -19,6 +19,11 @@
  *
  * Every jump is the caller's: `onJump` receives a chapter's target V or an anchor, and `road`'s
  * IntroRoot runs the shutter blink (§4.16). The card never scrolls anything itself.
+ *
+ * MOBILE (§9.1). A 48 px strip: the mark, the 40 px CTA pill (excluded from the strip's --r-k)
+ * and a Menu button. The menu is a fed-down panel, `role="dialog"` `aria-modal`: the five chapter
+ * rows first, then PROOFS · LEADERBOARD · FAQ, eight 48 px rows on one grid. It traps focus,
+ * closes on Escape, on a scrim tap and on any jump, and returns focus to the Menu button.
  */
 import {
   useCallback, useEffect, useId, useRef, useState, type KeyboardEvent, type MouseEvent,
@@ -70,6 +75,7 @@ export interface NavCardProps {
 }
 
 const CIRCLED = /^([①-⑳])\s*/;
+const MOB_LINKS = ['#proof', '#leaderboard', '#faq'] as const;
 
 function splitNumeral(label: string): { n: number | null; text: string } {
   const m = CIRCLED.exec(label);
@@ -137,10 +143,19 @@ export function NavCard({
   const line = useRef<SVGPathElement | null>(null);
   const howBtn = useRef<HTMLButtonElement | null>(null);
   const menuBtn = useRef<HTMLButtonElement | null>(null);
+  const mob = useRef<HTMLDivElement | null>(null);
   const [indexOpen, setIndexOpen] = useState(defaultIndexOpen);
   const [menuOpen, setMenuOpen] = useState(false);
   const listId = useId();
   const mobId = useId();
+
+  // The menu dialog takes focus on open and gives it back to the Menu button on close (§9.1).
+  const wasOpen = useRef(false);
+  useEffect(() => {
+    if (menuOpen) mob.current?.querySelector<HTMLElement>('.r-navindex-btn')?.focus();
+    else if (wasOpen.current) menuBtn.current?.focus();
+    wasOpen.current = menuOpen;
+  }, [menuOpen]);
 
   // The frame follows the card's live size; written to the DOM, never to state.
   useEffect(() => {
@@ -182,6 +197,15 @@ export function NavCard({
   }, [indexOpen, menuOpen]);
 
   const onIndexKey = (e: KeyboardEvent<HTMLElement>) => {
+    if (e.key === 'Tab' && menuOpen) {
+      // The dialog traps focus: Tab and Shift+Tab cycle its rows.
+      const rows = Array.from(e.currentTarget.querySelectorAll<HTMLElement>('.r-navindex-btn'));
+      const first = rows[0];
+      const lastRow = rows[rows.length - 1];
+      if (!e.shiftKey && document.activeElement === lastRow) { e.preventDefault(); first?.focus(); }
+      else if (e.shiftKey && document.activeElement === first) { e.preventDefault(); lastRow?.focus(); }
+      return;
+    }
     if (e.key === 'Escape') {
       e.preventDefault();
       if (menuOpen) {
@@ -193,8 +217,8 @@ export function NavCard({
       return;
     }
     if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
-    const btns = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('.r-navindex-btn'));
-    const at = btns.indexOf(document.activeElement as HTMLButtonElement);
+    const btns = Array.from(e.currentTarget.querySelectorAll<HTMLElement>('.r-navindex-btn'));
+    const at = btns.indexOf(document.activeElement as HTMLElement);
     const next = e.key === 'ArrowDown' ? (at + 1) % btns.length : (at - 1 + btns.length) % btns.length;
     e.preventDefault();
     btns[next]?.focus();
@@ -278,10 +302,55 @@ export function NavCard({
       </div>
 
       {menuOpen ? (
-        <div className="r-navcard-mob" id={mobId} onKeyDown={onIndexKey}>
-          <div className="r-navcard-mob-links">{links}</div>
-          <ChapterRows chapters={chapters} onPick={pick} listId={`${mobId}-list`} label={copy.indexLabel} onKeyDown={onIndexKey} />
-        </div>
+        <>
+          <div
+            className="r-navcard-scrim"
+            aria-hidden="true"
+            // preventDefault keeps the press from moving focus to the page under the scrim, so the
+            // close returns it to Menu exactly as Escape does.
+            onPointerDown={(e) => { e.preventDefault(); setMenuOpen(false); }}
+          />
+          <div
+            ref={mob}
+            className="r-navcard-mob"
+            id={mobId}
+            role="dialog"
+            aria-modal="true"
+            aria-label={copy.menu}
+            onKeyDown={onIndexKey}
+          >
+            <ul className="r-navmob-list" aria-label={copy.indexLabel}>
+              {chapters.map((c, i) => {
+                const { n, text } = splitNumeral(c.label);
+                const glyph = n !== null && n <= 6 ? (`num-${n}` as GlyphName) : null;
+                return (
+                  <li key={c.label} className="r-navindex-row">
+                    <button type="button" className="r-navindex-btn" data-v={c.v} onClick={() => pick(c, i)}>
+                      <span className="r-navindex-num" aria-hidden={glyph ? 'true' : undefined}>
+                        {glyph ? <Glyph name={glyph} size={22} /> : null}
+                      </span>
+                      <span className="r-navindex-label">
+                        {glyph ? <span className="r-sr">{c.label.slice(0, 1)} </span> : null}
+                        {glyph ? text : c.label}
+                      </span>
+                      <span className="r-navindex-go" aria-hidden="true"><Glyph name="chevron-r" size={14} /></span>
+                    </button>
+                  </li>
+                );
+              })}
+              {MOB_LINKS.map((hash, k) => (
+                <li key={hash} className="r-navindex-row r-navmob-link" data-first-link={k === 0 ? '' : undefined}>
+                  <a className="r-navindex-btn" href={hash} onClick={jumpTo(hash)}>
+                    <span className="r-navindex-label">
+                      {hash === '#proof' ? copy.proofs : hash === '#leaderboard' ? copy.leaderboard : copy.faq}
+                    </span>
+                    <span className="r-navindex-go" aria-hidden="true"><Glyph name="chevron-r" size={14} /></span>
+                  </a>
+                </li>
+              ))}
+            </ul>
+          </div>
+        </>
       ) : null}
     </header>
   );

@@ -9,11 +9,20 @@
  * NO PER-FRAME REACT STATE (§3.6). Three things change while the reader scrolls, and none of them
  * commits:
  *   - the crosshair (hairlines, dot, T · P tag) is written from `useFrame` straight to the DOM;
- *   - LOCKED (T 24.6 → 37.2) is a `data-locked` attribute set from the frame, and the digits are
- *     frozen by cloning the printed number into an empty sibling and hiding the live one;
+ *   - LOCKED (T 24.6 → 37.2) is a `data-locked` attribute written from the frame. The frozen digits
+ *     are a burn-settled clone of the live mark, taken when the lock engages; if it engages before
+ *     the first poll has landed (a reload mid-beat) the clone waits for the first value instead of
+ *     freezing the dashes. Neither path is a React setter (§3.6 forbids one in the frame phase);
  *   - the 400 ms slot interpolation pauses while the ladder is moving, and resumes at rest.
- * The 5 s poll does re-render — new digits are new content — and the odometer roll on the changed
- * digits is DotoNum's own (§5.6 item 3).
+ * The 5 s poll does re-render — new digits are new content.
+ *
+ * THE SLOT'S TWO KINDS OF CHANGE. A poll is news: its changed digits roll as DotoNum's odometer
+ * (§5.6 item 3). The 400 ms interpolation tick between polls is the counter running: it swaps the
+ * ones digit in place with no roll (`data-tick="1"`). Rolling every tick left a digit mid-roll in
+ * ~35 % of painted frames, so a still of the hero almost always printed a broken slot. After a
+ * poll, ticks wait SLOT_SETTLE_MS so the roll (0.3 s) and a beat of rest finish before the next
+ * value lands. The printed slot never runs backwards: an interpolation one slot ahead of the next
+ * poll holds until the chain catches up.
  *
  * Every number is a `DotoNum`. The crosshair price is the one exception in form, not in source: it
  * changes every frame, so it is written imperatively with DotoNum's own `splitDotoNum` /
@@ -33,7 +42,39 @@ export const LOCK_T0 = 24.6;
 export const LOCK_T1 = 37.2;
 /** §4.2: the slot is interpolated at 400 ms per slot between 5 s polls. */
 export const SLOT_MS = 400;
-const SLOT_MAX_STEPS = 12;
+/** Polls land every 5 s plus the fetch (~6 s in all), which is ~15 slots of chain at 400 ms. */
+const SLOT_MAX_STEPS = 15;
+/** A poll's roll (0.3 s `pen`) plus 0.2 s of rest before the next interpolated value lands. */
+export const SLOT_SETTLE_MS = 500;
+/** A poll this far BELOW the printed slot is a different chain view, not an overshoot: adopt it. */
+const SLOT_BACKSTEP_MAX = 64;
+
+/** What the left tape prints: the slot, the poll it came from, and whether the last change was a tick. */
+interface SlotShown {
+  /** `data.slot` this state was derived from. */
+  src: number;
+  /** The printed slot, or null for the absent state. */
+  v: number | null;
+  /** Interpolation ticks since `src` landed. */
+  n: number;
+  /** The last change of `v` was an interpolation tick (no roll), not a poll. */
+  tick: boolean;
+}
+
+/** A poll lands: adopt it, never printing the chain going backwards by a slot or two. */
+export function adoptSlot(prev: SlotShown, slot: number): SlotShown {
+  if (!(slot > 0)) return { src: slot, v: null, n: 0, tick: false };
+  const v = prev.v !== null && slot <= prev.v && prev.v - slot < SLOT_BACKSTEP_MAX ? prev.v : slot;
+  return { src: slot, v, n: 0, tick: v === prev.v ? prev.tick : false };
+}
+
+/** One 400 ms interpolation tick. */
+export function tickSlot(prev: SlotShown): SlotShown {
+  if (prev.v === null || prev.n >= SLOT_MAX_STEPS) return prev;
+  const n = prev.n + 1;
+  const next = prev.src + n;
+  return next > prev.v ? { ...prev, n, v: next, tick: true } : { ...prev, n };
+}
 /** §4.2: the crosshair fades after 1.2 s of pointer idle; it spans now − 40 min → now and ±3 %. */
 export const XHAIR_IDLE_MS = 1200;
 export const XHAIR_SPAN_MS = 40 * 60 * 1000;
@@ -93,24 +134,23 @@ export function HudTape({ side, copy, feed: pinned, crosshair, locked, inline }:
   useEffect(() => (hasPinned ? undefined : startIntroFeed()), [hasPinned]);
 
   const root = useRef<HTMLDivElement | null>(null);
-  const live = useRef<HTMLSpanElement | null>(null);
-  const frozen = useRef<HTMLSpanElement | null>(null);
   const chip = useRef<HTMLSpanElement | null>(null);
 
-  // ---- slot interpolation (left tape) -----------------------------------
+  // ---- slot (left tape) ------------------------------------------------------
   const { data, phase } = feed;
-  const [ticks, setTicks] = useState<{ base: number; n: number }>({ base: 0, n: 0 });
-  const steps = ticks.base === data.slot ? ticks.n : 0;
+  const [slotShown, setSlotShown] = useState<SlotShown>(() => adoptSlot({ src: 0, v: null, n: 0, tick: false }, data.slot));
+  // A new poll is adopted during render (derived state), so its digits roll in the same commit.
+  if (slotShown.src !== data.slot) setSlotShown(adoptSlot(slotShown, data.slot));
   const movedAt = useRef(0);
-  const slotNow = useRef(data.slot);
-  useEffect(() => { slotNow.current = data.slot; }, [data.slot]);
+  const polledAt = useRef(0);
+  useEffect(() => { polledAt.current = performance.now(); }, [data.slot]);
 
   useEffect(() => {
     if (side !== 'L' || phase !== 'live' || hasPinned || isShot()) return undefined;
     const id = window.setInterval(() => {
-      if (performance.now() - movedAt.current < SCROLL_REST_MS) return;
-      const base = slotNow.current;
-      setTicks((t) => (t.base === base ? { base, n: Math.min(t.n + 1, SLOT_MAX_STEPS) } : { base, n: 1 }));
+      const now = performance.now();
+      if (now - movedAt.current < SCROLL_REST_MS || now - polledAt.current < SLOT_SETTLE_MS) return;
+      setSlotShown(tickSlot);
     }, SLOT_MS);
     return () => window.clearInterval(id);
   }, [side, phase, hasPinned]);
@@ -133,19 +173,32 @@ export function HudTape({ side, copy, feed: pinned, crosshair, locked, inline }:
   const xT = useRef<HTMLSpanElement | null>(null);
   const xP = useRef<HTMLSpanElement | null>(null);
   const markRef = useRef<number | null>(null);
+  const live = useRef<HTMLSpanElement | null>(null);
+  const frozen = useRef<HTMLSpanElement | null>(null);
+  /** The lock is on but there was no value to freeze yet. */
+  const freezeDue = useRef(false);
   const crossOn = side === 'L' && crosshair !== false && !inline;
+
+  /** Print the live mark into the frozen slot, burn settled. False when there is no value yet. */
+  const freeze = (): boolean => {
+    const from = live.current;
+    const to = frozen.current;
+    if (!from || !to || markRef.current === null) return false;
+    const clone = from.cloneNode(true) as HTMLElement;
+    clone.querySelectorAll('[data-burn]').forEach((n) => n.setAttribute('data-burn', 'on'));
+    to.replaceChildren(...Array.from(clone.childNodes));
+    return true;
+  };
 
   const setLock = (on: boolean) => {
     const el = root.current;
     if (!el || lockOn.current === on) return;
     lockOn.current = on;
-    if (on && live.current && frozen.current) {
-      // Freeze the digits as printed: a clone of the live number, burn settled.
-      const clone = live.current.cloneNode(true) as HTMLElement;
-      clone.querySelectorAll('[data-burn]').forEach((n) => n.setAttribute('data-burn', 'on'));
-      frozen.current.replaceChildren(...Array.from(clone.childNodes));
-    } else if (frozen.current) {
-      frozen.current.replaceChildren();
+    if (on) {
+      freezeDue.current = !freeze();
+    } else {
+      freezeDue.current = false;
+      frozen.current?.replaceChildren();
     }
     el.dataset.locked = on ? '1' : '0';
   };
@@ -198,16 +251,22 @@ export function HudTape({ side, copy, feed: pinned, crosshair, locked, inline }:
     if (off && xRoot.current) xRoot.current.style.display = 'none';
   }, [crossOn]);
 
-  // A pinned specimen shows LOCKED by prop.
-  useEffect(() => {
-    if (locked !== undefined) setLock(locked);
-  });
-
   // ---- values ------------------------------------------------------------
   const markAbsent = phase === 'loading';
   const mark = markAbsent ? null : data.solMark;
-  useEffect(() => { markRef.current = mark; }, [mark]);
-  const slot = data.slot > 0 ? data.slot + steps : null;
+  useEffect(() => {
+    markRef.current = mark;
+    // A lock that engaged before any value had landed freezes on the first one that does.
+    if (freezeDue.current && lockOn.current) freezeDue.current = !freeze();
+  });
+
+  // A pinned specimen shows LOCKED by prop, frozen on its own (possibly changing) mark.
+  useEffect(() => {
+    if (locked === undefined) return;
+    setLock(locked);
+    if (locked) freezeDue.current = !freeze();
+  });
+  const slot = slotShown.v;
 
   const style = inline ? { position: 'relative' as const, top: 'auto', left: 'auto', right: 'auto', justifySelf: 'start' as const } : undefined;
 
@@ -228,7 +287,7 @@ export function HudTape({ side, copy, feed: pinned, crosshair, locked, inline }:
           {side === 'L' ? (
             <>
               <span className="r-hud-k">{copy.slot}</span>
-              <span className="r-hud-v">
+              <span className="r-hud-v" data-tick={slotShown.tick ? '1' : '0'}>
                 <DotoNum
                   value={slot}
                   group

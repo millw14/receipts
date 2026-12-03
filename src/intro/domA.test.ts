@@ -6,9 +6,8 @@
 import { createElement } from 'react';
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { HOLE_CELLS } from '@/stage/camera/keys';
 import { INTRO_FALLBACK, type IntroData } from '@/stage/types';
-import { HudTape, type HudTapeCopy } from './HudTape';
+import { HudTape, type HudTapeCopy, adoptSlot, tickSlot } from './HudTape';
 import { FEED_PITCH_U, feedOffset, holeHeight, insetsFor, type WindowMetrics } from './paperWindow';
 import { INITIAL_FEED, type IntroFeed, reduceFeed } from './useIntroData';
 
@@ -86,13 +85,20 @@ describe('paper window geometry (DESIGN §3.1)', () => {
     w, h, u: w / 1920, cell: w / 120, mcell: w / 24.375, band: null,
   });
 
-  it('every cell state is its HOLE_CELLS count × the cell, at 1440 × 900', () => {
+  // Typed by hand from DESIGN §3.1's table, NOT read from HOLE_CELLS: the engine's own table on
+  // both sides of an equality could never fail (the verifier set hero.top to 20 and it passed).
+  const SPEC = {
+    hero: { top: 26, right: 4, bottom: 2, left: 4 },
+    nav: { top: 7, right: 4, bottom: 2, left: 4 },
+    textL: { top: 7, right: 4, bottom: 2, left: 40 },
+    textR: { top: 7, right: 40, bottom: 2, left: 4 },
+  } as const;
+
+  it('every cell state is DESIGN §3.1\'s cell count × the cell, at 1440 × 900 (cell 12 px)', () => {
     const m = at(1440, 900);
     for (const s of ['hero', 'nav', 'textL', 'textR'] as const) {
-      const c = HOLE_CELLS[s];
-      expect(insetsFor(s, m)).toEqual({
-        top: (c.top ?? 0) * 12, right: c.right * 12, bottom: (c.bottom ?? 0) * 12, left: c.left * 12,
-      });
+      const c = SPEC[s];
+      expect(insetsFor(s, m)).toEqual({ top: c.top * 12, right: c.right * 12, bottom: c.bottom * 12, left: c.left * 12 });
     }
   });
 
@@ -111,5 +117,43 @@ describe('paper window geometry (DESIGN §3.1)', () => {
       expect(f).toBeGreaterThan(-pitch - 1e-9);
       expect(feedOffset(y + 2 * pitch, u)).toBeCloseTo(f, 9);
     }
+  });
+});
+
+describe('HUD slot: interpolation ticks and polls', () => {
+  const empty = { src: 0, v: null, n: 0, tick: false };
+
+  it('a poll is adopted as a POLL (rolls), a tick as a TICK (swaps in place)', () => {
+    const a = adoptSlot(empty, 1000);
+    expect(a).toEqual({ src: 1000, v: 1000, n: 0, tick: false });
+    const b = tickSlot(a);
+    expect(b).toEqual({ src: 1000, v: 1001, n: 1, tick: true });
+    const c = adoptSlot(b, 1013);
+    expect(c).toEqual({ src: 1013, v: 1013, n: 0, tick: false });
+  });
+
+  it('the printed slot never runs backwards by a slot or two, and catches up with the chain', () => {
+    let s = adoptSlot(empty, 1000);
+    for (let i = 0; i < 12; i += 1) s = tickSlot(s);
+    expect(s.v).toBe(1012);
+    s = adoptSlot(s, 1011); // the interpolation ran one slot ahead of the chain
+    expect(s.v).toBe(1012);
+    s = tickSlot(s); // 1012: not ahead of what is printed yet
+    expect(s.v).toBe(1012);
+    s = tickSlot(s);
+    expect(s.v).toBe(1013);
+  });
+
+  it('positive control: a large backwards jump IS adopted, and slot 0 is the absent state', () => {
+    let s = adoptSlot(empty, 5000);
+    s = adoptSlot(s, 1000);
+    expect(s.v).toBe(1000);
+    expect(adoptSlot(s, 0).v).toBeNull();
+  });
+
+  it('interpolation stops at 15 steps past the last poll', () => {
+    let s = adoptSlot(empty, 1000);
+    for (let i = 0; i < 40; i += 1) s = tickSlot(s);
+    expect(s.v).toBe(1015);
   });
 });

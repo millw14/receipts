@@ -77,6 +77,18 @@ export const FEED_PITCH_U = 16;
 export const FEED_RATE = 0.5;
 /** §3.5 / §4.16: under reduced motion the shutter is 0.15 s of opacity only. */
 export const REDUCED_SHUTTER_S = 0.15;
+/**
+ * A blink HOLDS its shut frame for this many animation frames before the open half starts.
+ * §4.16 jumps the scroll "on the closed frame", so that frame has to be PAINTED: the close tween
+ * ends inside a gsap tick, and if the open started in the same tick the screen would go straight
+ * from a ~150 px slit (the last close frame on `toss`) to the first open frame and never show the
+ * window shut. Two frames: the one that writes the shut edges (and fires `onClosed`, where the
+ * caller jumps the scroll), and the next, on which the world re-renders at its new position behind
+ * paper that is still shut.
+ */
+export const SHUT_HOLD_FRAMES = 2;
+/** rAF stops in a hidden tab; the hold never strands the window shut for longer than this. */
+const SHUT_HOLD_MAX_MS = 150;
 
 const ZERO: Insets = { top: 0, right: 0, bottom: 0, left: 0 };
 
@@ -520,14 +532,44 @@ export class PaperWindowEngine implements PaperWindowApi {
     return tl;
   }
 
+  /**
+   * Pause `tl` at `at`, run `onShut` there, and resume only after SHUT_HOLD_FRAMES painted frames.
+   * `addPause` seeks the playhead to exactly `at`, so the closing tween is rendered at its end
+   * value (hole 0, veil 1) before the callback runs, and nothing after `at` renders in that tick.
+   */
+  private holdShutAt(tl: gsap.core.Timeline, at: number, onShut: () => void): void {
+    tl.addPause(at, () => {
+      onShut();
+      let left = SHUT_HOLD_FRAMES;
+      let done = false;
+      let timer = 0;
+      const go = () => {
+        if (done) return;
+        done = true;
+        window.clearTimeout(timer);
+        if (this.playing === tl) tl.resume();
+      };
+      const step = () => {
+        left -= 1;
+        if (left <= 0) go(); else requestAnimationFrame(step);
+      };
+      requestAnimationFrame(step);
+      timer = window.setTimeout(go, SHUT_HOLD_MAX_MS);
+    });
+  }
+
   private veilFade(tl: gsap.core.Timeline, onShut: () => void): void {
     const half = REDUCED_SHUTTER_S / 2;
     const v = this.veil;
     if (v) tl.fromTo(v, { opacity: 0 }, { opacity: 1, duration: half, ease: 'none' });
     else tl.to({}, { duration: half });
-    tl.call(onShut);
-    if (v) tl.to(v, { opacity: 0, duration: half, ease: 'none' });
-    else tl.to({}, { duration: half });
+    // The veil sits at opacity 1 for the held frames; the edges swap behind it.
+    this.holdShutAt(tl, half, () => {
+      if (v) v.style.opacity = '1';
+      onShut();
+    });
+    if (v) tl.to(v, { opacity: 0, duration: half, ease: 'none' }, half);
+    else tl.to({}, { duration: half }, half);
   }
 
   /**
@@ -547,10 +589,19 @@ export class PaperWindowEngine implements PaperWindowApi {
    * The FEED CUT (§3.5) as a PAUSED 0.4-long timeline for `Director.track`: close on `toss` over
    * 0.00–0.45, shut, open on `ink` over 0.55–1.00 to `to`.
    *
-   * `onClosed(dir)` fires on the first frame the hole is under 2 px, in EITHER scrub direction
-   * (`dir` +1 forward, −1 backward), so the camera key is swapped behind a shut window both ways.
-   * A scrub that jumps clean across the shut band in one frame still fires it — once — before the
-   * new edges are written, because a missed key swap would show the wrong world for a whole hold.
+   * `onClosed(side)` tells the caller WHICH SIDE OF THE CUT TO SHOW: +1 the `to` side, −1 the
+   * `from` side. A caller keys from `side` alone and is always right:
+   *   - entering the shut band (the first frame the hole is under 2 px) announces the side the
+   *     scrub is travelling toward: +1 from before the band, −1 from after it;
+   *   - LEAVING the band, or jumping across it in one frame, announces the side now being revealed
+   *     whenever that differs from the last side announced. A scrub that enters the band and backs
+   *     out (0 → 0.5 → 0.3) therefore restores the `from` key, and one that crosses it (0.3 → 0.7)
+   *     announces +1 exactly once.
+   * Every call is made AFTER that frame's edges are written, in the same frame. On entry the
+   * written hole is already shut; on a return it is the first reopening frame, and the frame
+   * painted before it was shut. A one-frame jump clean across the band paints no shut frame at
+   * all — a scrub that fast cannot have one — so the swap lands on the first frame of the new
+   * side, which is still the right key for every frame that side is shown.
    *
    * `from` is the hold state the cut closes from. Omitted, it is the window's state on the first
    * frame the cut moves.
@@ -558,7 +609,10 @@ export class PaperWindowEngine implements PaperWindowApi {
   cut(to: WindowState, onClosed: (dir?: 1 | -1) => void, from?: WindowState): gsap.core.Timeline {
     const st = { p: 0 };
     let src: WindowState | null = from ?? null;
+    /** The band the last frame was in: 0 before the shut band, 1 inside it, 2 after it. */
     let zone: 0 | 1 | 2 = 0;
+    /** The side last announced. A cut starts showing its `from` side. */
+    let shown: 1 | -1 = -1;
     const toss = gsap.parseEase(easeOf('toss'));
     const ink = gsap.parseEase(easeOf('ink'));
     const update = () => {
@@ -590,13 +644,17 @@ export class PaperWindowEngine implements PaperWindowApi {
         }
         z = holeHeight(i, this.m) < HOLE_SHUT_PX ? 1 : p < 0.5 ? 0 : 2;
       }
-      // The shut frame is WRITTEN before the callback runs, so whatever the caller swaps (the
-      // camera key, the chapter's DOM) is swapped behind paper that is already shut.
+      // The frame is WRITTEN before the callback runs, so whatever the caller swaps (the camera
+      // key, the chapter's DOM) lands on the same frame as these edges.
       this.spec = { k: 'raw', i, label };
       this.apply(i, label);
       if (z !== zone) {
-        if (z === 1 || Math.abs(z - zone) === 2) onClosed(z > zone ? 1 : -1);
+        const want: 1 | -1 = z === 0 ? -1 : z === 2 ? 1 : zone === 0 ? 1 : -1;
         zone = z;
+        if (want !== shown) {
+          shown = want;
+          onClosed(want);
+        }
       }
     };
     const tl = gsap.timeline({ paused: true });
@@ -606,8 +664,10 @@ export class PaperWindowEngine implements PaperWindowApi {
 
   /**
    * The SHUTTER BLINK (§4.16), PLAYING: 0.175 s `toss` closed, `onClosed` on the shut frame (the
-   * caller jumps the scroll there), 0.175 s `ink` open — 0.35 s in all. It opens to `to` when
-   * given, else to wherever the ladder asked to be while it was shut.
+   * caller jumps the scroll there), 0.175 s `ink` open — 0.35 s of animation. Between the halves
+   * the shut frame is HELD for SHUT_HOLD_FRAMES painted frames (~33 ms at 60 Hz), so the jump is
+   * made, and the world redrawn, behind a window that is actually on screen shut. It opens to `to`
+   * when given, else to wherever the ladder asked to be while it was shut.
    */
   blink(onClosed: () => void, to?: WindowState): gsap.core.Timeline {
     this.killPlaying();
@@ -632,7 +692,7 @@ export class PaperWindowEngine implements PaperWindowApi {
         ease: easeOf(SHUTTER.close.ease),
         onUpdate: () => this.apply(lerpInsets(from, this.insetsOf('slot'), a.p), fromLabel),
       });
-      tl.call(() => {
+      this.holdShutAt(tl, SHUTTER.close.dur, () => {
         this.apply(this.insetsOf('slot'), 'slot');
         onClosed();
       });
@@ -641,11 +701,13 @@ export class PaperWindowEngine implements PaperWindowApi {
         duration: SHUTTER.open.dur,
         ease: easeOf(SHUTTER.open.ease),
         onUpdate: () => {
+          // The open's first render can coincide with the pause; it must not repaint the label.
+          if (b.p <= 0) return;
           const w = to ? { i: this.insetsOf(to), label: to } : this.wishInsets(fallback);
           this.spec = { k: 'raw', i: w.i, label: w.label };
           this.apply(lerpInsets(this.insetsOf('slot'), w.i, b.p), w.label);
         },
-      });
+      }, SHUTTER.close.dur);
     }
     this.playing = tl;
     return tl;

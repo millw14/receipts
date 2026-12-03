@@ -112,7 +112,10 @@
 .r-pw-strip[data-side="r"] { --hx: 18; left: auto; right: 0; }
 
 /* The tear teeth (§4.0): 8u deep, 16u period, riding the top edge into the hole. The height
-   follows the top inset down to 0, so a `full` window has no teeth floating at the screen top. */
+   follows the top inset down to 0, so a `full` window has no teeth floating at the screen top.
+   They are the top sheet's paper, so they carry its dot grid REGISTERED TO THE VIEWPORT (the
+   panels' grid starts at 0,0 and feeds by --r-feed; this strip starts at win-l, win-t − 1px). In
+   the slot state the teeth lie over the bottom sheet, and a plain strip erased a whole dot row. */
 .r-pw-teeth {
   position: absolute;
   top: 0;
@@ -120,9 +123,31 @@
   right: var(--r-win-r);
   height: min(calc(8 * var(--u) + 1px), var(--r-win-t));
   transform: translateY(calc(var(--r-win-t) - 1px));
-  background: var(--r-paper);
+  background-color: var(--r-paper);
+  background-image: radial-gradient(circle, var(--r-dot) calc(1 * var(--u)), transparent calc(1.2 * var(--u)));
+  background-size: calc(16 * var(--u)) calc(16 * var(--u));
+  background-position: calc(-1 * var(--r-win-l)) calc(var(--r-feed, 0px) - var(--r-win-t) + 1px);
   -webkit-mask: conic-gradient(from -45deg at 50% 100%, #000 90deg, #0000 0) 0 0 / calc(16 * var(--u)) 100%;
   mask: conic-gradient(from -45deg at 50% 100%, #000 90deg, #0000 0) 0 0 / calc(16 * var(--u)) 100%;
+}
+/* The seam. While the hole is open the frame's drop-shadow draws the teeth's hairline against the
+   world; once the window shuts there is paper under the teeth and nothing to draw against, so the
+   torn edge is inked instead: a 1 px band just inside the zigzag (the tooth shape minus itself
+   raised 1.5 px), fading in as --r-win-open falls to 0 and gone while the hole is open. */
+.r-pw-teeth::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--r-ink);
+  opacity: calc((1 - var(--r-win-open, 1)) * 0.5);
+  -webkit-mask:
+    conic-gradient(from -45deg at 50% 100%, #000 90deg, #0000 0) 0 0 / calc(16 * var(--u)) 100%,
+    conic-gradient(from -45deg at 50% calc(100% - 1.5px), #000 90deg, #0000 0) 0 0 / calc(16 * var(--u)) 100%;
+  -webkit-mask-composite: xor;
+  mask:
+    conic-gradient(from -45deg at 50% 100%, #000 90deg, #0000 0) 0 0 / calc(16 * var(--u)) 100%,
+    conic-gradient(from -45deg at 50% calc(100% - 1.5px), #000 90deg, #0000 0) 0 0 / calc(16 * var(--u)) 100%;
+  mask-composite: exclude;
 }
 
 /* Reduced motion's shutter: paper fades over the world and back (§4.16). */
@@ -202,6 +227,13 @@ html[data-r-win="covered"] .r-hud { opacity: 0; }
    floor (18 → Doto, wght 850, odometer roll) and the role size wins here. */
 .r-hud .r-hud-v .r-num { --r-fs: var(--r-fs-hud) !important; }
 .r-hud-v { display: inline-flex; align-items: baseline; line-height: 1; min-width: 0; }
+/* The odometer's clip window is the digit's own line box, which ends on the baseline, so it cut
+   the tails off the thousands separators — at some sub-pixel tops 477,038,893 printed as
+   477.038.893. The window opens downward by the comma's descent and stays shut above, where the
+   rolling digit comes from. */
+.r-hud .r-num-roll { overflow: visible; clip-path: inset(-0.12em -0.3em -0.45em -0.3em); }
+/* An interpolation tick (HudTape `data-tick`) swaps the digit in place; only a poll rolls. */
+.r-hud .r-hud-v[data-tick="1"] .r-num .r-num-roll > .r-num-g { transform: none; transition: none; }
 /* Figures that are not fresh are not printed in the fresh ink: one missed poll (cache) fades a
    step, the fallback column and a never-reached server fade two. The chip says why. */
 .r-hud[data-phase="cache"] .r-hud-v .r-num { --r-num-tone: var(--r-ink-2) !important; }
@@ -221,12 +253,17 @@ html[data-r-win="covered"] .r-hud { opacity: 0; }
   font-family: var(--r-ff-mono), ui-monospace, monospace;
   font-variation-settings: "wdth" 100;
   font-weight: 600;
-  font-size: max(calc(11 * var(--u)), 10px);
+  /* §9.4: no text below 11 px. */
+  font-size: max(calc(11 * var(--u)), 11px);
   letter-spacing: 0.1em;
   text-transform: uppercase;
   color: var(--r-ink);
   white-space: nowrap;
   line-height: 1;
+  /* One width for every label (FALLBACK is the longest), so the right-anchored tape does not
+     change length as the chip goes SYNC → LIVE → CACHED → LOCKED. */
+  min-width: 8.9em;
+  justify-content: center;
 }
 .r-hud-dot {
   position: relative;
@@ -345,7 +382,15 @@ html[data-r-win="covered"] .r-hud { opacity: 0; }
 @media (max-width: 1239.98px) {
   .r-hud[data-side="L"],
   .r-xhair { display: none; }
-  .r-hud { top: calc(var(--r-win-t) + 10px); filter: drop-shadow(0 0 0.6px rgb(34 29 43 / 0.55)); }
+  .r-hud {
+    top: calc(var(--r-win-t) + 10px);
+    filter: drop-shadow(0 0 0.6px rgb(34 29 43 / 0.55));
+    /* The mobile roles are max(N u_m, floor) with no ceiling, and u_m is 100vw / 390: at 1100 px
+       the HUD role is 56 px inside a 28 px tape. Capped here, at the tape height − 6 px and at
+       the label's 430 px value, so every phone keeps DESIGN's number and a tablet stops growing. */
+    --r-fs-hud: min(max(calc(20 * var(--r-um)), 18px), 22px);
+    --r-fs-label: min(max(calc(11 * var(--r-um)), 11px), 12.1px);
+  }
   .r-hud[data-side="R"] { right: calc(var(--r-win-r) + 12px); }
   .r-hud-tape { height: 28px; padding: 0 12px; gap: 8px; }
 }
@@ -397,7 +442,8 @@ html[data-r-win="covered"] .r-hud { opacity: 0; }
   grid-template-columns: 1fr auto 1fr;
   align-items: center;
   height: 100%;
-  padding: 0 12px 0 24px;
+  /* NAV.padX at both ends: the brand and the CTA sit the same distance in from the serrations. */
+  padding: 0 24px;
 }
 .r-navcard-in > * { transition: opacity 0.35s var(--r-ease-ink), transform 0.35s var(--r-ease-ink); }
 .r-navcard[data-entered="0"] .r-navcard-in > * { opacity: 0; transform: translateY(-6px); transition: none; }
@@ -413,9 +459,9 @@ html[data-r-win="covered"] .r-hud { opacity: 0; }
   width: 132px;
   color: var(--r-ink);
   text-decoration: none;
-  border-radius: 2px;
 }
-.r-navcard-brand:focus-visible { outline: 2px solid var(--r-ink); outline-offset: 4px; }
+/* §9.4: every ring in the card is the same square 2 px ink ring at a 2 px offset. */
+.r-navcard-brand:focus-visible { outline: 2px solid var(--r-ink); outline-offset: 2px; }
 .r-navcard-word {
   font-family: var(--r-ff-doto), ui-monospace, monospace;
   font-size: var(--r-fs-brand);
@@ -518,50 +564,106 @@ button.r-link[aria-expanded="true"] .r-navcard-chev { transform: rotate(180deg);
 .r-navindex-btn:focus-visible .r-navindex-go { opacity: 1; transform: none; }
 .r-navindex-btn:focus-visible { outline: 2px solid var(--r-ink); outline-offset: -3px; }
 
-/* Mobile: a 48 px strip (NAV.hCompact), full width, with a menu. */
+/* Mobile: a 48 px strip (NAV.hCompact), full width, with a menu (§9.1). */
 @media (max-width: 1239.98px) {
   .r-navcard {
     --r-k: 0.7px;
+    /* The furniture is authored in --r-k; the type roles are capped at their 430 px values so a
+       tablet on the mobile artboard does not print a 33 px label in a 40 px pill. */
+    --r-fs-label: min(max(calc(11 * var(--r-um)), 11px), 12.1px);
     top: 0;
     left: 0;
     right: 0;
     height: 48px;
     filter: drop-shadow(0 3px 0 rgb(34 29 43 / 0.08));
   }
-  .r-navcard-in { grid-template-columns: 1fr auto auto; gap: 8px; padding: 0 8px 0 16px; }
+  .r-navcard-in { grid-template-columns: 1fr auto auto; gap: 2px; padding: 0 2px 0 16px; }
   .r-navcard-links { display: none; }
-  .r-navcard-brand { width: auto; }
+  /* 44 px tall hit area; the mark and the wordmark are unchanged. */
+  .r-navcard-brand { width: auto; min-height: 44px; }
+  /* §9.1 / §9.4: the CTA pill is EXCLUDED from the strip's 0.7 px --r-k and keeps 40 px, the
+     touch-target floor. */
+  .r-navcard-cta { align-items: center; }
+  .r-navcard-cta .btn { --r-k: calc(40px / 48); min-width: 0; }
+  /* A 44 × 44 target around the 22 px glyph. */
   .r-navcard-menu {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 36px;
-    height: 36px;
+    width: 44px;
+    height: 44px;
+    padding: 0;
     border: 0;
     background: transparent;
     color: var(--r-ink);
     cursor: pointer;
   }
-  .r-navcard-menu:focus-visible { outline: 2px solid var(--r-ink); outline-offset: 0; }
-  .r-navcard-cta .btn { min-width: 0; }
+  .r-navcard-menu:focus-visible { outline: 2px solid var(--r-ink); outline-offset: -4px; }
+
+  /* The fed-down menu panel: the five chapter rows, then PROOFS · LEADERBOARD · FAQ, eight 48 px
+     rows on one grid, numerals and link labels on one left edge. */
+  .r-navcard-scrim {
+    position: absolute;
+    top: 100%;
+    left: 0;
+    right: 0;
+    height: 100vh;
+    background: rgb(34 29 43 / 0.16);
+    animation: r-scrim-in 0.24s linear both;
+  }
+  @keyframes r-scrim-in { from { opacity: 0; } to { opacity: 1; } }
   .r-navcard-mob {
     position: absolute;
     top: 100%;
     left: 0;
     right: 0;
+    max-height: calc(100vh - 48px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
     background: var(--r-paper-hi);
     box-shadow: 0 1px 0 var(--r-hair-2), var(--r-sh-2);
-    padding: 8px 16px 16px;
+    padding: 4px 0 12px;
     animation: r-navindex-in 0.32s var(--r-ease-feed-6) both;
   }
-  .r-navcard-mob .r-navindex { position: static; translate: none; width: auto; box-shadow: none; animation: none; clip-path: none; }
-  .r-navcard-mob-links {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 10px 22px;
-    padding: 10px 2px 12px;
-    font-family: var(--r-ff-mono), ui-monospace, monospace;
-    font-size: var(--r-fs-label);
+  /* The panel's bottom is the previous tear. */
+  .r-navcard-mob::after {
+    content: "";
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: -4px;
+    height: 4px;
+    background: var(--r-paper-hi);
+    -webkit-mask: conic-gradient(from 135deg at 50% 0, #000 90deg, #0000 0) 0 0 / 8px 100%;
+    mask: conic-gradient(from 135deg at 50% 0, #000 90deg, #0000 0) 0 0 / 8px 100%;
+  }
+  .r-navmob-list { list-style: none; margin: 0; padding: 0; }
+  /* The dashed rule runs on the content edge, 16 px in from both sides. */
+  .r-navcard-mob .r-navindex-row + .r-navindex-row { background: none; }
+  .r-navcard-mob .r-navindex-row + .r-navindex-row > .r-navindex-btn {
+    background: linear-gradient(90deg, var(--r-rule) 50%, transparent 0) 0 0 / 6px 1px repeat-x;
+    background-origin: content-box;
+    background-clip: content-box;
+  }
+  .r-navcard-mob .r-navindex-row[data-first-link] > .r-navindex-btn { background: none; }
+  .r-navcard-mob .r-navindex-row[data-first-link] { margin-top: 6px; }
+  .r-navcard-mob .r-navindex-row[data-first-link]::before {
+    content: "";
+    display: block;
+    height: 0;
+    margin: 0 16px 6px;
+    border-top: 1px solid var(--r-hair-2);
+  }
+  .r-navcard-mob .r-navindex-btn {
+    min-height: 48px;
+    padding: 0 16px;
+    font-size: max(var(--r-fs-label), 12px);
+    text-decoration: none;
+  }
+  .r-navcard-mob .r-navindex-go { opacity: 0.55; transform: none; }
+  /* A link row's label starts on the numerals' edge and spans their column. */
+  .r-navcard-mob .r-navmob-link .r-navindex-label {
+    grid-column: 1 / 3;
     letter-spacing: 0.08em;
     text-transform: uppercase;
   }
@@ -670,7 +772,17 @@ button.r-link[aria-expanded="true"] .r-navcard-chev { transform: rotate(180deg);
   left: calc(100% - 624 * var(--u));
   top: calc(300 * var(--u));
   width: calc(560 * var(--u));
+  /* The column runs from 300u down to 16 px above the hole's top edge (416u in the ride). Its
+     content sits at the top while it fits; where the 16 px and 11 px floors make it taller than
+     that band (1280 × 720 left the cue 4.9 px off the tear teeth) the flex-end packing pushes the
+     overflow UP, so the cue never comes closer than 16 px to the edge. */
+  height: calc(116 * var(--u) - 16px);
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
 }
+.r-hero-side > * { flex: none; }
+.r-hero-side::after { content: ""; flex: 1 1 0; }
 /* Two set lines on the desktop artboard; on a phone the measure is too short to break by hand. */
 .r-hero-sub-l { display: block; }
 @media (max-width: 1239.98px) { .r-hero-sub-l { display: inline; } }
@@ -758,8 +870,10 @@ button.r-link[aria-expanded="true"] .r-navcard-chev { transform: rotate(180deg);
   color: var(--r-ink-3);
   white-space: nowrap;
   pointer-events: none;
-  clip-path: inset(calc(-1 * var(--r-win-b)) 0 0 0);
+  clip-path: inset(calc(-1 * var(--r-win-b)) -1em 0 -1em);
 }
+/* The caps sit on clean paper: the strap knocks the dot grid out behind itself. */
+.r-hero-strap > span { padding: 0.2em 0.6em; margin-right: -0.6em; background: var(--r-paper); }
 
 /* Entry: line 2's registration (§4.3 Burn). The duplicate lands 0.35 s after the title. */
 .r-hero[data-in="1"] .r-hero-l2-main { animation: r-l2-main 0.25s linear both; animation-delay: var(--r-l2-delay, 0.35s); }
@@ -777,13 +891,43 @@ button.r-link[aria-expanded="true"] .r-navcard-chev { transform: rotate(180deg);
 .r-hero-strap { transition: opacity 0.5s var(--r-ease-ink) 0.5s; }
 
 @media (max-width: 1239.98px) {
-  .r-hero { --u: var(--r-um); }
-  .r-hero-ride { transform: none; }
-  .r-hero-block { left: calc(16 * var(--r-um)); top: 64px; width: auto; right: calc(16 * var(--r-um)); height: auto; }
+  .r-hero {
+    --u: var(--r-um);
+    /* The mobile roles have no ceiling (u_m = 100vw / 390), so on a tablet on this artboard the
+       title reached 168 px and line 2 ran into the subline. Capped here; every phone width up
+       to 430 keeps DESIGN's value. */
+    --r-fs-hero-title: min(max(calc(64 * var(--r-um)), 52px), 96px);
+    --r-fs-hero-italic: min(max(calc(30 * var(--r-um)), 26px), 44px);
+    --r-fs-subline: min(max(calc(16 * var(--r-um)), 15px), 19px);
+    --r-fs-label: min(max(calc(11 * var(--r-um)), 11px), 12.1px);
+  }
+  /* IN FLOW, in the paper band between the nav strip and the hole (mobileHero's top is 42 % of
+     the height). The headline, line 2 and the subline read as one block from the top; the cue
+     is the window's caption, standing 24 px above the hole, and any spare height of the band
+     falls between the two. The band is the mobileHero state's, not the live edge, so the stack
+     does not reflow while the window opens upward over it. */
+  .r-hero-ride {
+    inset: auto;
+    top: 48px;
+    left: calc(16 * var(--r-um));
+    right: calc(16 * var(--r-um));
+    height: calc(42% - 48px);
+    transform: none;
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+    padding: 18px 0 24px;
+  }
+  .r-hero-block,
+  .r-hero-side { position: relative; left: auto; right: auto; top: auto; width: auto; height: auto; }
+  .r-hero-block { display: block; flex: none; }
+  .r-hero-side { flex: 1 1 auto; display: flex; flex-direction: column; justify-content: flex-start; }
+  .r-hero-side > div { flex: 1 1 auto; display: flex; flex-direction: column; }
+  .r-hero-side::after { content: none; }
   .r-hero-title { position: relative; top: 0; translate: none; font-size: var(--r-fs-hero-title); }
-  .r-hero-l2 { position: relative; left: 0; top: 0; translate: none; margin-top: 14px; font-size: var(--r-fs-hero-italic); line-height: 1.1; }
-  .r-hero-side { left: calc(16 * var(--r-um)); right: calc(16 * var(--r-um)); width: auto; top: calc(64px + 140px); }
-  .r-hero-sub { max-width: none; }
+  .r-hero-l2 { position: relative; left: 0; top: 0; translate: none; margin-top: 0.35em; font-size: var(--r-fs-hero-italic); line-height: 1.1; }
+  .r-hero-sub { max-width: 34em; }
+  .r-hero-cue { align-self: flex-start; margin-top: auto; padding-top: 14px; }
   .r-hero-over,
   .r-hero-strap { display: none; }
 }
@@ -930,7 +1074,8 @@ button.r-link[aria-expanded="true"] .r-navcard-chev { transform: rotate(180deg);
 
 .r-loader-skip {
   position: fixed;
-  right: calc(32 * var(--u));
+  /* Clear of the tractor strip (band 1, the outer 32u) by 16u. */
+  right: calc(48 * var(--u));
   bottom: calc(28 * var(--u));
   pointer-events: auto;
   font-family: var(--r-ff-mono), ui-monospace, monospace;
@@ -946,6 +1091,19 @@ button.r-link[aria-expanded="true"] .r-navcard-chev { transform: rotate(180deg);
 .r-loader[data-phase="exit"] .r-loader-skip { opacity: 0; pointer-events: none; }
 
 .r-loader[data-phase="gone"] { display: none; }
+
+/* Mobile artboard: the loader is drawn in the mobile unit (it collapsed to 2–3 px of padding in
+   the desktop u at 390), held at its 390 px scale on wider tablets, with its type capped at the
+   430 px values. The skip link is a 44 px target with a 16 px gutter. */
+@media (max-width: 1239.98px) {
+  .r-loader {
+    --u: min(var(--r-um), 1px);
+    --r-fs-label: min(max(calc(11 * var(--r-um)), 11px), 12.1px);
+    --r-fs-caption: min(max(calc(20 * var(--r-um)), 18px), 22.1px);
+  }
+  .r-loader-skip { right: 16px; bottom: 12px; }
+  .r-loader-skip .r-link { display: inline-flex; align-items: center; min-height: 44px; }
+}
 
 @media (prefers-reduced-motion: reduce) {
   .r-loader-head,
