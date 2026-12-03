@@ -345,9 +345,13 @@ export const CLOUD_CURLS: ReadonlyArray<{ end: -1 | 1; deg: number }> = [
  * (art direction POLISH "cloud curl", 8–15° over the last 15 %). Which end, and how far, are
  * authored per shipped cloud (CLOUD_CURLS); any other outline takes them from a seeded stream
  * of its own, so the outline before the bend is unchanged either way.
- * It is a bend IN the strip's plane (a silhouette), not a 3D roll: K0's sun is behind the
- * clouds, so a rolled-over underside would face away from the light and the "lit sliver" a
- * 3D curl promises would draw in the same explicit shade as the rest of the strip.
+ * It is a bend IN the strip's plane (a silhouette), not a 3D roll or twist, because the
+ * brief's "sliver of the lit face" cannot be drawn at K0 by any 8–15° turn: K0's sun (az −18°,
+ * el 10°) is behind the clouds (front face · sun = −0.937), and a face must turn >= 69.5° from
+ * the strip's front, about any axis, before it is both lit and seen from K0's eye (a sphere
+ * sweep of normals at 0.25° × 0.5°, for clouds 1 and 2). A 3D curl of 8–15° would draw in the
+ * same explicit shade as the rest of the strip, i.e. change nothing; the in-plane bend at least
+ * gives the torn end the lift of a curling receipt.
  */
 export const CLOUD_CURL = { deg: [8, 15] as const, span: 0.15 } as const;
 
