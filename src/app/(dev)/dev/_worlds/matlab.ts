@@ -1965,6 +1965,25 @@ export default async function createWorld(opts: WorldOpts): Promise<World> {
   const VISIBLE_DIFF = 8;
 
   /**
+   * DESIGN §1.7's 1.0 m, WRITTEN OUT HERE AND NOT IMPORTED — and the difference is an
+   * acceptance that can fail.
+   *
+   * This probe used to count "within the band" against `STIPPLE_BAND_M`, the shader's own
+   * constant, which makes the percentage half of accept (4a) VACUOUS: widen the shader's
+   * band and the bar widens with it. Measured, with nothing else changed —
+   *
+   *     shader STIPPLE_BAND_M   withinPct (old, vs the shader's own)   maxM
+   *     1.0                     99.99074 %                            1.0471 m
+   *     1.6                     99.99823 %                            1.6103 m
+   *
+   * — the percentage goes UP as the band gets 60 % too wide. (The `max ≤ 1.25 m` half was
+   * always sound: 1.6103 fails it. But half an accept is not an accept.) A probe must not
+   * take its bar from the thing it is measuring, so §1.7's metre is written here as a
+   * literal and `bandMatchesDesign` reports whether the shader still agrees with it.
+   */
+  const ACCEPT_BAND_M = 1.0;
+
+  /**
    * Accept (4a): the stipple is visible ONLY within 1.0 m of a cast-shadow edge.
    *
    * Render the frame with the stipple on and with it off, take every pixel the stipple
@@ -2002,7 +2021,9 @@ export default async function createWorld(opts: WorldOpts): Promise<World> {
   function stippleBand(): {
     withinPct: number; p50M: number; p90M: number; p95M: number;
     changedPct: number; maxM: number; p99M: number; meanM: number;
-    samples: number; excluded: number; bandM: number; edgePoints: number;
+    samples: number; excluded: number; edgePoints: number;
+    /** The shader's own band radius, and DESIGN §1.7's metre as this probe writes it. */
+    bandM: number; acceptBandM: number; bandMatchesDesign: boolean;
     far: { m: number; d: number; ideal: number; tape: boolean; margin: boolean; px: number[]; xz: number[] }[];
     farInFrame: { m: number; d: number; ideal: number; tape: boolean; margin: boolean; px: number[]; xz: number[] }[];
     farOnTapePct: number;
@@ -2043,7 +2064,9 @@ export default async function createWorld(opts: WorldOpts): Promise<World> {
       withinPct: NaN, p50M: NaN, p90M: NaN, p95M: NaN, far: [], farInFrame: [],
       farOnTapePct: NaN, poly: [],
       changedPct: 0, maxM: NaN, p99M: NaN, meanM: NaN, samples: 0, excluded: 0,
-      bandM: STIPPLE_BAND_M, edgePoints: 0, beyond: 0, beyondAtFrameEdge: 0,
+      bandM: STIPPLE_BAND_M, acceptBandM: ACCEPT_BAND_M,
+      bandMatchesDesign: STIPPLE_BAND_M === ACCEPT_BAND_M,
+      edgePoints: 0, beyond: 0, beyondAtFrameEdge: 0,
       hull: { withinPct: NaN, p95M: NaN, maxM: NaN },
       frameOnly: { withinPct: NaN, p95M: NaN, p99M: NaN, maxM: NaN },
       inFrame: {
@@ -2100,7 +2123,7 @@ export default async function createWorld(opts: WorldOpts): Promise<World> {
       const margin = ix < FRAME_MARGIN_PX || iy < FRAME_MARGIN_PX
         || ix >= on.w - FRAME_MARGIN_PX || iy >= on.h - FRAME_MARGIN_PX;
       atMargin.push(margin);
-      if (sd > STIPPLE_BAND_M) {
+      if (sd > ACCEPT_BAND_M) {
         onTapeFar += r.tape ? 1 : 0;
         if (margin) farAtFrameEdge += 1;
         far.push({
@@ -2131,7 +2154,7 @@ export default async function createWorld(opts: WorldOpts): Promise<World> {
     const frq = pick(frameSorted);
     const fq = pick(inF);
     const inBand = (xs: number[]) =>
-      (xs.length ? (xs.filter((x) => x <= STIPPLE_BAND_M).length / xs.length) * 100 : NaN);
+      (xs.length ? (xs.filter((x) => x <= ACCEPT_BAND_M).length / xs.length) * 100 : NaN);
     const within = inBand(sorted);
 
     far.sort((a, b) => Math.abs(b.m) - Math.abs(a.m));
@@ -2139,7 +2162,7 @@ export default async function createWorld(opts: WorldOpts): Promise<World> {
       visible: {
         minDiff: VISIBLE_DIFF,
         changedPct: (vis.length / d.n) * 100,
-        withinPct: vis.length ? (vis.filter((x) => x <= STIPPLE_BAND_M).length / vis.length) * 100 : NaN,
+        withinPct: vis.length ? (vis.filter((x) => x <= ACCEPT_BAND_M).length / vis.length) * 100 : NaN,
         samples: vis.length,
         p50M: vq(0.5),
         p95M: vq(0.95),
@@ -2165,6 +2188,8 @@ export default async function createWorld(opts: WorldOpts): Promise<World> {
       excluded,
       edgePoints: edgeCount,
       bandM: STIPPLE_BAND_M,
+      acceptBandM: ACCEPT_BAND_M,
+      bandMatchesDesign: STIPPLE_BAND_M === ACCEPT_BAND_M,
       hull: {
         withinPct: inBand(hullSorted),
         p95M: hq(0.95),
