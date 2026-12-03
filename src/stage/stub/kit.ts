@@ -3,7 +3,7 @@
  * Owner `core`. Every box and anchor position is DESIGN §1.3's.
  */
 import * as THREE from 'three';
-import { anchorPct } from '../story';
+import { anchorPct, CANDLE_COUNT } from '../story';
 import type {
   BoardProp, CandlesProp, CoinsProp, CreateBoard, CreateCandles, CreateCoins, CreateCrowd,
   CreateDeskSet, CreateFinishTapes, CreateGate, CreateHorizon, CreateOldRoads, CreatePlumb,
@@ -11,7 +11,7 @@ import type {
   DeskSetProp, FinishTapesProp, GateProp, HorizonProp, OldRoadsProp, PlumbProp, PrintBlocksProp,
   SpikeProp, StampProp, TapeProp,
 } from '../types';
-import { stubProp, stubPropNoAnchors } from './prop';
+import { stubProp, stubPropNoAnchors, type Box } from './prop';
 
 /** DESIGN §1.4: `uPrintFront` is held at 6.0 m through the hero and CLAMPED at 24.5 m. */
 export const PRINT_FRONT_START = 6.0;
@@ -60,6 +60,10 @@ export const createTape: CreateTape = (m) => {
     },
     m,
     0xf3f0e8,
+    [
+      [[-4, 3.0, 0.88], [4, 10.0, 0.92]],    // the hanging face at z 0.9, y 3..10
+      [[-4, 0.01, 2.1], [4, 0.03, 84]],      // the flat run on the ground, 0.02 thick
+    ],
   );
   const uPrintFront = { value: PRINT_FRONT_START };
   const prop: TapeProp = {
@@ -140,6 +144,13 @@ export const createGate: CreateGate = (m) => {
       counter: [-6.9, 6.7, 26],   // P1 split-flap, 2.4 x 1.4 at y 6.0..7.4
     },
     m,
+    0xbdb5ae,
+    [
+      [[-7.25, 0, 25.65], [-6.55, 15.0, 26.35]],    // leg L, 0.7 x 15.0 x 0.7 at x -6.9
+      [[6.55, 0, 25.65], [7.25, 15.0, 26.35]],      // leg R
+      [[-7.40, 15.0, 25.55], [7.40, 15.9, 26.45]],  // beam, 14.8 x 0.9 x 0.9
+      [[-8.10, 6.0, 25.9], [-5.70, 7.4, 26.1]],     // P1 counter, 2.4 x 1.4
+    ],
   );
   const prop: GateProp = { ...base, setRaise() {}, setCounter() {} };
   return prop;
@@ -152,6 +163,11 @@ export const createStamp: CreateStamp = (m) => {
     [[-2.70, 0, 25.10], [2.70, 16.00, 26.90]],
     { mid: [0, 7.0, 26], rest: [0, 5.5, 26], contact: [0, 0.06, 26] },
     m,
+    0xbdb5ae,
+    [
+      [[-2.70, 5.85, 25.10], [2.70, 8.85, 26.90]],   // body 5.4 x 3.0 x 1.8, above the die
+      [[-2.50, 5.50, 25.20], [2.50, 5.85, 26.80]],   // die 5.0 x 0.35 x 1.6, bottom at rest y 5.5
+    ],
   );
   const prop: StampProp = { ...base, setDrop() {}, setSquash() {} };
   return prop;
@@ -164,6 +180,12 @@ export const createBoard: CreateBoard = (m) => {
     [[-4.75, 0, 28.65], [4.75, 6.30, 28.95]],
     { center: [0, 5.2, 28.8], L: [-4.5, 5.2, 28.8], R: [4.5, 5.2, 28.8], plumbTop: [2.4, 4.1, 28.8] },
     m,
+    0xbdb5ae,
+    [
+      [[-4.50, 4.10, 28.65], [4.50, 6.30, 28.95]],   // board 9.0 x 2.2 x 0.3, centre y 5.2
+      [[-4.75, 0, 28.65], [-4.45, 4.10, 28.95]],     // post L, 0.3 x 4.1 x 0.3 at x -4.6
+      [[4.45, 0, 28.65], [4.75, 4.10, 28.95]],       // post R
+    ],
   );
   const prop: BoardProp = { ...base, setRaise() {}, setText() {}, setLock() {} };
   return prop;
@@ -182,8 +204,18 @@ export const createPlumb: CreatePlumb = (m) => {
 };
 
 // ---- candles: 40 instanced, body 1.0 x h x 1.0, z_i = 34 + 1.1i ----
-export const createCandles: CreateCandles = (m, _s) => {
-  void _s;
+export const createCandles: CreateCandles = (m, s) => {
+  // 40 bodies, 1.0 x h x 1.0, each at its own z. The real heights come from the STORY, so the
+  // stub uses `s.candles` when it has them and §4.8's anchor curve when it does not — never
+  // one solid 44 m wall down the road, which is what an AABB blockout would be here.
+  const parts: Box[] = [];
+  for (let i = 0; i < CANDLE_COUNT; i += 1) {
+    const c = s.candles[i];
+    const pct = c ? ((Math.max(c.o, c.c) - s.entry) / s.entry) * 100 : anchorPct(i);
+    const lowPct = c ? ((Math.min(c.o, c.c) - s.entry) / s.entry) * 100 : Math.min(anchorPct(i), 0);
+    const z = candleZ(i);
+    parts.push([[-0.5, Math.min(candleY(lowPct), candleY(pct)), z - 0.5], [0.5, Math.max(candleY(pct), candleY(lowPct) + 0.1), z + 0.5]]);
+  }
   const base = stubProp<'c0' | 'c20' | 'c31top' | 'c39'>(
     'candles',
     [[-0.50, 0, 33.50], [0.50, candleY(8.04), 77.40]],
@@ -195,6 +227,7 @@ export const createCandles: CreateCandles = (m, _s) => {
     },
     m,
     0x2f7f57,
+    parts,
   );
   const prop: CandlesProp = { ...base, setPopped() {}, setOutcomeInk() {} };
   return prop;
@@ -207,6 +240,15 @@ export const createFinishTapes: CreateFinishTapes = (m) => {
     [[-4.50, 0, 33.40], [4.50, 14.32, 80.10]],
     { tpStart: [0, 14.2, 33.5], tpEnd: [0, 14.2, 80.0], slStart: [0, 3.4, 33.5] },
     m,
+    0xbdb5ae,
+    [
+      [[-4.40, 14.14, 33.5], [4.40, 14.26, 80.0]],   // target ribbon at y 14.2, 0.12 tall
+      [[-4.40, 3.34, 33.5], [4.40, 3.46, 80.0]],     // stop ribbon at y 3.4
+      [[-4.52, 0, 33.38], [-4.28, 14.26, 33.62]],    // poles ONLY at z 33.5 and 80.0, x +-4.4
+      [[4.28, 0, 33.38], [4.52, 14.26, 33.62]],
+      [[-4.52, 0, 79.88], [-4.28, 14.26, 80.12]],
+      [[4.28, 0, 79.88], [4.52, 14.26, 80.12]],
+    ],
   );
   const prop: FinishTapesProp = { ...base, setRaise() {}, setSnap() {} };
   return prop;
@@ -234,6 +276,16 @@ export const createSpike: CreateSpike = (m, _names, _seed) => {
     },
     m,
     0xe6e1ec,
+    [
+      [[-1.20, 0, 90.80], [1.20, 0.30, 93.20]],      // base disc r 1.20 x 0.30
+      [[-0.15, 0.30, 91.85], [0.15, 15.0, 92.15]],   // pin r 0.15 x 15.0
+      // 25 slips, 3.00 x 1.60 x 0.02, at y = 0.45 + 0.42i. The AABB of all this is 3.2 x 15
+      // x 3.2 of mostly air, 9 m in front of K0 — see the note in stubProp.
+      ...Array.from({ length: 25 }, (_, i): Box => [
+        [-1.50, slipY(i) - 0.01, 92.0 - 0.80],
+        [1.50, slipY(i) + 0.01, 92.0 + 0.80],
+      ]),
+    ],
   );
   const prop: SpikeProp = {
     ...base,

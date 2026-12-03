@@ -40,7 +40,7 @@ export default function DevWindowPage() {
       <ViewSlot owner="domA" />
       <div
         style={{
-          position: 'fixed', left: 8, bottom: 8, zIndex: 60, padding: '4px 7px',
+          position: 'fixed', right: 8, bottom: 8, zIndex: 60, padding: '4px 7px',
           background: 'rgba(236,234,228,.86)', border: '1px solid #16112B',
         }}
       >

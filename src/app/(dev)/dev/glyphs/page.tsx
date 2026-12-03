@@ -49,13 +49,19 @@ function Glyph({ g, onDone }: { g: StubGlyph; onDone(name: string, ms: number): 
       { duration: DRAW_MS, easing: 'cubic-bezier(.35,0,.65,1)', fill: 'forwards' },
     );
     let done = false;
+    /**
+     * Only a REAL finish counts. The first version also reported on `anim.finished`'s
+     * rejection, and StrictMode's mount → unmount → mount cancels the first animation: every
+     * glyph came back at 2.5 ms, which would have passed `dsys`'s "draws on in <= 0.6 s" gate
+     * no matter how slow the real draw was. A cancelled animation reports nothing; the
+     * remount's own animation reports instead, and `onDone` de-dupes by name.
+     */
     const finish = () => {
-      if (done) return;
+      if (done || anim.playState !== 'finished') return;
       done = true;
       onDone(g.name, performance.now() - t0);
     };
     anim.addEventListener('finish', finish);
-    void anim.finished.then(finish).catch(() => finish());
     return () => { anim.removeEventListener('finish', finish); anim.cancel(); };
   }, [g.name, onDone]);
 

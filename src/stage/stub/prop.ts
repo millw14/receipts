@@ -86,21 +86,36 @@ export function stubProp<A extends string>(
   anchors: Record<A, Vec3>,
   m?: Mats,
   lit: THREE.ColorRepresentation = 0xbdb5ae,
+  parts?: readonly Box[],
 ): Prop<A> {
-  const [lo, hi] = box;
-  const size: Vec3 = [Math.max(hi[0] - lo[0], 1e-4), Math.max(hi[1] - lo[1], 1e-4), Math.max(hi[2] - lo[2], 1e-4)];
-
   const root = new THREE.Object3D();
   root.name = prop;
 
-  const geometry = new THREE.BoxGeometry(size[0], size[1], size[2]);
   const material: THREE.Material = m ? m.make({ lit, bite: 0.9 }) : lambert(lit);
-  const mesh = new THREE.Mesh(geometry, material);
-  mesh.name = `${prop}.stub`;
-  mesh.position.set((lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, (lo[2] + hi[2]) / 2);
-  mesh.castShadow = true;
-  mesh.receiveShadow = true;
-  root.add(mesh);
+  const geometries: THREE.BufferGeometry[] = [];
+
+  // `parts` overrides the single AABB block. A prop whose bounding box is mostly AIR — the
+  // spike (a 0.3 m pin and 25 sheets of 0.02 in a 3.2 x 15 x 3.2 box), the tape (a ribbon in
+  // a 10 m slab), the gate, the candles — must be stubbed part by part. The first road shot
+  // had the spike's solid AABB standing 9 m in front of K0 and hiding the entire hero; a
+  // blockout that occludes the shot is worse than no blockout, because an owner reads it as
+  // their own prop being wrong. The declared `box` stays the prop's AABB either way.
+  const blocks: readonly Box[] = parts && parts.length > 0 ? parts : [box];
+  blocks.forEach(([lo, hi], i) => {
+    const size: Vec3 = [
+      Math.max(hi[0] - lo[0], 1e-3),
+      Math.max(hi[1] - lo[1], 1e-3),
+      Math.max(hi[2] - lo[2], 1e-3),
+    ];
+    const geometry = new THREE.BoxGeometry(size[0], size[1], size[2]);
+    geometries.push(geometry);
+    const mesh = new THREE.Mesh(geometry, material);
+    mesh.name = blocks.length === 1 ? `${prop}.stub` : `${prop}.stub${i}`;
+    mesh.position.set((lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, (lo[2] + hi[2]) / 2);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    root.add(mesh);
+  });
 
   const built = {} as Record<A, THREE.Object3D>;
   for (const key of Object.keys(anchors) as A[]) {
@@ -114,7 +129,7 @@ export function stubProp<A extends string>(
     anchors: built,
     outlines: null,
     dispose() {
-      geometry.dispose();
+      for (const g of geometries) g.dispose();
       if (!m) material.dispose();
       root.clear();
     },

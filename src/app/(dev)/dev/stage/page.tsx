@@ -115,11 +115,22 @@ export default function DevStagePage() {
     let offProgress: (() => void) | null = null;
     let world: World | null = null;
 
-    // The ladder subscriber: V from window scroll, then T into the world and the rig. This is
-    // the harness's stand-in for `road`'s wiring, at DESIGN §3.6's ladder priority.
+    /**
+     * The ladder subscriber: V from window scroll, then T into the world. This is the
+     * harness's stand-in for `road`'s wiring, at DESIGN §3.6's ladder priority (0).
+     *
+     * It returns EARLY when V has not moved, and it must. The first version marked the frame
+     * dirty unconditionally, and `__rcpt.fps(120)` on the still test scene reported
+     * `skippedPct: 0` with 60 rendered frames a second — the harness was defeating the very
+     * render-on-demand gate it exists to measure. A still page now draws at the loop's forced
+     * floor (one frame every 11th skip) and `skippedPct` reads ~91.
+     */
+    let lastV = Number.NaN;
     const onScrollFrame = () => {
       if (!world) return;
       const V = window.scrollY / Math.max(window.innerHeight, 1);
+      if (V === lastV) return;
+      lastV = V;
       const s = ladder.at(V);
       stage.setT(s.T);
       world.setTime(s.T);
@@ -203,7 +214,7 @@ export default function DevStagePage() {
       <div
         data-rcpt-hud=""
         style={{
-          position: 'fixed', left: 8, bottom: 8, zIndex: 60,
+          position: 'fixed', right: 8, bottom: 8, zIndex: 60,
           padding: '4px 7px', background: 'rgba(236,234,228,.86)',
           border: '1px solid #16112B', whiteSpace: 'pre',
         }}

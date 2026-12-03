@@ -56,6 +56,24 @@ describe('stub world', () => {
     w.dispose();
   });
 
+  /**
+   * `World.parts` keyed by root name. This is the member kitA, kitB and domC read in their own
+   * P0 accept commands (`parts.blocks.uPrintFront`, `parts.printer.profileAt(-12.2)`,
+   * `parts.spike.flick(…)`), and BUILD-PLAN §4's `World` does not declare it — so the key
+   * SPELLINGS are pinned here, in core's own test, before three owners build against them.
+   */
+  it('exposes every prop and figure on parts, keyed as the kit accepts spell it', async () => {
+    const w = createStubRoadWorld();
+    await w.build(ctx());
+    for (const key of [
+      'printer', 'tape', 'blocks', 'desk', 'gate', 'stamp', 'board', 'plumb',
+      'candles', 'finishTapes', 'spike', 'horizon', 'caller', 'auditor',
+    ]) {
+      expect(w.parts[key], key).toBeDefined();
+    }
+    w.dispose();
+  });
+
   it('moves the camera when setTime is called', async () => {
     const w = createStubRoadWorld();
     await w.build(ctx());

@@ -85,6 +85,10 @@ export default function createWorld(opts: WorldOpts): World {
     bgScene: null,
     camera,
     anchors,
+    // The test scene has no §4 props, so its `parts` bag holds only the box. An owner who
+    // reaches for `parts.printer` here gets `undefined`, not a fake printer: `?world=road`
+    // is where the stub kit lives.
+    parts: { box },
     async build(_ctx: BuildCtx) {
       void _ctx;
       await Promise.resolve();

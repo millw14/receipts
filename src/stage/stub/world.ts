@@ -65,11 +65,20 @@ export function createStubRoadWorld(opts: StubWorldOpts = {}): World & { readonl
   const anchors = new Map<string, THREE.Object3D>();
   const props: Array<Prop<string>> = [];
 
+  /**
+   * `World.parts`, keyed by root name. Derived from the props themselves rather than written
+   * out by hand, so the key an owner's accept reads (`parts.blocks`) is by construction the
+   * same string as the root name their `only=blocks` filter matches — two lists that can
+   * drift apart are two chances to be wrong.
+   */
+  const parts: Record<string, unknown> = {};
+
   // Generic so the prop's own type survives: `add(createTape(m))` is a `TapeProp`, not a
   // widened `Prop<string>`, and `createPrintBlocks` can still take it.
   function add<P extends Prop<string>>(p: P, into: THREE.Scene = scene): P {
     into.add(p.root);
     props.push(p);
+    parts[p.root.name] = p;
     for (const [name, obj] of Object.entries(p.anchors)) {
       anchors.set(obj.name || `${p.root.name}.${name}`, obj);
     }
@@ -118,6 +127,7 @@ export function createStubRoadWorld(opts: StubWorldOpts = {}): World & { readonl
   auditor.setRest(AUDITOR_REST);
   scene.add(auditor.root);
   for (const f of [caller, auditor]) {
+    parts[f.spec.id] = f;
     for (const [name, o] of Object.entries(f.bones)) anchors.set(`${f.spec.id}.${name}`, o);
     for (const [name, o] of Object.entries(f.sockets)) anchors.set(`${f.spec.id}.${name}`, o);
   }
@@ -146,6 +156,7 @@ export function createStubRoadWorld(opts: StubWorldOpts = {}): World & { readonl
     bgScene,
     camera,
     anchors,
+    parts,
     rig,
     async build(ctx: BuildCtx) {
       if (!built) {

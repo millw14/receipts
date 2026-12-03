@@ -123,6 +123,25 @@ export interface World {
   readonly id: WorldId;
   readonly scene: THREE.Scene; readonly bgScene: THREE.Scene | null; readonly camera: THREE.PerspectiveCamera;
   readonly anchors: Map<string, THREE.Object3D>;  // printerSlot, pad, audHead, callerHead, c31top, phone, spikeTop, …
+  /**
+   * Every prop and figure the world built, keyed by its ROOT NAME: `printer`, `tape`,
+   * `blocks`, `desk`, `gate`, `stamp`, `board`, `plumb`, `candles`, `finishTapes`, `spike`,
+   * `horizon`, `oldRoads`, `crowd`, `coins`, `caller`, `auditor`. Same spellings as
+   * `/dev/stage?only=`.
+   *
+   * BUILD-PLAN §4's `World` omits this member, but §5's kitA, kitB and domC acceptance
+   * commands all read `__rcpt.stage.worlds[0].parts.<name>` — `parts.blocks.uPrintFront`,
+   * `parts.printer.profileAt(-12.2)`, `parts.spike.flick(…)` — and §4's own
+   * `buildWorldTimeline(world, ladder, parts)` takes the same bag as its third argument.
+   * Three P0 owners cannot run their accept without it, so it is declared here, typed
+   * exactly as §4 types that argument. See ERRATA.
+   *
+   * `unknown`, not a union of prop types: a value's real type is the return type of the
+   * factory that built it, and that factory belongs to a kit owner, not to the contract.
+   * Narrow at the use site — `world.parts.spike as SpikeProp` — so adding a prop never
+   * reopens this file.
+   */
+  readonly parts: Readonly<Record<string, unknown>>;
   build(ctx: BuildCtx): Promise<void>;
   setTime(T: number): void;                       // pure in T: camera, light, props, figures. Continuous across feed cuts
   update(dt: number, norm: number, pointer: BusMap['pointer']): boolean; // wall-clock only; returns true if anything moved

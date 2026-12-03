@@ -33,6 +33,15 @@ const DEV_PAGES = process.env.NEXT_PUBLIC_DEV_PAGES === '1';
 export const DEV_PAPER = '#ECEAE4';
 export const DEV_INK = '#16112B';
 
+/**
+ * Above everything the app can stack. Measured, not guessed: `Nav` is `sticky z-40` and
+ * `DemoPill` is `fixed z-[80]`, and the first `w0-stage.png` had the nav sitting on top of
+ * the canvas with a backdrop at 30. These two are the largest 32-bit values, so no future
+ * app z-index can climb over the harness and quietly put chrome back into a gate shot.
+ */
+const Z_BACKDROP = 2147483646;
+const Z_PAGE = 2147483647;
+
 export default function DevLayout({ children }: { children: ReactNode }) {
   if (process.env.NODE_ENV === 'production' && !DEV_PAGES) notFound();
 
@@ -41,13 +50,13 @@ export default function DevLayout({ children }: { children: ReactNode }) {
       {/* Opaque backdrop: hides the app's nav, footer and ink field. Below the canvas. */}
       <div
         aria-hidden
-        style={{ position: 'fixed', inset: 0, zIndex: 30, background: DEV_PAPER }}
+        style={{ position: 'fixed', inset: 0, zIndex: Z_BACKDROP, background: DEV_PAPER }}
       />
       <div
         data-rcpt-dev=""
         style={{
           position: 'relative',
-          zIndex: 50,
+          zIndex: Z_PAGE,
           minHeight: '100vh',
           color: DEV_INK,
           font: '400 13px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace',
