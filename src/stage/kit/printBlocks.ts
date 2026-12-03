@@ -588,8 +588,18 @@ export function createPrintBlocksKit(
       ? new THREE.InstancedMesh(geo, mat, count)
       : new THREE.Mesh(geo, mat);
     mesh.name = `blocks.${id}${count > 0 ? '' : row > 0 ? `.${row}` : ''}`;
+    // It casts nothing — a 0.03 m decal casting its own shadow would only double the sheet's.
     mesh.castShadow = false;
-    mesh.receiveShadow = false;
+    /**
+     * It RECEIVES, though, because it is a patch of a sheet that receives. Shipped with
+     * `false`, the printer's 71 m shadow at T 0 fell on the tape and not on the print, so
+     * every block floated over the shadowed road as a bright band: measured at K0, tape under
+     * the shadow L* 50.31 against the B2 quad sitting on it at L* 95.24, with the unshadowed
+     * road beyond at 95.89. Six of those bands across the road is the striping it produced.
+     * Acne is not a risk here: the quad stands 0.03 m ABOVE the only thing near it, so the
+     * sheet cannot shadow it, and §1.6's normalBias 0.02 covers the rest.
+     */
+    mesh.receiveShadow = true;
     // A decal quad is coplanar with the sheet it prints on: offset it toward the lens rather
     // than relying on the 0.01 m it already stands off, which is under a shadow-map texel.
     mat.polygonOffset = true;
