@@ -42,7 +42,7 @@ import { createSkyDome } from '@/stage/materials/SkyDome';
 import { CANVAS_FONT_TUPLES, ensureCanvasFonts } from '@/stage/textures/canvasText';
 import { createCameraRig, SUN_COLOR, SUN_INTENSITY, SUN_T0, SHADOW_BIAS, SHADOW_NORMAL_BIAS, sunDirection } from '@/stage/stub';
 import { createGate } from '@/stage/kit/gate';
-import { createStamp } from '@/stage/kit/stamp';
+import { createStamp, SLAM, slamDrop, slamSquash } from '@/stage/kit/stamp';
 import { createBoard } from '@/stage/kit/board';
 import { createPlumb } from '@/stage/kit/plumb';
 import { createCandles } from '@/stage/kit/candles';
@@ -224,10 +224,19 @@ export default function createWorld(opts: WorldOpts): World {
     const gateRaise = span(T, 13.6, 15.4) * (1 - span(T, 27.0, 27.6));
     // §1.3 / §4.7: the board rises T 21.0–22.2 and folds flat with the gate.
     const boardRaise = span(T, 21.0, 22.2) * (1 - span(T, 27.0, 27.6));
-    // §4.6: the slam is T 18.9 over 0.30 path-s, a 0.94 squash for 0.06 s, hold 0.4 s, then
-    // the lift T 19.5–20.4.
-    const drop = span(T, 18.9, 19.2) * (1 - span(T, 19.5, 20.4));
-    const squash = T >= 19.2 && T < 19.26 ? 0.94 : 1;
+    /**
+     * §4.6 / DESIGN:1289, RULED 2026-12-03: **T 18.9 IS CONTACT.** The 0.30 path-s fall
+     * therefore runs 18.60 → 18.90, the 0.94 squash follows it at contact over
+     * 18.90 → 18.96, and the 0.4 path-s hold ends at 19.36 — 0.14 path-s clear of the
+     * 19.5–20.4 lift. This driver previously ran `span(T, 18.9, 19.2)`, which started the
+     * FALL where DESIGN pins CONTACT: measured at T 18.90 on that build, drop 0 and
+     * dieBottomY 5.5, with contact at 19.20. The schedule is `kit/stamp.ts`'s `SLAM`, so
+     * this harness and the prop's own docblock cannot drift apart.
+     */
+    const drop = slamDrop(T);
+    const squash = slamSquash(T);
+    /** The hold's own progress, so an `--eval` can grade the 18.96 → 19.36 window directly. */
+    const hold = span(T, SLAM.holdT0, SLAM.holdT1);
     // §4.7: the price locks at T 24.6 over 0.4 path-s.
     const lock = span(T, 24.6, 25.0);
     // §4.7: the plumb drops T 24.8–25.6 with a ±2° swing that decays by T 26.6.
@@ -238,7 +247,9 @@ export default function createWorld(opts: WorldOpts): World {
     const snap = span(T, 31.3, 31.9);
     // §4.8: `uOutcomeInk` ramps 0 → 1 over T 28.4–29.4 on every outcome-coloured object.
     const outcome = span(T, 28.4, 29.4);
-    return { T, gateRaise, boardRaise, drop, squash, lock, plumbK, swing, ribbonRaise, snap, outcome };
+    return {
+      T, gateRaise, boardRaise, drop, squash, hold, lock, plumbK, swing, ribbonRaise, snap, outcome,
+    };
   }
 
   let poseT = 0;
@@ -499,20 +510,21 @@ export default function createWorld(opts: WorldOpts): World {
      * form in which "nothing moves on its own" is falsifiable.
      */
     /**
-     * IT WATCHES THE YAWS, NOT JUST `slipTop`, AND THE REASON IS A FAILED CONTROL.
+     * IT WATCHES THE YAWS AS WELL AS `slipTop`, AND THE REASON IS A FAILED CONTROL.
      *
      * The first version sampled only `spike.slipTop` over wall clock. Run as a positive
-     * control — flick a slip first, then probe — it reported `maxDeltaM 0, moved false` while
-     * the slip was visibly swinging, so it could not have failed and proved nothing. The
-     * cause is §4.11's own arithmetic: it puts `slipTop` at exactly (0, 10.95, 92.0), which
-     * is ON the pin axis, and §1.3 applies the flick impulse ABOUT the pin axis, so no yaw
-     * can ever move that point. A probe aimed at it measures the axis, not the prop.
+     * control — flick a slip, then probe — it reported `maxDeltaM 0, moved false` while the
+     * slip was visibly swinging, so it could not have failed and proved nothing. The cause
+     * was §4.11's old anchor triple, (0, 10.95, 92.0): that point is ON the pin's yaw axis,
+     * and §1.3 applies the flick impulse ABOUT that axis, so no yaw could ever move it. A
+     * probe aimed at it measured the axis, not the prop.
      *
-     * So the probe now samples BOTH: `slipTop`'s world position, which is what §4.11's
-     * leader line reads, and every slip's yaw, which is the quantity the springs actually
-     * drive. `moved` is true if either one changes. The control now reads
-     * `maxYawDeltaDeg > 0` right after a flick and 0 while the spike is idle, which is a
-     * check that can fail.
+     * DESIGN §4.11 was amended on 2026-12-03 and `slipTop` now rests at
+     * (0.760519, 10.695197, 92.185529), 0.782822 m off the axis, so the `maxDeltaM` half of
+     * this probe is live on its own: the same control moves it 0.5039 m at a 37.549° flick.
+     * The yaw half is kept anyway, because it is the quantity the springs actually drive and
+     * it stays falsifiable if the anchor is ever re-pointed again. `moved` is true if either
+     * changes: both read 0 while the spike is idle and both read non-zero after a flick.
      */
     bobProbe(ms: number) {
       return new Promise((resolve) => {
