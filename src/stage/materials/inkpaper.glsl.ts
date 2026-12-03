@@ -396,10 +396,22 @@ void main() {
     float edgeBand = clamp(0.25 * d * ${STIPPLE_EDGE_GAIN.toFixed(4)}, 0.0, 1.0);
 
     // DESIGN §1.7's early-out, BEFORE the Worley fetch: it skips about 94 % of pixels.
-    // …and the threshold is 0.02, not an epsilon: an edgeBand of one part in a thousand is
-    // not a VISIBLE stipple, which is what accept (4) measures. At 0.02 the deepest the spray
-    // can reach is 1 − (1 − 0.02 × 0.9)², a quarter of one 8-bit step.
-    if (edgeBand >= 0.02) {
+    // THE THRESHOLD IS 0.001, verbatim from §1.7's "if (edgeBand < 0.001)" and from §10
+    // item 10, which states it a second time and costs it at that same 94 %. This is the
+    // complement of §1.7's form, so the comparison is >= and the constant is unchanged.
+    //
+    // RESTORED 2026-12-03 (ERRATA, orchestrator). This line shipped as `>= 0.02` — 20× the
+    // spec — with a comment that justified it as "a quarter of one 8-bit step". That
+    // arithmetic was wrong twice over. The deepest the spray can reach at a threshold τ is
+    // 1 − (1 − 0.9 τ)², so at τ = 0.02 it is 0.03568 of the LINEAR value: on §1.8's shaded
+    // road (byte 77, linear 0.0738) that is 9 byte levels, not a quarter of one. At the real
+    // τ = 0.001 it is 0.0017991 linear, which through the sRGB transfer at that luminance
+    // (d encoded / d linear = 2.01) is 0.068 of ONE byte — an epsilon, which is exactly why
+    // §1.7 can afford to put the cut there. 0.02 also shrinks the population mat accept
+    // (4a) grades, so the band percentage it yields is measured on a sample the deviation
+    // itself created. §1.7's tuning licence covers the grain σ targets and the stipple
+    // amplitude within ± 20 %; an early-out threshold is neither.
+    if (edgeBand >= 0.001) {
       // OBJECT space, per DESIGN §1.7, with the object-space normal picking the triplanar
       // plane so the spray is isotropic on a rotated receiver as well as on the flat road.
       float spray = triplanar(uWorleyTex, vObject, normalize(vNObject), ${STIPPLE_TILE_M.toFixed(4)});
