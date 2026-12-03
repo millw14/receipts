@@ -1,0 +1,424 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`copy.ts — DESIGN §4 verbatim > pins the whole object 1`] = `
+{
+  "aerial": {
+    "line1": "EVERY CALL STAYS ON THE LAND.",
+    "line1Cut": "EVERY CALL STAYS ON YOUR SCORECARD.",
+    "line2": "TARGET HIT · STOPPED OUT · EXPIRED · ON RECORD",
+    "line3": "illustrative plain · your scorecard keeps every call, losers included",
+    "outcomes": [
+      {
+        "label": "TARGET HIT",
+        "tone": "long",
+      },
+      {
+        "label": "STOPPED OUT",
+        "tone": "short",
+      },
+      {
+        "label": "EXPIRED",
+        "tone": "void",
+      },
+      {
+        "label": "ON RECORD",
+        "tone": "violet",
+      },
+    ],
+  },
+  "beats": [
+    {
+      "body": "Pick any Phoenix perp: long or short, a target, a stop, a horizon and one line of thesis. Then sign one Solana transaction. That's the whole ritual.",
+      "cta": {
+        "href": "/new",
+        "label": "Write a call",
+      },
+      "eyebrow": "① say it once",
+      "lines": [
+        {
+          "label": "MEMO",
+          "value": "RCPT1 · SOL · LONG",
+        },
+        {
+          "label": "COST",
+          "value": "ONE SIGNATURE",
+        },
+      ],
+      "marginalia": {
+        "anchor": "pad",
+        "text": "anyone can *say* that.",
+      },
+      "n": 1,
+      "raw": [
+        "MEMO ........ RCPT1 · SOL · LONG",
+        "COST ........ ONE SIGNATURE",
+      ],
+      "title": [
+        "Call it.",
+      ],
+    },
+    {
+      "body": "Your call lands in a block, with a slot and a timestamp from Solana's own clock. Nobody can backdate it, edit it or quietly delete it. Not us, not you.",
+      "cta": {
+        "fallback": {
+          "href": "/app",
+          "label": "Open the app",
+        },
+        "href": "/c/{featuredId}",
+        "label": "See a live receipt",
+      },
+      "eyebrow": "② no take-backs",
+      "lines": [
+        {
+          "label": "SLOT",
+          "value": "{slot}",
+        },
+        {
+          "label": "CLOCK",
+          "value": "SOLANA SYSVAR",
+        },
+      ],
+      "marginalia": {
+        "anchor": "audHead",
+        "text": "…that's Solana's clock. not theirs.",
+      },
+      "n": 2,
+      "raw": [
+        "SLOT ........ {slot}",
+        "CLOCK ....... SOLANA SYSVAR",
+      ],
+      "title": [
+        "Stamped on",
+        "Solana.",
+      ],
+    },
+    {
+      "body": "Your entry is Phoenix's mark price at the first moment after your slot. Not your fill, and not the wick you wish you'd caught. Confirm late and you get that minute's close.",
+      "cta": {
+        "handoff": true,
+        "label": "Open the app",
+      },
+      "eyebrow": "③ no cherry-picked fills",
+      "lines": [
+        {
+          "label": "ENTRY",
+          "value": "{mark}",
+        },
+        {
+          "label": "SOURCE",
+          "value": "PHOENIX MARK",
+        },
+      ],
+      "marginalia": {
+        "anchor": "audHead",
+        "text": "says who? — oh. Phoenix.",
+      },
+      "n": 3,
+      "raw": [
+        "ENTRY ....... {mark}",
+        "SOURCE ...... PHOENIX MARK",
+      ],
+      "title": [
+        "Priced at",
+        "the mark.",
+      ],
+    },
+    {
+      "body": "Phoenix's one-minute candles settle every call. The first touch of target or stop decides it, and a candle that hits both counts as the stop. Returns are unlevered, so anyone can rerun the score.",
+      "cta": {
+        "href": "/leaderboard",
+        "label": "See the leaderboard",
+      },
+      "eyebrow": "④ the market grades it",
+      "lines": [
+        {
+          "label": "BAR",
+          "value": "{t31} · HIGH {h31}",
+        },
+        {
+          "label": "RESULT",
+          "value": "TARGET HIT +8.00%",
+        },
+      ],
+      "marginalia": {
+        "anchor": "c31top",
+        "text": "fine. it hit.",
+      },
+      "n": 4,
+      "raw": [
+        "BAR ......... {t31} · HIGH {h31}",
+        "RESULT ...... TARGET HIT +8.00%",
+      ],
+      "title": [
+        "Scored by",
+        "candles.",
+      ],
+    },
+    {
+      "body": "Copy any call on Phoenix perps: an isolated-margin market order with the caller's target and stop attached. Callers registered as Phoenix Flight builders earn a builder fee, 5 bps by default, on every copy.",
+      "cta": {
+        "handoff": true,
+        "label": "Open the app",
+      },
+      "eyebrow": "⑤ copy that",
+      "lines": [
+        {
+          "label": "ORDER",
+          "value": "ISOLATED · TP/SL ATTACHED",
+        },
+        {
+          "label": "BUILDER FEE",
+          "value": "5 BPS → CALLER",
+        },
+      ],
+      "marginalia": {
+        "anchor": "phone",
+        "text": "…copying it.",
+      },
+      "n": 5,
+      "raw": [
+        "ORDER ....... ISOLATED · TP/SL ATTACHED",
+        "BUILDER FEE . 5 BPS → CALLER",
+      ],
+      "title": [
+        "Copy in",
+        "one tap.",
+      ],
+    },
+  ],
+  "composer": {
+    "button": "Sign",
+    "field": "LONG SOL · TP {tp} · SL {sl} · 24H",
+    "footer": [
+      "SIGN IN SOLFLARE · PHANTOM · BACKPACK",
+      "ILLUSTRATIVE CALL · LIVE SLOT & MARK",
+    ],
+    "header": "DRAFT · RCPT1",
+    "lensHint": "hover: what you actually sign ↘",
+    "signer": "SIGNER 8xQm…3fRa · 1 SIGNATURE",
+    "stamp": "SIGNED",
+  },
+  "faq": [
+    {
+      "a": "No. Every transaction is built and simulated for you, and you sign it in your own wallet. A copy is an order on your own Phoenix account. **Works in Solflare's in-app browser on mobile.**",
+      "q": "Do you hold my funds?",
+    },
+    {
+      "a": "No. A call is one signed memo. Trading is optional.",
+      "q": "Do I have to trade to post a call?",
+    },
+    {
+      "a": "It stays on your scorecard. That's the point.",
+      "q": "What happens when my call loses?",
+    },
+    {
+      "a": "No. The memo stays on Solana and scorecards include every call; \`/api/verify\` rebuilds any scorecard from the chain.",
+      "q": "Can a caller delete a bad call?",
+    },
+    {
+      "a": "**Each wallet's record is complete, losers included. Tying wallets to one human is the next step, and World ID is the way we'd do it. It isn't built yet.**",
+      "q": "Can't someone just use ten wallets?",
+    },
+    {
+      "a": "It's one price everyone can check: the mark at your slot is the entry for you and every reader.",
+      "q": "Why Phoenix's mark and not my fill?",
+    },
+    {
+      "a": "Against Phoenix one-minute candles after the call. First touch of target or stop settles it; if one candle hits both, the stop wins. Returns are unlevered.",
+      "q": "How is a call scored?",
+    },
+    {
+      "a": "Register as a Phoenix Flight builder on your scorecard, and copies of your calls pay you the builder fee, 5 bps by default.",
+      "q": "What do callers earn?",
+    },
+  ],
+  "footer": {
+    "cta": "Open the app",
+    "smallPrint": [
+      "RETURN POLICY: NONE. ALL CALLS ARE FINAL.",
+      "People make the calls. The chain keeps them.",
+      "Built on Phoenix perps · stamped on Solana · ledger in Lean 4 via lean-svm · Solana Foundation Perps & Prediction Markets Hackathon, Dec 2026.",
+      "Calls are opinions, not financial advice. Copies are your own trades on Phoenix, which is not offered to US persons.",
+    ],
+    "title": "Make the call.",
+  },
+  "handoff": {
+    "slit": "PRINTING YOUR TAPE…",
+    "stamp": "OPENING",
+  },
+  "hero": {
+    "annotation": "screenshots don't count.",
+    "cue": "FOLLOW ONE CALL ↓",
+    "line2": "or it didn't happen.",
+    "strap": "PRICES FROM PHOENIX · SIGNED IN YOUR WALLET · SCORED FROM CHAIN",
+    "subline": "Trade calls stamped on Solana at Phoenix's mark price. Scored by candles. Copied in one tap.",
+    "title": "Receipts,",
+  },
+  "hud": {
+    "crosshair": "T {hh:mm:ss} · P {price}",
+    "live": "LIVE",
+    "locked": "LOCKED",
+    "market": "SOL-PERP",
+    "slot": "SLOT",
+    "ssrMark": "———.——",
+    "ssrSlot": "———,———,———",
+  },
+  "imprint": {
+    "text": "ON RECORD · SLOT {slot}",
+  },
+  "loader": {
+    "header": "RECEIPTS",
+    "lines": [
+      "PAPER .............. OK",
+      "INK ................ OK",
+      "PRINTER ............ OK",
+      "PEOPLE ............. OK",
+      "CLOCK .............. OK",
+      "MARK ........... {142.31}",
+    ],
+    "rule": "------------------------",
+    "shortLines": [
+      "PAPER",
+      "INK",
+      "CLOCK",
+    ],
+    "skip": "Skip intro → Open the app",
+    "slot": "SLOT {312,447,901}",
+  },
+  "manifesto": [
+    "RECEIPTS",
+    "================================",
+    "EVERYONE CALLED THE BOTTOM.",
+    "NOBODY CAN PROVE IT.",
+    "--------------------------------",
+    "Screenshots get cropped.",
+    "Posts get deleted.",
+    "Wins get remembered. Losses don't.",
+    "--------------------------------",
+    "SIGNED .............. by the caller",
+    "TIMED ............... by Solana",
+    "PRICED .............. by Phoenix",
+    "SCORED .............. by the candles",
+    "KEPT ................ for good",
+    "--------------------------------",
+    "ITEMS 1 · EDITS 0 · DELETES 0",
+    "If you were right, you'll have the receipt.",
+    "If you weren't, so will everyone else.",
+    "================================",
+    "RECEIPTS, OR IT DIDN'T HAPPEN.",
+    "x ________________",
+  ],
+  "nav": {
+    "brand": "Receipts",
+    "cta": "Open the app",
+    "index": [
+      {
+        "V": 3,
+        "label": "① say it once",
+      },
+      {
+        "V": 5.9,
+        "label": "② no take-backs",
+      },
+      {
+        "V": 8,
+        "label": "③ no cherry-picked fills",
+      },
+      {
+        "V": 9.4,
+        "label": "④ the market grades it",
+      },
+      {
+        "V": 11.2,
+        "label": "⑤ copy that",
+      },
+    ],
+    "links": [
+      "HOW IT WORKS",
+      "PROOFS",
+      "LEADERBOARD",
+      "FAQ",
+    ],
+  },
+  "plies": {
+    "leaderboard": {
+      "aside": "every call counts. losers too.",
+      "cta": "Full leaderboard",
+      "empty": "No settled calls yet. Be the first.",
+    },
+    "proofs": {
+      "example": "post_append_only .... a call can be added, never edited or removed",
+      "foot": "25 THEOREMS · 0 SORRY · LEAN'S 3 STANDARD AXIOMS",
+      "link": "Read the source",
+      "title": "25 theorems. Zero \`sorry\`.",
+    },
+    "questions": {
+      "aside": "still unsure?",
+    },
+    "tabs": [
+      "LEADERBOARD",
+      "PROOFS",
+      "QUESTIONS",
+    ],
+  },
+  "scorer": {
+    "caption": "ILLUSTRATIVE CANDLES · LIVE ENTRY {mark}",
+    "lines": [
+      "BAR {t31} · HIGH {h31}",
+      "≥ TARGET {tp}",
+      "→ +8.00% · FIRST TOUCH",
+    ],
+    "stamp": "TARGET HIT",
+  },
+  "spike": {
+    "body": "Memos already prove what you said and when. The optional ledger can keep your calls in an append-only Solana program written in Lean 4 and compiled to sBPF with lean-svm: 25 machine-checked theorems, zero \`sorry\`. **Not deployed yet; tested end to end on a local validator.**",
+    "cta": "Read Ledger.lean",
+    "eyebrow": "don't trust. verify.",
+    "lines": [
+      {
+        "label": "THEOREMS",
+        "value": "25",
+      },
+      {
+        "label": "SORRY",
+        "value": "0",
+      },
+    ],
+    "marginalia": "ok. that's actually checkable.",
+    "raw": [
+      "THEOREMS .... 25",
+      "SORRY ....... 0",
+    ],
+    "title": [
+      "Proven, not",
+      "promised.",
+    ],
+  },
+  "ticket": {
+    "amounts": "10 · 25 · 50 · 100 USDC",
+    "button": "Copy on Phoenix",
+    "header": "COPY ORDER · TICKET 7Q2X",
+    "lev": 3,
+    "presets": [
+      10,
+      25,
+      50,
+      100,
+    ],
+    "rows": [
+      "LONG SOL-PERP · TP {tp} · SL {sl}",
+      "BUILDER FEE · 5 BPS → CALLER",
+    ],
+    "ruler": "1× · 2× · 3× · 5× · 10×",
+    "stamp": "COPIED",
+    "ticks": [
+      "1×",
+      "2×",
+      "3×",
+      "5×",
+      "10×",
+    ],
+    "unit": "USDC",
+  },
+}
+`;
