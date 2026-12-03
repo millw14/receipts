@@ -249,10 +249,10 @@ export const CARD_AT = { lat: 12, depth: 50, y: 6 } as const;
 /**
  * THE ROAD IS 150 m, NOT 6 km, AND THAT IS THE CENSUS TALKING.
  *
- * DESIGN §1.5's dome is `sky.hor` FLAT below the geometric horizon — `mix(uHor, color,
- * step(0.0, s))` in `SkyDome.ts` — so the band between the road's far edge and the true
- * horizon is the same L* 93.5 paper as the sky above it, and the two read as one horizon with
- * a single line across it. A road that reaches the horizon instead fills that band with lit
+ * The dome below the geometric horizon is a flat fill — `sky.hor` until the 1b-b-r art pass,
+ * `SKY.groundFar` #CBC5D2 (L* 80.3, still the paper class) since — so the band between the
+ * road's far edge and the true horizon reads as one quiet strip under a single horizon line.
+ * A road that reaches the horizon instead fills that band with lit
  * asphalt: the far ground from 100 m out to infinity is 300 px of the frame at this eye
  * height, all of it the palette's ONLY mid-band value (L* 74.1), and accept (2) caps mid at
  * 25 %. The angular height of that band is `atan(eye / d_far)`, so no pitch, focal length or
@@ -272,6 +272,9 @@ export const LAB_COLOURS = {
 } as const;
 
 /** DESIGN §1.8's tabulated L*, for `pairs()` to print beside what it actually read. */
+/** The `sky.hor` swatch's height in CSS px: a strip standing on the horizon (see `skySwatch`). */
+const SKY_STRIP_PX = 6;
+
 const EXPECT_L: Record<string, number> = {
   'ground.lit': 74.1,
   'ground.shade': 28.9,
@@ -1266,23 +1269,22 @@ export default async function createWorld(opts: WorldOpts): Promise<World> {
 
   /** A patch of clear sky, at the elevation DESIGN §1.8 tabulates `sky.hor` for. */
   /**
-   * −0.5°, NOT 0.75°, AND THE SWEEP IS WHY.
+   * A 40 × 6 CSS px STRIP STANDING ON THE HORIZON, NOT A 40 px SQUARE.
    *
    * §1.8 tabulates `sky.hor` as `#EFEBF1`, L* 93.5, and §1.5 tints it toward `sky.haze`
-   * ACROSS the 0–1.5° band — so every sample above the horizon is a mixture, and the swatch
-   * is 40 px tall, which is about 0.9° of elevation here, a mixture of mixtures. Measured up
-   * the dome, in L*:
+   * ACROSS the 0–1.5° band, so only the dome's first few tenths of a degree carry it
+   * unmixed. Until the 1b-b-r art pass the swatch was a 40 px square at −0.5°, where the
+   * dome's below-horizon clamp repeated `sky.hor` flat; that clamp is now `SKY.groundFar`
+   * (#CBC5D2, the art pass's BLOCKER on the K0 / K2 horizon), and the old square read L* 80.49
+   * at 1440 d2 against 93.5. The 40 px squares of `skySweep()` up the dome now read
    *
-   *   −2.0  93.50 | −0.5  93.50 | 0  92.94 | 0.2  92.36 | 0.4  91.63 | 0.75  89.99 | 1.5+ 86.62
+   *   −2.0  80.34 | −0.5  80.49 | 0  86.84 | 0.2  88.91 | 0.4  90.57 | 0.75  89.99 | 1.5  86.62
    *
-   * The flat below-horizon clamp in `SkyDome`'s FRAG (`mix(uHor, color, step(0.0, s))`) is
-   * what makes the first two exact, and in this frame that strip is visible sky: the road
-   * ends at 150 m, which from the lens at y 10 is −3.8°, so −0.95° to −0.05° is dome. That
-   * is where the frame shows §1.8's horizon colour unmixed, and it reads 93.50 against
-   * 93.50. The printer-back ratio is 10.4:1 there against 9.50:1 at 0.75°, both far over
-   * accept (1)'s 5.0.
+   * (a 40 px square is about 0.9° tall, so every one of those is a mixture), while the raw
+   * column at x 105 CSS reads 93–94 for the 6 CSS px above the horizon. So the swatch
+   * is a strip `stripPx` tall whose bottom edge sits 1 CSS px above the horizon's projection.
    */
-  function skySwatch(elevDeg = -0.5, sidePx = 40): Swatch | null {
+  function skySwatch(elevDeg = 0, sidePx = 40, stripPx = 0): Swatch | null {
     // A point on the dome at that elevation, in the lens's own azimuth, then projected live.
     const az = Math.atan2(camFwd.x, -camFwd.z);
     const el = THREE.MathUtils.degToRad(elevDeg);
@@ -1296,7 +1298,10 @@ export default async function createWorld(opts: WorldOpts): Promise<World> {
     const cy = (-far.y * 0.5 + 0.5) * cssH;
     // Slide left, away from the cube, into clear sky; the cube is on the lens axis.
     const x = Math.round(Math.max(sidePx, cssW * 0.06));
-    const rect = { x, y: Math.round(cy - sidePx / 2), w: sidePx, h: sidePx };
+    // stripPx > 0: a strip standing 1 CSS px above that elevation. 0: a square centred on it.
+    const rect = stripPx > 0
+      ? { x, y: Math.round(cy - 1 - stripPx), w: sidePx, h: stripPx }
+      : { x, y: Math.round(cy - sidePx / 2), w: sidePx, h: sidePx };
     const p = readRect(rect.x, rect.y, rect.w, rect.h);
     if (!p) return null;
     const st = statsOf(p);
@@ -1311,7 +1316,7 @@ export default async function createWorld(opts: WorldOpts): Promise<World> {
     };
   }
 
-  /** For the elevation sweep below, exposed so the choice of 0.75° can be checked. */
+  /** The 40 px squares up the dome, exposed so the strip's placement can be checked. */
   function skySweep(): Record<string, number> {
     const out: Record<string, number> = {};
     for (const e of [-2, -0.5, 0, 0.2, 0.4, 0.75, 1.5, 3]) {
@@ -1339,7 +1344,7 @@ export default async function createWorld(opts: WorldOpts): Promise<World> {
     push(swatchAt('printer.lit', 'lab.printerLit', SWATCH_PX));
     push(swatchAt('printer.back', 'lab.printerBack', SWATCH_PX));
     push(swatchAt('skin.lit', 'caller.head', SWATCH_PX));
-    push(skySwatch());
+    push(skySwatch(0, 40, SKY_STRIP_PX));
 
     const by = new Map(list.map((s) => [s.name, s]));
     const out: Pair[] = [];

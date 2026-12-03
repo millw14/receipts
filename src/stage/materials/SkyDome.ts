@@ -45,6 +45,11 @@ export const SKY = {
   top: '#D9D3E6',
   topDay: '#E7E3F0',
   sun: '#FFFDF6',
+  /**
+   * DESIGN §1.3 / §1.8's `groundFar` `#CBC5D2` (L* 80.3), the colour the ground reaches at
+   * 250 m — what the dome paints BELOW 0°. See the FRAG's below-horizon line for why.
+   */
+  groundFar: '#CBC5D2',
 } as const;
 
 /** DESIGN §1.5's elevations, in degrees. */
@@ -76,6 +81,7 @@ uniform vec3 uHaze;
 uniform vec3 uMid;
 uniform vec3 uTop;
 uniform vec3 uTopDay;
+uniform vec3 uGroundFar;   // below 0 deg: DESIGN 1.8's groundFar, never sky.hor
 uniform vec3 uSunColor;
 uniform vec3 uSunDir;      // WORLD space, toward the sun
 uniform float uDay;        // 0 before beat 3, 1 at the end of the light drift
@@ -101,9 +107,16 @@ void main() {
   vec3 upper = mix(uMid, mix(uTop, uTopDay, uDay), smoothstep(uMidStop, uTopStop, s));
   vec3 color = mix(band, upper, smoothstep(uBandTop, uMidStop, s));
 
-  // Below the geometric horizon the dome is the horizon colour flat: the ground plane covers
-  // it in every key, and a gradient there would show through the ground's own far haze.
-  color = mix(uHor, color, step(0.0, s));
+  // BELOW THE GEOMETRIC HORIZON THE DOME IS THE FAR GROUND, flat. The ground plane does NOT
+  // cover it: a plane that ends at 300 m sits 0.5 deg below the true horizon from a 2.7 m eye,
+  // and the dome shows through the gap. Painted sky.hor (L* 93.5) it read as a hard white strip
+  // between the ridge bases and the ground at K0-K2 — 10 CSS px tall at K0, 27 at K2, the
+  // brightest band in the lower half of the frame (1b-b-r art pass, BLOCKER). The world below
+  // the horizon is ground, and DESIGN 1.3 / 1.8 give the ground at 250 m as groundFar
+  // #CBC5D2 (L* 80.3), still in the paper family, so the join with the road's own far fade
+  // is continuous. The step is softened over 0.0004 of sin(elevation) — 1.2 CSS px at K0's
+  // lens — so it is one clean edge, not an aliased stair. Nothing at or above 0 deg moves.
+  color = mix(uGroundFar, color, smoothstep(-0.0004, 0.0, s));
 
   // Sun disc 2.2 deg wide plus a 6 deg halo at alpha .20. One smoothstep each, in the cosine
   // of the angle to the sun, so neither is distorted near the zenith.
@@ -146,6 +159,7 @@ export function createSkyDome(): SkyDome {
     uMid: { value: new THREE.Color(SKY.mid) },
     uTop: { value: new THREE.Color(SKY.top) },
     uTopDay: { value: new THREE.Color(SKY.topDay) },
+    uGroundFar: { value: new THREE.Color(SKY.groundFar) },
     uSunColor: { value: new THREE.Color(SKY.sun) },
     uSunDir: { value: new THREE.Vector3(0, 0.17, -0.98).normalize() },
     uDay: { value: 0 },
@@ -197,8 +211,10 @@ export function createSkyDome(): SkyDome {
         const t = THREE.MathUtils.clamp((x - a) / (b - a), 0, 1);
         return t * t * (3 - 2 * t);
       };
+      // Below the horizon the shader paints groundFar (see the FRAG); the 0.0004 blend at the
+      // join is narrower than any elevation a caller can usefully ask for.
+      if (s <= 0) return (uniforms.uGroundFar.value as THREE.Color).clone();
       const hor = (uniforms.uHor.value as THREE.Color).clone();
-      if (s <= 0) return hor;
       const band = hor.clone().lerp(uniforms.uHaze.value as THREE.Color, THREE.MathUtils.clamp(s / bandTop, 0, 1));
       const topMix = (uniforms.uTop.value as THREE.Color).clone()
         .lerp(uniforms.uTopDay.value as THREE.Color, uniforms.uDay.value as number);
