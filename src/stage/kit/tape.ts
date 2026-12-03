@@ -1,0 +1,379 @@
+/**
+ * src/stage/kit/tape.ts — the road. Owner `kitA`.
+ *
+ * DESIGN §1.3's second hero prop: 8.0 m wide, 0.02 thick, out of the printer's slot, over the
+ * lip, down the front face, onto the ground and 84 m down the road to a serrated tear.
+ *
+ * THE PATH PARAMETER `s` IS METRES ALONG THE TAPE PATH, WITH `s` = `z` ON THE FLAT RUN.
+ * That is not a convenience, it is what makes `uPrintFront` work: DESIGN §1.4 tabulates every
+ * print block by its `z` ("B2 call lines, z 7–17") and derives its print window from the one
+ * authored front tween, and the two agree only if the front's metres are the flat run's z.
+ * Check: `uPrintFront(T) = clamp(6 + 2.721(T − 2.4), 6, 24.5)` gives 7.007 at T 2.77 (B2's
+ * near edge, z 7), 16.99 at T 6.44 (its far edge, z 17), 21.51 at T 8.10 and exactly 24.50 at
+ * T 9.20 — §1.4's barcode window, z 21.5 → 24.5. So `s` = `z` downstream of touchdown, and
+ * upstream it runs NEGATIVE back up the curl and the hanging face. The header block, "y 3–9
+ * on the hanging part", therefore lives at s −7.565 … −1.565 and is printed at every T, which
+ * is §1.4's "During the loader, by the open".
+ *
+ * THE CURL GEOMETRY, reconciled. §1.3 gives five numbers — out of the slot to y 10, curl
+ * r 0.9 over the lip, hang at z 0.9, down to y 1.2, curl r 1.2 onto the ground, flat at y 0.02
+ * from z 2.1. `printer-profile.svg` note 17 resolves them into one continuous path: the lip
+ * curl is r 0.900 about (z 0, y 9.100), whose APEX is y 10.000 (§1.3's "to y 10") and whose
+ * forward tangent is the vertical plane z 0.900 (§1.3's hang); the ground curl is r 1.200
+ * about (z 2.100, y 1.220), tangent to that same plane at y 1.220 (§1.3's "down to y 1.2")
+ * and to the ground at z 2.100 (§1.3's "flat from z 2.1"). Every one of the five numbers is
+ * reproduced and the path is C0-continuous throughout.
+ *
+ * ONE CREASE, at the slot lip, and it is deliberate. The rise leaves the slot VERTICALLY at
+ * z −0.600 — the aperture's centre line, and the only way to stay inside an aperture 0.400 m
+ * deep in z — while the curl's entry tangent at that station is 41.8° off vertical. A sheet
+ * pulled over a tear bar creases exactly there, and the alternative (a tangential rise) exits
+ * the body 1.2 m behind the aperture, through solid shell.
+ */
+import * as THREE from 'three';
+import { edgeLinesFor, WIDTH } from '../materials/EdgeLines';
+import { BITE, GRAIN } from '../materials/InkPaperMaterial';
+import { HALF_W, SLOT_Z0, SLOT_Z1, THROAT_Y } from './printer';
+import type { CreateTape, Mats, TapeProp } from '../types';
+
+/** §1.3: the tape is 8.0 m wide — the paper width of note 13's roll. */
+export const TAPE_W = 8.0;
+export const TAPE_HALF = TAPE_W / 2;
+/** §1.3: 0.02 thick. */
+export const TAPE_T = 0.02;
+
+/** §1.3: the rise leaves the slot at the aperture's centre line. */
+export const RISE_Z = (SLOT_Z0 + SLOT_Z1) / 2;
+/** Where the visible rise starts, inside the throat. 0.05 above the throat floor. */
+export const RISE_Y0 = THROAT_Y + 0.05;
+
+/** The lip curl: r 0.900 about (0, 9.100), apex y 10.000, forward tangent at z 0.900. */
+export const LIP_R = 0.9;
+export const LIP_CZ = 0;
+export const LIP_CY = 9.1;
+/** §1.3's "rises out of the slot to y 10" — the curl's apex. */
+export const LIP_APEX_Y = LIP_CY + LIP_R;
+/** §1.3: the hanging plane. */
+export const HANG_Z = LIP_CZ + LIP_R;
+
+/** The ground curl: r 1.200 about (2.100, 1.220). */
+export const GND_R = 1.2;
+export const GND_CZ = 2.1;
+export const GND_CY = 1.22;
+/** §1.3's "down to y 1.2" — the hanging run's lower tangency. */
+export const HANG_Y1 = GND_CY;
+/** §1.3's "lies flat at y 0.02 from z 2.1 to z 84". */
+export const FLAT_Y = 0.02;
+export const FLAT_Z0 = GND_CZ;
+export const FLAT_Z1 = 84.0;
+
+/** §1.3's serrated tear: 16 teeth, depth 0.35, at the z 84 end. */
+export const TEAR_TEETH = 16;
+export const TEAR_DEPTH = 0.35;
+
+/** §1.8: `tape` `#F3F0E8`, L\* 94.8; shade `#625C89` / 41.3, back `#4E496D` / 32.9. */
+export const TAPE_LIT = 0xf3f0e8;
+
+/** §1.3's mesh density: 1 segment per 0.25 m along the curl, 1 per 2 m when flat. */
+export const SEG_CURL = 0.25;
+export const SEG_FLAT = 2.0;
+
+// ---------------------------------------------------------------------------
+// The path. One ordered list of segments, each with its own arc length, so `s` is a true
+// arc-length parameter and `pathAt(s)` is exact rather than a lookup into a baked polyline.
+// ---------------------------------------------------------------------------
+
+type Seg =
+  | { kind: 'line'; len: number; z0: number; y0: number; dz: number; dy: number }
+  | { kind: 'arc'; len: number; cz: number; cy: number; r: number; th0: number; th1: number };
+
+/** The rise's top: where the vertical line at z −0.600 meets the lip curl, on its upper branch. */
+const RISE_Y1 = LIP_CY + Math.sqrt(LIP_R * LIP_R - (RISE_Z - LIP_CZ) ** 2);
+/** The lip curl's entry angle, measured about its own centre from +Z. */
+const LIP_TH0 = Math.atan2(RISE_Y1 - LIP_CY, RISE_Z - LIP_CZ);
+
+function buildSegments(): Seg[] {
+  const segs: Seg[] = [];
+
+  // S1 — the rise, vertical, out of the throat and through the aperture.
+  segs.push({ kind: 'line', len: RISE_Y1 - RISE_Y0, z0: RISE_Z, y0: RISE_Y0, dz: 0, dy: 1 });
+
+  // S2 — the lip curl, from the entry angle round the apex to the hanging tangent at th 0.
+  segs.push({
+    kind: 'arc', len: LIP_R * (LIP_TH0 - 0), cz: LIP_CZ, cy: LIP_CY, r: LIP_R,
+    th0: LIP_TH0, th1: 0,
+  });
+
+  // S3 — the hanging run, straight down the plane z 0.900.
+  segs.push({ kind: 'line', len: LIP_CY - HANG_Y1, z0: HANG_Z, y0: LIP_CY, dz: 0, dy: -1 });
+
+  // S4 — the ground curl, a quarter circle from th 180° to th 270°.
+  segs.push({
+    kind: 'arc', len: (GND_R * Math.PI) / 2, cz: GND_CZ, cy: GND_CY, r: GND_R,
+    th0: Math.PI, th1: Math.PI * 1.5,
+  });
+
+  // S5 — the flat run, to the valley line of the serrated tear.
+  segs.push({
+    kind: 'line', len: FLAT_Z1 - TEAR_DEPTH - FLAT_Z0, z0: FLAT_Z0, y0: FLAT_Y, dz: 1, dy: 0,
+  });
+
+  return segs;
+}
+
+const SEGS = buildSegments();
+
+/**
+ * `s` at the start of each segment, chosen so that `s` = `z` on the flat run (segment 5).
+ * S5 starts at z 2.100, so its own start-`s` is 2.100 and every earlier segment's is that
+ * minus the lengths in between — which puts the whole hanging face at a negative `s`.
+ */
+const S0: number[] = (() => {
+  const out = new Array<number>(SEGS.length);
+  out[4] = FLAT_Z0;
+  // Segment i starts one of ITS OWN lengths before segment i + 1 starts.
+  for (let i = 3; i >= 0; i -= 1) out[i] = out[i + 1] - SEGS[i].len;
+  return out;
+})();
+
+/** The path's parameter at the first visible point, inside the throat. */
+export const S_START = S0[0];
+/** The path's parameter where the hanging face begins (its top, y 9.100). */
+export const S_HANG_TOP = S0[2];
+/** The path's parameter where the hanging face ends (its bottom, y 1.220). */
+export const S_HANG_BOTTOM = S0[3];
+/** The path's parameter at the serrated tear's tips. */
+export const S_TEAR = FLAT_Z1;
+
+export interface PathPoint { pos: THREE.Vector3; normal: THREE.Vector3; tangent: THREE.Vector3 }
+
+/**
+ * The tape's centreline frame at arc length `s`, clamped to the path's ends.
+ *
+ * `tangent` is the direction of travel (out of the printer and down the road); `normal` is the
+ * sheet's printable side — up on the flat run, +Z on the hanging face. `pos` is on the
+ * centreline of the sheet's printable surface, i.e. the mesh's top face.
+ */
+export function tapePathAt(s: number): PathPoint {
+  const last = SEGS.length - 1;
+  let i = 0;
+  while (i < last && s > S0[i + 1]) i += 1;
+  const seg = SEGS[i];
+  const u = Math.min(Math.max(s - S0[i], i === 0 ? -Infinity : 0), i === last ? Infinity : seg.len);
+
+  if (seg.kind === 'line') {
+    const tangent = new THREE.Vector3(0, seg.dy, seg.dz);
+    // Right-hand frame: the sheet's printable normal is tangent rotated +90° about +X for the
+    // flat run (tangent +Z -> normal +Y) and for the hanging run (tangent −Y -> normal +Z).
+    const normal = new THREE.Vector3(0, seg.dz, -seg.dy);
+    return {
+      pos: new THREE.Vector3(0, seg.y0 + seg.dy * u, seg.z0 + seg.dz * u),
+      normal,
+      tangent,
+    };
+  }
+
+  const dir = seg.th1 > seg.th0 ? 1 : -1;
+  const th = seg.th0 + dir * (u / seg.r);
+  const cz = Math.cos(th);
+  const sy = Math.sin(th);
+  // Outward radial. On both curls the sheet's printable side faces outward, which is why the
+  // header is readable on the hanging face and the print is readable on the road.
+  const normal = new THREE.Vector3(0, sy, cz);
+  const tangent = new THREE.Vector3(0, dir * cz, -dir * sy);
+  return {
+    pos: new THREE.Vector3(0, seg.cy + seg.r * sy, seg.cz + seg.r * cz),
+    normal,
+    tangent,
+  };
+}
+
+/** The `s` stations the strip mesh is built on, at §1.3's two densities. */
+export function stations(): number[] {
+  const out: number[] = [];
+  SEGS.forEach((seg, i) => {
+    const step = i === 4 ? SEG_FLAT : SEG_CURL;
+    const n = Math.max(Math.ceil(seg.len / step), 1);
+    for (let k = 0; k < n; k += 1) out.push(S0[i] + (seg.len * k) / n);
+  });
+  out.push(S0[SEGS.length - 1] + SEGS[SEGS.length - 1].len);
+  return out;
+}
+
+function anchorAt(name: string, x: number, y: number, z: number): THREE.Object3D {
+  const o = new THREE.Object3D();
+  o.name = `tape.${name}`;
+  o.position.set(x, y, z);
+  return o;
+}
+
+// ---------------------------------------------------------------------------
+// createTape
+// ---------------------------------------------------------------------------
+
+export interface TapeKit extends TapeProp {
+  pathAt(s: number): PathPoint;
+  /** The `s` of the hanging face's top and bottom, for `printBlocks`' header placement. */
+  readonly hangSpan: readonly [number, number];
+  readonly triangles: number;
+}
+
+export const createTape: CreateTape = (m: Mats) => createTapeKit(m);
+
+export function createTapeKit(m: Mats): TapeKit {
+  const root = new THREE.Object3D();
+  root.name = 'tape';
+
+  const pos: number[] = [];
+  const nor: number[] = [];
+  const uv: number[] = [];
+  const idx: number[] = [];
+
+  const push = (p: THREE.Vector3, n: THREE.Vector3, u: number, v: number): number => {
+    const i = pos.length / 3;
+    pos.push(p.x, p.y, p.z);
+    nor.push(n.x, n.y, n.z);
+    uv.push(u, v);
+    return i;
+  };
+  const quad = (a: number, b: number, c: number, d: number) => { idx.push(a, b, c, a, c, d); };
+
+  const ss = stations();
+  const total = ss[ss.length - 1] - ss[0];
+
+  // Four rails per station: top-left, top-right, bottom-left, bottom-right, where "bottom" is
+  // the back of the sheet, TAPE_T along −normal.
+  interface Ring { tl: number; tr: number; bl: number; br: number }
+  const rings: Ring[] = ss.map((s) => {
+    const f = tapePathAt(s);
+    const n = f.normal.clone().normalize();
+    const back = f.pos.clone().addScaledVector(n, -TAPE_T);
+    const v = (s - ss[0]) / total;
+    const nb = n.clone().negate();
+    return {
+      tl: push(new THREE.Vector3(-TAPE_HALF, f.pos.y, f.pos.z), n, 0, v),
+      tr: push(new THREE.Vector3(TAPE_HALF, f.pos.y, f.pos.z), n, 1, v),
+      bl: push(new THREE.Vector3(-TAPE_HALF, back.y, back.z), nb, 0, v),
+      br: push(new THREE.Vector3(TAPE_HALF, back.y, back.z), nb, 1, v),
+    };
+  });
+
+  for (let i = 0; i < rings.length - 1; i += 1) {
+    const a = rings[i];
+    const b = rings[i + 1];
+    quad(a.tl, a.tr, b.tr, b.tl);            // printable face
+    quad(a.br, a.bl, b.bl, b.br);            // back face
+    quad(a.tr, a.br, b.br, b.tr);            // +X edge rail
+    quad(a.bl, a.tl, b.tl, b.bl);            // −X edge rail
+  }
+
+  // ---- §1.3's serrated tear: 16 teeth, depth 0.35, at z 84 ------------------------------
+  // Valleys on the flat run's last ring at z 83.65, tips at z 84.000.
+  {
+    const vz = FLAT_Z1 - TEAR_DEPTH;
+    const pitch = TAPE_W / TEAR_TEETH;
+    const up = new THREE.Vector3(0, 1, 0);
+    const down = new THREE.Vector3(0, -1, 0);
+    for (let t = 0; t < TEAR_TEETH; t += 1) {
+      const xl = -TAPE_HALF + pitch * t;
+      const xr = xl + pitch;
+      const xc = (xl + xr) / 2;
+      const tTL = push(new THREE.Vector3(xl, FLAT_Y, vz), up, 0, 1);
+      const tTR = push(new THREE.Vector3(xr, FLAT_Y, vz), up, 1, 1);
+      const tTC = push(new THREE.Vector3(xc, FLAT_Y, FLAT_Z1), up, 0.5, 1);
+      idx.push(tTL, tTR, tTC);
+      const yb = FLAT_Y - TAPE_T;
+      const bTL = push(new THREE.Vector3(xl, yb, vz), down, 0, 1);
+      const bTR = push(new THREE.Vector3(xr, yb, vz), down, 1, 1);
+      const bTC = push(new THREE.Vector3(xc, yb, FLAT_Z1), down, 0.5, 1);
+      idx.push(bTR, bTL, bTC);
+      // The two slanted cut edges, so the tear has thickness in silhouette.
+      const el = new THREE.Vector3(-(FLAT_Z1 - vz), 0, -(xc - xl)).normalize();
+      const er = new THREE.Vector3(FLAT_Z1 - vz, 0, -(xr - xc)).normalize();
+      const l0 = push(new THREE.Vector3(xl, FLAT_Y, vz), el, 0, 1);
+      const l1 = push(new THREE.Vector3(xc, FLAT_Y, FLAT_Z1), el, 1, 1);
+      const l2 = push(new THREE.Vector3(xc, yb, FLAT_Z1), el, 1, 0);
+      const l3 = push(new THREE.Vector3(xl, yb, vz), el, 0, 0);
+      quad(l0, l1, l2, l3);
+      const r0 = push(new THREE.Vector3(xc, FLAT_Y, FLAT_Z1), er, 0, 1);
+      const r1 = push(new THREE.Vector3(xr, FLAT_Y, vz), er, 1, 1);
+      const r2 = push(new THREE.Vector3(xr, yb, vz), er, 1, 0);
+      const r3 = push(new THREE.Vector3(xc, yb, FLAT_Z1), er, 0, 0);
+      quad(r0, r1, r2, r3);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.name = 'tape.strip';
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  geo.setIndex(idx);
+  geo.computeBoundingSphere();
+
+  /**
+   * ONE material and therefore ONE draw call, which is DESIGN §9.3's "tape 1".
+   *
+   * `glow: true` is safe for the whole sheet because the shader gates it on `back` — §1.8's
+   * "backlit faces: N·L < 0 and the sun behind the sheet". The road's printable face has
+   * N = +Y and the sun never drops below 10° of elevation (§1.6), so the flat run never
+   * glows; the hanging face at z 0.900 faces +Z, away from the sun from the loader to T 34,
+   * so it does, which is the one surface §1.3 says may take it. When the drift carries the
+   * azimuth past −90° the sheet front-lights and the glow switches itself off, which is the
+   * physics the uniform encodes.
+   */
+  const mat = m.make({ lit: TAPE_LIT, bite: BITE.paper, grain: GRAIN.paper, glow: true });
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.name = 'tape.mesh';
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+  root.add(mesh);
+
+  const anchors = {
+    mid: anchorAt('mid', 0, FLAT_Y, 43),
+    end: anchorAt('end', 0, FLAT_Y, FLAT_Z1),
+    endR: anchorAt('endR', TAPE_HALF, FLAT_Y, FLAT_Z1),
+    tear: anchorAt('tear', 0, FLAT_Y, FLAT_Z1),
+  };
+  for (const a of Object.values(anchors)) root.add(a);
+
+  const outlines = new THREE.Object3D();
+  outlines.name = 'tape.outlines';
+  root.add(outlines);
+  root.updateWorldMatrix(false, true);
+  outlines.add(edgeLinesFor([mesh], { widthPx: WIDTH.prop }));
+
+  /**
+   * The print front, in metres along the path. §1.4's authored tween is `cam`'s to drive
+   * through `timeline/chapters.ts`; this object is the uniform every print decal shares BY
+   * REFERENCE, so one write moves all eleven blocks at once.
+   */
+  const uPrintFront = { value: PRINT_FRONT_START };
+
+  const prop: TapeKit = {
+    root,
+    anchors,
+    outlines,
+    uPrintFront,
+    hangSpan: [S_HANG_TOP, S_HANG_BOTTOM],
+    triangles: idx.length / 3,
+    pathAt: tapePathAt,
+    dispose() {
+      geo.dispose();
+      root.clear();
+    },
+  };
+  return prop;
+}
+
+/** §1.4: `uPrintFront` is held at 6.0 m through the hero (T 0–2.4). */
+export const PRINT_FRONT_START = 6.0;
+/** §1.4: and CLAMPED at 24.5 m. The five blocks past it are driven by `setReveal`, never this. */
+export const PRINT_FRONT_CLAMP = 24.5;
+/** §1.4's authored tween: `clamp(6.0 + 2.721 · (T − 2.4), 6.0, 24.5)`, T in path-seconds. */
+export function printFrontAt(T: number): number {
+  return Math.min(Math.max(PRINT_FRONT_START + 2.721 * (T - 2.4), PRINT_FRONT_START), PRINT_FRONT_CLAMP);
+}
+
+/** The printer's own extents, re-exported so a consumer need not import two kit modules. */
+export { HALF_W as PRINTER_HALF_W };
