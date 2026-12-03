@@ -188,6 +188,42 @@ export function renderNow(stage: Pick<StageImpl, 'active' | 'renderer'>): World 
   return world;
 }
 
+/**
+ * A census render of the world AS ITS OWNER BUILT IT: each `[object, visible]` pair of `view` is
+ * set to that visibility for the render, `renderNow` draws, `read` reads, and every object is put
+ * back exactly as it was — on a throw too.
+ *
+ * WHY (ERRATA 2026-12-03 20:31). `/dev/stage?figures=1` mounts both figures into ANY world so
+ * the human holds can be graded on real posed figures, and the page must keep them out of every
+ * census rect: every `patch()` number a kit or `mat` owner already measured stays the number of
+ * the world they built, with or without the flag. So the page's view hides the two figures it
+ * mounted and shows again any figure the WORLD built and the page superseded (the stub
+ * RoadWorld stands its own pair on the same stations). The mounted figures' cast shadows go
+ * too, because `renderNow` refreshes the shadow map AFTER the view is applied. That leaves the
+ * map holding the census frame, so a stage that can (`StageImpl.requestShadow`) is asked to
+ * redraw it: without that, the next ordinary frame shows the figures with no shadows until T
+ * moves.
+ *
+ * Exported for `debug.test.ts`, which pins the order: the view holds while the world draws and
+ * is read, is undone after and on a throw, and a shadow redraw is requested only when the view
+ * changed something.
+ */
+export function renderCensus<R>(
+  stage: Pick<StageImpl, 'active' | 'renderer'> & { requestShadow?: () => void },
+  view: ReadonlyArray<readonly [{ visible: boolean }, boolean]>,
+  read: () => R,
+): R | null {
+  const was = view.map(([o]) => o.visible);
+  for (const [o, visible] of view) o.visible = visible;
+  try {
+    if (!renderNow(stage)) return null;
+    return read();
+  } finally {
+    view.forEach(([o], i) => { o.visible = was[i]; });
+    if (view.some(([, visible], i) => visible !== was[i])) stage.requestShadow?.();
+  }
+}
+
 function readPatch(stage: StageImpl, name: PatchName): Patch | null {
   const hole = stage.hole();
   const raw = rectFor(stage, name);
@@ -195,8 +231,11 @@ function readPatch(stage: StageImpl, name: PatchName): Patch | null {
   const r = clampToHole(raw, hole);
   if (!r) return null;
 
-  if (!renderNow(stage)) return null;
+  return renderCensus(stage, wiring.censusView?.() ?? [], () => censusOf(stage, r));
+}
 
+/** Read and classify the pixels of `r` from the frame `renderCensus` just drew. */
+function censusOf(stage: StageImpl, r: Rect): Patch {
   const gl = stage.renderer.getContext();
   const dpr = stage.renderer.getPixelRatio();
   const px = Math.max(Math.round(r.w * dpr), 1);
@@ -245,6 +284,54 @@ function readPatch(stage: StageImpl, name: PatchName): Patch | null {
 // ---------------------------------------------------------------------------
 // probe() and info()
 // ---------------------------------------------------------------------------
+
+/**
+ * One anchor as `probe()` reports it: `visible` is false whenever the point projects outside
+ * the VIEWPORT, whatever `Stage.project` said (ERRATA 2026-12-03 21:19).
+ *
+ * `Stage.project`'s own flag is "in front of the camera AND inside the hole rect", and that
+ * rect is only as current as the last `setHole`: it starts as the viewport the stage was
+ * constructed in and nothing on `/dev/stage` ever sets it again, so after a resize — or with
+ * a hole set wider than the screen — a point above the top edge can come back
+ * `visible: true`. K1's `printer.hangFace` sits about 16.6° above the axis against an 11.3°
+ * half-angle; the ruling is that probe() still reports it, with `visible: false`, and that a
+ * K1 consumer hides its leader on that flag. So the flag is clamped here, against the live
+ * viewport, and a non-finite projection is never visible. `x` and `y` are passed through
+ * unclamped, so a consumer can still see how far off-screen the point is.
+ */
+export function probeAnchor(p: AnchorPoint | null, vw: number, vh: number): AnchorPoint | null {
+  if (!p) return null;
+  const onScreen =
+    Number.isFinite(p.x) && Number.isFinite(p.y) &&
+    p.x >= 0 && p.x <= vw && p.y >= 0 && p.y <= vh;
+  return { x: p.x, y: p.y, visible: p.visible && onScreen };
+}
+
+/**
+ * Every anchor `probe()` reports: the seven aliases (null when the active world does not
+ * register one — there is no point to flag) and every name the active world registered, each
+ * through `probeAnchor`. Exported for `debug.test.ts`.
+ */
+export function probeAnchors(
+  stage: Pick<StageImpl, 'project' | 'active'> | null,
+  vw: number,
+  vh: number,
+): Record<string, AnchorPoint | null> {
+  const anchors: Record<string, AnchorPoint | null> = {};
+  for (const alias of Object.keys(ANCHOR_ALIASES)) {
+    anchors[alias] = probeAnchor(stage?.project(alias) ?? null, vw, vh);
+  }
+  if (stage?.active) {
+    for (const name of stage.active.anchors.keys()) anchors[name] = probeAnchor(stage.project(name), vw, vh);
+  }
+  return anchors;
+}
+
+/** The CSS-px viewport `probeAnchor` clamps against. */
+function viewport(): [number, number] {
+  if (typeof window === 'undefined') return [Infinity, Infinity];
+  return [window.innerWidth, window.innerHeight];
+}
 
 /**
  * The authored window state at `V`, from the ladder's own spans.
@@ -458,6 +545,13 @@ export interface DebugWiring {
    * driving. A wired Director still wins: its `state.V` is the published frame.
    */
   scrollV?: (() => number) | null;
+  /**
+   * `[object, visible]` pairs every `patch()` read applies for its render (see `renderCensus`).
+   * `/dev/stage`'s `?figures=1` passes its two figure roots as `false` (and any figure of the
+   * world's own that it superseded as `true`), so the figures it mounts stay out of every census
+   * rect. A function, not a list, so the page can let them in for a positive control.
+   */
+  censusView?: (() => ReadonlyArray<readonly [THREE.Object3D, boolean]>) | null;
 }
 
 declare global {
@@ -487,8 +581,9 @@ function buildApi(): RcptDebug {
 
     fps(n: number) { return sampleFps(Math.max(n, 2)); },
 
+    /** The same viewport-clamped point `probe().anchors[name]` reports, so the two never disagree. */
     project(name: string): AnchorPoint | null {
-      return stageOf()?.project(name) ?? null;
+      return probeAnchor(stageOf()?.project(name) ?? null, ...viewport());
     },
 
     patch(name: PatchName): Patch | null {
@@ -508,14 +603,9 @@ function buildApi(): RcptDebug {
       const chapter: ChapterId = state?.chapter ?? 'H';
       const key: KeyId = ladder ? keyAt(ladder, V) : 'K0';
 
-      const anchors: Record<string, AnchorPoint | null> = {};
-      for (const alias of Object.keys(ANCHOR_ALIASES)) {
-        anchors[alias] = s?.project(alias) ?? null;
-      }
-      // Every anchor the active world registered, not only the seven aliases.
-      if (s?.active) {
-        for (const name of s.active.anchors.keys()) anchors[name] = s.project(name);
-      }
+      // Every anchor the active world registered, not only the seven aliases, each with a
+      // viewport-clamped `visible` (ERRATA 2026-12-03 21:19).
+      const anchors = probeAnchors(s, ...viewport());
 
       return {
         V,

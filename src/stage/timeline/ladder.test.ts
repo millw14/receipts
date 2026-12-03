@@ -4,15 +4,18 @@
  * BUILD-PLAN §3's `core` row and §5 Wave 0 acceptance groups 2 and 3, verbatim, plus
  * DESIGN §3.0's two caps on BOTH artboards. There is no desktop-only exemption.
  */
+import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import {
-  DESKTOP_KEY_IDS, EYE_LINE_MIN_Y, hFovDeg, HUMAN_KEYS, KEYS, MOBILE_KEY_IDS, TEXEL_2048_CM, texelCm,
+  aspectLens, DESKTOP_KEY_IDS, EYE_LINE_MIN_Y, FILM_GAUGE, hFovDeg, HUMAN_KEYS, KEYS, MOBILE_KEY_IDS,
+  TEXEL_2048_CM, texelCm,
 } from '../camera/keys';
 import {
-  auditLadder, CAP_DEG_PER_V, CAP_DOUBLINGS_PER_V, createLadder, cubicBezier, cutJump,
-  CUT_CHAPTERS, EXPECTED_EXCLUDED_WINDOWS, RAIL_LONG, RAIL_LONG_PEAK, remapMove, TOTAL_V,
+  auditLadder, cameraAt, CAP_DEG_PER_V, CAP_DOUBLINGS_PER_V, chapterAt, createLadder, cubicBezier, cutJump,
+  CUT_CHAPTERS, EXPECTED_EXCLUDED_WINDOWS, gateTanHalfV, HORIZON_GATE_HW, lookAtAt, movePlan, quatSlerp,
+  RAIL_LONG, RAIL_LONG_PEAK, remapMove, TOTAL_V, type Quat,
 } from './ladder';
-import type { ChapterId, Mode } from '../types';
+import type { CameraKey, ChapterId, Ladder, Mode } from '../types';
 
 const MODES: Mode[] = ['desktop', 'mobile', 'reduced'];
 
@@ -276,8 +279,13 @@ const AUDIT_TABLE: Record<'desktop' | 'mobile', Array<[ChapterId, number, number
   // (cam2 polish; dbl/V 3.7859 / 3.0224, unchanged), because K2's look took §3.1's look-only
   // re-aim (-4.42, 4.66, 24.08) -> (-4.6895, 5.5067, 23.9489). Same independent windowing,
   // which reproduces the OLD 24.2063 / 53.0339 on the old key.
-  desktop: [['1a', 3.60, 28.1], ['2a', 3.79, 24.4], ['3a', 3.03, 52.2], ['6', 3.29, 85.2]],
-  mobile: [['1a', 3.97, 24.9], ['2a', 3.90, 23.6], ['3a', 2.01, 73.2], ['6', 3.95, 44.1]],
+  // RE-MEASURED 2026-12-03 (core3) under ERRATA 21:15's roll hold. dbl/V is unchanged to the last
+  // digit (position is derived from the orientation; distance is untouched). deg/V moves because
+  // every move is now LEVEL while the horizon shows: desktop 3a 52.2454 -> 52.3303 and mobile 1a
+  // 24.9182 -> 25.0264 cross their printed last digit (both inside 0.5 %); the desktop crane
+  // 85.2083 -> 88.7332 (+4.14 %) is the cost of the hold itself — see 'cameraAt — ERRATA 21:15'.
+  desktop: [['1a', 3.60, 28.1], ['2a', 3.79, 24.4], ['3a', 3.03, 52.3], ['6', 3.29, 88.7]],
+  mobile: [['1a', 3.97, 25.0], ['2a', 3.90, 23.6], ['3a', 2.01, 73.2], ['6', 3.95, 44.1]],
 };
 
 describe('audit() — DESIGN §3.0, on BOTH artboards', () => {
@@ -375,5 +383,285 @@ describe('audit() — DESIGN §3.0, on BOTH artboards', () => {
 
   it('refuses the reduced ladder, which has no camera moves to audit', () => {
     expect(() => auditLadder(createLadder('reduced'))).toThrow(/reduced ladder/i);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// ERRATA 2026-12-03 21:15 — position derived from the orientation; roll held while the horizon shows
+// ---------------------------------------------------------------------------
+
+/**
+ * The instruments below are three.js's, not ladder.ts's: forward, roll and the horizon test read
+ * a `THREE.Quaternion`, so a sign or basis slip in ladder.ts cannot cancel out of its own proof.
+ */
+type P3 = [number, number, number];
+const toDeg = (r: number) => (r * 180) / Math.PI;
+const tq = (q: Quat) => new THREE.Quaternion(q[0], q[1], q[2], q[3]);
+const axisOf = (q: Quat, x: number, y: number, z: number) => new THREE.Vector3(x, y, z).applyQuaternion(tq(q));
+
+/** The camera's angle off the lookAt the ladder interpolates, in degrees. */
+function offLookDeg(q: Quat, pos: readonly number[], look: readonly number[]): number {
+  const to = new THREE.Vector3(look[0] - pos[0], look[1] - pos[1], look[2] - pos[2]).normalize();
+  return toDeg(axisOf(q, 0, 0, -1).angleTo(to));
+}
+
+/** Horizon roll, degrees: the camera's right axis out of the horizontal, atan2(right.y, up.y). */
+function rollOfDeg(q: Quat): number {
+  return toDeg(Math.atan2(axisOf(q, 1, 0, 0).y, axisOf(q, 0, 1, 0).y));
+}
+
+/**
+ * Is any of the horizon inside the frame the RIG draws? three.js's film is `gauge / max(aspect, 1)`
+ * tall, `camera.zoom` = 1/k divides the half-angle, and rig.ts's `setViewOffset(aspect, 1, 0,
+ * shiftY, aspect, 1)` moves the frame by `shiftY` frame heights, so a camera-space direction at
+ * tan-coordinates (u, v) lands at fy = 0.5 − shiftY − v / (2 tanV). The horizon is the line of
+ * directions with world y = 0: fw.y + u·right.y + v·up.y = 0, taken across the frame width.
+ */
+function horizonInFrame(q: Quat, f: number, w: number, h: number, lens: { zoom: number; shiftY: number }): boolean {
+  const fw = axisOf(q, 0, 0, -1);
+  const bx = axisOf(q, 1, 0, 0);
+  const by = axisOf(q, 0, 1, 0);
+  const aspect = w / h;
+  const tanV = FILM_GAUGE / Math.max(aspect, 1) / 2 / f / lens.zoom;
+  const tanH = tanV * aspect;
+  if (Math.abs(by.y) < 1e-12) return Math.abs(bx.y) > 1e-12 && Math.abs(-fw.y / bx.y) <= tanH;
+  const fyAt = (u: number) => 0.5 - lens.shiftY + (fw.y + u * bx.y) / by.y / (2 * tanV);
+  const a = fyAt(-tanH);
+  const b = fyAt(tanH);
+  return Math.max(a, b) >= 0 && Math.min(a, b) <= 1;
+}
+
+/** The lens rig.ts's `lensAt` applies on a move: each end key's `aspectLens`, lerped on the remapped t. */
+function lensOnMove(ladder: Ladder, V: number, w: number, h: number) {
+  const ch = chapterAt(ladder, V);
+  const t = remapMove(ladder.at(V).p, ch.v1 - ch.v0);
+  const a = aspectLens(ch.from!, w, h);
+  const b = aspectLens(ch.to!, w, h);
+  return { zoom: a.zoom + (b.zoom - a.zoom) * t, shiftY: a.shiftY + (b.shiftY - a.shiftY) * t };
+}
+
+/** A key's pose by three.js's own look-at, independent of ladder.ts's basis code. */
+function threeQuat(k: CameraKey): Quat {
+  const up = k.up ?? [0, 1, 0];
+  const m = new THREE.Matrix4().lookAt(new THREE.Vector3(...k.pos), new THREE.Vector3(...k.look), new THREE.Vector3(...up));
+  const q = new THREE.Quaternion().setFromRotationMatrix(m);
+  return [q.x, q.y, q.z, q.w];
+}
+
+function slerpDir(a: P3, b: P3, t: number): P3 {
+  const th = Math.acos(Math.min(Math.max(a[0] * b[0] + a[1] * b[1] + a[2] * b[2], -1), 1));
+  if (th < 1e-9) return a;
+  const w1 = Math.sin((1 - t) * th) / Math.sin(th);
+  const w2 = Math.sin(t * th) / Math.sin(th);
+  return [a[0] * w1 + b[0] * w2, a[1] * w1 + b[1] * w2, a[2] * w1 + b[2] * w2];
+}
+
+/**
+ * THE POSITIVE CONTROL: cameraAt as it was until 21:15 on a move — orientation one slerp of the
+ * end poses, position from a SEPARATELY slerped unit offset. cam2's art director measured this
+ * at 29.04° off its lookAt at V 13.4 in move 6.
+ */
+function legacyMovePose(ladder: Ladder, V: number): { q: Quat; pos: P3 } {
+  const ch = chapterAt(ladder, V);
+  const a = KEYS[ch.from!];
+  const b = KEYS[ch.to!];
+  const t = remapMove(ladder.at(V).p, ch.v1 - ch.v0);
+  const unitOff = (k: CameraKey): P3 => {
+    const v: P3 = [k.pos[0] - k.look[0], k.pos[1] - k.look[1], k.pos[2] - k.look[2]];
+    const l = Math.hypot(...v);
+    return [v[0] / l, v[1] / l, v[2] / l];
+  };
+  const dir = slerpDir(unitOff(a), unitOff(b), t);
+  const look = lookAtAt(ladder, V);
+  const d = cameraAt(ladder, V).d;
+  return { q: quatSlerp(threeQuat(a), threeQuat(b), t), pos: [look[0] + dir[0] * d, look[1] + dir[1] * d, look[2] + dir[2] * d] };
+}
+
+const ARTBOARDS: Record<'desktop' | 'mobile', Array<[number, number]>> = {
+  // DESIGN's desktop matrix, the ultrawide branch, and the 5:4 frame HORIZON_GATE_HW.desktop names.
+  desktop: [[1440, 900], [1920, 1080], [1366, 768], [1280, 800], [1280, 720], [2560, 1440], [3440, 1440], [1600, 1200], [1280, 1024]],
+  mobile: [[390, 844], [375, 812], [430, 932]],
+};
+
+/** §3.0's per-move audit as measured on intro-redesign @ 8dc6722, BEFORE 21:15: [dbl/V, deg/V]. */
+const PRE_2115: Record<'desktop' | 'mobile', Record<string, [number, number]>> = {
+  desktop: {
+    '1a': [3.599825411393951, 28.06530838789555], '2a': [3.785928614700047, 24.439360847169613],
+    '3a': [3.022449660264094, 52.245359833670236], '6': [3.292946132552404, 85.20832402055288],
+  },
+  mobile: {
+    '1a': [3.968386984440421, 24.918169924893217], '2a': [3.901949827316001, 23.61033782494723],
+    '3a': [2.004599424132258, 73.16584621893413], '6': [3.9538169251175512, 44.1034680679177],
+  },
+};
+
+const movesOf = (l: Ladder) => l.chapters.filter((c) => c.from && !c.cut);
+
+describe('cameraAt — ERRATA 2026-12-03 21:15', () => {
+  it.each(['desktop', 'mobile'] as const)('%s: the camera is within 1° of its own lookAt at every 0.05 V of every move', (mode) => {
+    const l = createLadder(mode);
+    let worst = 0;
+    let samples = 0;
+    for (const ch of movesOf(l)) {
+      for (let i = 0; ; i += 1) {
+        const V = Math.min(ch.v0 + i * 0.05, ch.v1 - 1e-9);
+        const c = cameraAt(l, V);
+        const off = offLookDeg(c.q, c.pos, lookAtAt(l, V));
+        worst = Math.max(worst, off);
+        samples += 1;
+        expect(off, `${mode} ${ch.id} V ${V.toFixed(2)}`).toBeLessThanOrEqual(1);
+        if (ch.v0 + i * 0.05 >= ch.v1 - 1e-9) break;
+      }
+    }
+    expect(samples).toBeGreaterThan(100);
+    // By construction it is float noise, not merely under the 1° bar.
+    expect(worst).toBeLessThan(1e-4);
+  });
+
+  it('POSITIVE CONTROL: the pre-21:15 cameraAt is 29.04° off its lookAt at V 13.4 in move 6, and the instrument fails it', () => {
+    const l = createLadder('desktop');
+    const old = legacyMovePose(l, 13.4);
+    const off = offLookDeg(old.q, old.pos, lookAtAt(l, 13.4));
+    expect(off).toBeCloseTo(29.04, 2);
+    expect(off).toBeGreaterThan(1);
+    // and the same instrument on the shipped cameraAt at the same V
+    const c = cameraAt(l, 13.4);
+    expect(offLookDeg(c.q, c.pos, lookAtAt(l, 13.4))).toBeLessThan(1e-4);
+  });
+
+  it.each(['desktop', 'mobile'] as const)('%s: roll is 0 at every 0.005 V of every move while any of the horizon is in frame, on every artboard', (mode) => {
+    const l = createLadder(mode);
+    let inFrame = 0;
+    let rolled = 0;
+    for (const ch of movesOf(l)) {
+      for (let V = ch.v0; V < ch.v1; V += 0.005) {
+        const c = cameraAt(l, V);
+        const roll = rollOfDeg(c.q);
+        const rolls = Math.abs(roll) > 1e-6;
+        if (rolls) rolled += 1;
+        for (const [w, h] of ARTBOARDS[mode]) {
+          if (!horizonInFrame(c.q, c.f, w, h, lensOnMove(l, V, w, h))) continue;
+          inFrame += 1;
+          expect(Math.abs(roll), `${mode} ${ch.id} V ${V.toFixed(3)} ${w}x${h}`).toBeLessThanOrEqual(1e-6);
+        }
+      }
+    }
+    // Not vacuous: the horizon IS in frame for much of the ladder, and the crane DOES roll.
+    expect(inFrame).toBeGreaterThan(1000);
+    expect(rolled).toBeGreaterThan(100);
+  });
+
+  it('POSITIVE CONTROL: the pre-21:15 slerp rolls the horizon −21° while it is in frame on the crane, and the instrument fails it', () => {
+    const l = createLadder('desktop');
+    let worst = 0;
+    let at = 0;
+    for (let V = 12.4; V < 14.4; V += 0.005) {
+      const old = legacyMovePose(l, V);
+      const f = cameraAt(l, V).f;
+      if (horizonInFrame(old.q, f, 1440, 900, lensOnMove(l, V, 1440, 900)) && Math.abs(rollOfDeg(old.q)) > worst) {
+        worst = Math.abs(rollOfDeg(old.q));
+        at = V;
+      }
+    }
+    expect(worst).toBeGreaterThan(20);
+    expect(at).toBeGreaterThan(12.9);
+    expect(at).toBeLessThan(13.1);
+  });
+
+  it('the horizon instrument agrees with three.js projecting the horizon itself', () => {
+    // Build the rig's camera (setFocalLength, zoom, the view offset) and project 3600 horizon
+    // points: the analytic test above must say "in frame" exactly when one of them lands inside.
+    const l = createLadder('desktop');
+    let checked = 0;
+    for (const V of [12.6, 12.8, 12.85, 12.9, 13.0, 13.4, 14.3, 13.5, 5.0, 8.0]) {
+      for (const [w, h] of [[1440, 900], [1920, 1080], [1280, 1024]] as Array<[number, number]>) {
+        const pose = cameraAt(l, V);
+        const ch = chapterAt(l, V);
+        const lens = ch.from && !ch.cut ? lensOnMove(l, V, w, h) : aspectLens(ch.to!, w, h);
+        const cam = new THREE.PerspectiveCamera(50, w / h, 0.1, 1e7);
+        cam.filmGauge = FILM_GAUGE;
+        cam.setFocalLength(pose.f);
+        cam.zoom = lens.zoom;
+        if (lens.shiftY !== 0) cam.setViewOffset(w / h, 1, 0, lens.shiftY, w / h, 1);
+        cam.updateProjectionMatrix();
+        cam.position.set(0, 0, 0);
+        cam.quaternion.copy(tq(pose.q));
+        cam.updateMatrixWorld(true);
+        let seen = false;
+        for (let i = 0; i < 3600 && !seen; i += 1) {
+          const a = (i / 3600) * 2 * Math.PI;
+          const p = new THREE.Vector3(Math.cos(a) * 1e5, 0, Math.sin(a) * 1e5);
+          const camSpace = p.clone().applyMatrix4(cam.matrixWorldInverse);
+          if (camSpace.z >= 0) continue;
+          p.project(cam);
+          if (Math.abs(p.x) <= 1 && Math.abs(p.y) <= 1) seen = true;
+        }
+        expect(horizonInFrame(pose.q, pose.f, w, h, lens), `V ${V} ${w}x${h}`).toBe(seen);
+        checked += 1;
+      }
+    }
+    expect(checked).toBe(30);
+  });
+
+  it('the crane levels first: the hand-over sits past the gate, and roll begins only after it', () => {
+    for (const [mode, a, b] of [['desktop', 'K5', 'K6'], ['mobile', 'M5', 'M6']] as const) {
+      const plan = movePlan(KEYS[a], KEYS[b], mode);
+      expect(plan.kind).toBe('release');
+      expect(plan.reversed).toBe(false);
+      const l = createLadder(mode);
+      const ch = l.chapters.find((c) => c.id === '6')!;
+      const win = ch.v1 - ch.v0 - 0.35;
+      const vRelease = ch.v0 + 0.15 + plan.tr * win;
+      // The release pitch is below the gate frame's half-angle at f(hand-over).
+      const fr = cameraAt(l, vRelease).f;
+      expect(-plan.releasePitchDeg!).toBeGreaterThan(toDeg(Math.atan(gateTanHalfV(mode, fr))));
+      // Level before the hand-over, rolled after it.
+      expect(Math.abs(rollOfDeg(cameraAt(l, vRelease - 0.01).q))).toBeLessThanOrEqual(1e-6);
+      expect(Math.abs(rollOfDeg(cameraAt(l, vRelease + 0.05).q))).toBeGreaterThan(0.1);
+    }
+    expect(HORIZON_GATE_HW.desktop).toBe(0.8);
+    expect(HORIZON_GATE_HW.mobile).toBe(1.0);
+  });
+
+  it('every move but the crane is level end to end', () => {
+    for (const mode of ['desktop', 'mobile'] as const) {
+      for (const ch of movesOf(createLadder(mode)).filter((c) => c.id !== '6')) {
+        expect(movePlan(KEYS[ch.from!], KEYS[ch.to!], mode).kind, `${mode} ${ch.id}`).toBe('level');
+      }
+    }
+  });
+
+  it.each(['desktop', 'mobile'] as const)('%s: INVARIANCE CONTROL — dbl/V is unchanged to 1e-12 on every move', (mode) => {
+    const a = auditLadder(createLadder(mode));
+    for (const [id, [dbl]] of Object.entries(PRE_2115[mode])) {
+      const row = a.perChapter.find((r) => r.id === id)!;
+      expect(Math.abs(row.doublingsPerV - dbl) / dbl, `${mode} ${id}`).toBeLessThan(1e-12);
+    }
+  });
+
+  it.each(['desktop', 'mobile'] as const)('%s: INVARIANCE CONTROL — deg/V within 0.5 % on every move except the desktop crane', (mode) => {
+    const a = auditLadder(createLadder(mode));
+    for (const [id, [, deg]] of Object.entries(PRE_2115[mode])) {
+      if (mode === 'desktop' && id === '6') continue;
+      const row = a.perChapter.find((r) => r.id === id)!;
+      expect(Math.abs(row.degPerV - deg) / deg, `${mode} ${id} ${row.degPerV.toFixed(4)} vs ${deg.toFixed(4)}`).toBeLessThanOrEqual(0.005);
+    }
+  });
+
+  it('THE DESKTOP CRANE IS NOT INVARIANT, and cannot be: 85.21 -> 88.73 °/V (+4.14 %), inside the 90 cap', () => {
+    // The single slerp is the unique shortest — so the unique lowest-peak — rotation from K5 to
+    // K6 over the 1.65 V window, and it rolls the horizon from the move's first frame. ANY path
+    // that holds roll at 0 while the horizon shows is longer, so its peak rate is higher.
+    const plan = movePlan(KEYS.K5, KEYS.K6, 'desktop');
+    const slerpDeg = toDeg(tq(threeQuat(KEYS.K5)).angleTo(tq(threeQuat(KEYS.K6))));
+    expect(slerpDeg).toBeCloseTo(140.5937, 3);
+    expect(plan.totalDeg).toBeGreaterThan(slerpDeg);
+    const a = auditLadder(createLadder('desktop'));
+    const crane = a.perChapter.find((r) => r.id === '6')!;
+    expect(crane.degPerV).toBeCloseTo(plan.totalDeg / 1.65, 2);
+    expect(crane.degPerV).toBeCloseTo(88.7332, 3);
+    expect(crane.degPerV / PRE_2115.desktop['6'][1] - 1).toBeCloseTo(0.0414, 3);
+    expect(crane.degPerV).toBeLessThanOrEqual(CAP_DEG_PER_V);
+    expect(a.maxDegPerV).toBeLessThanOrEqual(CAP_DEG_PER_V);
   });
 });
