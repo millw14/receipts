@@ -197,34 +197,106 @@
  * the whole row when the real number lands mid-burn (§8.5 burns the statement
  * stats out of exactly this state).
  *
- * `width: .60em` is ONE DOTO DIGIT ADVANCE, and the measurement confirms DESIGN
- * exactly. Measured through `ctx.measureText('0').width` at a 100px em on the
- * LOADED face, at all three of the component's weights (`__dsysDash()` on
- * /dev/_views/dsys prints it live):
+ * ---------------------------------------------------------------------------
+ * THE TWO NUMBERS. Both are measured on the LOADED face; `__dsysDash()` on
+ * /dev/_views/dsys prints every figure below live, so none of this has to be
+ * taken on trust. Readings are at 1440 unless a line says otherwise.
  *
- *     wght 850 / 820 / 760  ->  advance 0.59999 em at every one
+ * (1) `width: .60em` IS ONE DOTO DIGIT ADVANCE.
  *
- * so the advance is weight-invariant, as a dot-matrix grid should be.
+ *     `ctx.measureText(ch).width` at a 100px em gives 0.5999908447265625 em for
+ *     '0', '5' and '8' alike, at every one of §5.3's three weights (850 / 820 /
+ *     760). The advance is weight-invariant and glyph-invariant, as a dot-matrix
+ *     grid should be, so one width serves the whole component.
  *
- * `vertical-align` centres the rule on the digits' ink midline. The length is the
- * element's baseline raise, and an empty inline-block's baseline is its bottom
- * margin edge, so the rule spans [v, v + .08em] above the baseline and its centre
- * is at v + .04em. Centring on the midline therefore wants v = midline - .04em.
+ * (2) `vertical-align: .31em` PUTS THE RULE IN THE MIDDLE ROW OF DOTO'S
+ *     SEVEN-ROW DOT MATRIX. This is DESIGN §7.13 as amended 2026-12-03, and
+ *     the amendment replaced the NUMBER'S RATIONALE, not the number.
  *
- * MEASURED, and it is NOT DESIGN's .26em. The same three weights give:
+ *     `vertical-align: <length>` is the element's baseline raise, and an empty
+ *     inline-block's baseline is its bottom margin edge, so the .08em rule spans
+ *     [v, v + .08em] above the baseline and its centre sits at v + .04em.
+ *     Landing that centre on a row centre c therefore wants v = c - .04em.
  *
- *     wght 850  ink ascent .69313 em, descent -.00688  ->  midline .3500 em
- *     wght 820  ink ascent .69200 em, descent -.00800  ->  midline .3500 em
- *     wght 760  ink ascent .68975 em, descent -.01025  ->  midline .3500 em
+ *     THE ROW GRID, rasterised from '8' (the digit with ink in all seven rows)
+ *     and read off as runs of inked scanlines — a route that consults no font
+ *     metric at all:
  *
- * (the ink descent is NEGATIVE: Doto's bottom dot row stops just above the
- * baseline, which is why the midline cannot be read off the ascent alone.)
+ *         rows 7, at every weight          <- SEVEN IS ODD, so a middle row exists
+ *         pitch mean 0.09999999999999999   <- i.e. 0.100000 em, at every weight
+ *         row centres  .05 .15 .25 .35 .45 .55 .65 em above the baseline
+ *         middle row centre  .35 em at wght 820 and 760
+ *                            .3495 em at wght 850 — ONE measuring quantum
+ *                            (.0005 em) low, not a different grid: the metric
+ *                            route below gives 850's ink span as exactly
+ *                            symmetric about .35, so this is the rasteriser's
+ *                            half-scanline and not the face's
  *
- * midline .3500 - .04 = .3100 em. DESIGN §7.13 states .26em as a STARTING value
- * and asks for it to be measured against the real face; .26em sits .05em low,
- * which at the 28px specimen is 1.4px and reads as a low strikethrough rather
- * than a blank slot. .31em is what shipped. One value covers all three weights
- * because the midline is weight-invariant to four decimal places.
+ *     .35 - .04 = **.31em**, which is what ships on the rule below. All three
+ *     weights give .31em to within the quantum (850 reads .30950em).
+ *
+ *     The rule's clearance INSIDE that row is a function of the weight axis,
+ *     because the dots grow with it, so it is three numbers and never one:
+ *
+ *         wght 850  row ink .087 em  ->  margin .0035 em per side
+ *         wght 820  row ink .084 em  ->  margin .0020 em per side
+ *         wght 760  row ink .080 em  ->  margin 0 — the .08em rule is EXACTLY
+ *                                        the dot's own ink height
+ *
+ *     At 760, the weight every Doto role >= 64px takes, "the rule occupies the
+ *     row" is not an approximation: the two are the same height to the measuring
+ *     quantum. (DESIGN's own prose quotes a single +/- 0.003333 em; that figure
+ *     does NOT reproduce as one number — it is near the 850 reading and is not
+ *     any of the three. The structure it supports is unaffected.)
+ *
+ * WHY .26em IS WRONG AND WHERE IT CAME FROM. `(0.35 - 0.05) - 0.04 = 0.26`
+ * centres the rule at exactly .300 em, which is the midpoint of the GAP between
+ * rows 3 and 4 — the original author was centring on the gap, one half-pitch
+ * low. It clips both rows and reads as a low strikethrough rather than a blank
+ * slot; at the 28px specimen it is 1.4px adrift. A rule that stands in for a
+ * missing digit has to occupy a row, because that is what a digit does.
+ *
+ * TWO CORROBORATIONS, each by a route that reads a different quantity:
+ *
+ *   - The ink span. '0' ink, y-up, is [.006875, .693125] em at wght 850, so ink
+ *     top + ink bottom = **0.700000 EXACTLY** (0.6999999237060547 at 820 and at
+ *     760). The band is therefore exactly symmetric about .35, which is what
+ *     makes the answer convention-proof: EVERY symmetric estimator returns .35
+ *     whatever its threshold or rasteriser. Note the ink descent is NEGATIVE —
+ *     Doto's bottom row stops just above the baseline — and that
+ *     `actualBoundingBoxAscent` is positive UP while `actualBoundingBoxDescent`
+ *     is positive DOWN, so the two are not coordinates in one frame and
+ *     averaging them raw double-counts. `__dsysDash().controlP` proves the
+ *     convention rather than asserting it: 'p' returns descent +.192 with ink
+ *     below the baseline while '0' returns -.008 with ink above it.
+ *   - The face's own `1cap`, read through the CSS unit, is **0.700 em** at all
+ *     three weights, so cap/2 = .35 and v = .31 by a route that reads no ink.
+ *     (NOT `TextMetrics.fontBoundingBoxAscent`, which is the font bounding box:
+ *     half of it is .475 and is not a cap height by any definition.)
+ *
+ * "CENTRED ON THE DIGITS' X-HEIGHT MIDLINE" IS WITHDRAWN as a misnomer for this
+ * face: `1ex` measures .493125 em (850) while the digits' ink top is .693125
+ * against a cap of .700, so these are CAP-HEIGHT figures that never reach the
+ * x-height. The x-height reading gives v = .21em, so the old rationale did not
+ * produce the old number either. The dot row is the rule that discriminates .31
+ * from a near miss like .302, which both midline readings agree with to three
+ * decimals and neither can separate.
+ *
+ * ON METHOD, because the coarse reading is a trap. A run of scanlines is a
+ * half-open interval, so a rasterised row centre carries up to half a scanline
+ * of quantisation: at a 100px em that is .005 em, which is EXACTLY the gap
+ * between .31 and .315, and the 100px raster duly reports .31500em.
+ * `__dsysDash()` therefore reports `dotRowsCoarse` (100px em) beside `dotRows`
+ * (1000px em, quantum .0005 em) so the quantisation is visible rather than
+ * invisible; `rowCount` and `pitchMeanEm` agree at both, the absolute anchor
+ * does not, and only the fine reading is quoted above.
+ *
+ * END TO END, which is the claim that actually matters: on the 28px absent
+ * specimen the laid-out rule's centre measures **0.349609375 em** above the
+ * baseline (the baseline taken from `.r-dp`'s bottom edge, which IS the baseline
+ * by §7.13's construction) against the middle row's .35 — adrift by
+ * 0.000390625 em, or 0.010937 px. `__dsysDash().rendered` prints it.
+ * ---------------------------------------------------------------------------
  */
 .r-num-absent {
   --r-dash-va: 0.31em;

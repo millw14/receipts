@@ -182,15 +182,33 @@ export default function DsysView() {
     };
 
     /*
-     * The two numbers DESIGN §7.13 asks to be MEASURED against the real face
-     * rather than taken on trust: one Doto digit advance (the `.r-num-dash`
-     * width) and the digits' ink midline (its `vertical-align`).
+     * THE TWO `.r-num-dash` NUMBERS, MEASURED ON THE LOADED FACE.
      *
-     * `.26em` is DESIGN's stated STARTING value. `vertical-align: <length>` is
-     * the element's baseline raise, and an empty inline-block's baseline is its
-     * bottom margin edge, so the rule spans [v, v + .08em] above the baseline
-     * and its centre is at v + .04em. Centring on the ink midline therefore
-     * wants v = ascent/2 - .04em.
+     * (1) `width: .60em` is ONE Doto digit advance.
+     * (2) `vertical-align: .31em` puts the rule inside the MIDDLE ROW of Doto's
+     *     seven-row dot matrix (DESIGN §7.13, amended 2026-12-03).
+     *
+     * `vertical-align: <length>` is the element's baseline raise, and an empty
+     * inline-block's baseline is its bottom margin edge, so the 0.08em rule spans
+     * [v, v + .08em] above the baseline and its centre is at v + .04em. Putting
+     * that centre on a row centre c therefore wants v = c - .04em.
+     *
+     * `dotRows` below is the measurement that decides it, and it is the one
+     * nobody had taken: rasterise a digit and read off the rows of ink. The row
+     * grid is what discriminates .31 from a near miss like .302 — an ink-midline
+     * or cap-height reading agrees to three decimals but cannot say whether the
+     * rule lands INSIDE a row or breaks its edge. `inkMidlineEm` and
+     * `capHalfEm` are kept as independent corroboration, by routes that read a
+     * different quantity (and `capHalfEm` reads no ink at all).
+     *
+     * On the sign convention, because it has already produced one wrong answer:
+     * `actualBoundingBoxAscent` is positive UP and `actualBoundingBoxDescent` is
+     * positive DOWN, so they are NOT two coordinates in one frame and must not be
+     * averaged. The y-up span is [-descent, +ascent] and its midpoint is
+     * (ascent - descent) / 2. A control is included rather than asserted:
+     * `controlP` measures 'p', whose ink genuinely falls below the baseline, so
+     * its descent must come back POSITIVE while a digit's comes back NEGATIVE. If
+     * the two ever carry the same sign, this handle's frame conversion is wrong.
      */
     w.__dsysDash = () => {
       const probe = document.querySelector<HTMLElement>('[data-absent-pair="absent"] .r-num');
@@ -214,19 +232,183 @@ export default function DsysView() {
         out.advanceEm8 = m8.width / 100;
         out.inkAscentEm = m0.actualBoundingBoxAscent / 100;
         out.inkDescentEm = m0.actualBoundingBoxDescent / 100;
+        // y-UP span, with the opposite-convention descent negated once.
+        out.inkTopEm = m0.actualBoundingBoxAscent / 100;
+        out.inkBottomEm = -m0.actualBoundingBoxDescent / 100;
+        // Exactly 0.700000 means the band is symmetric about 0.35 em, so every
+        // symmetric estimator returns the same midline whatever its threshold.
+        out.inkTopPlusBottomEm = (m0.actualBoundingBoxAscent - m0.actualBoundingBoxDescent) / 100;
         const midEm = (m0.actualBoundingBoxAscent - m0.actualBoundingBoxDescent) / 2 / 100;
         out.inkMidlineEm = midEm;
-        out.verticalAlignWanted = `${(midEm - 0.04).toFixed(4)}em`;
+        // The control for the sign convention: 'p' has ink BELOW the baseline.
+        const mp = ctx.measureText("p");
+        out.controlP = {
+          inkAscentEm: mp.actualBoundingBoxAscent / 100,
+          inkDescentEm: mp.actualBoundingBoxDescent / 100,
+          descentSignsDiffer: Math.sign(mp.actualBoundingBoxDescent) !== Math.sign(m0.actualBoundingBoxDescent),
+        };
         out.measuredFont = ctx.font;
+
+        /*
+         * THE DOT ROWS. Rasterise '8' — the digit with ink in every row of the
+         * matrix — on an opaque white ground, then read the rows that carry ink.
+         * Each contiguous run of inked scanlines is one dot row; its centre, in
+         * em above the BASELINE, is what `vertical-align` has to hit. The
+         * baseline is drawn at a known y, so the conversion is one subtraction
+         * and no font metric is consulted — which is the point: this route and
+         * `inkMidlineEm` share no instrument.
+         *
+         * MEASURED AT TWO EMS ON PURPOSE. A run of scanlines is a half-open
+         * interval, so a run centre carries up to half a scanline of
+         * quantisation: at a 100px em that is 0.005em, which is EXACTLY the gap
+         * between .31em and .315em and so cannot settle it. At a 1000px em the
+         * quantum is 0.0005em and it can. Reporting both makes the quantisation
+         * visible instead of letting the coarse reading pass as a measurement —
+         * `pitchMeanEm` and `rowCount` agree at both ems, the absolute anchor
+         * does not, and only the fine one is quoted.
+         */
+        const rowsAt = (S: number, wght: number | string = cs.fontWeight) => {
+          const BASE = Math.round(S * 1.4);
+          const c2 = document.createElement("canvas");
+          c2.width = Math.round(S * 1.6);
+          c2.height = Math.round(S * 2);
+          const g = c2.getContext("2d", { willReadFrequently: true });
+          if (!g) return null;
+          g.fillStyle = "#fff";
+          g.fillRect(0, 0, c2.width, c2.height);
+          g.fillStyle = "#000";
+          g.font = `${wght} ${S}px ${cs.fontFamily}`;
+          g.textBaseline = "alphabetic";
+          g.fillText("8", Math.round(S * 0.1), BASE);
+          const px = g.getImageData(0, 0, c2.width, c2.height).data;
+          const inked: boolean[] = [];
+          for (let y = 0; y < c2.height; y++) {
+            let any = false;
+            for (let x = 0; x < c2.width && !any; x++) {
+              // Any pixel darker than paper counts: a dot's antialiased skirt
+              // belongs to its own row, and the rows are 0.1em apart.
+              if (px[(y * c2.width + x) * 4] < 200) any = true;
+            }
+            inked.push(any);
+          }
+          const runs: Array<{ top: number; bottom: number }> = [];
+          for (let y = 0; y < inked.length; y++) {
+            if (!inked[y]) continue;
+            const top = y;
+            while (y + 1 < inked.length && inked[y + 1]) y++;
+            runs.push({ top, bottom: y });
+          }
+          // em above the baseline, y-up: a scanline at BASE is 0.
+          const centresEm = runs.map((r) => (BASE - (r.top + r.bottom + 1) / 2) / S);
+          const pitches = centresEm.slice(1).map((c, i) => centresEm[i] - c);
+          const odd = runs.length % 2 === 1;
+          const mid = odd ? centresEm[(runs.length - 1) / 2] : null;
+          const h = runs.length ? (runs[0].bottom + 1 - runs[0].top) / S : null;
+          return {
+            em: S,
+            wght,
+            quantumEm: 0.5 / S,
+            // The margin the 0.08em rule has inside its row, per side. It is a
+            // function of the WEIGHT axis (the dots grow with it), so it is
+            // reported per weight and never as one number.
+            ruleMarginPerSideEm: h === null ? null : (h - 0.08) / 2,
+            rowCount: runs.length,
+            centresEm,
+            pitchesEm: pitches,
+            pitchMeanEm: pitches.length ? pitches.reduce((a, b) => a + b, 0) / pitches.length : null,
+            heightsEm: runs.map((r) => (r.bottom + 1 - r.top) / S),
+            inkTopEm: runs.length ? (BASE - runs[0].top) / S : null,
+            inkBottomEm: runs.length ? (BASE - (runs[runs.length - 1].bottom + 1)) / S : null,
+            // Seven is ODD, so there IS a middle row and this is its centre.
+            middleRowCentreEm: mid,
+            verticalAlignWanted: mid === null ? null : `${(mid - 0.04).toFixed(5)}em`,
+          };
+        };
+        out.dotRowsCoarse = rowsAt(100);
+        out.dotRows = rowsAt(1000);
+        // §5.3's three weight buckets. The row GRID must be weight-invariant —
+        // it is the matrix, not the ink — while the dot SIZE must not be.
+        out.dotRowsByWeight = [850, 820, 760].map((wg) => rowsAt(1000, wg));
+        /*
+         * cap/2, which reads NO INK at all: a third route to the same number,
+         * through the face's own published metric rather than through a
+         * rasteriser. It is read through the CSS `cap` unit and NOT through
+         * `TextMetrics.fontBoundingBoxAscent`, which is the font's bounding box
+         * and measures 0.950 em on this face — halving it gives 0.475 and is not
+         * a cap height by any definition. `1ex` is read beside it only to show
+         * why the withdrawn "x-height midline" rationale could never have
+         * produced .31: these are CAP-height figures and the digits' ink never
+         * reaches the x-height.
+         */
+        const unitEm = (unit: string, wght: number | string) => {
+          const el = document.createElement("div");
+          el.style.font = `${wght} 100px ${cs.fontFamily}`;
+          el.style.height = unit;
+          el.style.position = "absolute";
+          el.style.visibility = "hidden";
+          document.body.appendChild(el);
+          const v = parseFloat(getComputedStyle(el).height) / 100;
+          el.remove();
+          return v;
+        };
+        out.capEm = unitEm("1cap", cs.fontWeight);
+        out.capHalfEm = unitEm("1cap", cs.fontWeight) / 2;
+        out.exEm = unitEm("1ex", cs.fontWeight);
+        out.perWeightMetrics = [850, 820, 760].map((wg) => {
+          ctx.font = `${wg} 100px ${cs.fontFamily}`;
+          const m = ctx.measureText("0");
+          return {
+            wght: wg,
+            advanceEm: m.width / 100,
+            inkTopEm: m.actualBoundingBoxAscent / 100,
+            inkBottomEm: -m.actualBoundingBoxDescent / 100,
+            inkTopPlusBottomEm: (m.actualBoundingBoxAscent - m.actualBoundingBoxDescent) / 100,
+            capEm: unitEm("1cap", wg),
+            exEm: unitEm("1ex", wg),
+          };
+        });
       }
-      // What the browser actually laid out: the rendered rule's centre against
-      // the digit run's baseline, in em of the probe's own font size.
+      /*
+       * WHAT THE BROWSER ACTUALLY LAID OUT, against the BASELINE.
+       *
+       * The previous reading here was `(dr.top + dr.height/2 - dr.bottom) / fs`,
+       * which is algebraically `-height/2` and therefore always −0.04 whatever
+       * `vertical-align` is set to — it measured the rule against its own bottom
+       * edge while the comment above it said "against the digit run's baseline".
+       * Prose and code disagreed, and the code was the weaker of the two.
+       *
+       * A `.r-num-doto` run's client rect is NOT the baseline: it carries the
+       * font's full line box. `.r-dp` is, by construction — §7.13 sets
+       * `vertical-align: baseline` on an empty inline-block, whose baseline is
+       * its bottom margin edge, so `dp.bottom` IS the baseline to the pixel. So
+       * the probe is the absent specimen that has BOTH a dash and a point
+       * (`frac={2}`), and the number below is the one the docblock claims: the
+       * rule's centre, in em above the baseline, which must land on the middle
+       * dot row's 0.35 em.
+       */
+      const pair = [...document.querySelectorAll<HTMLElement>(".r-num-absent")].find(
+        (el) => el.querySelector(".r-num-dash") && el.querySelector(".r-dp"),
+      );
+      const pairDash = pair?.querySelector<HTMLElement>(".r-num-dash");
+      const pairDp = pair?.querySelector<HTMLElement>(".r-dp");
+      if (pairDash && pairDp) {
+        const fs = parseFloat(getComputedStyle(pairDash).fontSize);
+        const dr = pairDash.getBoundingClientRect();
+        const pr = pairDp.getBoundingClientRect();
+        out.rendered = {
+          fontSizePx: fs,
+          verticalAlign: getComputedStyle(pairDash).verticalAlign,
+          // The rule's own extent above the baseline: [v, v + .08em].
+          ruleBottomAboveBaselineEm: (pr.bottom - dr.bottom) / fs,
+          ruleTopAboveBaselineEm: (pr.bottom - dr.top) / fs,
+          // THE number: it must be the middle dot row's centre, 0.35 em.
+          ruleCentreAboveBaselineEm: (pr.bottom - (dr.top + dr.height / 2)) / fs,
+          ruleHeightEm: dr.height / fs,
+          ruleWidthEm: dr.width / fs,
+        };
+      }
       if (dash && digitEl) {
-        const fs = parseFloat(getComputedStyle(dash).fontSize);
-        const dr = dash.getBoundingClientRect();
-        const nr = digitEl.getBoundingClientRect();
-        out.renderedDashCentreAboveOwnBottomEm = (dr.top + dr.height / 2 - dr.bottom) / fs;
-        out.digitRunBottomPx = nr.bottom;
+        out.digitRunBottomPx = digitEl.getBoundingClientRect().bottom;
       }
       return out;
     };
