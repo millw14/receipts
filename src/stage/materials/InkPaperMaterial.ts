@@ -66,8 +66,25 @@ export const BITE = {
 
 /** DESIGN §1.7's grain intensities, by the same rows. */
 export const GRAIN = {
-  /** printer body and candles: "so the massing reads clean" (σ_L* ≈ 1) */
-  clean: 0.25,
+  /**
+   * printer body and candles: "so the massing reads clean" — DESIGN §1.8's σ_L* ≈ 1 on
+   * `printerFace`, which BUILD-PLAN §5 mat accept (4c) grades at 0.8–1.2.
+   *
+   * 0.44 AND NOT §1.7's LITERAL .25, raised 2026-12-03 on the orchestrator's ruling. At .25
+   * the lab's `printerFace` patch measured σ_L* **0.5711** — 43 % under the target, outside
+   * §1.7's ± 20 % tuning band, and visible as a printer body with less tooth than the tape
+   * beside it. σ_L* is linear in this intensity (see GRAIN_AMP's derivation: the perturbation
+   * is `c · (1 + A · uGrain · d)`), so the target sets the number: 0.25 × 1.0 / 0.5711 =
+   * 0.4378, taken as **0.44**, which predicts 1.005 and measures **1.0047**.
+   *
+   * It is the PRINTER ROW's number and moves nothing else graded: `tapeFace` and
+   * `callerFigure` are on GRAIN.paper and GRAIN.figure and re-measure unchanged at 3.8990
+   * and 6.8289 against the C1a build's 3.899 and 6.829, every digit the gate quoted. The two readings §1.7 and §1.8 give for this row cannot both be literal —
+   * §1.7's "σ_Y targets: ≈ 4 … ≈ 7 … and .25 on the printer body" reads .25 as a σ target in
+   * a list of σ targets, while §1.8 states σ ≈ 1 for the same patch — and §1.8 is the one
+   * with an acceptance on it. Logged for the integrator, not resolved here.
+   */
+  clean: 0.44,
   /** paper surfaces (σ_L* ≈ 4) */
   paper: 0.5,
   /** figures (σ_L* ≈ 7) */

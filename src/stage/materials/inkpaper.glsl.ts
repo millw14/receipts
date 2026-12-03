@@ -94,12 +94,19 @@ export const STIPPLE_TILE_M = 0.3;
  *
  *   tape  Y 0.8720, dL* per dY 42.35, uGrain 0.5  →  σ_L* =  6.16 · A   (§1.8 target 4, band 3–5)
  *   skin  Y 0.7911, dL* per dY 45.22, uGrain 1.0  →  σ_L* = 11.93 · A   (§1.8 target 7, band 6–8)
- *   printer Y 0.6555, dL* per dY 51.20, uGrain .25 →  σ_L* =  2.80 · A  (§1.8 target 1)
+ *   printer Y 0.6555, dL* per dY 51.20, uGrain .44 →  σ_L* =  4.93 · A  (§1.8 target 1)
  *
  * A = 0.60 puts the two GATED targets inside their bands simultaneously — tape 3.69 and
  * skin 7.16 — which no single amplitude does for all three, because §1.8's 4 / 7 / 1 are not
  * proportional to its own 0.5 / 1.0 / 0.25 intensities (proportionality would read 4 / 8 / 2).
- * `printerFace` comes out near 1.7 rather than 1; that is logged as a deviation.
+ * `printerFace` IS NOT THIS ROW. The line above is the printer's LIT face; §1.8's patch and
+ * the lab's anchor both sit on the printer's BACK face, which the shade law takes to
+ * Y ≈ 0.0173 and dL* per dY · Y to 10.0 rather than 33.6 — a third of the lit figure — so the
+ * same intensity realises about a third of the σ there. That is why the row read 0.5711 at
+ * uGrain .25 and why raising it to .44 lands §1.8's ≈ 1 exactly (measured 1.0047) while the
+ * lit face stays well inside "the massing reads clean". The 1.7 this comment used to predict
+ * was the lit-face figure measured against a back-face target; it was never a deviation, it
+ * was two different surfaces. See GRAIN.clean.
  *
  * The figure above is the ANALYTIC amplitude before mip filtering, which cuts the realised σ.
  * The measured value is in `mat`'s hand-off.
@@ -396,10 +403,22 @@ void main() {
     float edgeBand = clamp(0.25 * d * ${STIPPLE_EDGE_GAIN.toFixed(4)}, 0.0, 1.0);
 
     // DESIGN §1.7's early-out, BEFORE the Worley fetch: it skips about 94 % of pixels.
-    // …and the threshold is 0.02, not an epsilon: an edgeBand of one part in a thousand is
-    // not a VISIBLE stipple, which is what accept (4) measures. At 0.02 the deepest the spray
-    // can reach is 1 − (1 − 0.02 × 0.9)², a quarter of one 8-bit step.
-    if (edgeBand >= 0.02) {
+    // THE THRESHOLD IS 0.001, verbatim from §1.7's "if (edgeBand < 0.001)" and from §10
+    // item 10, which states it a second time and costs it at that same 94 %. This is the
+    // complement of §1.7's form, so the comparison is >= and the constant is unchanged.
+    //
+    // RESTORED 2026-12-03 (ERRATA, orchestrator). This line shipped as >= 0.02 — 20× the
+    // spec — with a comment that justified it as "a quarter of one 8-bit step". That
+    // arithmetic was wrong twice over. The deepest the spray can reach at a threshold τ is
+    // 1 − (1 − 0.9 τ)², so at τ = 0.02 it is 0.03568 of the LINEAR value: on §1.8's shaded
+    // road (byte 77, linear 0.0738) that is 9 byte levels, not a quarter of one. At the real
+    // τ = 0.001 it is 0.0017991 linear, which through the sRGB transfer at that luminance
+    // (d encoded / d linear = 2.01) is 0.068 of ONE byte — an epsilon, which is exactly why
+    // §1.7 can afford to put the cut there. 0.02 also shrinks the population mat accept
+    // (4a) grades, so the band percentage it yields is measured on a sample the deviation
+    // itself created. §1.7's tuning licence covers the grain σ targets and the stipple
+    // amplitude within ± 20 %; an early-out threshold is neither.
+    if (edgeBand >= 0.001) {
       // OBJECT space, per DESIGN §1.7, with the object-space normal picking the triplanar
       // plane so the spray is isotropic on a rotated receiver as well as on the flat road.
       float spray = triplanar(uWorleyTex, vObject, normalize(vNObject), ${STIPPLE_TILE_M.toFixed(4)});
