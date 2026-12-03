@@ -296,8 +296,12 @@ export const GRAIN_F_REF_CSS = (75 / 35) * 1440;
  * finishes fading out, and the squeeze past which the footprint model stops giving variance
  * back (GRAIN_COMP_SQUEEZE_MAX).
  *
- * 5.8 → 6 (mat3, ERRATA 2026-12-03 21:25, "the striation wins"). History: 10 → 24 first, then
- * 6 → 14 (mat2 polish) because K2's near ground kept the corduroy inside the fade. The ruling
+ * 6 → 14 (mat2 polish), KEPT at the 1b-d integration: ERRATA 2026-12-03 21:25 is HELD for a
+ * re-ruling. mat3 shipped 5.8 → 6 ("the striation wins"); its verifier found that pair cuts a
+ * hard grain horizon across every grazing surface (K1, K2, M0, the lab) and still leaves K2's
+ * real near ground at −0.20, so the integrator restored 6 → 14. mat3's findings stand below.
+ * History: 10 → 24 first, then 6 → 14 because K2's near ground kept the corduroy inside the
+ * fade. The ruling
  * asked for one pair that clears K2's near ground and M0's road of periodic striation (oriented
  * ACF |r| ≤ 0.15 at lags 2–4) AND keeps K1's desk top at σ 3.2–4.8. No pair does, for two
  * measured reasons (1440 × 900 d2 unless named; ACF orient2.mjs, σ grainscope `measure`):
@@ -313,13 +317,14 @@ export const GRAIN_F_REF_CSS = (75 / 35) * 1440;
  *     Facing paper reads ≤ 0.16 at lags 2–4 in all twelve directions (K2's sheet,
  *     [1290,880,1550,1010]), so the lobe belongs to the squeeze, not to the fade.
  *
- * So the striation wins the only way this metric can be won: both named regions draw NO grain,
- * σ 0.000 (their ACF is 0 / 0 — undefined, not "≤ 0.15"). The fade ends at 6, below M0's road
+ * mat3's 5.8 → 6 won the metric the only way it can be won: both named regions drew NO grain,
+ * σ 0.000 (their ACF is 0 / 0 — undefined, not "≤ 0.15"). That fade ends at 6, below M0's road
  * band (6.03), and starts at 5.8, above the tapeFace's 5.76, so accept (1)'s σY stays 3.4988
  * (4.8 → 6 took it to 2.27). With 0.27 of squeeze between those bounds the fade is a STEP:
  * grain runs at full σ out to 5.8 and stops by 6, and the line is visible — K2's ground goes
  * from σ 2.4 to 0 over device rows 1235 → 1205 (15 CSS px), M0's tape over CSS y 715 → 707.
- * The desk top reads σ 0.000; its 3.2–4.8 row is the ruling's recorded exception.
+ * That seam is why 21:25 is held: the lobe comes from the grain under squeeze, so the fix
+ * belongs in the grain model (GRAIN_COMP_SQUEEZE_MAX or the tile), not in these two constants.
  *
  * WHY THE FADE AT ALL, AND WHY THE MODEL STOPS AT 6. Past a few cells of squeeze a pixel's footprint
  * spans whole TILE PERIODS along depth, and what survives that average is not random: it is the
@@ -330,10 +335,10 @@ export const GRAIN_F_REF_CSS = (75 / 35) * 1440;
  * autocorrelation (1.26 × 0.81 CSS px) but plain to the eye in the still. Real paper's tooth
  * is invisible edge-on, so the honest fix is to let it go: the model restores σ only up to a
  * 6:1 squeeze (the lab's tapeFace, the accept's flat paper, spans 4.89–5.76:1 and keeps all of
- * it), and the grain is gone by 6:1 (above).
+ * it), and the grain fades over 6:1 → 14:1.
  */
-export const GRAIN_GRAZE_START = 5.8;
-export const GRAIN_GRAZE_END = 6;
+export const GRAIN_GRAZE_START = 6;
+export const GRAIN_GRAZE_END = 14;
 export const GRAIN_COMP_SQUEEZE_MAX = 6;
 
 /**
@@ -580,9 +585,9 @@ float sprayAt(vec3 p, vec3 n, vec3 px, vec3 py) {
 // horizontal signature is not. On K2's near ground (device rect [300,820,700,1020], 1440 d2)
 // the oriented autocorrelation at 0° reads 0.53 / 0.04 / −0.21 / −0.21 at lags 1–4 against
 // 0.67 / 0.05 / −0.31 / −0.36 as built, at σ 0.465 against 1.61 — and that residue is all
-// grain (σ 0 with uGrainK 0 on the same frame). It is weaker, not gone. (mat3: that rect now
-// draws no grain at all, GRAIN_GRAZE_START/END; the same 0° lobe, −0.17 to −0.28 at lags 3–4,
-// is in every squeezed surface that still has grain, the lab's flat tapeFace included.)
+// grain (σ 0 with uGrainK 0 on the same frame). It is weaker, not gone. (mat3 measured the same
+// 0° lobe, −0.17 to −0.28 at lags 3–4, in every squeezed surface that still has grain, the
+// lab's flat tapeFace included; see GRAIN_GRAZE_START/END for why 21:25 is held.)
 //
 // HOW. The plane is cut into hexagonal patches (a triangle grid, three patches per vertex
 // neighbourhood, ~0.29 tile = 10.7 CSS px across at the reference lens). Each patch reads the
@@ -938,7 +943,7 @@ void main() {
     float realised = length(w) * sqrt((1.0 - t) * (1.0 - t) * r0 + t * t * r1);
     float g = ((1.0 - t) * n0 + t * n1) * ${Math.sqrt(GRAIN_R_REF).toFixed(6)} / max(realised, 1e-4);
     // The grazing fade (GRAIN_GRAZE_START/END): past a 6:1 squeeze the grain can only be
-    // drawn as streaks and converging column means, so it is gone by 6:1 (ERRATA 21:25).
+    // drawn as streaks and converging column means, so it is faded rather than drawn wrong.
     float graze = smoothstep(${(1 / GRAIN_GRAZE_END).toFixed(6)}, ${(1 / GRAIN_GRAZE_START).toFixed(6)}, ndv);
     color *= max(1.0 + ${GRAIN_AMP.toFixed(4)} * uGrainK * graze * (2.0 * g), 0.0);
   }
