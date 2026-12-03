@@ -78,7 +78,7 @@ interface KitBHandle {
   /** The T the world is currently posed at, and every prop's derived state. */
   poseAt(T: number): Record<string, number>;
   /** DESIGN §1.3's no-idle-bob claim, measured IN PAGE rather than from four stills. */
-  bobProbe(ms: number): Promise<{ samples: number; maxDeltaM: number; moved: boolean }>;
+  bobProbe(ms: number): Promise<{ samples: number; maxDeltaM: number; maxYawDeltaDeg: number; moved: boolean }>;
 }
 
 declare global {
@@ -498,23 +498,50 @@ export default function createWorld(opts: WorldOpts): World {
      * `slipTop` over real wall-clock through the loop's own bus instead, which is the only
      * form in which "nothing moves on its own" is falsifiable.
      */
+    /**
+     * IT WATCHES THE YAWS, NOT JUST `slipTop`, AND THE REASON IS A FAILED CONTROL.
+     *
+     * The first version sampled only `spike.slipTop` over wall clock. Run as a positive
+     * control — flick a slip first, then probe — it reported `maxDeltaM 0, moved false` while
+     * the slip was visibly swinging, so it could not have failed and proved nothing. The
+     * cause is §4.11's own arithmetic: it puts `slipTop` at exactly (0, 10.95, 92.0), which
+     * is ON the pin axis, and §1.3 applies the flick impulse ABOUT the pin axis, so no yaw
+     * can ever move that point. A probe aimed at it measures the axis, not the prop.
+     *
+     * So the probe now samples BOTH: `slipTop`'s world position, which is what §4.11's
+     * leader line reads, and every slip's yaw, which is the quantity the springs actually
+     * drive. `moved` is true if either one changes. The control now reads
+     * `maxYawDeltaDeg > 0` right after a flick and 0 while the spike is idle, which is a
+     * check that can fail.
+     */
     bobProbe(ms: number) {
       return new Promise((resolve) => {
         const stage = peekStage();
         const start = performance.now();
         const first = spike.slipTop.getWorldPosition(new THREE.Vector3());
+        const firstYaw = spike.slipState().map((s) => s.yawDeg);
         let maxDelta = 0;
+        let maxYaw = 0;
         let samples = 0;
         const off = stage?.bus.on('raf', () => {
           samples += 1;
           const p = spike.slipTop.getWorldPosition(new THREE.Vector3());
           maxDelta = Math.max(maxDelta, p.distanceTo(first));
+          const now = spike.slipState();
+          for (let i = 0; i < now.length; i += 1) {
+            maxYaw = Math.max(maxYaw, Math.abs(now[i].yawDeg - firstYaw[i]));
+          }
           if (performance.now() - start >= ms) {
             off?.();
-            resolve({ samples, maxDeltaM: maxDelta, moved: maxDelta > 1e-6 });
+            resolve({
+              samples,
+              maxDeltaM: maxDelta,
+              maxYawDeltaDeg: maxYaw,
+              moved: maxDelta > 1e-6 || maxYaw > 1e-6,
+            });
           }
         }, 99);
-        if (!off) resolve({ samples: 0, maxDeltaM: 0, moved: false });
+        if (!off) resolve({ samples: 0, maxDeltaM: 0, maxYawDeltaDeg: 0, moved: false });
       });
     },
   };
