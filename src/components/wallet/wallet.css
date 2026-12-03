@@ -1,0 +1,296 @@
+/*
+ * src/components/wallet/wallet.css — Connect and the wallet sheet (DESIGN §8.2).
+ * Owner `app1`. The button is PaperButton's `.btn`; the sheet is dsys's
+ * `.r-sheet`. This file only lays out what sits inside them.
+ */
+
+/* ── Connect ──────────────────────────────────────────────────────────── */
+.r-conn {
+  position: relative;
+  display: inline-flex;
+}
+.r-conn-block,
+.r-conn-block > .btn {
+  display: flex;
+  width: 100%;
+}
+.r-conn-block > .btn .btn-label {
+  flex: 1;
+}
+/* The connected trigger: the seal sits in the (transparent, secondary) icon
+   square; a small caret says it opens. */
+.r-conn-trigger .btn-ico {
+  font-size: inherit;
+}
+.r-conn-trigger .btn-label {
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.04em;
+  text-transform: none;
+  padding-right: 6px;
+}
+.r-conn-caret {
+  display: flex;
+  align-items: center;
+  padding-right: 12px;
+  color: var(--r-ink-3);
+  transition: transform 0.25s var(--r-ease-pen);
+}
+.r-conn-trigger[aria-expanded="true"] .r-conn-caret {
+  transform: rotate(180deg);
+}
+.r-conn-trigger[aria-expanded="true"] {
+  box-shadow: var(--r-sh-press);
+  transform: translate(3px, 3px);
+}
+
+/* The wallet menu: a small paper slip under the trigger, serrated at the foot. */
+.r-conn-menu {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 10px);
+  z-index: 50;
+  width: 248px;
+  padding: 6px 0 10px;
+  background: var(--r-paper-hi);
+  box-shadow: inset 0 0 0 1px var(--r-hair);
+  filter: drop-shadow(4px 4px 0 rgb(34 29 43 / 0.1));
+  animation: r-conn-in 0.3s var(--r-ease-feed-4) both;
+  transform-origin: 100% 0;
+}
+.r-conn-menu::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 100%;
+  height: 4px;
+  background: var(--r-paper-hi);
+  -webkit-mask: var(--r-teeth-down) 0 0 / 8px 100% repeat-x;
+  mask: var(--r-teeth-down) 0 0 / 8px 100% repeat-x;
+}
+.r-conn-block .r-conn-menu {
+  left: 0;
+  right: auto;
+  width: 100%;
+}
+@keyframes r-conn-in {
+  from {
+    clip-path: inset(0 0 100% 0);
+  }
+  to {
+    clip-path: inset(0 0 -8px 0);
+  }
+}
+.r-conn-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 16px 14px;
+  margin-bottom: 4px;
+  background: repeating-linear-gradient(90deg, var(--r-rule) 0 3px, transparent 3px 6px) left bottom / 100% 1px
+    no-repeat;
+}
+.r-conn-addr {
+  margin-top: 3px;
+  font-family: var(--r-ff-mono), ui-monospace, monospace;
+  font-variation-settings: "wdth" 100;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  color: var(--r-ink);
+}
+.r-conn-item {
+  position: relative;
+  z-index: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  height: 44px;
+  padding: 0 16px;
+  border: 0;
+  background: none;
+  font-family: var(--r-ff-mono), ui-monospace, monospace;
+  font-variation-settings: "wdth" 100;
+  font-size: 12px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  text-align: left;
+  color: var(--r-ink);
+  text-decoration: none;
+  cursor: pointer;
+}
+.r-conn-item::before {
+  content: "";
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  top: 9px;
+  bottom: 9px;
+  z-index: -1;
+  background: var(--r-hi);
+  mix-blend-mode: multiply;
+  transform-origin: 0 50%;
+  transform: scaleX(0) rotate(-0.6deg);
+  transition: transform 0.3s var(--r-ease-pen);
+}
+.r-conn-item:hover::before,
+.r-conn-item:focus-visible::before {
+  transform: scaleX(1) rotate(-0.6deg);
+}
+.r-conn-item:focus-visible {
+  outline: 2px solid var(--r-ink);
+  outline-offset: -4px;
+}
+.r-conn-item .ico {
+  color: var(--r-ink-3);
+  font-size: 15px;
+}
+.r-conn-item[data-done="1"] .ico {
+  color: var(--r-long);
+}
+.r-conn-item[data-tone="short"] {
+  color: var(--r-short);
+}
+.r-conn-item[data-tone="short"]::before {
+  background: color-mix(in srgb, var(--r-pink) 80%, var(--r-paper-hi));
+}
+
+/* ── the wallet sheet ─────────────────────────────────────────────────────
+   `width: min(420px, 100% − 32px)` on mobile is the Sheet's own rule; on the
+   desktop the picker keeps the same narrow sheet rather than the 560 px sm. */
+.r-sheet.r-wallet-sheet {
+  width: min(440px, 100% - 32px);
+  padding: 28px 24px 18px;
+}
+.r-wallet-title {
+  margin: 2px 128px 0 0;
+  font-size: 21px;
+  font-weight: 500;
+  line-height: 1.2;
+  letter-spacing: -0.01em;
+  color: var(--r-ink);
+}
+.r-wallet-sub,
+.r-wallet-note {
+  margin: 6px 0 0;
+  font-size: 14px;
+  line-height: 1.45;
+  color: var(--r-ink-2);
+}
+.r-wallet-note {
+  margin-top: 18px;
+}
+.r-wallet-rows {
+  margin: 18px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.r-wallet-rows > li {
+  background: repeating-linear-gradient(90deg, var(--r-rule) 0 3px, transparent 3px 6px) left bottom / 100% 1px
+    no-repeat;
+  padding-bottom: 1px;
+}
+.r-wallet-row {
+  position: relative;
+  z-index: 0;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  min-height: 56px;
+  padding: 0 6px;
+  border: 0;
+  background: none;
+  color: var(--r-ink);
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+}
+.r-wallet-row::before {
+  content: "";
+  position: absolute;
+  inset: 4px 0;
+  z-index: -1;
+  background: var(--r-paper-lo);
+  opacity: 0;
+  transition: opacity 0.25s var(--r-ease-pen);
+}
+.r-wallet-row:hover::before,
+.r-wallet-row[data-busy="1"]::before {
+  opacity: 1;
+}
+.r-wallet-row:focus-visible {
+  outline: 2px solid var(--r-ink);
+  outline-offset: -2px;
+}
+.r-wallet-row:disabled:not([data-busy="1"]) {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.r-wallet-sq {
+  display: grid;
+  place-items: center;
+  flex: 0 0 32px;
+  width: 32px;
+  height: 32px;
+  background: var(--r-paper-lo);
+  box-shadow: inset 0 0 0 1px var(--r-hair);
+  /* The monogram is struck, not typed: Big Shoulders Stencil 800 in ink on the
+     `.seal` tile (paper-lo, hair ring), so a wallet with no adapter icon still
+     carries a mark rather than a placeholder. */
+  font-family: var(--r-ff-stencil), Impact, "Arial Narrow", sans-serif;
+  font-weight: 800;
+  font-size: 17px;
+  line-height: 1;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: var(--r-ink);
+}
+.r-wallet-sq img {
+  width: 20px;
+  height: 20px;
+  display: block;
+}
+.r-wallet-row:hover .r-wallet-sq {
+  background: var(--r-paper-hi);
+}
+.r-wallet-name {
+  flex: 1;
+  min-width: 0;
+  font-size: 15px;
+  font-weight: 500;
+}
+.r-wallet-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--r-ff-mono), ui-monospace, monospace;
+  font-variation-settings: "wdth" 100;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--r-ink-3);
+}
+.r-wallet-row:hover .r-wallet-state {
+  color: var(--r-ink);
+}
+.r-wallet-foot {
+  margin: 18px 0 0;
+  font-family: var(--r-ff-mono), ui-monospace, monospace;
+  font-variation-settings: "wdth" 100;
+  font-size: 11px;
+  line-height: 1.5;
+  letter-spacing: 0.02em;
+  color: var(--r-ink-3);
+}
+@media (max-width: 480px) {
+  .r-sheet.r-wallet-sheet {
+    width: min(420px, 100% - 32px);
+    padding: 24px 18px 14px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .r-conn-menu {
+    animation: none;
+  }
+}

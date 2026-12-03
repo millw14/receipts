@@ -1,8 +1,14 @@
 import type { ReactNode } from "react";
 import { DemoPill } from "@/components/chrome/DemoPill";
 import { Footer } from "@/components/chrome/Footer";
+import { Grain } from "@/components/chrome/Grain";
 import { Nav } from "@/components/chrome/Nav";
 import { Providers } from "@/components/Providers";
+import { RING_MASK_VARS } from "@/components/ui/ringMask";
+// The dsys aliases (`.btn`, `.stamp`, `.r-num`, `.perf`, `.ico`, `.ticket`,
+// `.deboss`) on every app route, whether or not a page renders the component
+// that would otherwise import them: this is globals.css's re-export (§8.0).
+import "@/design/paper.css";
 
 /*
  * The sixth family (DESIGN §5.3, §5.8). Host Grotesk is the app's body face and
@@ -35,17 +41,15 @@ import { Host_Grotesk } from 'next/font/google'; const ui = Host_Grotesk({ subse
  * body, so `<main className="flex-1">` still pushes the Footer to the bottom of
  * a short page exactly as it did before.
  *
- * `[--ff-host:var(--r-ff-ui)]` and `font-sans` are a TRANSITIONAL pair, deleted
- * by `app1` in Wave 3 (see REQUESTS). `globals.css` still resolves its sans
- * stack through the legacy `--ff-host`, and that stack is applied on `<body>`,
- * which is above this element — so with Host Grotesk declared here the body
- * rule can no longer reach it. Re-declaring the legacy name on the same element
- * that carries `--r-ff-ui`, and re-applying the stack here, keeps every app
- * route on its existing face until `app1` re-points `globals.css` at `--r-ff-ui`.
+ * The page is `.r-app`: `--r-paper` with the 16 px dot grid (§8.1), plus the
+ * §5.7 grain on the root layout's `#r-grain`, attached here. `font-sans` sits
+ * on this element because `--r-ff-ui` is declared here, below <body>. The §6
+ * hand ring's mask is set here too, built from dsys's `ring` path (ui/ringMask).
  */
 export default function AppLayout({ children }: { children: ReactNode }) {
   return (
-    <div className={`${ui.variable} [--ff-host:var(--r-ff-ui)] font-sans flex flex-1 flex-col`}>
+    <div className={`${ui.variable} r-app font-sans flex flex-1 flex-col`} style={RING_MASK_VARS}>
+      <Grain />
       <Providers>
         <Nav />
         <main className="flex-1">{children}</main>

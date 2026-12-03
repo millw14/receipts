@@ -1,27 +1,28 @@
-export function LogoMark({ size = 18, className = "" }: { size?: number; className?: string }) {
+import { Glyph } from "@/design/glyphs/Glyph";
+import "./chrome.css";
+
+/**
+ * `LogoMark` is the house receipt glyph of DESIGN §6 — a receipt with a 5-tooth
+ * tear, two lines and one dot — drawn by the icon set (`design/glyphs`, owner
+ * `dsys`), not redrawn here, so the nav, the favicon source and the intro's
+ * skeleton header carry one mark. It takes `currentColor`.
+ */
+export function LogoMark({ size = 22, className = "" }: { size?: number; className?: string }) {
   return (
-    <svg
-      width={(size * 16) / 20}
-      height={size}
-      viewBox="0 0 16 20"
-      className={className}
-      aria-hidden="true"
-    >
-      <path
-        d="M1.5 1h13v16.2l-1.62 1.3-1.63-1.3-1.62 1.3L8 17.2l-1.63 1.3-1.62-1.3-1.63 1.3-1.62-1.3z"
-        fill="var(--color-bone)"
-      />
-      <path d="M4.2 5.2h7.6M4.2 8.2h7.6M4.2 11.2h4.6" stroke="var(--color-ink)" strokeWidth="1.3" />
-      <rect x="9.6" y="10.4" width="2.2" height="2.2" fill="var(--color-hi)" />
-    </svg>
+    <span className={`inline-flex shrink-0 ${className}`} style={{ width: size, height: size }} aria-hidden="true">
+      <Glyph name="logo" size={size} />
+    </span>
   );
 }
 
-export function Wordmark({ className = "" }: { className?: string }) {
+/** The wordmark: Doto `wght 850`, rounded at 40 (§8.2), at the NAV brand size. */
+export function Wordmark({ size = 20, className = "" }: { size?: number; className?: string }) {
   return (
-    <span className={`inline-flex items-center gap-2.5 ${className}`}>
-      <LogoMark />
-      <span className="text-[17px] font-medium tracking-[-0.03em] text-bone">Receipts</span>
+    <span className={`inline-flex items-center gap-[9px] ${className}`}>
+      <LogoMark size={Math.round(size * 1.1)} />
+      <span className="r-wordmark" style={{ fontSize: size }}>
+        Receipts
+      </span>
     </span>
   );
 }

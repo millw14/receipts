@@ -1,0 +1,612 @@
+/*
+ * src/components/ui/ui.css — the shared app primitives (DESIGN §7.11, §7.14,
+ * §8.2). Owner `app1`. SectionHead, Frame, the receipt toast, and the three
+ * state primitives: EmptyReceipt, LoadingSlot, ErrorVoid.
+ */
+
+/* ── SectionHead ─────────────────────────────────────────────────────────
+   The ring index, a Doto title and a hand-ruled line under the pair. */
+.r-shead {
+  position: relative;
+}
+.r-shead-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding-bottom: 10px;
+}
+.r-shead-title {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+  margin: 0;
+}
+.r-shead-title .label-idx {
+  font-family: var(--r-ff-mono), ui-monospace, monospace;
+  font-size: 11px;
+  text-transform: uppercase;
+}
+.r-shead-text {
+  font-family: var(--r-ff-doto), ui-monospace, monospace;
+  font-weight: 850;
+  font-variation-settings: "ROND" 0;
+  font-size: 28px;
+  line-height: 1;
+  letter-spacing: 0;
+  color: var(--r-ink);
+  overflow-wrap: anywhere;
+}
+.r-shead-text .r-dp {
+  margin-right: 0;
+}
+.r-shead-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: none;
+}
+.r-shead-rule {
+  display: block;
+  width: 100%;
+  height: 6px;
+  color: var(--r-ink);
+  overflow: visible;
+}
+.r-shead-rule {
+  /* Drawn on left to right as a wipe, not a dash offset: under
+     `non-scaling-stroke` Chrome measures dashes in screen px and `pathLength`
+     in user units, so the dashed version stopped at 998 px on a 1392 px rule. */
+  animation: r-rule-draw 0.7s var(--r-ease-ink) 0.1s both;
+}
+@keyframes r-rule-draw {
+  from {
+    clip-path: inset(-3px 100% -3px 0);
+  }
+  to {
+    clip-path: inset(-3px 0 -3px 0);
+  }
+}
+@media (max-width: 767.98px) {
+  .r-shead-text {
+    font-size: 24px;
+  }
+  .r-shead-row {
+    flex-wrap: wrap;
+    row-gap: 8px;
+  }
+}
+
+/* Frame: a `--r-paper-hi` sheet with `--r-sh-2` (§8.2). */
+.r-frame {
+  position: relative;
+  background: var(--r-paper-hi);
+  border-radius: 2px;
+  box-shadow:
+    inset 0 0 0 1px var(--r-hair),
+    var(--r-sh-2);
+}
+
+/* ── the receipt toast (§7.11) ───────────────────────────────────────────
+   A 320 px receipt fed UP out of a fixed bottom-right slot bar (8 px
+   `--r-violet-deep`, with teeth), `feed(6)` 0.45 s; Martian 12 body held to
+   62 % of the width so the stamp keeps its own corner. Tear-off on exit. */
+.r-toasts {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  z-index: 70;
+  width: min(340px, calc(100vw - 32px));
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  pointer-events: none;
+}
+.r-toast-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 0 10px;
+}
+.r-toast-slot {
+  position: relative;
+  height: 8px;
+  background: var(--r-violet-deep);
+  box-shadow: inset 0 2px 0 var(--r-violet-night);
+  animation: r-fade-in 0.25s var(--r-ease-ink) both;
+}
+.r-toast-slot::before {
+  /* teeth on the slot's lip, pointing up at the paper */
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 100%;
+  height: 4px;
+  background: var(--r-violet-deep);
+  -webkit-mask: var(--r-teeth-up) 0 0 / 8px 100% repeat-x;
+  mask: var(--r-teeth-up) 0 0 / 8px 100% repeat-x;
+}
+.r-toast-slot[data-empty="1"] {
+  display: none;
+}
+/* Each toast feeds through its own clip, so it rises out of the slot line;
+   the clip opens once it has fed, so the tear-off can fall past the slot. */
+.r-toast-clip {
+  overflow: hidden;
+  padding: 0 6px 0 0;
+  margin-bottom: -4px;
+  padding-bottom: 4px;
+}
+.r-toast-clip[data-phase="out"] {
+  overflow: visible;
+}
+.r-toast {
+  position: relative;
+  pointer-events: auto;
+  min-height: 92px;
+  padding: 18px 18px 18px;
+  background: var(--r-paper-hi);
+  color: var(--r-print-ink);
+  filter: drop-shadow(4px 4px 0 rgb(34 29 43 / 0.1));
+  font-family: var(--r-ff-mono), ui-monospace, monospace;
+  font-variation-settings: "wdth" 100;
+  font-size: 12px;
+  line-height: 18px;
+  animation: r-toast-feed 0.45s var(--r-ease-feed-6) both;
+}
+/* the torn top edge */
+.r-toast::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 100%;
+  height: 4px;
+  background: var(--r-paper-hi);
+  -webkit-mask: var(--r-teeth-up) 0 0 / 8px 100% repeat-x;
+  mask: var(--r-teeth-up) 0 0 / 8px 100% repeat-x;
+}
+.r-toast[data-phase="out"] {
+  animation: r-toast-tear 0.45s var(--r-ease-toss) both;
+  transform-origin: 0 0;
+}
+@keyframes r-toast-feed {
+  from {
+    transform: translateY(calc(100% + 8px));
+  }
+  to {
+    transform: translateY(0);
+  }
+}
+@keyframes r-toast-tear {
+  to {
+    transform: translate(12px, 34%) rotate(7deg);
+    opacity: 0;
+  }
+}
+.r-toast-hd {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 8px;
+  font-size: 10px;
+  line-height: 14px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--r-ink-3);
+}
+.r-toast-title {
+  max-width: 62%;
+  margin: 0;
+  font-weight: 600;
+  color: var(--r-ink);
+  overflow-wrap: anywhere;
+}
+.r-toast-body {
+  max-width: 62%;
+  margin: 4px 0 0;
+  color: var(--r-ink-2);
+  overflow-wrap: anywhere;
+}
+/* A body that is one token (a link, an address, a signature) never breaks
+   mid-token: it stays on one line and, if it does not fit, loses its middle,
+   so both the head and the tail an eye checks stay visible. The whole token is
+   still in the DOM, so it reads and copies in full. */
+.r-toast-body[data-token] {
+  display: flex;
+  white-space: nowrap;
+  overflow-wrap: normal;
+}
+.r-toast-tok-h {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.r-toast-tok-t {
+  flex: none;
+}
+.r-toast-link {
+  position: relative;
+  z-index: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  margin-top: 6px;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--r-ink);
+  text-decoration: none;
+  background: radial-gradient(circle, var(--r-ink-3) 0.75px, transparent 0.9px) 0 calc(100% - 5px) / 4px 2px repeat-x;
+}
+.r-toast-link:hover {
+  background-color: var(--r-hi);
+}
+.r-toast-link:focus-visible {
+  outline: 2px solid var(--r-ink);
+  outline-offset: 2px;
+}
+.r-toast-stamp {
+  position: absolute;
+  right: 14px;
+  bottom: 16px;
+}
+.r-toast-x {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--r-ink-3);
+  cursor: pointer;
+}
+.r-toast-x:hover {
+  color: var(--r-ink);
+}
+.r-toast-x:focus-visible {
+  outline: 2px solid var(--r-ink);
+  outline-offset: -4px;
+}
+.r-toast-hd > :last-child {
+  margin-right: 22px;
+}
+
+/* ── EmptyReceipt (§7.14) ────────────────────────────────────────────────
+   A blank torn receipt, 420 px, rot −2°, serrated foot, one ballpoint line in
+   the Auditor's hand (`--r-graphite`, +2°), and a PaperButton CTA below. */
+.r-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 28px;
+  padding: 24px 0 8px;
+}
+.r-empty-sheet {
+  position: relative;
+  width: min(420px, 100%);
+  padding: 22px 26px 30px;
+  background: var(--r-paper-hi);
+  rotate: -2deg;
+  filter: drop-shadow(4px 4px 0 rgb(34 29 43 / 0.1));
+}
+.r-empty-sheet::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 100%;
+  height: 6px;
+  background: var(--r-paper-hi);
+  -webkit-mask: var(--r-teeth-down) 0 0 / 12px 100% repeat-x;
+  mask: var(--r-teeth-down) 0 0 / 12px 100% repeat-x;
+}
+.r-empty-hd {
+  display: flex;
+  justify-content: space-between;
+  font-family: var(--r-ff-mono), ui-monospace, monospace;
+  font-variation-settings: "wdth" 100;
+  font-size: 10px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--r-ink-3);
+}
+.r-empty-line {
+  display: block;
+  margin: 24px 0 20px;
+  min-height: 34px;
+  text-align: center;
+}
+.r-empty-ghost {
+  display: grid;
+  gap: 10px;
+}
+.r-empty-ghost > span {
+  display: block;
+  height: 6px;
+  background: var(--r-paper-lo);
+}
+.r-empty-ghost > span:nth-child(2) {
+  width: 72%;
+}
+.r-empty-ghost > span:nth-child(3) {
+  width: 46%;
+}
+.r-empty-sheet .r-dash {
+  margin-block: 14px;
+}
+
+/* ── LoadingSlot (§7.14) ─────────────────────────────────────────────────
+   A 6 px `--r-violet-deep` slot bar whose print head — a 12 px `--r-ink` bar
+   — scans left ↔ right in 0.5 s on `pen`, above blank skeleton sheets. */
+.r-load {
+  position: relative;
+}
+.r-load-slot {
+  position: relative;
+  height: 6px;
+  background: var(--r-violet-deep);
+}
+/* The head runs INSIDE the slot (§4: "a 12u --r-ink bar inside the slot"),
+   clamped to the bar's own box. Riding 2 px proud of it made it read as
+   misregistered against the bar-plus-lip below. Ink on violet-deep is close in
+   value, so a paper rim draws the head's edge. */
+.r-load-head {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 12px;
+  height: 100%;
+  background: var(--r-ink);
+  box-shadow: inset 0 0 0 1px rgb(250 249 244 / 0.5);
+  animation: r-head-scan 0.5s var(--r-ease-pen) infinite alternate;
+}
+@keyframes r-head-scan {
+  from {
+    left: 0;
+  }
+  to {
+    left: calc(100% - 12px);
+  }
+}
+.r-load-lip {
+  height: 4px;
+  background: var(--r-violet-night);
+  -webkit-mask: var(--r-teeth-down) 0 0 / 8px 100% repeat-x;
+  mask: var(--r-teeth-down) 0 0 / 8px 100% repeat-x;
+}
+.r-load-cards {
+  display: grid;
+  gap: 32px 24px;
+  margin-top: 22px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+@media (max-width: 1239.98px) {
+  .r-load-cards {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 767.98px) {
+  .r-load-cards {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.r-skel-card {
+  position: relative;
+  display: grid;
+  gap: 12px;
+  padding: 18px 18px 22px;
+  background: var(--r-paper-hi);
+  filter: drop-shadow(4px 4px 0 rgb(34 29 43 / 0.08));
+  animation: r-skel-in 0.45s var(--r-ease-feed-6) both;
+}
+.r-skel-card::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 100%;
+  height: 4px;
+  background: var(--r-paper-hi);
+  -webkit-mask: var(--r-teeth-down) 0 0 / 8px 100% repeat-x;
+  mask: var(--r-teeth-down) 0 0 / 8px 100% repeat-x;
+}
+.r-skel-bar {
+  display: block;
+  height: 8px;
+  background: var(--r-paper-lo);
+}
+.r-skel-bar[data-w="s"] {
+  width: 38%;
+}
+.r-skel-bar[data-w="m"] {
+  width: 64%;
+}
+.r-skel-bar[data-w="l"] {
+  width: 86%;
+}
+.r-skel-bar[data-h="big"] {
+  height: 26px;
+  width: 52%;
+}
+.r-skel-rule {
+  display: block;
+  height: 1px;
+  background: repeating-linear-gradient(90deg, var(--r-rule) 0 1px, transparent 1px 4px);
+}
+.r-load-rows {
+  margin-top: 18px;
+  background: var(--r-paper-hi);
+  --r-fanfold-row: 40px;
+}
+.r-skel-row {
+  display: grid;
+  grid-template-columns: 56px 1fr 90px 72px;
+  align-items: center;
+  gap: 18px;
+  height: 40px;
+  padding: 0 14px;
+  background: repeating-linear-gradient(90deg, var(--r-rule) 0 1px, transparent 1px 4px) left bottom / 100% 1px
+    no-repeat;
+}
+@keyframes r-skel-in {
+  from {
+    transform: translateY(-14px);
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .r-load-head {
+    animation: none;
+    left: calc(50% - 6px);
+  }
+  .r-load-slot {
+    animation: r-slot-breathe 0.5s linear infinite alternate;
+  }
+  .r-skel-card {
+    animation: none;
+  }
+  .r-shead-rule {
+    animation: none;
+  }
+  .r-toast,
+  .r-toast[data-phase="out"] {
+    animation-name: r-fade-in;
+    animation-duration: 0.2s;
+  }
+  .r-toast[data-phase="out"] {
+    animation-name: r-fade-out;
+  }
+}
+@keyframes r-slot-breathe {
+  to {
+    background: var(--r-violet);
+  }
+}
+@keyframes r-fade-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes r-fade-out {
+  to {
+    opacity: 0;
+  }
+}
+
+/* ── ErrorVoid (§7.14) ───────────────────────────────────────────────────
+   VOID in `--r-short`, the message in Martian 13 `--r-ink-2`, and Retry. Both
+   forms are a torn `--r-paper-hi` receipt (the EmptyReceipt anatomy): the error
+   form is a voided slip carrying the stamp and the message, the not-found form
+   a blank one carrying its stencilled words. */
+.r-void {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 18px;
+  padding: 32px 0 16px;
+  text-align: center;
+}
+.r-void-msg {
+  max-width: 52ch;
+  margin: 0;
+  font-family: var(--r-ff-mono), ui-monospace, monospace;
+  font-variation-settings: "wdth" 100;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--r-ink-2);
+  overflow-wrap: anywhere;
+  /* Two even lines, never a one-word widow ("view isn’t."). */
+  text-wrap: balance;
+}
+.r-void-sheet {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: min(420px, 100%);
+  min-height: 220px;
+  padding: 30px 26px 34px;
+  background: var(--r-paper-hi);
+  rotate: 1.5deg;
+  filter: drop-shadow(4px 4px 0 rgb(34 29 43 / 0.1));
+}
+/* The voided slip: the stamp struck across the top, the message under it. It
+   leans the other way from the not-found card so two states never look like
+   one sheet reused. */
+.r-void-sheet[data-sheet="error"] {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 22px;
+  min-height: 0;
+  padding: 34px 26px 32px;
+  rotate: -1.5deg;
+}
+.r-void-sheet[data-sheet="error"] .r-void-msg {
+  max-width: 34ch;
+}
+/* The stamp at display size. §7.14 gives ErrorVoid's VOID no size of its own;
+   the state primitives' display type is 44 px (the not-found stencil), and at
+   that size the stamp is far above §5.6's 24 px line, so it keeps the full
+   speckle mask that `.stamp` already carries. */
+.r-void-stamp > .stamp {
+  font-size: max(var(--r-fs-stamp), 44px);
+}
+.r-void-sheet::before,
+.r-void-sheet::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 6px;
+  background: var(--r-paper-hi);
+}
+.r-void-sheet::before {
+  bottom: 100%;
+  -webkit-mask: var(--r-teeth-up) 0 0 / 12px 100% repeat-x;
+  mask: var(--r-teeth-up) 0 0 / 12px 100% repeat-x;
+}
+.r-void-sheet::after {
+  top: 100%;
+  -webkit-mask: var(--r-teeth-down) 0 0 / 12px 100% repeat-x;
+  mask: var(--r-teeth-down) 0 0 / 12px 100% repeat-x;
+}
+.r-void-words {
+  font-family: var(--r-ff-stencil), Impact, "Arial Narrow", sans-serif;
+  font-weight: 800;
+  font-size: 44px;
+  line-height: 0.92;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--r-void);
+  /*
+   * A stencil, not a rubber stamp: §8.4 says the words are "stencilled", and
+   * §5.6's two masks are the stamp's. It takes speckle-sm, which leaves the
+   * void ink solid with a fine wear. The full `--r-speckle` read as a grey
+   * photocopy here because, as dsys ships it, it keeps alpha only where the
+   * noise R >= .55: measured on a solid square it keeps 0.329 of the ink,
+   * against 0.660 for the style tile's own filter (alpha = -11R + 6.55, which
+   * keeps the LOW-R side) and 0.908 for speckle-sm. That polarity is dsys's to
+   * fix in paper.css; the stamps that use it, VOID included, follow it.
+   */
+  -webkit-mask-image: var(--r-speckle-sm);
+  mask-image: var(--r-speckle-sm);
+  -webkit-mask-size: 180px 180px;
+  mask-size: 180px 180px;
+  rotate: -4deg;
+}
+.r-void-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 12px;
+  margin-top: 6px;
+}

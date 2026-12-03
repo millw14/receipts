@@ -1,19 +1,46 @@
 "use client";
 
+/**
+ * wallet/ConnectButton.tsx (DESIGN §8.2). Owner `app1`.
+ *
+ * Disconnected: a secondary `PaperButton`. Connected: the same object carrying
+ * the wallet's `ui/Glyph` seal at 24 px and the short address, which opens a
+ * small paper menu — My scorecard, Copy address, Disconnect.
+ */
+
 import { useWallet } from "@solana/wallet-adapter-react";
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
-import { Glyph } from "@/components/ui/Glyph";
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { Glyph as Seal } from "@/components/ui/Glyph";
+import { Glyph } from "@/design/glyphs/Glyph";
+import { PaperButton } from "@/design/PaperButton";
 import { shortAddr } from "@/lib/client/format";
 import { callerPath } from "@/lib/client/links";
 import { useWalletModal } from "./WalletModal";
+import "./wallet.css";
 
-export function ConnectButton({ className = "" }: { className?: string }) {
+export function ConnectButton({
+  className = "",
+  block = false,
+  onBeforeOpen,
+}: {
+  className?: string;
+  /** Fill the container (the mobile tape menu's stacked CTAs). */
+  block?: boolean;
+  /** Called before the wallet sheet opens, so a host panel can step aside. */
+  onBeforeOpen?: () => void;
+}) {
   const { publicKey, connecting, disconnect, connected } = useWallet();
   const { open } = useWalletModal();
   const [menu, setMenu] = useState(false);
   const [copied, setCopied] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+
+  const closeMenu = useCallback((focusTrigger: boolean) => {
+    setMenu(false);
+    if (focusTrigger) trigger.current?.focus();
+  }, []);
 
   useEffect(() => {
     if (!menu) return;
@@ -21,65 +48,133 @@ export function ConnectButton({ className = "" }: { className?: string }) {
       if (ref.current && !ref.current.contains(e.target as Node)) setMenu(false);
     };
     window.addEventListener("mousedown", onDown);
+    // The first item takes focus, as a menu button's menu should.
+    ref.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
     return () => window.removeEventListener("mousedown", onDown);
   }, [menu]);
 
+  const wrap = `r-conn ${block ? "r-conn-block" : ""} ${className}`.trim();
+
   if (!connected || !publicKey) {
     return (
-      <button onClick={open} className={`btn btn-sm ${className}`} disabled={connecting}>
-        {connecting ? "Connecting…" : "Connect"}
-      </button>
+      <div className={wrap}>
+        <PaperButton
+          label={connecting ? "Connecting…" : "Connect"}
+          icon="wallet"
+          variant="secondary"
+          scale="app"
+          disabled={connecting}
+          onClick={() => {
+            onBeforeOpen?.();
+            open();
+          }}
+        />
+      </div>
     );
   }
 
   const addr = publicKey.toBase58();
+  const short = shortAddr(addr);
+
+  const onMenuKey = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    const items = [...(ref.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [])];
+    const i = items.indexOf(document.activeElement as HTMLElement);
+    if (e.key === "Escape") {
+      e.preventDefault();
+      closeMenu(true);
+    } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      const n = items.length;
+      items[(i + (e.key === "ArrowDown" ? 1 : n - 1) + n) % n]?.focus();
+    } else if (e.key === "Home" || e.key === "End") {
+      e.preventDefault();
+      items[e.key === "Home" ? 0 : items.length - 1]?.focus();
+    } else if (e.key === "Tab") {
+      setMenu(false);
+    }
+  };
+
   return (
-    <div ref={ref} className={`relative ${className}`}>
+    <div ref={ref} className={wrap} onKeyDown={menu ? onMenuKey : undefined}>
+      {/* PaperButton's CSS alias, so the connected state is the same object as
+          the disconnected one, with the seal in the icon square. */}
       <button
-        onClick={() => setMenu((m) => !m)}
-        className="btn btn-sm gap-2.5 pl-1.5"
+        ref={trigger}
+        type="button"
+        className="btn r-conn-trigger"
+        data-variant="secondary"
+        data-scale="app"
         aria-haspopup="menu"
         aria-expanded={menu}
+        aria-label={`Wallet ${short}`}
+        onClick={() => setMenu((m) => !m)}
       >
-        <Glyph seed={addr} size={22} />
-        <span className="tnum">{shortAddr(addr)}</span>
+        <span className="btn-ico" aria-hidden="true">
+          <Seal seed={addr} size={24} />
+        </span>
+        <span className="btn-label">
+          <span className="btn-roll">
+            <span>{short}</span>
+            <span aria-hidden="true">{short}</span>
+          </span>
+        </span>
+        <span className="r-conn-caret" aria-hidden="true">
+          <Glyph name="chevron-d" size={14} />
+        </span>
       </button>
-      {menu && (
-        <div
-          role="menu"
-          className="absolute right-0 top-[calc(100%+6px)] z-50 w-56 border border-hair-2 bg-ink-2 py-1 shadow-2xl shadow-black/60"
-        >
-          <Link
-            href={callerPath(addr)}
-            onClick={() => setMenu(false)}
-            className="label block px-3.5 py-3 text-bone-2 hover:bg-ink-3 hover:text-bone"
-            role="menuitem"
-          >
-            My scorecard →
+
+      {menu ? (
+        <div role="menu" aria-label="Wallet" className="r-conn-menu">
+          <div className="r-conn-head">
+            <Seal seed={addr} size={32} />
+            <div className="min-w-0">
+              <p className="label">Connected</p>
+              <p className="r-conn-addr">{shortAddr(addr, 6)}</p>
+            </div>
+          </div>
+          <Link href={callerPath(addr)} role="menuitem" className="r-conn-item" onClick={() => setMenu(false)}>
+            <span>My scorecard</span>
+            <span className="ico" aria-hidden="true">
+              <Glyph name="chevron-r" />
+            </span>
           </Link>
           <button
+            type="button"
             role="menuitem"
-            className="label block w-full px-3.5 py-3 text-left text-bone-2 hover:bg-ink-3 hover:text-bone"
+            className="r-conn-item"
+            data-done={copied ? "1" : undefined}
             onClick={async () => {
-              await navigator.clipboard.writeText(addr);
-              setCopied(true);
-              setTimeout(() => setCopied(false), 1200);
+              try {
+                await navigator.clipboard.writeText(addr);
+                setCopied(true);
+                setTimeout(() => setCopied(false), 1400);
+              } catch {
+                /* the clipboard can be denied; the address is on screen */
+              }
             }}
           >
-            {copied ? "Copied ✓" : "Copy address"}
+            <span aria-live="polite">{copied ? "Copied" : "Copy address"}</span>
+            <span className="ico" aria-hidden="true">
+              <Glyph name={copied ? "check" : "copy"} />
+            </span>
           </button>
           <button
+            type="button"
             role="menuitem"
-            className="label block w-full border-t border-hair px-3.5 py-3 text-left text-bone-3 hover:bg-ink-3 hover:text-short"
+            className="r-conn-item"
+            data-tone="short"
             onClick={() => {
-              setMenu(false);
+              closeMenu(true);
               disconnect().catch(() => {});
             }}
           >
-            Disconnect
+            <span>Disconnect</span>
+            <span className="ico" aria-hidden="true">
+              <Glyph name="x" />
+            </span>
           </button>
         </div>
-      )}
+      ) : null}
     </div>
   );
 }

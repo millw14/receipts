@@ -1,75 +1,109 @@
 import Link from "next/link";
-import { LogoMark } from "./Logo";
+import { Glyph } from "@/design/glyphs/Glyph";
+import { Wordmark } from "./Logo";
+import "./chrome.css";
 
+/** Empty on the apex host, which yields same-origin `/#proof` (§8.1). */
+const INTRO = process.env.NEXT_PUBLIC_INTRO_URL ?? "";
+
+/**
+ * chrome/Footer.tsx — the back of the receipt (DESIGN §8.1). Owner `app1`.
+ *
+ * A perforated top rule (1 px dashed `--r-rule` over a row of 10 px punch arcs
+ * at a 24 px pitch), the small print of §4.14 in `--r-ink-3` on `--r-paper`
+ * with the US-persons line, and the debossed wordmark — the one sanctioned
+ * `--r-ink-4` glyph shape, decorative, `aria-hidden`, and duplicated as real
+ * text in the small print above it (§8.0, §9.4).
+ */
 export function Footer() {
   return (
-    <footer className="mt-32 border-t border-hair">
-      <div className="shell grid gap-10 py-14 sm:grid-cols-2 lg:grid-cols-4">
-        <div className="space-y-3">
-          <p className="label">
-            <span className="label-idx">{"{∞}"}</span>&nbsp;&nbsp;Receipts
-          </p>
-          <p className="max-w-[30ch] text-[14px] leading-relaxed text-bone-3">
-            Trade calls on the record. Stamped on Solana, priced by Phoenix, scored by candles nobody
-            controls.
-          </p>
-        </div>
-        <div className="space-y-2.5">
-          <p className="label">Product</p>
-          <ul className="space-y-1.5 text-[14px] text-bone-2">
-            <li>
-              <Link className="hover:text-bone" href="/new">
-                Post a call
-              </Link>
-            </li>
-            <li>
-              <Link className="hover:text-bone" href="/">
-                The tape
-              </Link>
-            </li>
-            <li>
-              <Link className="hover:text-bone" href="/leaderboard">
-                Leaderboard
-              </Link>
-            </li>
-          </ul>
-        </div>
-        <div className="space-y-2.5">
-          <p className="label">Built on</p>
-          <ul className="space-y-1.5 text-[14px] text-bone-2">
-            <li>
-              <a className="hover:text-bone" href="https://phoenix.trade" target="_blank" rel="noreferrer">
-                Phoenix perps ↗
-              </a>
-            </li>
-            <li>
-              <a className="hover:text-bone" href="https://solana.com" target="_blank" rel="noreferrer">
-                Solana ↗
-              </a>
-            </li>
-            <li>
-              <a className="hover:text-bone" href="https://lean-lang.org" target="_blank" rel="noreferrer">
-                Lean 4 ↗
-              </a>
-            </li>
-          </ul>
-        </div>
-        <div className="space-y-2.5">
-          <p className="label">Fine print</p>
-          <p className="text-[12.5px] leading-relaxed text-bone-4">
-            Nothing here is financial advice. Perpetual futures are risky and can lose more than you
-            expect. Phoenix is not available to persons in the United States or other restricted
-            regions.
-          </p>
+    <footer className="r-foot">
+      <span className="r-foot-perf" aria-hidden="true" />
+      <div className="shell">
+        <div className="r-foot-grid">
+          <div>
+            <Wordmark size={20} />
+            <p className="r-foot-blurb">
+              Trade calls on the record. Stamped on Solana, priced by Phoenix, scored by candles nobody controls.
+            </p>
+          </div>
+          <nav aria-label="Product">
+            <p className="label r-foot-head">Product</p>
+            <ul className="r-foot-list">
+              <li>
+                <Link className="r-foot-link" href="/new">
+                  Post a call
+                </Link>
+              </li>
+              <li>
+                <Link className="r-foot-link" href="/app">
+                  The tape
+                </Link>
+              </li>
+              <li>
+                <Link className="r-foot-link" href="/leaderboard">
+                  Leaderboard
+                </Link>
+              </li>
+              <li>
+                <a className="r-foot-link" href={`${INTRO}/#proof`}>
+                  Proof
+                </a>
+              </li>
+            </ul>
+          </nav>
+          <nav aria-label="Built on">
+            <p className="label r-foot-head">Built on</p>
+            <ul className="r-foot-list">
+              <li>
+                <a className="r-foot-link" href="https://phoenix.trade" target="_blank" rel="noreferrer">
+                  Phoenix perps
+                  <span className="ico" aria-hidden="true">
+                    <Glyph name="external" />
+                  </span>
+                </a>
+              </li>
+              <li>
+                <a className="r-foot-link" href="https://solana.com" target="_blank" rel="noreferrer">
+                  Solana
+                  <span className="ico" aria-hidden="true">
+                    <Glyph name="external" />
+                  </span>
+                </a>
+              </li>
+              <li>
+                <a className="r-foot-link" href="https://lean-lang.org" target="_blank" rel="noreferrer">
+                  Lean 4
+                  <span className="ico" aria-hidden="true">
+                    <Glyph name="external" />
+                  </span>
+                </a>
+              </li>
+            </ul>
+          </nav>
+          <div>
+            <p className="label r-foot-head">Small print</p>
+            <div className="r-foot-print">
+              <p>RETURN POLICY: NONE. ALL CALLS ARE FINAL.</p>
+              <p>People make the calls. The chain keeps them.</p>
+              <p>
+                Calls are opinions, not financial advice. Perpetual futures are risky and can lose more than you
+                expect.
+              </p>
+              <p>
+                Copies are your own trades on Phoenix, which is not offered to persons in the United States or
+                other restricted regions.
+              </p>
+              <p>
+                Built on Phoenix perps · stamped on Solana · ledger in Lean 4 via lean-svm · Solana Foundation
+                Perps &amp; Prediction Markets Hackathon, Dec 2026.
+              </p>
+            </div>
+          </div>
         </div>
       </div>
-      <div className="shell overflow-hidden">
-        <div className="flex select-none items-end gap-[1.5vw] border-t border-hair pt-6" aria-hidden="true">
-          <LogoMark size={120} className="mb-[1.8vw] hidden h-[9vw] w-auto sm:block" />
-          <span className="block translate-y-[18%] text-[21vw] font-light leading-[0.8] tracking-[-0.06em] text-ink-4 sm:text-[17.5vw]">
-            receipts
-          </span>
-        </div>
+      <div className="r-foot-mark" aria-hidden="true">
+        <span className="r-wordmark deboss">Receipts</span>
       </div>
     </footer>
   );

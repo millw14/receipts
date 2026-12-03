@@ -1,38 +1,80 @@
 @import "tailwindcss";
 
-/* ───────────────────────────────────────────────────────────────
-   RECEIPTS — design tokens
-   Quiet warm-black grid (JTX-leaning), one tactile object: the
-   thermal-paper receipt. Colour is rationed: highlighter for
-   actions, green/red only for direction & PnL, inks for stamps.
-   ─────────────────────────────────────────────────────────────── */
+/* ───────────────────────────────────────────────────────────────────────────
+   RECEIPTS — the app alias layer (DESIGN §8.0, §5.8). Owner `app1`.
 
-@theme {
-  --color-ink: #0a0a09;
-  --color-ink-2: #0f0f0e;
-  --color-ink-3: #161614;
-  --color-ink-4: #1f1f1c;
-  --color-bone: #f2f1ec;
-  --color-bone-2: #bdbbb3;
-  --color-bone-3: #85837c;
-  --color-bone-4: #55544f;
-  --color-hair: rgb(242 241 236 / 0.08);
-  --color-hair-2: rgb(242 241 236 / 0.16);
-  --color-hi: #e8ff47;
-  --color-hi-ink: #0a0a09;
-  --color-long: #3ddc97;
-  --color-short: #ff5c49;
+   `src/design/tokens.css` (owner `found`) declares the whole `--r-*` namespace
+   and is imported by the root layout BEFORE this file, so every `var(--r-*)`
+   below has resolved by the time it is read.
 
-  --color-paper: #f3f0e6;
-  --color-paper-2: #e7e3d5;
-  --color-type: #1c1b18;
-  --color-type-2: #57544c;
-  --color-type-3: #948f83;
-  --color-stamp-red: #c8321f;
-  --color-stamp-green: #13734a;
-  --color-stamp-blue: #2a43c2;
-  --color-stamp-black: #2b2a26;
+   THE ALIAS FLIP. The 23 legacy `--color-*` names are kept and their VALUES are
+   re-pointed at `--r-*`. The flip is value-only and role-polarity-preserving:
+   the `ink-*` family was the surface family and stays the surface family (now
+   paper); the `bone-*` family was the text family and stays the text family
+   (now ink). `bg-bone text-ink` therefore inverts correctly with no markup edit.
+   Wave 4 deletes the 23 legacy names; the 24 `--color-r-*` forward names stay.
 
+   `static`: Tailwind tree-shakes theme variables no utility uses, but markup
+   reads several of these through `var(--color-*)` in SVG attributes, and the
+   §8.0 accept reads all 24 forward names off `:root`. Every name is emitted.
+   ─────────────────────────────────────────────────────────────────────────── */
+
+@theme static {
+  /* ── the 23 legacy names, re-pointed (§8.0 table, row for row) ── */
+  --color-ink: var(--r-paper);
+  --color-ink-2: var(--r-paper-hi);
+  --color-ink-3: var(--r-paper-lo);
+  --color-ink-4: var(--r-rule);
+  --color-bone: var(--r-ink);
+  --color-bone-2: var(--r-ink-2);
+  --color-bone-3: var(--r-ink-3);
+  /* A TEXT token, so it takes --r-ink-3 and not --r-ink-4: #A49FAD reads 2.12:1
+     on paper and fails AA at every size. bone-3 and bone-4 resolve to the same
+     ink on purpose; the paper system has three text inks, not four (§8.0). */
+  --color-bone-4: var(--r-ink-3);
+  --color-hair: rgb(34 29 43 / 0.14);
+  --color-hair-2: rgb(34 29 43 / 0.24);
+  --color-hi: var(--r-hi);
+  --color-hi-ink: var(--r-hi-ink);
+  --color-long: var(--r-long);
+  --color-short: var(--r-short);
+  --color-paper: var(--r-paper-hi);
+  --color-paper-2: var(--r-paper-lo);
+  --color-type: var(--r-ink);
+  --color-type-2: var(--r-ink-2);
+  --color-type-3: var(--r-ink-3);
+  --color-stamp-red: var(--r-short);
+  --color-stamp-green: var(--r-long);
+  --color-stamp-blue: var(--r-violet);
+  --color-stamp-black: var(--r-void);
+
+  /* ── the 24 forward names (§5.8): `bg-r-paper-hi`, `text-r-ink-2`, … ── */
+  --color-r-paper: var(--r-paper);
+  --color-r-paper-hi: var(--r-paper-hi);
+  --color-r-paper-lo: var(--r-paper-lo);
+  --color-r-dot: var(--r-dot);
+  --color-r-rule: var(--r-rule);
+  --color-r-ink: var(--r-ink);
+  --color-r-ink-2: var(--r-ink-2);
+  --color-r-ink-3: var(--r-ink-3);
+  --color-r-ink-4: var(--r-ink-4);
+  --color-r-preheat: var(--r-preheat);
+  --color-r-violet: var(--r-violet);
+  --color-r-violet-deep: var(--r-violet-deep);
+  --color-r-violet-night: var(--r-violet-night);
+  --color-r-graphite: var(--r-graphite);
+  --color-r-long: var(--r-long);
+  --color-r-short: var(--r-short);
+  --color-r-void: var(--r-void);
+  --color-r-hi: var(--r-hi);
+  --color-r-hi-ink: var(--r-hi-ink);
+  --color-r-canary: var(--r-canary);
+  --color-r-pink: var(--r-pink);
+  --color-r-carbon: var(--r-carbon);
+  --color-r-endroll: var(--r-endroll);
+  --color-r-hair: var(--r-hair);
+
+  /* ── the five non-colour entries, unchanged (§8.0) ── */
   --ease-expo: cubic-bezier(0.16, 1, 0.3, 1);
   --ease-print: cubic-bezier(0.45, 0, 0.2, 1);
 
@@ -64,29 +106,45 @@
   }
 }
 
+/* The six families, through the `--r-ff-*` names the root layout declares
+   (§5.3, §5.10). `--r-ff-ui` (Host Grotesk) is declared on the `(app)` wrapper,
+   which is why that wrapper, not <body>, applies `font-sans`. */
 @theme inline {
-  --font-sans: var(--ff-host), ui-sans-serif, system-ui, sans-serif;
-  --font-mono: var(--ff-martian), ui-monospace, SFMono-Regular, Menlo, monospace;
-  --font-dot: var(--ff-doto), var(--ff-martian), ui-monospace, monospace;
-  --font-stencil: var(--ff-stencil), Impact, "Arial Narrow", sans-serif;
+  --font-sans: var(--r-ff-ui), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--r-ff-mono), ui-monospace, SFMono-Regular, Menlo, monospace;
+  --font-dot: var(--r-ff-doto), var(--r-ff-mono), ui-monospace, monospace;
+  --font-stencil: var(--r-ff-stencil), Impact, "Arial Narrow", sans-serif;
+  --font-news: var(--r-ff-news), Georgia, "Times New Roman", serif;
+  --font-hand: var(--r-ff-hand), "Segoe Print", cursive;
 }
 
 :root {
-  /* paper fibre */
-  --noise: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 .09 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
-  /* page grain */
-  --grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.7' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 .05 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
-  /* rubber-stamp speckle (alpha mask) */
-  --stamp-grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='g'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='3' seed='11' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 -7 4.6'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23g)'/%3E%3C/svg%3E");
+  /* `--r-ring-mask`, the §6 hand ring as a stretchable mask, is NOT authored
+     here: `ui/ringMask.ts` builds it from dsys's `GLYPH_PATHS.ring` and the
+     `(app)` wrapper sets it, so the ring has one source (§6, §8.0 .label-idx). */
+  /* The demo note's footprint (chrome.css): 0 unless `DemoPill` is mounted. */
+  --r-demo-h: 0px;
+  /* The `slot` UI glyph (§6.1: square caps, mitred joins, one tear notch), for
+     the raw `.btn-hi` icon square below. Same path as design/glyphs/paths.ts. */
+  --r-slot-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M4 9L8.05 9L8.05 10.5L9.55 10.5L9.55 9L20 9L20 15L4 15L4 9M7 12L17 12' fill='none' stroke='%23000' stroke-width='1.75' stroke-linecap='butt' stroke-linejoin='miter'/%3E%3C/svg%3E");
+  /* The app dot grid (§5.7, §8.1): r 0.75 px at a 16 px pitch. */
+  --r-dot-grid: radial-gradient(circle, var(--r-dot) 0.75px, transparent 1.1px);
+  /* A serrated edge, teeth pointing down, at the nav's 8 / 4 (§8.1). */
+  --r-teeth-down: conic-gradient(from -45deg at 50% 100%, #000 90deg, #0000 0);
+  --r-teeth-up: conic-gradient(from 135deg at 50% 0, #000 90deg, #0000 0);
 }
 
 @layer base {
   html {
-    background: var(--color-ink);
-    color: var(--color-bone);
-    color-scheme: dark;
+    background: var(--r-paper);
+    color: var(--r-ink);
+    /* Light, to match the root layout's `viewport.colorScheme` (§8.1): a dark
+       declaration here overrides the meta and paints native controls and the
+       scrollbar dark on a paper page. */
+    color-scheme: light;
     -webkit-text-size-adjust: 100%;
-    scrollbar-color: var(--color-ink-4) transparent;
+    scrollbar-color: var(--r-ink-4) var(--r-paper);
+    -webkit-tap-highlight-color: transparent;
   }
   body {
     font-family: var(--font-sans);
@@ -95,23 +153,15 @@
     -moz-osx-font-smoothing: grayscale;
     text-rendering: optimizeLegibility;
   }
-  body::after {
-    /* film grain over everything, never interactive */
-    content: "";
-    position: fixed;
-    inset: 0;
-    z-index: 90;
-    pointer-events: none;
-    background-image: var(--grain);
-    opacity: 0.55;
-  }
   ::selection {
-    background: var(--color-hi);
-    color: var(--color-hi-ink);
+    background: var(--r-hi);
+    color: var(--r-hi-ink);
   }
+  /* One focus ring for everything that has no better one: 2 px of ink at 2 px
+     (§7.3). The pre-flip ring was 1 px of highlighter, invisible on paper. */
   :focus-visible {
-    outline: 1px solid var(--color-hi);
-    outline-offset: 3px;
+    outline: 2px solid var(--r-ink);
+    outline-offset: 2px;
   }
   input::-webkit-outer-spin-button,
   input::-webkit-inner-spin-button {
@@ -130,48 +180,111 @@
   }
 }
 
+/* ───────────────────────────────────────────────────────────────────────────
+   THE CLASS INVENTORY (§8.0). Every class the pre-flip file carried has a
+   target look and one owner. Layered, so a Tailwind utility on the same element
+   still composes on top of it.
+   ─────────────────────────────────────────────────────────────────────────── */
+
 @layer components {
-  /* ── layout ─────────────────────────────────────────────── */
+  /* ── page frame ─────────────────────────────────────────────────────────
+     .shell is the frame: max-width 1440 px, 24 px gutters (16 px below 768).
+     The page it frames — `--r-paper`, the 16 px dot grid and the grain — is
+     painted ONCE by `.r-app` on the `(app)` wrapper and by `#r-grain`, so the
+     dots run unbroken behind every shell instead of restarting at each one. */
   .shell {
     width: 100%;
     max-width: 1440px;
     margin-inline: auto;
-    padding-inline: clamp(16px, 3.2vw, 44px);
+    padding-inline: 24px;
+  }
+  @media (max-width: 767.98px) {
+    .shell {
+      padding-inline: 16px;
+    }
+  }
+  .r-app {
+    background-color: var(--r-paper);
+    background-image: var(--r-dot-grid);
+    background-size: 16px 16px;
+    background-position: 0 0;
+    color: var(--r-ink);
   }
   .hairline {
-    border-color: var(--color-hair);
+    border-color: var(--r-hair);
   }
 
-  /* {01}-style mono micro labels */
-  .label {
-    font-family: var(--font-mono);
-    font-size: 10.5px;
-    line-height: 1.2;
-    letter-spacing: 0.07em;
-    text-transform: uppercase;
-    color: var(--color-bone-3);
-    font-variation-settings: "wdth" 100;
-  }
-  .label-idx {
-    color: var(--color-bone-4);
-  }
-  .tnum {
+  /* ── the sheet ──────────────────────────────────────────────────────────
+     .paper: a `--r-paper-hi` sheet, 2 px radius, `--r-sh-2`. .paper-shadow is
+     the same hard shadow as a drop-shadow, for wrappers whose child is masked
+     or clipped (a box-shadow would be cut away with the edge). */
+  .paper {
+    position: relative;
+    color: var(--r-print-ink);
+    background-color: var(--r-paper-hi);
+    border-radius: 2px;
+    box-shadow: var(--r-sh-2);
+    font-family: var(--r-ff-mono), ui-monospace, monospace;
+    font-variation-settings: "wdth" 88;
+    font-size: 11.5px;
+    line-height: 1.6;
     font-variant-numeric: tabular-nums;
+    padding-block: 20px;
   }
-  .mono {
-    font-family: var(--font-mono);
-    font-variation-settings: "wdth" 100;
+  .paper-shadow {
+    filter: drop-shadow(4px 4px 0 rgb(34 29 43 / 0.1));
+  }
+  .paper-shadow .paper {
+    box-shadow: none;
+  }
+  /* The fanfold helper: bands every 3 rows, paper / paper-lo at 35 % (§5.7).
+     ONLY inside ledger tables and rows, never on the page background. Set
+     `--r-fanfold-row` to the row height (24 px default; 40 px app ledgers). */
+  .paper-fanfold {
+    --r-fanfold-row: 24px;
+    background-image: repeating-linear-gradient(
+      to bottom,
+      transparent 0 calc(3 * var(--r-fanfold-row)),
+      rgb(225 222 227 / 0.35) calc(3 * var(--r-fanfold-row)) calc(6 * var(--r-fanfold-row))
+    );
   }
 
-  /* crosshair registration marks at frame corners */
+  /* ── the receipt frame ──────────────────────────────────────────────────
+     1 px `--r-hair`, serrated top and bottom at 8 px period / 4 px depth. The
+     teeth are bitten OUT of the frame by two page-coloured strips rather than
+     masked, so the `.xm-*` registration marks outside the box survive. */
   .xframe {
     position: relative;
+    border: 1px solid var(--r-hair);
   }
+  .xframe::before,
+  .xframe::after {
+    content: "";
+    position: absolute;
+    left: -1px;
+    right: -1px;
+    height: 4px;
+    pointer-events: none;
+    background: var(--r-paper);
+    z-index: 1;
+  }
+  .xframe::before {
+    top: -1px;
+    -webkit-mask: var(--r-teeth-down) 0 0 / 8px 100% repeat-x;
+    mask: var(--r-teeth-down) 0 0 / 8px 100% repeat-x;
+  }
+  .xframe::after {
+    bottom: -1px;
+    -webkit-mask: var(--r-teeth-up) 0 0 / 8px 100% repeat-x;
+    mask: var(--r-teeth-up) 0 0 / 8px 100% repeat-x;
+  }
+  /* Registration crosshairs: geometry unchanged, colour through the aliases. */
   .xm {
     position: absolute;
     width: 11px;
     height: 11px;
     pointer-events: none;
+    z-index: 2;
     background:
       linear-gradient(var(--color-bone-4), var(--color-bone-4)) center / 1px 100% no-repeat,
       linear-gradient(var(--color-bone-4), var(--color-bone-4)) center / 100% 1px no-repeat;
@@ -193,271 +306,392 @@
     bottom: -6px;
   }
 
-  /* ── controls ───────────────────────────────────────────── */
-  .btn {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 10px;
-    height: 44px;
-    padding-inline: 18px;
-    font-family: var(--font-mono);
-    font-variation-settings: "wdth" 100;
-    font-size: 11px;
-    letter-spacing: 0.07em;
-    text-transform: uppercase;
-    white-space: nowrap;
-    color: var(--color-bone);
-    border: 1px solid var(--color-hair-2);
-    background: transparent;
-    transition:
-      background-color 0.18s,
-      border-color 0.18s,
-      color 0.18s,
-      transform 0.18s var(--ease-expo);
-  }
-  .btn:hover {
-    background: var(--color-ink-3);
-    border-color: var(--color-bone-4);
-  }
-  .btn:active {
-    transform: translateY(1px);
-  }
-  .btn:disabled {
-    opacity: 0.38;
-    pointer-events: none;
-  }
-  .btn-hi {
-    background: var(--color-hi);
-    border-color: var(--color-hi);
-    color: var(--color-hi-ink);
-  }
-  .btn-hi:hover {
-    background: #f0ff80;
-    border-color: #f0ff80;
-  }
-  .btn-sm {
-    height: 34px;
-    padding-inline: 12px;
-    font-size: 10.5px;
-  }
-  .btn-lg {
-    height: 56px;
-    padding-inline: 24px;
-    font-size: 12px;
-  }
-
-  .field {
-    width: 100%;
-    height: 48px;
-    padding-inline: 14px;
-    background: transparent;
-    border: 1px solid var(--color-hair-2);
-    font-family: var(--font-mono);
-    font-variation-settings: "wdth" 100;
-    font-size: 14px;
-    font-variant-numeric: tabular-nums;
-    color: var(--color-bone);
-    transition: border-color 0.15s, background-color 0.15s;
-  }
-  .field::placeholder {
-    color: var(--color-bone-4);
-  }
-  .field:hover {
-    border-color: var(--color-bone-4);
-  }
-  .field:focus {
-    outline: none;
-    border-color: var(--color-bone-2);
-    background: var(--color-ink-2);
-  }
-  .field[aria-invalid="true"] {
-    border-color: color-mix(in oklab, var(--color-short) 70%, transparent);
-  }
-
-  .chip {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    height: 28px;
-    padding-inline: 10px;
-    font-family: var(--font-mono);
-    font-variation-settings: "wdth" 100;
-    font-size: 10.5px;
-    letter-spacing: 0.05em;
-    text-transform: uppercase;
-    color: var(--color-bone-2);
-    border: 1px solid var(--color-hair-2);
-    transition: all 0.15s;
-  }
-  .chip:hover {
-    color: var(--color-bone);
-    border-color: var(--color-bone-4);
-  }
-  .chip[aria-pressed="true"],
-  .chip[data-on="true"] {
-    color: var(--color-hi-ink);
-    background: var(--color-bone);
-    border-color: var(--color-bone);
-  }
-
-  .live-dot {
-    display: inline-block;
-    width: 6px;
-    height: 6px;
-    border-radius: 999px;
-    background: currentColor;
-    animation: var(--animate-pulse-dot);
-  }
-
-  /* ── the receipt ────────────────────────────────────────── */
-  .paper-shadow {
-    filter: drop-shadow(0 26px 38px rgb(0 0 0 / 0.55)) drop-shadow(0 3px 5px rgb(0 0 0 / 0.35));
-  }
-  .paper {
-    --tooth: 9px;
-    position: relative;
-    color: var(--color-type);
-    background-color: var(--color-paper);
-    background-image:
-      var(--noise),
-      linear-gradient(90deg, rgb(0 0 0 / 0.035), transparent 7%, transparent 93%, rgb(0 0 0 / 0.035)),
-      linear-gradient(180deg, rgb(255 255 255 / 0.4), rgb(255 255 255 / 0) 30%, rgb(0 0 0 / 0.02) 70%, rgb(255 255 255 / 0.2));
-    font-family: var(--font-mono);
-    font-variation-settings: "wdth" 82;
-    font-size: 11.5px;
-    line-height: 1.6;
-    font-variant-numeric: tabular-nums;
-    padding-top: calc(var(--tooth) + 16px);
-    padding-bottom: calc(var(--tooth) + 16px);
-    -webkit-mask:
-      conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) bottom / var(--tooth) 51% repeat-x,
-      conic-gradient(from 135deg at top, #0000, #000 1deg 89deg, #0000 90deg) top / var(--tooth) 51% repeat-x;
-    mask:
-      conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) bottom / var(--tooth) 51% repeat-x,
-      conic-gradient(from 135deg at top, #0000, #000 1deg 89deg, #0000 90deg) top / var(--tooth) 51% repeat-x;
-  }
-  .paper-flat-top {
-    -webkit-mask: conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) bottom / var(--tooth) 100% repeat-x;
-    mask: conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) bottom / var(--tooth) 100% repeat-x;
-  }
+  /* ── ledger rules ───────────────────────────────────────────────────────
+     `--r-rule` #CFC9D8; ledger dashes are 1 px on / 3 px off (§5.7). */
   .r-row {
     display: flex;
     align-items: baseline;
     gap: 8px;
+    min-height: 40px;
+    padding-block: 12px 9px;
+    background: repeating-linear-gradient(90deg, var(--r-rule) 0 1px, transparent 1px 4px) left bottom / 100% 1px
+      no-repeat;
   }
   .r-lead {
     flex: 1;
     min-width: 10px;
-    border-bottom: 1px dotted rgb(28 27 24 / 0.32);
-    transform: translateY(-3px);
+    height: 1.5px;
+    align-self: baseline;
+    transform: translateY(-0.28em);
+    background: radial-gradient(circle, var(--r-rule) 0.75px, transparent 0.85px) 0 50% / 4px 1.5px repeat-x;
   }
   .r-dash {
     height: 1px;
     margin-block: 11px;
-    background: repeating-linear-gradient(90deg, var(--color-type-3) 0 5px, transparent 5px 9px);
+    background: repeating-linear-gradient(90deg, var(--r-rule) 0 1px, transparent 1px 4px);
   }
   .r-dbl {
     height: 4px;
     margin-block: 11px;
-    border-top: 1px solid var(--color-type-2);
-    border-bottom: 1px solid var(--color-type-2);
+    background:
+      repeating-linear-gradient(90deg, var(--r-rule) 0 1px, transparent 1px 4px) left top / 100% 1px no-repeat,
+      repeating-linear-gradient(90deg, var(--r-rule) 0 1px, transparent 1px 4px) left bottom / 100% 1px no-repeat;
+  }
+  /* The two receipt inks. `.r-faint` is `--r-ink-3`. `.r-muted` is the §8.0
+     `--r-ink-4` ONLY where it is decorative (`aria-hidden`), because §9.4 bars
+     that ink from text and the pre-flip markup still prints real words in
+     `.r-muted`; while it does, those words keep the polarity-preserving ink the
+     flip gives `--color-type-2`, `--r-ink-2`, rather than going 2.12:1. */
+  .r-faint {
+    color: var(--r-ink-3);
   }
   .r-muted {
-    color: var(--color-type-2);
+    color: var(--r-ink-2);
   }
-  .r-faint {
-    color: var(--color-type-3);
-  }
-  /* highlighter swipe across a printed line */
-  .hl {
-    background: linear-gradient(
-      100deg,
-      rgb(232 255 71 / 0) 0%,
-      rgb(232 255 71 / 0.9) 2.5%,
-      rgb(226 252 60 / 0.75) 50%,
-      rgb(232 255 71 / 0.92) 97%,
-      rgb(232 255 71 / 0) 100%
-    );
-    mix-blend-mode: multiply;
-    border-radius: 3px 6px 4px 7px;
+  .r-muted[aria-hidden="true"] {
+    color: var(--r-ink-4);
   }
 
-  /* rubber stamp */
-  .stamp {
-    --c: var(--color-stamp-red);
+  /* ── type ───────────────────────────────────────────────────────────── */
+  .label {
+    font-family: var(--r-ff-mono), ui-monospace, monospace;
+    font-variation-settings: "wdth" 100;
+    font-size: 11px;
+    font-weight: 400;
+    line-height: 1.3;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--r-ink-3);
+  }
+  /* An index is a hand RING round 1–2 Martian characters, in `--r-violet`,
+     accepting any string: `{ }`, `{?}`, `{∞}`, `R`, `01` (§6, §8.0). The
+     characters are `--r-ink`; the ring is the stretched `ring` glyph. */
+  .label-idx {
     position: relative;
     display: inline-flex;
-    flex-direction: column;
     align-items: center;
-    gap: 2px;
-    padding: 7px 13px 6px;
-    color: var(--c);
-    border: 3px solid var(--c);
-    border-radius: 7px;
-    font-family: var(--font-stencil);
-    font-weight: 800;
-    line-height: 0.92;
-    letter-spacing: 0.035em;
-    text-transform: uppercase;
+    justify-content: center;
+    min-width: 2.4em;
+    padding: 0.32em 0.6em;
+    margin: -0.32em 0;
+    color: var(--r-ink);
+    font-weight: 500;
+    letter-spacing: 0.04em;
     white-space: nowrap;
-    mix-blend-mode: multiply;
-    opacity: 0.9;
-    -webkit-mask-image: var(--stamp-grain);
-    mask-image: var(--stamp-grain);
-    -webkit-mask-size: 160px;
-    mask-size: 160px;
   }
-  .stamp::before {
+  .label-idx::before {
     content: "";
     position: absolute;
-    inset: 3px;
-    border: 1.5px solid var(--c);
-    border-radius: 4px;
+    inset: -1px -2px;
+    background: var(--r-violet);
+    -webkit-mask: var(--r-ring-mask) center / 100% 100% no-repeat;
+    mask: var(--r-ring-mask) center / 100% 100% no-repeat;
+    rotate: -4deg;
+    pointer-events: none;
   }
-  .stamp-sub {
-    font-family: var(--font-mono);
-    font-variation-settings: "wdth" 80;
-    font-weight: 600;
-    letter-spacing: 0.08em;
-    font-size: 0.34em;
+  .tnum {
+    font-variant-numeric: tabular-nums;
   }
-  .stamp-red {
-    --c: var(--color-stamp-red);
+  .mono {
+    font-family: var(--r-ff-mono), ui-monospace, monospace;
+    font-variation-settings: "wdth" 100;
   }
-  .stamp-green {
-    --c: var(--color-stamp-green);
-  }
-  .stamp-blue {
-    --c: var(--color-stamp-blue);
-  }
-  .stamp-black {
-    --c: var(--color-stamp-black);
+  .sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+    border: 0;
   }
 
-  /* printer slot the receipt feeds out of */
+  /* ── highlighter ────────────────────────────────────────────────────────
+     A `--r-hi` swipe behind ink, `multiply`, tilted −1°. Drawn on a pseudo so
+     the tilt works on an inline run (transforms skip inline boxes) and the
+     text itself never rotates. Never a text colour (§8.1). */
+  .hl {
+    position: relative;
+    z-index: 0;
+    background: none;
+  }
+  .hl::before {
+    content: "";
+    position: absolute;
+    inset: 0.06em -0.08em 0.02em;
+    z-index: -1;
+    background: var(--r-hi);
+    mix-blend-mode: multiply;
+    border-radius: 1px 3px 2px 4px;
+    rotate: -1deg;
+    pointer-events: none;
+  }
+
+  /* ── controls ───────────────────────────────────────────────────────────
+     The raw `.btn` look, for markup that still writes `<button class="btn">`
+     with text children instead of rendering `PaperButton`. It is the same
+     object — paper-hi face, 1.5 px ink border, `--r-sh-2`, Martian 12 px caps,
+     hard press — with the hover as the §5.6 highlighter swipe, because a raw
+     label has no duplicate to roll to. See the unlayered bridge at the end of
+     this file for why this rule is reachable at all. `data-force` holds a
+     state open for the dev harness, as PaperButton's does. */
+  .btn {
+    --b-h: 40px;
+    position: relative;
+    isolation: isolate;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    height: var(--b-h);
+    padding: 0 18px;
+    font-family: var(--r-ff-mono), ui-monospace, monospace;
+    font-variation-settings: "wdth" 100;
+    font-weight: 600;
+    font-size: 12px;
+    line-height: 1;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    white-space: nowrap;
+    text-decoration: none;
+    color: var(--r-ink);
+    background-color: var(--r-paper-hi);
+    background-image: linear-gradient(var(--r-hi), var(--r-hi));
+    background-repeat: no-repeat;
+    background-position: left center;
+    background-size: 0% 100%;
+    border: 1.5px solid var(--r-ink);
+    border-radius: 0;
+    box-shadow: var(--r-sh-2);
+    cursor: pointer;
+    transition:
+      background-size 0.35s var(--r-ease-pen),
+      box-shadow 0.12s var(--r-ease-slam),
+      transform 0.12s var(--r-ease-slam);
+  }
+  .btn:hover,
+  .btn[data-force~="hover"] {
+    background-size: 100% 100%;
+  }
+  .btn:active,
+  .btn[data-force~="press"] {
+    transform: translate(3px, 3px);
+    box-shadow: var(--r-sh-press);
+  }
+  .btn:focus-visible,
+  .btn[data-force~="focus"] {
+    outline: 2px solid var(--r-ink);
+    outline-offset: 2px;
+    background-size: 100% 100%;
+  }
+  .btn:disabled,
+  .btn[aria-disabled="true"] {
+    opacity: 0.45;
+    box-shadow: none;
+    cursor: not-allowed;
+    background-size: 0% 100%;
+    transform: none;
+  }
+  /* An inverted raw `.btn` — `!bg-bone !text-ink`, the selected horizon and
+     margin in NewCallForm and TakePanel — keeps its ink face on hover: the
+     swipe would put paper text on the highlighter (1.07:1). */
+  .btn.\!bg-bone,
+  .btn.bg-bone {
+    background-image: none;
+  }
+  .btn-sm {
+    --b-h: 34px;
+    padding-inline: 12px;
+    font-size: 11px;
+  }
+  .btn-lg {
+    --b-h: 52px;
+    padding-inline: 24px;
+    font-size: 12.5px;
+  }
+  /* The primary: the hi icon square with the slot glyph (§7.3), as two pseudos
+     the height of the control. */
+  .btn-hi {
+    padding-left: calc(var(--b-h) - 3px + 16px);
+  }
+  .btn-hi::before,
+  .btn-hi::after {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    width: calc(var(--b-h) - 3px);
+  }
+  .btn-hi::before {
+    background: var(--r-hi);
+    border-right: 1.5px solid var(--r-ink);
+    z-index: -1;
+  }
+  .btn-hi::after {
+    background: var(--r-ink);
+    -webkit-mask: var(--r-slot-mask) center / 44% no-repeat;
+    mask: var(--r-slot-mask) center / 44% no-repeat;
+  }
+
+  /* The field: a `--r-paper-lo` well, 1.5 px ink border, 2 px radius, the value
+     in Martian at `--r-fs-field`. Focus lifts it to paper-hi under a
+     highlighter halo; invalid takes the short ink. */
+  .field {
+    width: 100%;
+    height: 48px;
+    padding-inline: 14px;
+    background: var(--r-paper-lo);
+    border: 1.5px solid var(--r-ink);
+    border-radius: 2px;
+    font-family: var(--r-ff-mono), ui-monospace, monospace;
+    font-variation-settings: "wdth" 100;
+    font-size: var(--r-fs-field);
+    font-variant-numeric: tabular-nums;
+    color: var(--r-ink);
+    box-shadow: inset 0 2px 0 rgb(34 29 43 / 0.06);
+    transition:
+      background-color 0.25s var(--r-ease-pen),
+      box-shadow 0.25s var(--r-ease-pen);
+  }
+  .field::placeholder {
+    color: var(--r-ink-3);
+    opacity: 1;
+  }
+  .field:hover {
+    background: color-mix(in srgb, var(--r-paper-lo) 60%, var(--r-paper-hi));
+  }
+  /* Focus: the well lifts to paper-hi and takes the one focus ring of §9.4 —
+     2 px of ink at 2 px. (The pre-polish cue was a 3 px `--r-hi` halo alone,
+     which is 1.00:1 against paper: luminance 0.825 vs 0.822, i.e. no cue.) */
+  .field:focus,
+  .field:focus-visible,
+  .field[data-force~="focus"] {
+    outline: 2px solid var(--r-ink);
+    outline-offset: 2px;
+    background: var(--r-paper-hi);
+    box-shadow: inset 0 2px 0 rgb(34 29 43 / 0.04);
+  }
+  .field[aria-invalid="true"] {
+    border-color: var(--r-short);
+    background: color-mix(in srgb, var(--r-pink) 55%, var(--r-paper-lo));
+  }
+  .field:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+
+  /* The chip: a ticket stub, 28 px, 1 px hair, one 50° chamfer on the leading
+     corner (run 7, rise 8.4). The paper and its die-cut live on `::before`, so
+     the clip never swallows the focus ring or a touch target's slop. */
+  .chip {
+    position: relative;
+    isolation: isolate;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 28px;
+    padding: 0 12px 0 14px;
+    font-family: var(--r-ff-mono), ui-monospace, monospace;
+    font-variation-settings: "wdth" 100;
+    font-size: 11px;
+    line-height: 1;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    white-space: nowrap;
+    color: var(--r-ink-2);
+    background: none;
+    border: 0;
+    transition: color 0.25s var(--r-ease-pen);
+  }
+  /* The cut's stroke is a band on the 7 × 8.4 corner tile. `to bottom right`
+     puts a corner gradient's 50 % line through the OTHER two corners — from
+     (7px, 0) to (0, 8.4px), which is exactly the cut. (`to top right` ran it
+     top-left → bottom-right, across the cut: a crease, and a bare die-cut.)
+     The band is 2 px across the cut and the clip keeps the inner half, so the
+     cut reads 1 px, like the inset ring it meets. `--chip-edge` carries both. */
+  .chip::before {
+    --chip-edge: var(--r-hair-2);
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    background:
+      linear-gradient(
+          to bottom right,
+          transparent calc(50% - 1.1px),
+          var(--chip-edge) calc(50% - 0.5px),
+          var(--chip-edge) calc(50% + 0.5px),
+          transparent calc(50% + 1.1px)
+        )
+        0 0 / 7px 8.4px no-repeat,
+      var(--r-paper-hi);
+    box-shadow: inset 0 0 0 1px var(--chip-edge);
+    clip-path: polygon(7px 0, 100% 0, 100% 100%, 0 100%, 0 8.4px);
+    transition: background-color 0.25s var(--r-ease-pen);
+  }
+  .chip:hover,
+  .chip[data-force~="hover"] {
+    color: var(--r-ink);
+  }
+  .chip:hover::before,
+  .chip[data-force~="hover"]::before {
+    --chip-edge: var(--r-ink-3);
+  }
+  .chip[aria-pressed="true"],
+  .chip[data-on="true"] {
+    color: var(--r-paper-hi);
+  }
+  .chip[aria-pressed="true"]::before,
+  .chip[data-on="true"]::before {
+    background: var(--r-ink);
+    box-shadow: none;
+  }
+  .chip:focus-visible,
+  .chip[data-force~="focus"] {
+    outline: 2px solid var(--r-ink);
+    outline-offset: 2px;
+  }
+  .chip:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+  @media (pointer: coarse) {
+    .chip::after {
+      content: "";
+      position: absolute;
+      inset: -8px -2px;
+    }
+  }
+
+  /* The printer slot: a 10 px `--r-violet-deep` bar with a 10-tooth tear lip,
+     whatever its width — the tooth period is the bar's width over ten. */
   .slot {
     position: relative;
-    height: 14px;
-    border-radius: 3px;
-    background: linear-gradient(180deg, #262623, #121210 55%, #050505);
-    box-shadow:
-      inset 0 1px 0 rgb(255 255 255 / 0.07),
-      0 1px 0 rgb(255 255 255 / 0.04),
-      0 12px 24px -8px rgb(0 0 0 / 0.9);
+    height: 10px;
+    background: var(--r-violet-deep);
+    border-radius: 1px;
+    box-shadow: inset 0 -3px 0 var(--r-violet-night);
   }
   .slot::after {
     content: "";
     position: absolute;
-    left: 10px;
-    right: 10px;
-    bottom: 3px;
-    height: 2px;
-    border-radius: 2px;
-    background: #000;
-    box-shadow: 0 0 0 1px rgb(255 255 255 / 0.04);
+    left: 0;
+    right: 0;
+    top: 100%;
+    height: 4px;
+    background: var(--r-violet-night);
+    -webkit-mask: var(--r-teeth-down) 0 0 / 10% 100% repeat-x;
+    mask: var(--r-teeth-down) 0 0 / 10% 100% repeat-x;
   }
 
+  /* The live-marks tape's mechanics. Its LOOK (paper-hi strip, serrated short
+     ends, Doto values) is `app3`'s, in `home/Ticker.tsx`. */
+  .marquee {
+    overflow: hidden;
+  }
   .marquee-track {
     display: flex;
     width: max-content;
@@ -467,11 +701,184 @@
     animation-play-state: paused;
   }
 
-  /* thin scrollbar for inner lists */
-  .scroll-thin {
-    scrollbar-width: thin;
-    scrollbar-color: var(--color-ink-4) transparent;
+  /* Inner lists: a 6 px `--r-paper-lo` track, a 6 px `--r-ink-4` thumb, square.
+     Chromium honours the standard properties over the pseudos once either is
+     set, so the standard pair is reserved for engines without the pseudos. */
+  .scroll-thin::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+    background: var(--r-paper-lo);
   }
+  .scroll-thin::-webkit-scrollbar-track {
+    background: var(--r-paper-lo);
+  }
+  .scroll-thin::-webkit-scrollbar-thumb {
+    background: var(--r-ink-4);
+    border-radius: 0;
+  }
+  @supports not selector(::-webkit-scrollbar) {
+    .scroll-thin {
+      scrollbar-width: thin;
+      scrollbar-color: var(--r-ink-4) var(--r-paper-lo);
+    }
+  }
+
+  /* The wallet identicon's frame: a `--r-paper-lo` square, 1 px hair ring, no
+     radius, sized by its own width/height. It wraps `ui/Glyph.tsx` (the
+     identicon, not the icon set) and is the only place that component is styled. */
+  .seal {
+    display: inline-block;
+    flex: none;
+    background: var(--r-paper-lo);
+    box-shadow: inset 0 0 0 1px var(--r-hair);
+    border-radius: 0;
+    vertical-align: middle;
+  }
+  .seal > svg {
+    display: block;
+    width: 100%;
+    height: 100%;
+  }
+}
+
+/* The LED: a 6 px `--r-violet` disc with a 1 px `--r-ink` ring, pulsing in its
+   own ink. NEVER green (§8.0) — and unlayered on purpose, so a `text-long` left
+   on the element by pre-flip markup loses to it instead of turning it green. */
+.live-dot {
+  display: inline-block;
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  color: var(--r-violet);
+  background: var(--r-violet);
+  outline: 1px solid var(--r-ink);
+  outline-offset: 0;
+  animation: var(--animate-pulse-dot);
+}
+
+/* ───────────────────────────────────────────────────────────────────────────
+   RE-EXPORTS (§8.0, §8.5). `src/design/paper.css` (owner `dsys`) is the one
+   implementation of these aliases, and the `(app)` layout imports it so every
+   app route carries them whether or not a page renders the component:
+
+     .btn          PaperButton (§7.3)        .stamp, .stamp-*, .stamp.sm  StampMark (§7.12)
+     .stamp-sub    the stamp's sub-line      .r-num, .r-num-doto          DotoNum (§7.13)
+     .perf         a perforation line        .ico                         the UI-glyph wrapper
+     .ticket       the ticket stub           .deboss                      the footer wordmark
+
+   What follows are the BRIDGES that let pre-flip markup meet those aliases
+   until its owner re-skins it in Wave 3. They are unlayered, like paper.css.
+   ─────────────────────────────────────────────────────────────────────────── */
+
+/* `.btn` bridge. paper.css styles `.btn` as PaperButton's shell — no padding,
+   `align-items: stretch`, height in `--r-k` — because PaperButton puts its text
+   in `.btn-label`. A raw `<button class="btn">Exit</button>` under that shell
+   prints its label in the top-left corner against the border. So a `.btn` with
+   no `.btn-label` child reverts out of the unlayered origin and takes the
+   layered raw look above, utilities included (`h-12`, `hidden sm:inline-flex`).
+   Specificity (0,3,0) clears every paper.css `.btn` rule that could match.
+
+   It reverts ONLY the properties those paper.css rules declare on a bare `.btn`
+   (`.btn`, `:active`, `:focus-visible`, `[disabled]`), not `all`: `all` also
+   threw away any other owner's unlayered rule on a raw `.btn` below (0,3,0) —
+   a `margin-left` or a `width` in someone's own stylesheet vanished silently
+   (measured by app1's verifier). Those survive now. The listed properties
+   still revert, so an unlayered `color` or `padding` for a raw `.btn` needs
+   (0,3,1) or a utility class; the layered raw look is the place to change it. */
+.btn.btn:not(:has(> .btn-label)) {
+  position: revert-layer;
+  display: revert-layer;
+  align-items: revert-layer;
+  gap: revert-layer;
+  height: revert-layer;
+  padding: revert-layer;
+  border: revert-layer;
+  border-radius: revert-layer;
+  background: revert-layer;
+  color: revert-layer;
+  box-shadow: revert-layer;
+  cursor: revert-layer;
+  text-decoration: revert-layer;
+  transition: revert-layer;
+  transform: revert-layer;
+  outline: revert-layer;
+  outline-offset: revert-layer;
+  opacity: revert-layer;
+}
+
+/* `.stamp-*` bridge: the four pre-flip tone classes onto StampMark's tone
+   variable, with the §8.2 `stampFor` map — red → short, green → long,
+   blue → violet, black → void. */
+.stamp-red {
+  --r-stamp-tone: var(--r-stamp-short);
+}
+.stamp-green {
+  --r-stamp-tone: var(--r-stamp-long);
+}
+.stamp-blue {
+  --r-stamp-tone: var(--r-stamp-violet);
+}
+.stamp-black {
+  --r-stamp-tone: var(--r-stamp-void);
+}
+/* `.stamp-sub` bridge: pre-flip markup nests the sub-line INSIDE the stamp box,
+   where StampMark makes it a sibling below it. Nested, it sits under the word
+   in the stamp's own ink, and takes no second mask — the box's already
+   weathers it. */
+.stamp:has(> .stamp-sub) {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+}
+.stamp > .stamp-sub {
+  margin-top: 0.28em;
+  font-size: max(9px, 0.3em);
+  line-height: 1.1;
+  color: inherit;
+  -webkit-mask-image: none;
+  mask-image: none;
+}
+
+/* `call/CallChart.tsx` (app4) draws the open call's live end marker as a
+   `--color-hi` dot ringed in `--color-ink-2`. Before the flip that ring was the
+   dark page colour cutting the dot out of the price line; after it, ink-2
+   is paper-hi, and a highlighter dot ringed in paper on a paper chart measured
+   1.21:1 against its surround — the one moving mark on a live receipt, gone.
+   §0's standing rule gives a live indicator exactly this anatomy: `--r-hi`
+   with an `--r-ink` ring. Its pulse halo is the same highlighter at 35 % → 0,
+   invisible on paper, so it pulses in the LED's violet. Attribute selectors,
+   so the bridge lets go the moment app4 re-skins the marker. */
+svg circle[fill="var(--color-hi)"][stroke="var(--color-ink-2)"] {
+  stroke: var(--r-ink);
+}
+svg circle[fill="var(--color-hi)"]:has(> animate) {
+  fill: var(--r-violet);
+}
+
+/* §8.1: "Highlighter is never a text colour." `--color-hi` is the highlighter
+   and stays the highlighter for `bg-hi`, but `text-hi` and its state variants
+   would print `--r-hi` on paper at 1.1:1. Emphasis ink in this system is
+   violet, so the text forms read violet. An outline in highlighter is likewise
+   invisible on paper; it takes the ink ring of §7.3. */
+.text-hi,
+.hover\:text-hi:hover,
+.group:hover .group-hover\:text-hi {
+  color: var(--r-violet);
+}
+.focus-visible\:outline-hi:focus-visible {
+  outline-color: var(--r-ink);
+  outline-width: 2px;
+  outline-offset: 2px;
+}
+/* A highlighter RULE is the same 1.1:1 on paper: TakePanel's `border-l-2
+   border-hi` note rules and CallScreen's `border-hi/40` box vanish. They are
+   accent rules, so they take the accent ink. */
+.border-hi {
+  border-color: var(--r-violet);
+}
+.border-hi\/40 {
+  border-color: color-mix(in srgb, var(--r-violet) 40%, transparent);
 }
 
 @media (prefers-reduced-motion: reduce) {

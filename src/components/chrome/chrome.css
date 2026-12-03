@@ -1,0 +1,810 @@
+/*
+ * src/components/chrome/chrome.css — the app's chrome (DESIGN §8.1, §8.2).
+ * Owner `app1`. Nav strip, mobile tape menu, footer, demo note, wordmark.
+ *
+ * Geometry that the intro hand-off must land on is NOT authored here: the
+ * strip's height, gutters, columns and serration come in from `NAV`
+ * (`src/design/tokens.ts`) as custom properties set by `Nav.tsx`, so this file
+ * only says how they are used. Everything else is px, per §5.4.
+ */
+
+/* ── wordmark ──────────────────────────────────────────────────────────────
+   Doto `wght 850`, rounded at 40 — one of the two authored call sites of the
+   rounding axis in the product (the other is the intro's hero title). The
+   footer's deboss reuses this class rather than declaring a third. */
+.r-wordmark {
+  font-family: var(--r-ff-doto), ui-monospace, monospace;
+  font-weight: 850;
+  font-variation-settings: "ROND" 40;
+  line-height: 1;
+  letter-spacing: 0;
+  white-space: nowrap;
+}
+
+/* ── the receipt-header strip (§8.1) ────────────────────────────────────── */
+.r-nav {
+  position: sticky;
+  top: 0;
+  z-index: 40;
+  height: var(--nav-h);
+  background: var(--r-paper-hi);
+  color: var(--r-ink);
+  /* --r-sh-lift as a drop-shadow, so the teeth below cast it too. */
+  filter: drop-shadow(0 3px 0 rgb(34 29 43 / 0.08));
+  transition: height 0.18s var(--r-ease-ink);
+}
+.r-nav[data-compact="1"] {
+  height: var(--nav-h-compact);
+}
+/* The serrated bottom edge: NAV.serration — period 8, depth 4. */
+.r-nav::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 100%;
+  height: var(--nav-tooth-d);
+  background: var(--r-paper-hi);
+  -webkit-mask: var(--r-teeth-down) 0 0 / var(--nav-tooth-p) 100% repeat-x;
+  mask: var(--r-teeth-down) 0 0 / var(--nav-tooth-p) 100% repeat-x;
+  pointer-events: none;
+}
+.r-nav-in {
+  display: flex;
+  align-items: center;
+  gap: 28px;
+  height: 100%;
+  max-width: var(--nav-max-w);
+  margin-inline: auto;
+  padding-inline: var(--nav-pad-x);
+}
+
+.r-nav-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  flex: 0 0 var(--nav-logo-w);
+  width: var(--nav-logo-w);
+  height: 40px;
+  color: var(--r-ink);
+  text-decoration: none;
+}
+.r-nav-brand .r-wordmark {
+  font-size: var(--nav-brand);
+}
+@media (pointer: coarse) {
+  .r-nav-brand {
+    min-height: 44px;
+  }
+}
+.r-nav-brand:focus-visible {
+  outline: 2px solid var(--r-ink);
+  outline-offset: 4px;
+}
+
+/* Links: Host Grotesk 14, `--r-ink-2`; the active one in ink, ringed by the
+   §6 hand ring; hover lays a highlighter swipe under the word (§5.6.6). */
+.r-nav-links {
+  display: flex;
+  align-items: center;
+  gap: 22px;
+  margin-left: 4px;
+}
+.r-nav-link {
+  position: relative;
+  z-index: 0;
+  display: inline-flex;
+  align-items: center;
+  height: 40px;
+  padding: 0 2px;
+  font-size: 14px;
+  line-height: 1;
+  color: var(--r-ink-2);
+  text-decoration: none;
+  white-space: nowrap;
+  transition: color 0.25s var(--r-ease-pen);
+}
+/* The highlighter swipe (§5.6.6), ONE rule for the nav and the footer links:
+   scaleX 0 → 1 from the left on `pen`, −1° tilt, `multiply`, 3 px overhang.
+   The ends are cut on the slant of a chisel marker, so the swipe reads as a
+   stroke laid down by hand rather than a rounded selection box. */
+.r-nav-link::before,
+.r-foot-link::before {
+  content: "";
+  position: absolute;
+  left: -4px;
+  right: -4px;
+  top: calc(50% - 0.5em);
+  height: 1.1em;
+  z-index: -1;
+  background: var(--r-hi);
+  mix-blend-mode: multiply;
+  clip-path: polygon(3px 0, 100% 0, calc(100% - 3px) 100%, 0 100%);
+  transform-origin: 0 50%;
+  transform: scaleX(0) rotate(-1deg);
+  transition: transform 0.35s var(--r-ease-pen);
+}
+.r-nav-link:hover {
+  color: var(--r-ink);
+}
+.r-nav-link:hover::before,
+.r-nav-link[data-force~="hover"]::before,
+.r-foot-link:hover::before {
+  transform: scaleX(1) rotate(-1deg);
+}
+.r-nav-link[aria-current="page"] {
+  color: var(--r-ink);
+  font-weight: 500;
+}
+.r-nav-link:focus-visible {
+  outline: 2px solid var(--r-ink);
+  outline-offset: 2px;
+}
+/* The ring is drawn ON when a link becomes current, 0.45 s on `pen`, as a
+   clockwise conic sweep from three o'clock where the pen starts. NOT a dash
+   offset: under `non-scaling-stroke` Chrome measures dashes in screen px but
+   `pathLength` in user units, so a 1-unit dash covered a fifth of the ring on
+   "Leaderboard" (measured). The mask has no such coupling. An unregistered
+   `--r-sweep` (no @property) just lands on 360deg, so the ring is never lost. */
+@property --r-sweep {
+  syntax: "<angle>";
+  inherits: false;
+  initial-value: 360deg;
+}
+.r-nav-ring {
+  position: absolute;
+  left: -13px;
+  right: -13px;
+  top: 2px;
+  bottom: 2px;
+  width: calc(100% + 26px);
+  height: calc(100% - 4px);
+  color: var(--r-violet);
+  overflow: visible;
+  pointer-events: none;
+  -webkit-mask: conic-gradient(from 90deg, #000 var(--r-sweep), #0000 0);
+  mask: conic-gradient(from 90deg, #000 var(--r-sweep), #0000 0);
+  animation: r-ring-draw 0.45s var(--r-ease-pen) 0.05s both;
+}
+@keyframes r-ring-draw {
+  from {
+    --r-sweep: 0deg;
+  }
+  to {
+    --r-sweep: 360deg;
+  }
+}
+
+/* The HUD: SLOT and SOL, label over value, values through DotoNum at 20. */
+.r-nav-hud {
+  display: flex;
+  align-items: center;
+  gap: var(--nav-hud-gap);
+  margin-left: auto;
+}
+.r-hud-col {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 3px;
+  min-width: 0;
+}
+.r-hud-col[data-col="slot"] {
+  flex: 0 0 var(--nav-hud-slot-w);
+  width: var(--nav-hud-slot-w);
+}
+.r-hud-col[data-col="mark"] {
+  flex: 0 0 var(--nav-hud-mark-w);
+  width: var(--nav-hud-mark-w);
+}
+.r-hud-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 14px;
+  overflow: hidden;
+  font-family: var(--r-ff-mono), ui-monospace, monospace;
+  font-variation-settings: "wdth" 100;
+  font-size: 11px;
+  line-height: 14px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--r-ink-3);
+  transition:
+    height 0.18s var(--r-ease-ink),
+    opacity 0.18s var(--r-ease-ink);
+}
+.r-hud-label .live-dot {
+  width: 5px;
+  height: 5px;
+}
+/* STALE sits against the value it qualifies — 6 px after it, on its
+   baseline, in the label face — not out at the column's far edge. */
+.r-hud-state {
+  margin-left: 6px;
+  font-family: var(--r-ff-mono), ui-monospace, monospace;
+  font-variation-settings: "wdth" 100;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--r-ink-3);
+}
+.r-nav[data-compact="1"] .r-hud-label {
+  height: 0;
+  opacity: 0;
+}
+.r-hud-val {
+  display: block;
+  height: 20px;
+  line-height: 20px;
+  white-space: nowrap;
+}
+/* An eleven-glyph slot (`477,012,821`) is 11 × 12 px = 132 px of Doto at 20 px,
+   4 px over the shared 128 px column the hand-off skeleton lands on. A −0.03em
+   track closes it (measured 128 px) without moving the column. */
+.r-hud-col[data-col="slot"] .r-num {
+  letter-spacing: -0.03em;
+}
+
+.r-nav-cta {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.r-nav-post {
+  width: var(--nav-cta-w);
+}
+/* The fixed 148 px leaves the label 106 px. "POST A CALL" in Martian 11 px caps
+   measured 92 px at +.06em, so 12 px pads pushed it 5 px off-centre; at +.04em
+   and 8 px pads it is 105.6 px and sits centred. */
+.r-nav-post .btn-label {
+  --r-btn-pad: 8px;
+  --r-btn-fs: 11px;
+  padding-inline: 8px;
+  letter-spacing: 0.04em;
+  flex: 1;
+  justify-content: center;
+}
+
+/* The Menu button: 40 × 40 with the menu glyph; a 48 px hit area (the whole
+   strip height) so the touch target clears 44 px (§9.4). */
+.r-nav-menu {
+  position: relative;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  margin-left: 4px;
+  padding: 0;
+  color: var(--r-ink);
+  background: var(--r-paper-hi);
+  border: 1.5px solid var(--r-ink);
+  border-radius: 0;
+  box-shadow: var(--r-sh-1);
+  font-size: 20px;
+  transition:
+    transform 0.12s var(--r-ease-slam),
+    box-shadow 0.12s var(--r-ease-slam),
+    background-color 0.25s var(--r-ease-pen);
+}
+.r-nav-menu::after {
+  content: "";
+  position: absolute;
+  inset: -5px;
+}
+.r-nav-menu:hover {
+  background: var(--r-hi);
+}
+.r-nav-menu:active {
+  transform: translate(2px, 2px);
+  box-shadow: none;
+}
+.r-nav-menu[aria-expanded="true"] {
+  background: var(--r-ink);
+  color: var(--r-paper-hi);
+  box-shadow: none;
+  transform: translate(2px, 2px);
+}
+.r-nav-menu:focus-visible {
+  outline: 2px solid var(--r-ink);
+  outline-offset: 2px;
+}
+
+/* Mobile (< 1240 px, §8.1, §9.1): a 48 px strip with 16 px gutters carrying
+   three things — the logo and wordmark, the mark alone, and Menu. */
+@media (max-width: 1239.98px) {
+  .r-nav,
+  .r-nav[data-compact="1"] {
+    height: var(--nav-h-compact);
+  }
+  .r-nav-in {
+    gap: 12px;
+    padding-inline: var(--nav-pad-x-mobile);
+  }
+  .r-nav-links,
+  .r-nav-cta,
+  .r-hud-col[data-col="slot"],
+  .r-hud-label {
+    display: none;
+  }
+  /* The mark keeps its name on mobile: one row, `● SOL  142.31`, so a bare
+     number in the strip is never a mystery. */
+  .r-hud-col[data-col="mark"] {
+    flex: 0 1 auto;
+    width: auto;
+    flex-direction: row;
+    align-items: center;
+    gap: 8px;
+  }
+  .r-hud-col[data-col="mark"] .r-hud-label,
+  .r-nav[data-compact="1"] .r-hud-col[data-col="mark"] .r-hud-label {
+    display: flex;
+    height: 14px;
+    opacity: 1;
+  }
+  .r-nav-menu {
+    display: inline-flex;
+  }
+}
+@media (max-width: 379.98px) {
+  /* Under 380 px the strip has no room for the word; the ink-3 value and the
+     unlit LED still say the mark is stale. */
+  .r-hud-col[data-col="mark"] .r-hud-state {
+    display: none;
+  }
+}
+
+/* ── the mobile tape menu (§8.1) ─────────────────────────────────────────
+   It feeds DOWN out of a 6 px `--r-violet-deep` slot bar at the strip's bottom
+   edge: y −100 % → 0 on feed(8) in 0.45 s, `--r-paper-hi`, serrated bottom,
+   `--r-sh-2`. Rows 48 px, dashed `--r-rule` dividers, Martian 13 caps. */
+.r-menu-backdrop {
+  position: fixed;
+  inset: var(--nav-h-compact) 0 0 0;
+  z-index: 44;
+  background: rgb(23 16 56 / 0.3);
+  backdrop-filter: blur(2px);
+  -webkit-backdrop-filter: blur(2px);
+  animation: r-fade-in 0.3s var(--r-ease-ink) both;
+}
+.r-menu-backdrop[data-leaving="1"] {
+  animation: r-fade-out 0.3s var(--r-ease-toss) both;
+}
+.r-menu-slot {
+  position: fixed;
+  left: 0;
+  right: 0;
+  top: var(--nav-h-compact);
+  z-index: 46;
+  height: 6px;
+  background: var(--r-violet-deep);
+  box-shadow: inset 0 -2px 0 var(--r-violet-night);
+}
+.r-menu-clip {
+  position: fixed;
+  left: 0;
+  right: 0;
+  top: calc(var(--nav-h-compact) + 6px);
+  z-index: 45;
+  /* Clips the panel at the slot so it reads as printed out of it. */
+  overflow: hidden;
+  padding: 0 4px 12px 0;
+  pointer-events: none;
+}
+.r-menu {
+  position: relative;
+  pointer-events: auto;
+  background: var(--r-paper-hi);
+  padding: 0 var(--nav-pad-x-mobile) 12px;
+  filter: drop-shadow(4px 4px 0 rgb(34 29 43 / 0.1));
+  animation: r-menu-in 0.45s var(--r-ease-feed-8) both;
+}
+.r-menu::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 100%;
+  height: var(--nav-tooth-d);
+  background: var(--r-paper-hi);
+  -webkit-mask: var(--r-teeth-down) 0 0 / var(--nav-tooth-p) 100% repeat-x;
+  mask: var(--r-teeth-down) 0 0 / var(--nav-tooth-p) 100% repeat-x;
+}
+.r-menu[data-leaving="1"] {
+  animation: r-menu-out 0.3s var(--r-ease-toss) both;
+}
+.r-menu:focus {
+  outline: none;
+}
+@keyframes r-menu-in {
+  from {
+    transform: translateY(-100%);
+  }
+  to {
+    transform: translateY(0);
+  }
+}
+@keyframes r-menu-out {
+  to {
+    transform: translateY(-104%);
+  }
+}
+@keyframes r-fade-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes r-fade-out {
+  to {
+    opacity: 0;
+  }
+}
+.r-menu-rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.r-menu-rows > li {
+  background: repeating-linear-gradient(90deg, var(--r-rule) 0 3px, transparent 3px 6px) left bottom / 100% 1px
+    no-repeat;
+  padding-bottom: 1px;
+}
+.r-menu-rows > li:last-child {
+  background: none;
+  padding-bottom: 0;
+}
+.r-menu-row {
+  position: relative;
+  z-index: 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 48px;
+  padding: 0 4px;
+  font-family: var(--r-ff-mono), ui-monospace, monospace;
+  font-variation-settings: "wdth" 100;
+  font-size: 13px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--r-ink);
+  text-decoration: none;
+}
+a.r-menu-row::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 10px;
+  bottom: 10px;
+  z-index: -1;
+  background: var(--r-hi);
+  mix-blend-mode: multiply;
+  transform-origin: 0 50%;
+  transform: scaleX(0) rotate(-0.6deg);
+  transition: transform 0.35s var(--r-ease-pen);
+}
+a.r-menu-row:hover::before,
+a.r-menu-row:active::before {
+  transform: scaleX(1) rotate(-0.6deg);
+}
+/* The current row's violet dot hangs in the left gutter, so every label in
+   the list shares one left edge. */
+a.r-menu-row[aria-current="page"]::after {
+  content: "";
+  position: absolute;
+  left: -11px;
+  top: calc(50% - 3px);
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--r-violet);
+  box-shadow: 0 0 0 1px var(--r-ink);
+}
+.r-menu-row:focus-visible {
+  outline: 2px solid var(--r-ink);
+  outline-offset: -2px;
+}
+.r-menu-row .ico {
+  margin-left: auto;
+  color: var(--r-ink-3);
+  font-size: 16px;
+}
+.r-menu-row[data-readout] {
+  justify-content: space-between;
+  color: var(--r-ink-3);
+}
+.r-menu-cta {
+  display: grid;
+  gap: 12px;
+  margin-top: 16px;
+}
+.r-menu-cta .btn {
+  width: 100%;
+  --r-btn-h: 44px;
+}
+.r-menu-cta .btn-label {
+  flex: 1;
+}
+
+/* ── footer: the back of the receipt (§8.1) ──────────────────────────────── */
+.r-foot {
+  position: relative;
+  margin-top: 128px;
+  padding-top: 18px;
+  color: var(--r-ink-3);
+}
+/* The perforated top rule: 1 px dashed `--r-rule` over a row of 10 px punch
+   arcs at a 24 px pitch — half-holes bitten from the edge of the sheet. */
+.r-foot-perf {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 10px;
+  background:
+    repeating-linear-gradient(90deg, var(--r-rule) 0 3px, transparent 3px 6px) left 0 / 100% 1px no-repeat,
+    radial-gradient(circle at 12px 0, var(--r-paper-lo) 0 4.5px, var(--r-hair-2) 4.5px 5.5px, transparent 5.5px) 0 0 /
+      24px 10px repeat-x;
+}
+.r-foot-grid {
+  display: grid;
+  gap: 40px;
+  padding-block: 48px 40px;
+  grid-template-columns: minmax(0, 1.3fr) repeat(3, minmax(0, 1fr));
+}
+@media (max-width: 1023.98px) {
+  .r-foot-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 639.98px) {
+  .r-foot-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 32px;
+  }
+}
+.r-foot-blurb {
+  max-width: 34ch;
+  margin-top: 14px;
+  font-size: 14px;
+  line-height: 1.55;
+  color: var(--r-ink-2);
+}
+.r-foot-head {
+  margin-bottom: 14px;
+}
+.r-foot-list {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.r-foot-link {
+  position: relative;
+  z-index: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  font-size: 14px;
+  color: var(--r-ink);
+  text-decoration: none;
+}
+/* .r-foot-link::before is the nav's highlighter rule, shared above. */
+.r-foot-link .ico {
+  color: var(--r-ink-3);
+  font-size: 13px;
+}
+@media (pointer: coarse) {
+  .r-foot-link {
+    min-height: 44px;
+    min-width: 44px;
+  }
+}
+.r-foot-print {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  font-family: var(--r-ff-mono), ui-monospace, monospace;
+  font-variation-settings: "wdth" 100;
+  font-size: 11px;
+  line-height: 1.45;
+  letter-spacing: 0.02em;
+  color: var(--r-ink-3);
+}
+.r-foot-print > :first-child {
+  letter-spacing: 0.08em;
+  color: var(--r-ink-2);
+}
+/* Every app page ends on this deboss, so the note's footprint is reserved
+   HERE rather than as page padding: the band under the footer's last line is
+   at least `--r-demo-h` tall, so the small print scrolls clear of the note,
+   while the wordmark still bleeds off the foot of the page. The deboss is
+   aria-hidden decoration; the note may sit on it. At 1440 the band (0.82 ×
+   252 px) is already taller than the note, so nothing moves; at 390 it grows
+   from 74 px to the note's 104. */
+.r-foot-mark {
+  display: block;
+  overflow: hidden;
+  padding-top: max(8px, calc(var(--r-demo-h, 0px) - 0.82 * clamp(80px, 17.6vw, 252px)));
+  user-select: none;
+}
+/* The deboss bleeds off the foot of the page, and the crop is placed, not
+   approximated. Doto draws on a dot matrix of pitch 0.1 em: row centres at
+   0.05, 0.15 … 0.65 em above the baseline, dots 0.087 em tall, so the only
+   clean cuts are the 0.013 em gaps between rows (pol1/deboss.mjs). The old
+   `translateY(14%)` cut at baseline − 0.053 em, through the middle of the
+   bottom row: half-dots. At line-height 0.82 the line box ends 0.062 em BELOW
+   the baseline (half-leading −0.189 em + ascent 0.947 em of Doto's 1.198 em
+   content box) at 252 px — but 0.070 em at 80 px, where Chrome rounds the
+   ascent and descent to whole pixels. The shift is 0.066 em, between the two,
+   so the crop lands inside the 0.012 em gap that straddles the baseline at
+   every size: measured −0.004 em at 1440 and +0.004 em at 360, 390 and 430,
+   with the last row whole and no sliver of the p's descender row. The ink's
+   side margins measure equal (129.5 px at 1440, 16.0 px at 390 and 360).
+
+   Horizontally the INK is centred, not the box: a Doto glyph's ink starts
+   0.007 em into its 0.6 em advance and ends 0.107 em short of it, so the box
+   centre sits 0.05 em left of the ink's (measured 117 vs 142 px at 1440).
+
+   `--wm-ls` tightens the tracking only when the 4.69 em of ink would come
+   within 16 px of either edge — never below the 80 px floor of §9.4's deboss
+   exception. At 1440 and 430 it is 0; at 390 −2.4 px; at 360 −6.7 px. */
+.r-foot-mark .r-wordmark {
+  --wm-ls: min(0px, calc((100vw - 32px - 4.69em) / 7));
+  display: block;
+  font-size: clamp(80px, 17.6vw, 252px);
+  line-height: 0.82;
+  letter-spacing: var(--wm-ls);
+  text-align: center;
+  translate: calc(0.05em + var(--wm-ls) / 2) 0.066em;
+}
+
+/* ── the demo note (§8.2) ────────────────────────────────────────────────
+   A `--r-canary` sticky note, rot −2°, bottom-left, `--r-sh-1`, held on by a
+   strip of tape. It keeps the `Exit demo` button and the line.
+
+   One layout at every width: the title over the line on the left, Exit on the
+   right, centred against them, and the line balanced (`text-wrap: balance`)
+   so it never leaves a one-word widow. Measured (pol1/pill.mjs, offsetHeight
+   before the rotation): 75 px tall at 1440, 73 px at 430 and 390 (two lines),
+   89 px at 360, where "Seeded rows, overprinted" (186 px) no longer fits the
+   176 px column and the line takes three. The old phone strip was 106 px at
+   360 and 390 and 91 px at 430; the old desktop square was 143 px.
+
+   It never covers what it sits over: `DemoPill` publishes its footprint as
+   `--r-demo-h` (bottom offset + rotated height + 8 px); the rule after this
+   block lifts every bottom-sticky bar above it, and `.r-foot-mark` reserves it
+   under the footer's last line. */
+.r-demo {
+  position: fixed;
+  left: 16px;
+  bottom: 16px;
+  /* Over the page, under everything that dims it: the nav (40) never meets
+     it, and the menu backdrop (44), the sheet (60) and toasts (70) all sit
+     above it. */
+  z-index: 41;
+  display: grid;
+  grid-template-columns: minmax(0, auto) auto;
+  grid-template-rows: auto auto;
+  align-items: center;
+  column-gap: 10px;
+  max-width: calc(100vw - 32px);
+  padding: 10px 6px 11px 16px;
+  background: var(--r-canary);
+  color: var(--r-ink);
+  box-shadow: var(--r-sh-1);
+  rotate: -2deg;
+  transform-origin: 0 100%;
+  animation: r-demo-in 0.45s var(--r-ease-ink) both;
+}
+.r-demo::before {
+  /* the tape: translucent paper-hi, a little crooked */
+  content: "";
+  position: absolute;
+  top: -9px;
+  left: calc(50% - 34px);
+  width: 68px;
+  height: 18px;
+  background: rgb(250 249 244 / 0.62);
+  box-shadow: 0 0 0 1px rgb(34 29 43 / 0.05);
+  rotate: 3deg;
+}
+/* The title is ink: the stencil is the note's voice, not an outcome, and §0
+   keeps red for loss and short alone. */
+.r-demo-title {
+  grid-column: 1;
+  grid-row: 1;
+  margin: 0;
+  font-family: var(--r-ff-stencil), Impact, "Arial Narrow", sans-serif;
+  font-weight: 800;
+  font-size: 18px;
+  line-height: 18px;
+  letter-spacing: 0.06em;
+  color: var(--r-ink);
+}
+.r-demo-line {
+  grid-column: 1;
+  grid-row: 2;
+  max-width: 31ch;
+  margin: 4px 0 0;
+  font-family: var(--r-ff-mono), ui-monospace, monospace;
+  font-variation-settings: "wdth" 100;
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--r-ink-2);
+  text-wrap: balance;
+}
+/* Exit: the ghost PaperButton, with the close mark set INTO its label rather
+   than in a ruled-off icon square — one control, "× EXIT DEMO", not two. */
+.r-demo .btn {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  align-self: center;
+}
+.r-demo .btn-ico {
+  flex: 0 0 auto;
+  width: auto;
+  padding-left: 10px;
+  border-right: 0;
+  font-size: 13px;
+}
+.r-demo .btn-label {
+  padding: 0 10px 0 7px;
+}
+.r-demo .btn:hover .btn-ico,
+.r-demo .btn:focus-visible .btn-ico {
+  color: var(--r-ink);
+}
+@media (pointer: coarse) {
+  .r-demo .btn {
+    --r-btn-h: 44px;
+  }
+}
+@media (max-width: 639.98px) {
+  .r-demo {
+    rotate: -1deg;
+    padding-left: 14px;
+  }
+  .r-demo-title {
+    font-size: 16px;
+    line-height: 16px;
+  }
+}
+
+/* The reservation. A bar pinned to the bottom of the viewport (`sticky
+   bottom-0` — today NewCallForm's commit bar) stands on the note instead of
+   under it. Unlayered, so it beats the utility. 0 px outside demo mode. */
+.r-app .sticky.bottom-0 {
+  bottom: var(--r-demo-h, 0px);
+}
+@keyframes r-demo-in {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .r-nav,
+  .r-hud-label,
+  .r-nav-link::before,
+  .r-foot-link::before {
+    transition-duration: 0.01ms;
+  }
+  .r-nav-ring {
+    animation: none;
+  }
+  .r-menu,
+  .r-menu[data-leaving="1"] {
+    animation: r-fade-in 0.2s linear both;
+  }
+  .r-menu[data-leaving="1"] {
+    animation-name: r-fade-out;
+  }
+  .r-demo {
+    animation: none;
+  }
+}
