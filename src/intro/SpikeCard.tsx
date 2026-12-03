@@ -4,8 +4,9 @@
  *
  * A `--r-paper-hi` receipt that feeds DOWN out of a `--r-violet-deep` slot bar at the top edge
  * of the 40-cell `textL` panel, carries the proof copy, and is torn off UPWARD at the end of
- * chapter `7b`. Below it the Auditor writes "ok. that's actually checkable." in graphite and
- * draws a pencil leader whose arrow-hook tip is the LIVE projection of `spikeTop`.
+ * chapter `7b`. Below it the Auditor writes "ok. that's actually checkable." in graphite, and a
+ * long ballpoint leader — the hero arrow's violet stroke, drawn with a hand's wobble (ERRATA
+ * 2026-12-03 19:17) — runs from the note to a tip that is the LIVE projection of `spikeTop`.
  *
  * ONE PAUSED TIMELINE, SCRUBBED BY `7b`'s p (DESIGN §3.6, §4.4 "Binding"). Every motion on this
  * card — the feed, the settle, the ink developing, the write-on, the leader, the tear — is a
@@ -110,7 +111,7 @@ export const SPIKE_BEATS = {
 
 /** The leader draws after most of the line is written, and finishes with the write-on. */
 const LEADER0 = 0.69;
-/** The pencil is erased over the tear's first fifth, before the sheet has moved far. */
+/** The ink and the note are erased over the tear's first fifth, before the sheet has moved far. */
 const ERASE1 = SPIKE_BEATS.out0 + 0.2 * (SPIKE_BEATS.out1 - SPIKE_BEATS.out0);
 
 // ---------------------------------------------------------------------------
@@ -118,22 +119,56 @@ const ERASE1 = SPIKE_BEATS.out0 + 0.2 * (SPIKE_BEATS.out1 - SPIKE_BEATS.out0);
 // ---------------------------------------------------------------------------
 
 /**
- * Head of the arrow-hook glyph (`design/glyphs/paths.ts`, `arrow-hook`, second stroke): from
- * (16.2, 3.3) to the tip (19.3, 6.2) and back to (16.2, 9.3) — a 3.1-unit chevron opening at
- * ±43° about the stroke. Scaled to `HEAD_U` here so the head is the glyph's own shape.
+ * ERRATA 2026-12-03 19:17: the spike leader is the hero's ballpoint stroke, not a graphite
+ * diagram line. Its head is the hero arrow's own (domA's `Hero.tsx`: `HEAD_U` 15, `HEAD_DEG` 28,
+ * in hero units — the hole cell / 16, which is u wherever the cell is 100vw / 120), and its
+ * weight is the hero arrow's 3 hero units (`.r-hero-arrow path { stroke-width: 3 }` in a viewBox
+ * 1920 hero units wide). Only the wobble is the spike's own: the hero arrow is short and lands on
+ * a still target; this one is long and live, so it is drawn the way a hand draws a long line.
  */
-const HEAD_DEG = 40;
-const HEAD_U = 19;
+const HEAD_DEG = 28;
+const HEAD_U = 15;
 
 /**
- * The approach the glyph makes into its tip: it rises, then turns to run in nearly level
- * (tangent at the tip ≈ 8° above horizontal). The leader keeps that hook at any length.
+ * The approach into the tip: the line rises from the note, then turns to run in nearly level
+ * (tangent at the tip ≈ 8° above horizontal), so the head lands on the slip's edge like the
+ * arrow-hook glyph's does. The leader keeps that hook at any length.
  */
 const APPROACH = { x: 1, y: -0.14 };
 
+/**
+ * The hand's wobble: three low harmonics of the stroke's own length — a drift, a correction
+ * and a faint tremor — in fixed phases, so the line is the same line on every frame and only
+ * stretches as the anchor moves (it never shimmers). The envelope is flat in the middle and
+ * eases to zero, WITH zero slope, at both ends: the stroke still leaves the note exactly, and
+ * the tip lands exactly on `project('spikeTop')` along the un-wobbled tangent, so the head
+ * stays aligned with the line it ends.
+ */
+const WOBBLE = [
+  { k: 1.55, a: 0.62, ph: 0.7 },
+  { k: 3.35, a: 0.28, ph: 2.1 },
+  { k: 7.3, a: 0.1, ph: 4.0 },
+] as const;
+
 interface Pt { x: number; y: number }
 
-function leaderPath(s: Pt, p: Pt, u: number): string {
+const smooth = (e0: number, e1: number, x: number) => {
+  const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0)));
+  return t * t * (3 - 2 * t);
+};
+
+/** The wobble's peak, in px: about 0.45 % of the stroke's length, held between 1.2 and 3.4 hero units. */
+export function wobbleAmp(len: number, hu: number): number {
+  return Math.min(3.4 * hu, Math.max(1.2 * hu, 0.0045 * len));
+}
+
+/**
+ * The leader as one ballpoint stroke: the hooked cubic from the note to the tip, sampled and
+ * offset along its normal by the wobble, re-joined as a Catmull-Rom spline (so the `d` is one
+ * `M` and a run of `C`s ending exactly on the tip), then the hero's open head as a second
+ * subpath. `hu` is one hero unit in CSS px.
+ */
+export function leaderPath(s: Pt, p: Pt, hu: number): string {
   const dx = p.x - s.x;
   const dy = p.y - s.y;
   const len = Math.hypot(dx, dy);
@@ -143,20 +178,43 @@ function leaderPath(s: Pt, p: Pt, u: number): string {
   const ex = (APPROACH.x / an) * side;
   const ey = APPROACH.y / an;
 
-  // Rise steeply from the note, then bend in level to the tip: the arrow-hook's own curve.
+  // Rise steeply from the note, then bend in level to the tip.
   const c1 = { x: s.x + dx * 0.1, y: s.y + dy * 0.62 };
   const c2 = { x: p.x - ex * len * 0.34, y: p.y - ey * len * 0.34 };
 
-  const h = HEAD_U * u;
-  const a = (HEAD_DEG * Math.PI) / 180;
-  const bx = -ex;
-  const by = -ey;
-  const l = { x: p.x + h * (bx * Math.cos(a) - by * Math.sin(a)), y: p.y + h * (bx * Math.sin(a) + by * Math.cos(a)) };
-  const r = { x: p.x + h * (bx * Math.cos(-a) - by * Math.sin(-a)), y: p.y + h * (bx * Math.sin(-a) + by * Math.cos(-a)) };
+  const amp = wobbleAmp(len, hu);
+  const n = Math.max(12, Math.min(48, Math.round(len / 14)));
+  const pts: Pt[] = [];
+  for (let i = 0; i <= n; i += 1) {
+    const t = i / n;
+    const mt = 1 - t;
+    const bx = mt * mt * mt * s.x + 3 * mt * mt * t * c1.x + 3 * mt * t * t * c2.x + t * t * t * p.x;
+    const by = mt * mt * mt * s.y + 3 * mt * mt * t * c1.y + 3 * mt * t * t * c2.y + t * t * t * p.y;
+    const tx = 3 * mt * mt * (c1.x - s.x) + 6 * mt * t * (c2.x - c1.x) + 3 * t * t * (p.x - c2.x);
+    const ty = 3 * mt * mt * (c1.y - s.y) + 6 * mt * t * (c2.y - c1.y) + 3 * t * t * (p.y - c2.y);
+    const tl = Math.hypot(tx, ty) || 1;
+    const env = smooth(0, 0.16, t) * (1 - smooth(0.78, 1, t));
+    const w = amp * env * WOBBLE.reduce((acc, h) => acc + h.a * Math.sin(2 * Math.PI * h.k * t + h.ph), 0);
+    pts.push(i === 0 ? { x: s.x, y: s.y } : i === n ? { x: p.x, y: p.y } : { x: bx - (ty / tl) * w, y: by + (tx / tl) * w });
+  }
 
-  const f = (n: number) => n.toFixed(2);
-  return `M${f(s.x)} ${f(s.y)}C${f(c1.x)} ${f(c1.y)} ${f(c2.x)} ${f(c2.y)} ${f(p.x)} ${f(p.y)}`
-    + `M${f(l.x)} ${f(l.y)}L${f(p.x)} ${f(p.y)}L${f(r.x)} ${f(r.y)}`;
+  const f = (v: number) => v.toFixed(2);
+  let d = `M${f(pts[0].x)} ${f(pts[0].y)}`;
+  for (let i = 0; i < n; i += 1) {
+    const p0 = pts[Math.max(0, i - 1)];
+    const p1 = pts[i];
+    const p2 = pts[i + 1];
+    const p3 = pts[Math.min(n, i + 2)];
+    d += `C${f(p1.x + (p2.x - p0.x) / 6)} ${f(p1.y + (p2.y - p0.y) / 6)} ${f(p2.x - (p3.x - p1.x) / 6)} ${f(p2.y - (p3.y - p1.y) / 6)} ${f(p2.x)} ${f(p2.y)}`;
+  }
+
+  // The hero's head: two strokes of HEAD_U at ±HEAD_DEG about the line's arrival direction.
+  const h = HEAD_U * hu;
+  const a = (HEAD_DEG * Math.PI) / 180;
+  const ang = Math.atan2(p.y - c2.y, p.x - c2.x);
+  const l = { x: p.x + h * Math.cos(ang + Math.PI - a), y: p.y + h * Math.sin(ang + Math.PI - a) };
+  const r = { x: p.x + h * Math.cos(ang + Math.PI + a), y: p.y + h * Math.sin(ang + Math.PI + a) };
+  return `${d}M${f(l.x)} ${f(l.y)}L${f(p.x)} ${f(p.y)}L${f(r.x)} ${f(r.y)}`;
 }
 
 /** Sum of `offsetLeft/Top` up to `stop`: the element's REST position, which no transform moves. */
@@ -285,7 +343,7 @@ function SpikeOverlay({ copy, leanPath, titleText }: { copy: SpikeCardCopy; lean
     lastPoint.current = p;
     const root = rootRef.current;
     const lines = root ? Array.from(root.querySelectorAll<HTMLElement>('.r-spike-margin .r-spike-note-line')) : [];
-    // The pencil leaves the note from the end of its TOP line, the one nearest the spike, so
+    // The leader leaves the note from the end of its TOP line, the one nearest the spike, so
     // the leader climbs away from the writing and never crosses it.
     const text = lines[0];
     const path = svg.querySelector<SVGPathElement>('.r-spike-leader-path');
@@ -301,7 +359,7 @@ function SpikeOverlay({ copy, leanPath, titleText }: { copy: SpikeCardCopy; lean
     const u = root.offsetWidth / 1920 || 1;
     const rest = restOffset(text, root);
     const s = { x: rest.x + text.offsetWidth + 10 * u, y: rest.y + text.offsetHeight * 0.5 };
-    const d = leaderPath(s, { x: p.x, y: p.y }, unitPx(root));
+    const d = leaderPath(s, { x: p.x, y: p.y }, heroUnitPx(root));
     path.setAttribute('d', d);
     halo?.setAttribute('d', d);
     path.dataset.tipX = p.x.toFixed(2);
@@ -350,16 +408,11 @@ function SpikeOverlay({ copy, leanPath, titleText }: { copy: SpikeCardCopy; lean
         <SlotBar />
       </section>
       <svg className="r-spike-leader" ref={leaderRef} aria-hidden="true">
-        <defs>
-          {/* A pencil, not a vector: a hair of displacement and a broken graphite edge. */}
-          <filter id="r-spike-pencil" x="-2%" y="-2%" width="104%" height="104%">
-            <feTurbulence type="fractalNoise" baseFrequency="0.85" numOctaves="2" seed="7" result="n" />
-            <feDisplacementMap in="SourceGraphic" in2="n" scale="1.4" xChannelSelector="R" yChannelSelector="G" />
-          </filter>
-        </defs>
         <path className="r-spike-leader-halo" pathLength={1} d="" />
         <path className="r-spike-leader-path" pathLength={1} d="" />
       </svg>
+      {/* A 1600-hero-unit ruler: the leader reads the hero unit (the hole cell / 16) from it. */}
+      <span className="r-spike-hu" aria-hidden="true" />
     </div>
   );
 }
@@ -385,10 +438,16 @@ function SlotBar() {
   );
 }
 
-/** 1u in CSS px, from the layer's own width (the layer is the viewport). */
-function unitPx(root: HTMLElement): number {
-  const w = root.offsetWidth || (typeof window === 'undefined' ? 1920 : window.innerWidth);
-  return w / 1920;
+/**
+ * One HERO unit in CSS px — the hole cell / 16, the unit the hero arrow is drawn in (it is u
+ * wherever the cell is 100vw / 120, and follows the cell to 100vw / 150 above 1920) — read from
+ * the layer's ruler, so the leader's weight and head always match the hero arrow's.
+ */
+function heroUnitPx(root: HTMLElement): number {
+  const ruler = root.querySelector<HTMLElement>('.r-spike-hu');
+  const w = ruler?.offsetWidth ?? 0;
+  if (w > 0) return w / 1600;
+  return (root.offsetWidth || (typeof window === 'undefined' ? 1920 : window.innerWidth)) / 1920;
 }
 
 // ---------------------------------------------------------------------------
@@ -519,7 +578,7 @@ function buildTimeline(root: HTMLDivElement): gsap.core.Timeline {
   });
   tl.fromTo(leader, { strokeDashoffset: 1 }, { strokeDashoffset: 0, autoRound: false, duration: B.write1 - LEADER0, ease: pen }, LEADER0);
 
-  // ---- OUT: erase the pencil, then tear the sheet off upward ------------------------------
+  // ---- OUT: erase the leader and the note, then tear the sheet off upward -----------------
   // The slot bar stays ABOVE the sheet for the whole tear (it is the printer's lip, and the
   // paper is pulled out from behind it); only the slot's clip is released, so the sheet can
   // rise past the line it fed from. The stub it leaves fades with the bar as the chapter ends.
@@ -636,11 +695,11 @@ const CSS = String.raw`
   position: relative;
   width: 100%;
   box-sizing: border-box;
-  /* Blank lead under the slot: the authored 288u eyebrow line, less the slot top, never so
-     tall that the floors of §5.9 push the CTA out of a 720 px viewport. */
-  /* --c-slot-top carries a fallback: an unresolved var() inside a shorthand voids ALL of it,
-     and the flow card (no slot) would lose its side padding with it. */
-  padding: clamp(calc(40 * var(--c-u)), calc(100vh - 640px), calc(288 * var(--c-u) - var(--c-slot-top, 0px))) calc(24 * var(--c-u)) calc(40 * var(--c-u));
+  /* The blank lead under the slot is a finger's width, not a layout gap: 2.5 hole cells of
+     paper, so the eyebrow's ink starts at most 3 cells below the slot line (ERRATA 2026-12-03
+     19:16, as 18:59 rules for the beat cards; 30 px of paper at 1440). The authored 288u eyebrow
+     line left 123-131 px of empty paper at 1440. */
+  padding: calc(2.5 * var(--r-hole-cell)) calc(24 * var(--c-u)) calc(40 * var(--c-u));
   background: var(--r-paper-hi);
   pointer-events: auto;
   /*
@@ -788,7 +847,11 @@ const CSS = String.raw`
 /* The second line starts a little in from the first, the way a hand drifts. */
 .r-spike-note-line + .r-spike-note-line { margin-left: 0.6em; }
 
-/* The leader: the Auditor's pencil, arrow-hook head, tip = project('spikeTop'). */
+/* The leader (ERRATA 19:17): the hero arrow's ballpoint — --r-violet at the hero arrow's 3 hero
+   units with its open 15-unit head — drawn with a hand's wobble from the note to the live
+   project('spikeTop'). The hero unit is the hole cell / 16 (Hero's --u). */
+.r-spike { --c-hu: calc(var(--r-hole-cell) / 16); }
+.r-spike-hu { position: absolute; left: 0; top: 0; width: calc(1600 * var(--c-hu)); height: 0; visibility: hidden; }
 .r-spike-leader {
   position: absolute;
   inset: 0;
@@ -804,15 +867,15 @@ const CSS = String.raw`
   stroke-linejoin: round;
 }
 .r-spike-leader-path {
-  stroke: var(--r-graphite);
-  stroke-width: calc(2 * var(--c-u) + 0.5px);
-  filter: url(#r-spike-pencil);
+  stroke: var(--r-violet);
+  stroke-width: calc(3 * var(--c-hu));
 }
-/* A paper knock-out under the graphite, so the line reads over the slips' violet. */
+/* A paper knock-out under the ink, so the violet line still reads where it crosses the
+   violet slips at its tip. */
 .r-spike-leader-halo {
   stroke: var(--r-paper-hi);
-  stroke-opacity: 0.78;
-  stroke-width: calc(6 * var(--c-u) + 1px);
+  stroke-opacity: 0.8;
+  stroke-width: calc(7 * var(--c-hu));
 }
 .r-spike[data-anchor-off] .r-spike-leader,
 .r-spike[data-anchor-off] .r-spike-margin { opacity: 0; pointer-events: none; }
