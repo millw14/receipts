@@ -4,7 +4,8 @@
  * DESIGN §3.1 (lens model, positions, lookAts, holes, verified anchors) and §3.4 (far planes,
  * shadow AABBs, shadow texel sizes). Every number here is DESIGN v1.1's, EXCEPT the `pos` and
  * `look` of K0 and K7, which DESIGN §3.1:704 opened to a bounded re-solve on 2026-12-03 and
- * which `cam` re-derived and wrote back (see each row's note). `cam`'s `tools/solve.mjs`
+ * which `cam` re-derived and wrote back (K7 again under ERRATA 18:10), and the `look` of K3 and
+ * K4, which took §3.1's look-only nudge (see each row's note). `cam`'s `tools/solve.mjs`
  * re-verifies the anchor fractions before the 12-04 12:00 framing lock and may nudge `look`
  * only — never `f`, and never `pos.y` below 1.35.
  *
@@ -51,35 +52,71 @@ export const KEYS: Keys = {
   // this ladder produced. DESIGN §3.1:719-720 still prints the old pair and its 51.4296°
   // quaternion figure; both are filed for the orchestrator.
   K0: { id: 'K0', pos: [10.10, 2.70, 103.26], look: [0.18, 10.29, 0.87], f: 75, hole: 'hero',  far: 420, shadowBox: [[-14, 0, -20], [22, 14, 104]] },
-  K1: { id: 'K1', pos: [-11.82, 1.40, 12.90], look: [-8.07, 1.28, 9.23],  f: 55, hole: 'textR', far: 160, shadowBox: [[-14, 0, -2],  [6, 10, 15]] },
-  K2: { id: 'K2', pos: [-16.06, 9.19, 74.18], look: [-4.42, 4.66, 24.08], f: 38, hole: 'textL', far: 300, shadowBox: [[-11, 0, 14],  [13, 16.5, 44]] },
-  K3: { id: 'K3', pos: [10.06, 1.42, 43.25],  look: [2.46, 4.58, 26.45],  f: 42, hole: 'textR', far: 240, shadowBox: [[-7, 0, 21],   [11, 10, 45]] },
-  K4: { id: 'K4', pos: [-175.00, 9.40, 55.00], look: [0.07, 9.60, 43.47], f: 85, hole: 'textL', far: 420, shadowBox: [[-6, 0, 30],   [8, 16, 86]] },
+  // K1: LOOK-ONLY re-aim by the `cam2` polisher, 2026-12-03 (art-direction MAJOR: "the held
+  // subject sits below centre under an empty field"). pos, f and the distance to the lookAt
+  // (5.248409) are DESIGN's; the aim pitches 2.88° further down and 0.13° right. Graded on the
+  // shipped desk and the fig Caller at T 10.8, 1440×900: pad (.4908, .6091), Caller head
+  // (.4394, .4616), phone (.6628, .5888) — was (.4955, .7537) / (.4447, .6054) / (.6682, .7333).
+  // That is the minimax of the three against §3.1's (.50, .66) / (.43, .41) / (.67, .64):
+  // 0.0516, head fy against pad fy, the floor of any look-only aim (it was 0.1954). The fourth
+  // anchor, the hanging face at (.36, .13), is NOT reachable from this station by any aim: it
+  // sits ~16.6° above the axis against an 11.3° half-angle, so meeting it would lift the pad off
+  // the bottom of the hole. It now reads fy −.548 (was −.389); filed as design-level.
+  // Previous look: (−8.07, 1.28, 9.23).
+  K1: { id: 'K1', pos: [-11.82, 1.40, 12.90], look: [-8.0708, 1.0163, 9.2474], f: 55, hole: 'textR', far: 160, shadowBox: [[-14, 0, -2],  [6, 10, 15]] },
+  // K2: LOOK-ONLY re-aim by the `cam2` polisher, 2026-12-03 (art-direction MAJOR: the gate's
+  // beam top sat 7.4 px under the hole's top edge at 1440×900, a tangent; every fy short).
+  // pos, f and the distance to the lookAt (51.6335) are DESIGN's; the aim pitches 0.94° up and
+  // yaws 0.33° left. At T 19.2, 1440×900: stamp rest/fall/contact (.4234, .4325 / .5377 /
+  // .6418) → (.4332, .4651 / .5703 / .6748), Auditor head (.6332, .5985) → (.6438, .6316),
+  // printer.top (.1862, .1821) → (.1962, .2152); the beam top now clears the hole top by 4.35 %
+  // at 1440×900 and 3.12 % at 1920×1080 with K2's 16:9 dfy (was 0.94 % / 2.30 %; the 2b end
+  // reads the same to 0.03 %). Worst |err| over §3.1's five anchors 0.0679 → 0.0348
+  // (printer.top fy against stamp.contact fy: the floor of any look-only aim, since the vertical
+  // spread of the two is a property of pos and f). Previous look: (−4.42, 4.66, 24.08).
+  K2: { id: 'K2', pos: [-16.06, 9.19, 74.18], look: [-4.6895, 5.5067, 23.9489], f: 38, hole: 'textL', far: 300, shadowBox: [[-11, 0, 14],  [13, 16.5, 44]] },
+  // K3 and K4: LOOK-ONLY nudges (DESIGN §3.1: "may nudge `look` only — never `f`, and never
+  // `pos.y` below 1.35"), made by `cam2` on 2026-12-03 against the shipped kit at 1440×900, the
+  // distance to the lookAt held. K3 was 0.0981 (every fy long by +0.058…+0.097, one aim error)
+  // and reads 0.0214 (`auditor.head` fy and `board.L` fx equioscillate) — STILL over ±0.02 by
+  // 0.0014, the floor of any look-only nudge; look was (2.46, 4.58, 26.45). K4 was 0.0808 and reads 0.0195
+  // (`candles.c39` fx); look was (0.07, 9.60, 43.47). Neither is a re-solve: pos and f are as
+  // DESIGN prints them, and both rows' achieved fractions are in the hand-off.
+  K3: { id: 'K3', pos: [10.06, 1.42, 43.25],  look: [2.3239, 3.9413, 26.4042],  f: 42, hole: 'textR', far: 240, shadowBox: [[-7, 0, 21],   [11, 10, 45]] },
+  K4: { id: 'K4', pos: [-175.00, 9.40, 55.00], look: [0.0525, 12.2713, 43.5609], f: 85, hole: 'textL', far: 420, shadowBox: [[-6, 0, 30],   [8, 16, 86]] },
   K5: { id: 'K5', pos: [11.26, 1.40, 41.97],  look: [4.82, 2.56, 30.16],  f: 55, hole: 'textL', far: 260, shadowBox: [[-9, 0, -20],  [13, 14, 44]] },
   K6: { id: 'K6', pos: [0, 152, 33], look: [7.18, -0.98, 41.19], f: 35, up: [1, 0, 0], hole: 'nav', far: 520, shadowBox: [[-60, 0, -30], [70, 14, 110]] },
-  // K7 RE-SOLVED 2026-12-03 under the same exception. `f` 70, up (0,1,0), roll 0, hole textL,
-  // `pos.y` kept at the authored 7.20 (>= the 1.35 floor). The throw goes 21.0278 -> 60.6802 m,
-  // which is what the amended row's 0.89-of-the-hole span costs at f 70, and `look` LEAVES THE
-  // SPIKE'S AXIS: a vertical world line projects to a vertical image line through the principal
-  // point, so a lookAt on the axis pins the band at hole fx 240/912 = .2632 — the frame-centred
-  // branch the ruling refused. The lookAt therefore sits 4.55 m to the side at the spike's own
-  // depth (z 92), and the band's midpoint lands at fx .500047.
+  // K7 RE-SOLVED AGAIN 2026-12-03 by `cam2` under ERRATA 18:10, which RE-RULED the row: GRADED
+  // are spike base fy .96 and pin top fy .07 (±0.02 at 1440×900, ±0.03 at the other three
+  // artboards) and the slip band's midpoint at fx .50, graded once; slip 0 fy, slip 24 fy and
+  // the band's fx extent are REPORTED, NOT GRADED. f 70, up (0,1,0), roll 0, hole textL, far
+  // and AABB unchanged. Previous station: pos (−4.55, 7.20, 152.68), look (−4.55, 7.06, 92.00).
   //
-  // THE fy QUARTET IS STILL NOT REACHABLE AND THIS KEY DOES NOT CLAIM IT IS. Measured minimax
-  // over (axis depth, pitch, pos.y) at 1440×900: 0.0038448770 — the ruling's own figure — but
-  // ONLY at pos.y −5.0304 m (5 m underground, pitch +78.85°, AXIS DEPTH 1.7724968476885683 m —
-  // its throw, the distance to its lookAt, is 9.164610523900567 m; this comment and DESIGN
-  // §3.1:726 both called the axis depth the throw, corrected at the Wave 1b-b merge. The two
-  // are the adjacent side and the hypotenuse of one triangle at DESIGN's own printed pitch:
-  // acos(1.7724968476885683 / 9.164610523900567) = 78.84833901703904°, against §3.1:726's
-  // +78.848°, which is how the mislabel is checkable without re-running the minimax. The
-  // 5.03 m-underground conclusion is untouched). For EVERY camera at
-  // or above the ground plane the minimax is 0.0813 … 0.0891, flat in height, pitch and throw
-  // (0.08128 at y 0, 0.08180 at y 1.35, 0.08400 here, 0.08906 at y 20) = 4.1 × DESIGN's ±0.02
-  // and 2.8 × BUILD-PLAN's ±0.03. Achieved here: base .876105, slip0 .858136, slip24 .254149,
-  // pinTop −.013839 — the SPAN is 0.8899 as authored; the quartet's internal spacing is not,
-  // and no station fixes that. Filed back to the orchestrator.
-  K7: { id: 'K7', pos: [-4.55, 7.20, 152.68], look: [-4.55, 7.06, 92.00], f: 70, hole: 'textL', far: 260, shadowBox: [[-4, 0, 86],   [6, 16, 98]] },
+  // THE FAMILY. Every eye height y and azimuth θ about the spike (axis x 0, z 92) has ONE
+  // station that meets all three graded rows EXACTLY at 1440×900 (Newton on throw/yaw/pitch,
+  // residual ≤ 1.4e-15): throw 60.3–60.9 m, so the choice is the gaze, not the fit. Pitch is
+  // +6.41° at y 1.6, +3.69° at y 4.5, +1.17° at y 7.2 and +0.053° at y 8.4. y 8.4, the
+  // near-level gaze, is the `cam` owner's choice within that family. ERRATA 18:10 states no
+  // preference among above-ground stations; it rules out only the underground, worm's-eye one
+  // (corrected by the cam2 polisher, 2026-12-03: an earlier line cited the errata for this pick).
+  //
+  // THE AZIMUTH, chosen by rendering and viewing seven stations (`?world=kitb&key=K7&T=48.6`,
+  // 1440×900): θ −4.3 (down the road) stacks the spike on the candle column and the printer;
+  // θ −30/−45 put the candle chart across the hole; θ +30 crowds the finish post beside the
+  // spike; θ −90 (across the road, from x −60.85) stands the spike ALONE against the sky with
+  // the chart and the finish posts left of the hole, under the text column. θ −90 it is.
+  //
+  // ACHIEVED at 1440×900 (and 1280×800, same aspect): base fy .9600, pin top fy .0700, band
+  // midpoint fx .5000 (worst |err| 0.000002). REPORTED: slip 0 fy .9420, slip 24 fy .3379,
+  // band fx .4121 → .5879. At 1920×1080 with §3.1's lens: base .9734, pin .0565, band midpoint
+  // .4795 (worst 0.0205, ±0.03 PASS); slip 0 .9549, slip 24 .3324, band .3992 → .5598.
+  //
+  // SLIP 24 FACES THE CAMERA here. Decal facing, n · (cam − P) (> 0 renders under FrontSide):
+  // slip 24 +0.1539 and slips 20–24 all front (+0.003 / +0.042 / +0.079 / +0.114 / +0.154),
+  // 17 of 25 in all. At the previous station slip 24 was BACK-facing (−0.0857; slips 20–24 all
+  // back, 15/25 front), and across the family it turns front only for θ ≤ ~−25…−30°: θ −45
+  // gives +0.0662 (15/25), θ −30 at y 7.2 a grazing +0.0005.
+  K7: { id: 'K7', pos: [-60.8458, 8.40, 92.00], look: [-0.1701, 8.4566, 87.4536], f: 70, hole: 'textL', far: 260, shadowBox: [[-4, 0, 86],   [6, 16, 98]] },
 
   // ---- Mobile: DESIGN §3.1's "Mobile keys" table (390 × 844) ----
   // DESIGN tabulates no `far` or shadow AABB for the mobile keys, because each M-key frames
@@ -123,79 +160,151 @@ export function hFovDeg(f: number): number {
 }
 
 /**
- * DESIGN §3.1's **Aspect adaptation**, as a vertical aim offset in fractions of the hole:
+ * HOW MANY HOLE CELLS FIT ACROSS THE VIEWPORT — 120, or 150 only ABOVE 1920 px.
  *
- *   taller than 16:10  `Δfy = −0.06 × (h/w − 0.625) / 0.175`   (subjects rise into the shorter hole)
- *   wider than 16:9    `Δfy = +0.04 × (0.5625 − h/w) / 0.0715`
- *   between the two    0 — "the keys hold as verified"
+ * ERRATA 2026-12-03 18:14: "the hole cell at exactly 1920 px is `100vw / 120` (16 px);
+ * `100vw / 150` starts at 1921 px". DESIGN §3.1 ("at 1920 it is 16 px") and §9.1's reference
+ * table (1920 → 16.00 px) were right and `tokens.css`'s `min-width: 1920px` was the outlier;
+ * the 1b-c integrator moves the CSS to `min-width: 1921px`. 1920 × 1080 is a REFERENCE
+ * artboard, so this boundary decides every anchor fraction graded on it.
  *
- * MEASURED: this is identically 0 at three of §3.1's four graded artboards (1440 × 900 and
- * 1280 × 800 are h/w 0.625, the 16:10 edge; 1920 × 1080 is 0.5625, the 16:9 edge) and
- * +0.00015 at 1366 × 768 (h/w 0.562226), so it moves **no** number in this hand-off's anchor
- * matrix. It is here because §3.1 declares it and nothing implemented it, and because the
- * matrix shows the keys do NOT in fact hold across 16:10 → 16:9: every `fy` spread scales by
- * 1.0947 between 1440 × 900 and 1920 × 1080 while every `fx` is identical to 4 dp. Closing
- * THAT needs an offset INSIDE the band, which is a DESIGN change and is filed, not invented
- * here.
- */
-export function aspectAimFy(aspect: number): number {
-  const r = 1 / aspect;                     // h / w
-  if (r > 0.625) return -0.06 * (r - 0.625) / 0.175;
-  if (r < 0.5625) return 0.04 * (0.5625 - r) / 0.0715;
-  return 0;
-}
-
-/**
- * HOW MANY HOLE CELLS FIT ACROSS THE VIEWPORT — 120, or 150 from 1920 px up.
- *
- * `tokens.css:155` declares exactly this as `@media (min-width: 1920px) { --r-hole-cell:
- * calc(100vw / 150) }`, and a media query's `min-width` is measured on the same viewport width
- * passed here, so this is not a proxy for the CSS: it is the CSS's own predicate. Fixed at the
- * Wave 1b-b merge, where `aspectTiltDeg` had `120` hardwired — which is wrong over the whole
- * band in which its "wider than 16:9" branch is non-zero. At 3440 × 1440 the `textL`/`textR`
- * hole (7 cells top, 2 bottom) is 0.8566666666666667 of frame height on the shipped cell and
- * 0.8208333333333333 on the hardwired one, a 4.18 % error in the tilt.
- *
- * WITHOUT A WIDTH it answers 120, because that is the branch below the breakpoint and a caller
- * that cannot see the viewport is, by construction, not on an ultrawide artboard it could have
- * measured. `camera/rig.ts` passes `window.innerWidth` when there is a window.
- *
- * ESCALATED, NOT DECIDED HERE: DESIGN contradicts itself about the boundary AT exactly 1920.
- * §3.1:674 ("at 1920 it is 16 px"), §9.1:1097's table (1920 → hole cell 16.00) and §9.1:2073
- * ("a hole cell (100vw/120) is the same at these widths", 1280–1920) all put 1920 on the /120
- * branch, while §9.1:1951 and §9.1:2912 rule the opposite in terms — "1920 itself takes the
- * /150 branch … at exactly 1920 the two branches give 16.0 px and 12.8 px" — which is what
- * `tokens.css` ships. This function follows the shipped CSS, because the hole on screen is
- * built from that variable; 1920 × 1080 is a GRADED artboard, so the two readings disagree
- * about every anchor fraction on it and the orchestrator has to rule.
+ * WITHOUT A WIDTH it answers 120: a caller that cannot see the viewport is, by construction,
+ * not on an ultrawide it could have measured.
  */
 export function holeCellsPerWidth(viewportW?: number): number {
-  return viewportW !== undefined && viewportW >= 1920 ? 150 : 120;
+  return viewportW !== undefined && viewportW > 1920 ? 150 : 120;
 }
 
 /**
- * `aspectAimFy` converted to the camera tilt that produces it, in degrees, for one key.
- *
- * `fy` counts DOWN from the hole's top, and pitching the camera up by δ moves content down the
- * image, so for a point near the axis `dfy = 0.5 · (h/holeH) · δ / k_v` and therefore
- * `δ = Δfy · 2 · k_v · holeH/h`, where `k_v = 0.5 · (35/aspect) / f` is the vertical half-tan
- * `setFocalLength` leaves after fixing the HORIZONTAL fov in landscape.
- *
- * `holeH/h` is aspect-only for a cell-proportional hole: `1 − (top + bottom) / (120 · h/w)`.
- * Holes whose edges are not cell counts (`slot`, `mobile`, `mobileHero`) return 0 — `slot` is
- * the shut window of a feed cut, and §3.1's mobile branch is "the same keys; hFOV follows
- * aspect", with no offset.
+ * The hole's top edge and height as FRACTIONS OF THE FRAME HEIGHT, for the four cell-built
+ * holes (`hero`, `nav`, `textL`, `textR`) and `full`. `null` for `slot`, `mobile` and
+ * `mobileHero`, whose vertical edges are not cell counts.
  */
-export function aspectTiltDeg(k: CameraKey, aspect: number, viewportW?: number): number {
-  const dfy = aspectAimFy(aspect);
-  if (dfy === 0) return 0;
-  const cells = HOLE_CELLS[k.hole];
-  if (cells.top === null || cells.bottom === null) return 0;
-  const r = 1 / aspect;
-  const holeFrac = 1 - (cells.top + cells.bottom) / (holeCellsPerWidth(viewportW) * r);
-  if (holeFrac <= 0) return 0;
-  const kv = 0.5 * (FILM_GAUGE / aspect) / k.f;
-  return ((dfy * 2 * kv * holeFrac) * 180) / Math.PI;
+export function holeFracY(hole: HoleName, w: number, h: number): { top: number; height: number } | null {
+  const c = HOLE_CELLS[hole];
+  if (c.top === null || c.bottom === null) return null;
+  const cell = w / holeCellsPerWidth(w);
+  return { top: (c.top * cell) / h, height: 1 - ((c.top + c.bottom) * cell) / h };
+}
+
+// ---------------------------------------------------------------------------
+// DESIGN §3.1 — Aspect adaptation (ERRATA 2026-12-03 18:12)
+// ---------------------------------------------------------------------------
+
+/** h/w at the two desktop reference ends: 16:10 (1440 × 900, 1280 × 800) and 16:9 (1920 × 1080). */
+export const HW_16_10 = 0.625;
+export const HW_16_9 = 0.5625;
+
+/**
+ * THE TWO 16:9-END VALUES, solved by `cam2` as ONE minimax over the desktop keys' graded
+ * anchors at 1920 × 1080 and 1366 × 768, with 1440 × 900 held at its ±0.02 wherever a key meets
+ * it today ($SCR/cam2/joint2.mjs → finalize.mjs; graded by `tools/solve.mjs`).
+ *
+ * THE ACCEPT IS NOT REACHABLE WITH THESE LEVERS, AND THIS IS THE MEASUREMENT. The keys need
+ * different k: with every other freedom ERRATA 18:12 allows (a look-only nudge and a per-key Δfy),
+ * K0 — on the `hero` hole, whose fy spreads grow ×1.19 to 16:9, not ×1.09 — meets ±0.03 only for
+ * k ∈ [1.15, 1.19], while K4 meets it only for k ≤ 1.07 and K6 for k ≤ 1.11 ($SCR/cam2/ksweep.mjs).
+ * The intervals do not meet. The minimax over K0/K3/K4/K6/K7 is 1.479 × tol: worst |err| 0.0444
+ * at 16:9 (K0 `printer.top`/`baseR` fy against K4 `candles.c39` fx). Over all eight keys it
+ * is dominated by K1/K5, which miss ±0.02 at 1440 × 900 by 0.52 / 0.23 before any aspect enters.
+ * k 1.095 restores fy spreads on the text holes (×1.0947) and trades fx for the hero's.
+ * A per-HOLE k would close K0, K4, K6 and K7 on the shipped keys ($SCR/cam2/perhole.mjs, each key
+ * with its own dfy): K0 (hero) meets ±0.03 for k 1.145–1.170, K4 (textL) for 1.000–1.070, K7
+ * (textL) for 1.060–1.145, K6 (nav) for 1.000–1.110; K3 (textR) for none (best 0.0309 at 1.065).
+ * So hero 1.155 and the text holes 1.065: filed, not shipped, because the errata asks for ONE
+ * global correction.
+ *
+ * Previous value: { dfy: 0, k: 1 } (the identity — "the keys hold as verified", VOID).
+ *
+ *   dfy  a vertical aim offset in FRACTIONS OF THE KEY'S HOLE (+ = content moves DOWN, since
+ *        `fy` counts down from the hole's top), applied as a principal-point shift — an exact,
+ *        uniform `fy` offset that rotates nothing and moves no `pos`;
+ *   k    a vertical film scale: the camera's film height × k, i.e. an effective focal length
+ *        f / k applied AFTER the key's authored f and never written into `KEYS`. three.js keeps
+ *        the frame's aspect, so this is a uniform zoom of 1 / k (`camera.zoom`).
+ *
+ * WHY BOTH. three.js derives the vertical film as `filmGauge / aspect`, so at a fixed f the
+ * HORIZONTAL angle is constant and the vertical one shrinks as the frame widens: from 16:10 to
+ * 16:9 every NDC y grows by 1.1111, and the cell-built hole (a fixed count of `w / 120` cells)
+ * loses height besides. Every `fx` is invariant; every `fy` spread grows. `dfy` re-centres,
+ * `k` re-scales — and costs `fx` in proportion to an anchor's distance from the frame centre,
+ * which is what the minimax trades.
+ */
+export const ASPECT_END_16_9 = { dfy: 0.0322, k: 1.095 } as const;
+
+/**
+ * PER-KEY `dfy` at the 16:9 end, added to the global one — ERRATA 18:12 permits these ONLY
+ * where the global pair cannot reach ± 0.03, and each one is reported in the hand-off. The
+ * global dfy is K0's own best, so the hero carries none; each entry below is the midpoint of the
+ * interval on which that key's 16:9 worst |err| is within 1e-4 of its minimum:
+ *   K3 −0.0338   0.0568 → 0.0398 (still over: K3 is 0.0214 at 1440 × 900 before any aspect)
+ *   K6 −0.0303   0.0332 → 0.0239  (FAIL → PASS at 1366 × 768)
+ *   K7 −0.0290   0.0429 → 0.0205  (FAIL → PASS)
+ *   K1 −0.0295   0.0791 → 0.0496 over pad / Caller head / phone (cam2 polish, after K1's
+ *                look-only re-aim; 1440 × 900 reads 0.0516, so the 16:9 frame now holds the
+ *                16:10 one). K1 still FAILS its row on the unreachable hanging face (see K1).
+ *   K2 −0.0269   0.0689 → 0.0420 (cam2 polish, after K2's look-only re-aim; still over ± 0.03:
+ *                stamp.contact fy against printer.top fy, the same spread as at 1440 × 900).
+ * K4 takes none: its worst is `candles.c39` fx, which no dfy moves.
+ */
+export const KEY_DFY_16_9: Partial<Record<KeyId, number>> = { K1: -0.0295, K2: -0.0269, K3: -0.0338, K6: -0.0303, K7: -0.029 };
+
+export interface AspectAdaptation {
+  /** Hole-fraction aim offset (+ = content down). */
+  dfy: number;
+  /** Vertical film scale; the lens is f / k. */
+  k: number;
+}
+
+/**
+ * §3.1's adaptation as a function of h/w ONLY — the identity at 16:10.
+ *
+ *   taller than 16:10   dfy = −0.06 × (h/w − 0.625) / 0.175,            k = 1
+ *   16:10 → 16:9        dfy, k linear in h/w from (0, 1) to the 16:9 end
+ *   wider than 16:9     dfy = end.dfy + 0.04 × (0.5625 − h/w) / 0.0715,  k = end.k
+ *
+ * The two outer branches "continue from the 16:9 and 16:10 ends" (ERRATA 18:12). `id` adds that
+ * key's `KEY_DFY_16_9` entry on the same ramp.
+ */
+export function aspectAdaptation(
+  hOverW: number,
+  id?: KeyId,
+  end: AspectAdaptation = ASPECT_END_16_9,
+  perKey: Partial<Record<KeyId, number>> = KEY_DFY_16_9,
+): AspectAdaptation {
+  const r = hOverW;
+  const extra = id ? perKey[id] ?? 0 : 0;
+  if (r >= HW_16_10) return { dfy: (-0.06 * (r - HW_16_10)) / 0.175, k: 1 };
+  if (r >= HW_16_9) {
+    const t = (HW_16_10 - r) / (HW_16_10 - HW_16_9);
+    return { dfy: (end.dfy + extra) * t, k: 1 + (end.k - 1) * t };
+  }
+  return { dfy: end.dfy + extra + (0.04 * (HW_16_9 - r)) / 0.0715, k: end.k };
+}
+
+/**
+ * What the rig writes to a landscape camera for one key at a w × h viewport:
+ *   zoom     `camera.zoom` (= 1 / k);
+ *   shiftY   `setViewOffset(aspect, 1, 0, shiftY, aspect, 1)`'s offsetY (rig.ts's
+ *            `applyAspectLens`) — the frustum moves by this FRACTION OF THE FRAME HEIGHT, so
+ *            content moves the opposite way. `shiftY = −dfy × holeH / h`, the hole fraction
+ *            converted to the frame. (A unit full frame `(1, 1, …)` would also set the camera's
+ *            aspect to 1 — three.js's `setViewOffset` writes it — and is wrong.)
+ * Mobile keys, portrait viewports and non-cell holes get the identity: §3.1's mobile branch is
+ * "the same keys; hFOV follows aspect".
+ */
+export function aspectLens(
+  id: KeyId,
+  w: number,
+  h: number,
+  end: AspectAdaptation = ASPECT_END_16_9,
+  perKey: Partial<Record<KeyId, number>> = KEY_DFY_16_9,
+): { zoom: number; shiftY: number } {
+  if (!(w > 0 && h > 0) || h > w || id[0] !== 'K') return { zoom: 1, shiftY: 0 };
+  const hole = holeFracY(KEYS[id].hole, w, h);
+  if (!hole || hole.height <= 0) return { zoom: 1, shiftY: 0 };
+  const a = aspectAdaptation(h / w, id, end, perKey);
+  return { zoom: 1 / a.k, shiftY: -a.dfy * hole.height };
 }
 
 /** DESIGN §3.4's measured shadow texel sizes at 2048², in centimetres. */
