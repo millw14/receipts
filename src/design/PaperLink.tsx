@@ -9,6 +9,25 @@
  *
  * The swipe is `--r-hi` behind the ink, never a text colour: §5.1 is explicit
  * that `--r-hi` is a fill under ink only, and ink on highlighter reads 13.69:1.
+ *
+ * THE LABEL ROLL, added 2026-12-03. This file's header claimed it and §7.4
+ * specifies it ("Hover: highlighter swipe plus the label rolling"), but the
+ * component rendered `{children}` directly: no roll wrapper, no second span, no
+ * aria-hidden duplicate, and `.r-link` with `overflow: visible` and zero inner
+ * spans. The orchestrator ruled that it is implemented rather than §7.4 amended,
+ * because it is the same mechanism `PaperButton` already has and shares its
+ * 0.45s `pen` timing.
+ *
+ * It is NOT the same construction as the button's, and the difference is the
+ * point. The button's window is the whole control, a definite height it can take
+ * a percentage of. A link has no height of its own — it is a run of text in a
+ * sentence — so here the window is the FIRST ROW's own line box and the
+ * duplicate is taken out of flow beneath it. That keeps the link's baseline and
+ * its dotted underline exactly where they were, and a link whose label wraps to
+ * two lines still works. See the `.r-link-label` block in `paper.css`.
+ *
+ * The duplicate is `aria-hidden`, so the accessible name is one copy of the
+ * label, unchanged.
  */
 import type { MouseEventHandler, ReactNode } from "react";
 import { Glyph } from "./glyphs/Glyph";
@@ -35,7 +54,15 @@ export function PaperLink({ href, children, external = false, onClick, force, cl
       rel={external ? "noopener" : undefined}
       data-force={force && force.length ? force.join(" ") : undefined}
     >
-      {children}
+      {/* The label rolls to its duplicate on hover, 0.45s `pen` (§7.4, §7.3). */}
+      <span className="r-link-label">
+        <span className="r-link-roll">
+          <span className="r-link-row">{children}</span>
+          <span className="r-link-row" aria-hidden="true">
+            {children}
+          </span>
+        </span>
+      </span>
       {external ? (
         <span className="r-link-ico ico" aria-hidden="true">
           <Glyph name="external" size="1em" />

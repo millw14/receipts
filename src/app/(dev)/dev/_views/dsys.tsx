@@ -32,6 +32,8 @@
  *   window.__dsysFonts()   the family census the accept computes
  *   window.__dsysStampSub() the stamp sub-line's measured 4px baseline offset
  *   window.__dsysGrain()   the grain tile's measured mean and sigma
+ *   window.__dsysAbsent() accept (7): the absent / present pair, measured
+ *   window.__dsysDash()   one Doto digit advance and the ink midline, measured
  */
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import { Burn } from "@/design/Burn";
@@ -136,6 +138,88 @@ export default function DsysView() {
         family14: mono ? getComputedStyle(mono).fontFamily.split(",")[0].trim() : null,
         doto14: !!document.querySelector('[data-dp-probe="14"] .r-num-doto'),
       };
+    };
+
+    /*
+     * Accept (7): the absent state. The pair is a block COLUMN, so "left edges
+     * identical" is a layout fact rather than a coincidence of text widths.
+     */
+    w.__dsysAbsent = () => {
+      const pick = (k: string) =>
+        document.querySelector<HTMLElement>(`[data-absent-pair="${k}"] .r-num`);
+      const a = pick("absent");
+      const b = pick("present");
+      if (!a || !b) return null;
+      const ra = a.getBoundingClientRect();
+      const rb = b.getBoundingClientRect();
+      const srA = a.querySelector(".sr-only")?.textContent ?? null;
+      const srB = b.querySelector(".sr-only")?.textContent ?? null;
+      return {
+        absentClassOnFirst: a.classList.contains("r-num-absent"),
+        absentClassOnSecond: b.classList.contains("r-num-absent"),
+        widthAbsent: ra.width,
+        widthPresent: rb.width,
+        widthDeltaPx: Math.abs(ra.width - rb.width),
+        leftDeltaPx: Math.abs(ra.left - rb.left),
+        dashCount: a.querySelectorAll(".r-num-dash").length,
+        srAbsent: srA,
+        srPresent: srB,
+        // The sr-only string is NEVER the row of dashes.
+        srHasDash: /—/.test(srA ?? ""),
+        printedAbsent: splitDotoNum(null, { absentWhole: 9, group: true, frac: 0 })
+          .map((r) => r.s)
+          .join(""),
+      };
+    };
+
+    /*
+     * The two numbers DESIGN §7.13 asks to be MEASURED against the real face
+     * rather than taken on trust: one Doto digit advance (the `.r-num-dash`
+     * width) and the digits' ink midline (its `vertical-align`).
+     *
+     * `.26em` is DESIGN's stated STARTING value. `vertical-align: <length>` is
+     * the element's baseline raise, and an empty inline-block's baseline is its
+     * bottom margin edge, so the rule spans [v, v + .08em] above the baseline
+     * and its centre is at v + .04em. Centring on the ink midline therefore
+     * wants v = ascent/2 - .04em.
+     */
+    w.__dsysDash = () => {
+      const probe = document.querySelector<HTMLElement>('[data-absent-pair="absent"] .r-num');
+      const dash = probe?.querySelector<HTMLElement>(".r-num-dash");
+      const digitEl = document.querySelector<HTMLElement>('[data-dp-probe="44"] .r-num-doto');
+      const cs = digitEl ? getComputedStyle(digitEl) : null;
+      const ctx = document.createElement("canvas").getContext("2d");
+      const out: Record<string, unknown> = {
+        dashCssWidth: dash ? getComputedStyle(dash).width : null,
+        dashCssHeight: dash ? getComputedStyle(dash).height : null,
+        dashVerticalAlign: dash ? getComputedStyle(dash).verticalAlign : null,
+        fontSizeOfProbe: cs?.fontSize ?? null,
+      };
+      if (ctx && cs) {
+        // The component's own weight and axis at a 100px em, so every number
+        // below is directly readable as an em fraction.
+        ctx.font = `${cs.fontWeight} 100px ${cs.fontFamily}`;
+        const m0 = ctx.measureText("0");
+        const m8 = ctx.measureText("8");
+        out.advanceEm0 = m0.width / 100;
+        out.advanceEm8 = m8.width / 100;
+        out.inkAscentEm = m0.actualBoundingBoxAscent / 100;
+        out.inkDescentEm = m0.actualBoundingBoxDescent / 100;
+        const midEm = (m0.actualBoundingBoxAscent - m0.actualBoundingBoxDescent) / 2 / 100;
+        out.inkMidlineEm = midEm;
+        out.verticalAlignWanted = `${(midEm - 0.04).toFixed(4)}em`;
+        out.measuredFont = ctx.font;
+      }
+      // What the browser actually laid out: the rendered rule's centre against
+      // the digit run's baseline, in em of the probe's own font size.
+      if (dash && digitEl) {
+        const fs = parseFloat(getComputedStyle(dash).fontSize);
+        const dr = dash.getBoundingClientRect();
+        const nr = digitEl.getBoundingClientRect();
+        out.renderedDashCentreAboveOwnBottomEm = (dr.top + dr.height / 2 - dr.bottom) / fs;
+        out.digitRunBottomPx = nr.bottom;
+      }
+      return out;
     };
 
     w.__dsysAliases = () =>
@@ -294,6 +378,41 @@ export default function DsysView() {
           <DotoNum value={3} unit="×" size={28} tone="violet" />
           <DotoNum value="7.5" size={28} />
           <DotoNum value={0} size={28} tone="ink-3" label="no slot" />
+        </div>
+      </section>
+
+      {/* ------------------------------------------------------------------ *
+       * 1b. THE ABSENT STATE (§7.13, added 2026-12-03). Accept (7).
+       *
+       *     The slot ABSENT is FIRST and the slot PRESENT is directly beneath
+       *     it, in one block column, so the two root spans' LEFT EDGES are
+       *     identical — which is the half of the accept a side-by-side row
+       *     cannot satisfy. `.r-num-absent` is on exactly the first.
+       *
+       *     This block sits AFTER the four `data-dp-probe` specimens on
+       *     purpose: accept (3) reads `document.querySelector('.r-dp')`, and
+       *     the `———.——` specimen below carries one.
+       * ------------------------------------------------------------------ */}
+      <section style={SECTION} data-absent-probe="">
+        <h2 style={H}>
+          The absent state · value={"{null}"} · one substituted .r-num-dash box per absent digit · §7.13
+        </h2>
+        <div style={{ display: "grid", justifyItems: "start", rowGap: 10, width: "fit-content" }}>
+          <div data-absent-pair="absent">
+            <DotoNum value={null} absentWhole={9} group frac={0} size={28} label="Solana slot unavailable" />
+          </div>
+          <div data-absent-pair="present">
+            <DotoNum value={312447901} absentWhole={9} group frac={0} size={28} />
+          </div>
+        </div>
+        <div style={{ ...ROW, marginTop: 20 }}>
+          {/* §4.2's SSR line: absentWhole defaults to 3, so frac={2} alone is `———.——`. */}
+          <DotoNum value={null} frac={2} size={28} label="mark unavailable" />
+          <DotoNum value={null} frac={2} size={28} unit="USDC" tone="ink-2" label="balance unavailable" />
+          {/* value={0} is a REAL number and must keep printing `0`. */}
+          <DotoNum value={0} size={28} tone="long" />
+          {/* Below 18px the dashes stay boxes; only the separators go Martian. */}
+          <DotoNum value={null} frac={2} size={14} label="mark unavailable" />
         </div>
       </section>
 

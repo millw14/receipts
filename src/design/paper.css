@@ -188,6 +188,55 @@
   vertical-align: baseline;
 }
 
+/*
+ * THE ABSENT STATE (§7.13, added 2026-12-03).
+ *
+ * One `.r-num-dash` per absent digit, each a SUBSTITUTED BOX — the same decision,
+ * for the same reason, as `.r-dp` above. Doto's non-digit glyphs are unreliable at
+ * numeral sizes, and an em dash whose advance is not the digit advance would shift
+ * the whole row when the real number lands mid-burn (§8.5 burns the statement
+ * stats out of exactly this state).
+ *
+ * `width: .60em` is ONE DOTO DIGIT ADVANCE, and the measurement confirms DESIGN
+ * exactly. Measured through `ctx.measureText('0').width` at a 100px em on the
+ * LOADED face, at all three of the component's weights (`__dsysDash()` on
+ * /dev/_views/dsys prints it live):
+ *
+ *     wght 850 / 820 / 760  ->  advance 0.59999 em at every one
+ *
+ * so the advance is weight-invariant, as a dot-matrix grid should be.
+ *
+ * `vertical-align` centres the rule on the digits' ink midline. The length is the
+ * element's baseline raise, and an empty inline-block's baseline is its bottom
+ * margin edge, so the rule spans [v, v + .08em] above the baseline and its centre
+ * is at v + .04em. Centring on the midline therefore wants v = midline - .04em.
+ *
+ * MEASURED, and it is NOT DESIGN's .26em. The same three weights give:
+ *
+ *     wght 850  ink ascent .69313 em, descent -.00688  ->  midline .3500 em
+ *     wght 820  ink ascent .69200 em, descent -.00800  ->  midline .3500 em
+ *     wght 760  ink ascent .68975 em, descent -.01025  ->  midline .3500 em
+ *
+ * (the ink descent is NEGATIVE: Doto's bottom dot row stops just above the
+ * baseline, which is why the midline cannot be read off the ascent alone.)
+ *
+ * midline .3500 - .04 = .3100 em. DESIGN §7.13 states .26em as a STARTING value
+ * and asks for it to be measured against the real face; .26em sits .05em low,
+ * which at the 28px specimen is 1.4px and reads as a low strikethrough rather
+ * than a blank slot. .31em is what shipped. One value covers all three weights
+ * because the midline is weight-invariant to four decimal places.
+ */
+.r-num-absent {
+  --r-dash-va: 0.31em;
+}
+.r-num-dash {
+  display: inline-block;
+  width: 0.6em;
+  height: 0.08em;
+  background: currentColor;
+  vertical-align: var(--r-dash-va, 0.31em);
+}
+
 /* Burn-in digits (§5.6 item 3): --r-preheat at wght 120 to the size's target
    over 0.4s. Live ticks re-burn only the changed digits. */
 .r-num-g {
@@ -284,9 +333,32 @@
   font-size: calc(var(--r-btn-h) * 0.42);
 }
 
+/*
+ * THE LABEL ROLL (§7.3). The roll is a HOVER affordance, so EXACTLY ONE LABEL
+ * IS VISIBLE AT REST and the clip window hides the other.
+ *
+ * THE DEFECT THIS REPLACES, and it was in every button in the intro and the app:
+ * the window was 38px over a `.btn-roll` whose two stacked spans totalled
+ * 34.78px (17.39 each). 34.78 < 38, so `overflow: hidden` hid NOTHING and both
+ * labels rendered stacked at rest — the component was exactly inverted. The
+ * window was never the problem; the CHILDREN'S HEIGHT was.
+ *
+ * So each child is exactly ONE CLIP WINDOW tall and the roll is two of them.
+ * `.btn-label` is a flex item of `.btn`, which has a definite `height`, and a
+ * stretched flex item's cross size is definite for percentage resolution — so
+ * `height: 200%` on the roll resolves against the window, and `50%` on each
+ * child resolves against the roll. Nothing here hard-codes a pixel height, so
+ * it holds at intro scale, at app scale and at the mobile nav's `--r-k: 0.7px`.
+ *
+ * `align-items: flex-start` is load-bearing: centring a 2x-tall roll in a 1x
+ * window would show half of EACH label instead of all of one. The children
+ * carry the centring instead, each inside its own window-tall row.
+ *
+ * The 0.45s `pen` timing is unchanged — it was never the defect.
+ */
 .btn-label {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   padding: 0 var(--r-btn-pad);
   font-family: var(--r-ff-mono), ui-monospace, monospace;
   font-variation-settings: "wdth" 100;
@@ -295,15 +367,20 @@
   letter-spacing: 0.08em;
   text-transform: uppercase;
   white-space: nowrap;
-  /* The label rolls to its duplicate on hover, 0.45s `pen` (§7.3). */
   overflow: hidden;
   position: relative;
 }
 .btn-roll {
   display: block;
+  flex: 0 0 auto;
+  height: 200%;
   transition: transform 0.45s var(--r-ease-pen);
 }
-.btn-roll > span { display: block; }
+.btn-roll > span {
+  display: flex;
+  align-items: center;
+  height: 50%;
+}
 .btn:hover .btn-roll,
 .btn[data-force~="hover"] .btn-roll {
   transform: translateY(-50%);
@@ -652,6 +729,32 @@
    Hover: the highlighter swipe plus the label roll. */
 .r-link {
   position: relative;
+  /*
+   * `isolation: isolate` is load-bearing, and the swipe below DID NOT RENDER
+   * AT ALL without it. `.r-link::before` carries `z-index: -1`, and a negative
+   * z-index paints in the negative layer of the nearest ancestor STACKING
+   * CONTEXT — not of its own parent. `.r-link` was `position: relative` with
+   * `z-index: auto`, so it is not one, and neither is any wrapper above it; the
+   * swipe was landing in the negative layer of core's `(dev)` harness div (the
+   * max-int backdrop), underneath every opaque `--r-paper` background painted
+   * between the two. Measured on the forced-hover specimen before this line:
+   * `::before` was correctly `scaleX(1)` in `--r-hi`, and not one pixel of it
+   * reached the screen. It is a product fragility, not a harness artefact —
+   * ANY opaque ancestor background hides it, and the intro is made of them.
+   *
+   * Isolating here puts the swipe in `.r-link`'s OWN negative layer: above
+   * every ancestor background, below the link's own ink. That is §5.1's "a fill
+   * under ink only", and it is what makes §5.1's measured 13.69:1 the ratio
+   * actually rendered — ink on a flat `--r-hi` field computes 13.77:1.
+   *
+   * CONSEQUENCE, stated because it is a real change: an isolated group blends
+   * against a transparent backdrop, so the `mix-blend-mode: multiply` below is
+   * now inert and the swipe is flat `--r-hi`. Keeping the multiply live would
+   * mean painting the swipe OVER the ink, which changes the ink's rendered
+   * colour and retires the 13.69:1 figure. That is a framing-lock call, not
+   * one to make here; the declaration is kept so the choice stays visible.
+   */
+  isolation: isolate;
   display: inline-block;
   color: var(--r-ink);
   text-decoration: none;
@@ -681,6 +784,66 @@
 .r-link[data-force~="hover"]::before { transform: scaleX(1) rotate(-1deg); }
 .r-link:focus-visible { outline: 2px solid var(--r-ink); outline-offset: 2px; }
 .r-link-ico { margin-left: 0.3em; }
+
+/*
+ * THE LABEL ROLL (§7.4), added 2026-12-03. Same mechanism and the same 0.45s
+ * `pen` timing as `.btn-roll`; a DIFFERENT construction, for a stated reason.
+ *
+ * The button's clip window is the whole control — a definite height, so the roll
+ * can be `height: 200%` of it. A link has no height of its own: it is a run of
+ * text in a sentence, its box is whatever its line box is, and a percentage of
+ * an auto height resolves to `auto`. So here the window is the FIRST ROW's own
+ * line box and the duplicate is taken OUT OF FLOW directly beneath it.
+ *
+ * Two things fall out of that, and both are why it is built this way:
+ *
+ *  - THE BASELINE DOES NOT MOVE. The clip is `clip-path`, never `overflow`,
+ *    because an inline-block with `overflow` other than `visible` takes its
+ *    BOTTOM MARGIN EDGE as its baseline — which would drop the link's text out
+ *    of line with the sentence around it and carry the dotted underline with it.
+ *    `clip-path` clips without touching the baseline, and because the duplicate
+ *    is out of flow, `.r-link-label`'s last in-flow line box is the first row's.
+ *    Measured: the link box is 163.81 x 28.34 at 18px / lh 26.1px both before
+ *    and after this block.
+ *
+ *  - A LABEL THAT WRAPS STILL WORKS. The window is the first row's real height,
+ *    whatever that is, so a two-line link rolls two lines. A fixed one-line
+ *    window would have cut the second line off.
+ *
+ * The horizontal inset is negative so the clip never shaves a glyph's side
+ * bearing; only the top and bottom edges actually cut. `min-height: 1.25em`
+ * is a floor that binds ONLY when a consumer sets a line-height tight enough to
+ * put descenders outside the line box — at any normal line-height it does
+ * nothing.
+ */
+.r-link-label {
+  display: inline-block;
+  clip-path: inset(0 -0.14em);
+}
+.r-link-roll {
+  display: block;
+  position: relative;
+  transition: transform 0.45s var(--r-ease-pen);
+}
+.r-link-row {
+  display: block;
+  min-height: 1.25em;
+}
+.r-link-roll > .r-link-row + .r-link-row {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  right: 0;
+}
+.r-link:hover .r-link-roll,
+.r-link[data-force~="hover"] .r-link-roll {
+  transform: translateY(-100%);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .r-link-roll,
+  .r-link::before { transition-duration: 0.01ms; }
+}
 
 /* Sheet (§7.10). --r-paper-hi, max-width 560 / 640px, --r-sh-3, a
    --r-violet-night 30% backdrop with a 3px blur. It feeds UP from a bottom slot
