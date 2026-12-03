@@ -1,0 +1,522 @@
+/**
+ * src/stage/debug.ts — `window.__rcpt` and `window.__rcptLeak`. Owner `core`.
+ *
+ * GATED. BUILD-PLAN §1 rule 7: both globals exist only under `?dev`, `?shot` or `?stats` in
+ * the QUERY STRING. A plain visit, and a URL with only a hash, installs nothing — which is
+ * why `installDebug` is a no-op unless `debugEnabled()` says otherwise and why the
+ * production bundle can keep it: nothing reaches the measurement code without a flag.
+ *
+ * Every acceptance command in BUILD-PLAN §3 goes through this file, so a wrong number here
+ * is a wrong number in eleven owners' gates. Three choices are therefore deliberate:
+ *
+ *   1. `patch()` RENDERS synchronously and then reads the drawing buffer in the same task.
+ *      The renderer is not constructed with `preserveDrawingBuffer`, so a read in a later
+ *      task comes back cleared; a read right after a synchronous render is defined.
+ *   2. `patch()`'s rects are `core`'s DERIVATION. DESIGN §1.8 names the seven patches and
+ *      says each "is a CSS-px rect, read back from the framebuffer at the key named in its
+ *      row" — but tabulates no rows and no rects. PATCH_SPECS below is the one definition,
+ *      so `mat`, `kitA`, `kitB` and `fig` all measure the same pixels. See REQUESTS.
+ *   3. `leak()` counts what `core` can observe without owning anyone else's module:
+ *      ScrollTrigger's own static registry, Lenis's `html.lenis` class, the stage canvases
+ *      and `loopRunning()`. After `stage.dispose()` all four are 0.
+ */
+import ScrollTrigger from 'gsap/ScrollTrigger';
+import * as THREE from 'three';
+import { loopRunning, loopStats, resetLoopStats } from './loop';
+import { debugEnabled } from './quality';
+import type { StageImpl } from './Stage';
+import { peekStage } from './Stage';
+import { canvasFont } from './stub/textures';
+import { keyAt } from './timeline/ladder';
+import type {
+  AnchorPoint, CameraRig, ChapterId, Director, FpsReport, KeyId, Ladder, LeakReport, Patch,
+  PatchName, Probe, RcptDebug, WindowState, World,
+} from './types';
+import { ANCHOR_ALIASES } from './types';
+
+// ---------------------------------------------------------------------------
+// L* — DESIGN §1.8 classifies every pixel by it, so it is the one colour function here.
+// ---------------------------------------------------------------------------
+
+/** sRGB byte 0..255 to linear 0..1, the exact piecewise transfer function. */
+export function srgbToLinear(b: number): number {
+  const c = b / 255;
+  return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+}
+
+/** Relative luminance from LINEAR RGB (Rec. 709). */
+export function luminance(r: number, g: number, b: number): number {
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+/** CIE L* from relative luminance, D65, the full piecewise form. */
+export function lStar(Y: number): number {
+  return Y <= 0.008856 ? 903.2963 * Y : 116 * Math.cbrt(Y) - 16;
+}
+
+/** DESIGN §1.8's two thresholds. Ink below 45, paper above 78, the mid-band between. */
+export const INK_LSTAR = 45;
+export const PAPER_LSTAR = 78;
+
+// ---------------------------------------------------------------------------
+// The seven patches.
+// ---------------------------------------------------------------------------
+
+export interface PatchSpec {
+  /** The anchor the patch is centred on, or `null` for a rect derived from the hole alone. */
+  anchor: string | null;
+  /** Square side, as a fraction of the hole's SHORTER dimension. */
+  side: number;
+  /** Centre offset down the screen, in units of `side`. Positive is toward the bottom. */
+  dy?: number;
+  /** A full-hole-width band instead of a square; `side` is then its height fraction. */
+  band?: boolean;
+  /** Band centre as a fraction of the hole's height. */
+  at?: number;
+  note: string;
+}
+
+/**
+ * `core`'s derivation of DESIGN §1.8's seven rects. Each is in CSS px, clamped to the hole.
+ *
+ * The sides are chosen so a patch sits INSIDE its subject at the key where its acceptance is
+ * measured — except the two figure patches, which deliberately STRADDLE the silhouette edge,
+ * because §2.7 row (e) measures "ΔL* >= 22 against whatever is behind it" and that needs both
+ * families in one read.
+ */
+export const PATCH_SPECS: Record<PatchName, PatchSpec> = {
+  heroHole: {
+    anchor: null, side: 1, note: 'the whole hole — the census of DESIGN §1.8 (ink 35–60 %, paper 25–50 %, mid <= 25 %)',
+  },
+  roadBand: {
+    anchor: null, side: 0.12, band: true, at: 0.62,
+    note: 'a full-width band across the road plane under the printer, at 62 % of the hole height',
+  },
+  printerFace: {
+    anchor: ANCHOR_ALIASES.printerSlot, side: 0.10, dy: 1.2,
+    note: 'the printer front panel, below the slot. Flat paper: sigmaY ~ 1 (grain 0.25)',
+  },
+  tapeFace: {
+    anchor: 'tape.mid', side: 0.08,
+    note: 'flat tape on the ground. sigmaY 3–5 (paper grain 0.5)',
+  },
+  candleBand: {
+    anchor: ANCHOR_ALIASES.c31top, side: 0.14, dy: 0.6,
+    note: 'the candle bodies around the first touch. kitB also reads midPct here to prove no gate or board pixels remain',
+  },
+  audFigure: {
+    anchor: ANCHOR_ALIASES.audHead, side: 0.10,
+    note: 'straddles the Auditor silhouette edge: both the figure and what is behind it. sigmaY 6–8 (figure grain 1.0)',
+  },
+  callerFigure: {
+    anchor: ANCHOR_ALIASES.callerHead, side: 0.10,
+    note: 'straddles the Caller silhouette edge. sigmaY 6–8',
+  },
+};
+
+interface Rect { x: number; y: number; w: number; h: number }
+
+function rectFor(stage: StageImpl, name: PatchName): Rect | null {
+  const hole = stage.hole();
+  if (hole.w < 2 || hole.h < 2) return null;
+  const spec = PATCH_SPECS[name];
+
+  if (spec.anchor === null && !spec.band) return { ...hole };
+
+  if (spec.band) {
+    const h = Math.max(spec.side * hole.h, 2);
+    const cy = hole.y + (spec.at ?? 0.5) * hole.h;
+    return { x: hole.x, y: Math.round(cy - h / 2), w: hole.w, h: Math.round(h) };
+  }
+
+  const p = stage.project(spec.anchor as string);
+  if (!p || !p.visible) return null;
+  const side = Math.max(spec.side * Math.min(hole.w, hole.h), 4);
+  const cx = p.x;
+  const cy = p.y + (spec.dy ?? 0) * side;
+  return { x: Math.round(cx - side / 2), y: Math.round(cy - side / 2), w: Math.round(side), h: Math.round(side) };
+}
+
+function clampToHole(r: Rect, hole: Rect): Rect | null {
+  const x0 = Math.max(r.x, hole.x);
+  const y0 = Math.max(r.y, hole.y);
+  const x1 = Math.min(r.x + r.w, hole.x + hole.w);
+  const y1 = Math.min(r.y + r.h, hole.y + hole.h);
+  if (x1 - x0 < 2 || y1 - y0 < 2) return null;
+  return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+}
+
+/** One synchronous render of the active world, so the drawing buffer is defined to read. */
+function renderNow(stage: StageImpl): World | null {
+  const world = stage.active;
+  if (!world) return null;
+  world.render(stage.renderer);
+  return world;
+}
+
+function readPatch(stage: StageImpl, name: PatchName): Patch | null {
+  const hole = stage.hole();
+  const raw = rectFor(stage, name);
+  if (!raw) return null;
+  const r = clampToHole(raw, hole);
+  if (!r) return null;
+
+  if (!renderNow(stage)) return null;
+
+  const gl = stage.renderer.getContext();
+  const dpr = stage.renderer.getPixelRatio();
+  const px = Math.max(Math.round(r.w * dpr), 1);
+  const py = Math.max(Math.round(r.h * dpr), 1);
+  const x = Math.round(r.x * dpr);
+  // readPixels' origin is the BOTTOM-LEFT of the drawing buffer; CSS px count down from the top.
+  const y = Math.round(gl.drawingBufferHeight - (r.y + r.h) * dpr);
+
+  const buf = new Uint8Array(px * py * 4);
+  gl.readPixels(x, y, px, py, gl.RGBA, gl.UNSIGNED_BYTE, buf);
+
+  let sr = 0;
+  let sg = 0;
+  let sb = 0;
+  let ink = 0;
+  let paper = 0;
+  const ls: number[] = [];
+  const n = px * py;
+  for (let i = 0; i < n; i += 1) {
+    const o = i * 4;
+    const lr = srgbToLinear(buf[o]);
+    const lg = srgbToLinear(buf[o + 1]);
+    const lb = srgbToLinear(buf[o + 2]);
+    sr += lr; sg += lg; sb += lb;
+    const L = lStar(luminance(lr, lg, lb));
+    ls.push(L);
+    if (L < INK_LSTAR) ink += 1;
+    else if (L > PAPER_LSTAR) paper += 1;
+  }
+
+  const meanL = ls.reduce((a, b) => a + b, 0) / n;
+  const varL = ls.reduce((a, b) => a + (b - meanL) ** 2, 0) / n;
+  const inkPct = (ink / n) * 100;
+  const paperPct = (paper / n) * 100;
+
+  return {
+    mean: [sr / n, sg / n, sb / n],
+    sigmaY: Math.sqrt(varL),
+    inkPct,
+    paperPct,
+    // DESIGN §1.8: midPct is DEFINED as the remainder, so the three always sum to 100.
+    midPct: 100 - inkPct - paperPct,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// probe() and info()
+// ---------------------------------------------------------------------------
+
+/** The authored window state at `V`, from the ladder's own spans. */
+function windowAt(ladder: Ladder | null, V: number): WindowState {
+  if (!ladder) return 'closed';
+  const s = ladder.at(V);
+  const ch = ladder.chapters.find((c) => c.id === s.chapter);
+  if (!ch) return 'closed';
+  for (const span of ch.window) {
+    if (V >= span.v0 && V <= span.v1) {
+      const len = span.v1 - span.v0;
+      const q = len <= 0 ? 1 : (V - span.v0) / len;
+      return q < 0.5 ? span.from : span.to;
+    }
+  }
+  return ch.window[ch.window.length - 1]?.to ?? 'closed';
+}
+
+function countStageCanvases(): number {
+  if (typeof document === 'undefined') return 0;
+  return document.querySelectorAll('canvas[data-rcpt-stage]').length;
+}
+
+/** three.js tracks no texture byte counts, so this walks the live materials and ESTIMATES. */
+function textureMB(world: World | null): number {
+  if (!world) return 0;
+  const seen = new Set<THREE.Texture>();
+  let bytes = 0;
+  const visit = (root: THREE.Object3D) => {
+    root.traverse((o) => {
+      const mesh = o as THREE.Mesh;
+      const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      for (const mat of mats) {
+        if (!mat) continue;
+        for (const v of Object.values(mat as unknown as Record<string, unknown>)) {
+          const tex = v as THREE.Texture | null;
+          if (!tex || !(tex as { isTexture?: boolean }).isTexture || seen.has(tex)) continue;
+          seen.add(tex);
+          const img = tex.image as { width?: number; height?: number } | undefined;
+          const w = img?.width ?? 0;
+          const h = img?.height ?? 0;
+          bytes += w * h * 4 * (tex.generateMipmaps ? 4 / 3 : 1);
+        }
+        const uni = (mat as THREE.ShaderMaterial).uniforms;
+        if (uni) {
+          for (const u of Object.values(uni)) {
+            const tex = u?.value as THREE.Texture | null;
+            if (!tex || !(tex as { isTexture?: boolean }).isTexture || seen.has(tex)) continue;
+            seen.add(tex);
+            const img = tex.image as { width?: number; height?: number } | undefined;
+            bytes += (img?.width ?? 0) * (img?.height ?? 0) * 4 * (tex.generateMipmaps ? 4 / 3 : 1);
+          }
+        }
+      }
+    });
+  };
+  visit(world.scene);
+  if (world.bgScene) visit(world.bgScene);
+  return bytes / (1024 * 1024);
+}
+
+function readInfo(stage: StageImpl): Probe['info'] {
+  const world = stage.active;
+  const info = stage.renderer.info;
+  const was = info.autoReset;
+  info.autoReset = false;
+
+  let bgCalls = 0;
+  if (world?.bgScene) {
+    info.reset();
+    stage.renderer.render(world.bgScene, world.camera);
+    bgCalls = info.render.calls;
+  }
+
+  info.reset();
+  if (world) world.render(stage.renderer);
+  const calls = info.render.calls;
+  const triangles = info.render.triangles;
+  info.autoReset = was;
+
+  return {
+    canvases: countStageCanvases(),
+    triangles,
+    calls,
+    bgCalls,
+    programs: stage.renderer.info.programs?.length ?? 0,
+    textures: info.memory.textures,
+    textureMB: textureMB(world),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// fps()
+// ---------------------------------------------------------------------------
+
+function quantile(sorted: number[], q: number): number {
+  if (sorted.length === 0) return 0;
+  const i = Math.min(Math.max((sorted.length - 1) * q, 0), sorted.length - 1);
+  const lo = Math.floor(i);
+  const hi = Math.ceil(i);
+  return lo === hi ? sorted[lo] : sorted[lo] + (sorted[hi] - sorted[lo]) * (i - lo);
+}
+
+/**
+ * Sample `n` browser frames and report the fps distribution plus what the render-on-demand
+ * loop actually drew. Only meaningful under `--headed`: a headless swap chain is not paced.
+ *
+ * `median` and `p5` are FRAME RATES in Hz converted from inter-frame deltas, so p5 is the 5th
+ * percentile of the rate — the slow tail, which is the number DESIGN §9.3 gates on.
+ */
+function sampleFps(n: number): Promise<FpsReport> {
+  return new Promise((resolve) => {
+    if (typeof requestAnimationFrame !== 'function') {
+      resolve({ median: 0, p5: 0, renderedPerSecond: 0, skippedPct: 0 });
+      return;
+    }
+    const deltas: number[] = [];
+    const before = loopStats();
+    resetLoopStats();
+    let last = performance.now();
+    const t0 = last;
+    let seen = 0;
+    const step = (now: number) => {
+      const dt = now - last;
+      last = now;
+      if (dt > 0) deltas.push(1000 / dt);
+      seen += 1;
+      if (seen < n) {
+        requestAnimationFrame(step);
+        return;
+      }
+      const secs = (now - t0) / 1000;
+      const after = loopStats();
+      void before;
+      const sorted = [...deltas].sort((a, b) => a - b);
+      resolve({
+        median: quantile(sorted, 0.5),
+        p5: quantile(sorted, 0.05),
+        renderedPerSecond: secs > 0 ? after.rendered / secs : 0,
+        skippedPct: after.skippedPct,
+      });
+    };
+    requestAnimationFrame(step);
+  });
+}
+
+// ---------------------------------------------------------------------------
+// commits() — the React Profiler's counter. `road`'s IntroShell calls noteCommit().
+// ---------------------------------------------------------------------------
+
+let commitCount = 0;
+
+/**
+ * Called from the `<Profiler onRender>` that wraps the intro. DESIGN §3.6's accept is that
+ * scrolling the whole ladder commits a BOUNDED number of times, so the counter is cumulative
+ * and never reset by a read.
+ */
+export function noteCommit(): void {
+  commitCount += 1;
+}
+
+// ---------------------------------------------------------------------------
+// leak()
+// ---------------------------------------------------------------------------
+
+export function readLeak(): LeakReport {
+  let triggers = 0;
+  try {
+    triggers = ScrollTrigger.getAll().length;
+  } catch {
+    triggers = 0;
+  }
+  const lenis = typeof document === 'undefined'
+    ? 0
+    : document.querySelectorAll('html.lenis, html.lenis-smooth').length;
+  return {
+    triggers,
+    lenis,
+    canvases: countStageCanvases(),
+    // The one legitimate ticker in the application is `loop.ts`'s. A second rAF driver shows
+    // up in `measureLoop()`, which compares ticker ticks against browser frames.
+    tickers: loopRunning() ? 1 : 0,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// install
+// ---------------------------------------------------------------------------
+
+export interface DebugWiring {
+  ladder?: Ladder | null;
+  director?: Director | null;
+  rig?: CameraRig | null;
+}
+
+declare global {
+  var __rcpt: RcptDebug | undefined;
+  var __rcptLeak: (() => LeakReport) | undefined;
+}
+
+let installed: RcptDebug | null = null;
+let wiring: DebugWiring = {};
+
+function buildApi(): RcptDebug {
+  const stageOf = (): StageImpl | null => peekStage();
+
+  const api: RcptDebug = {
+    get stage() { return stageOf(); },
+    get ladder() { return wiring.ladder ?? null; },
+    get director() { return wiring.director ?? null; },
+    get rig() { return wiring.rig ?? null; },
+
+    info() {
+      const s = stageOf();
+      if (!s) {
+        return { canvases: countStageCanvases(), triangles: 0, calls: 0, bgCalls: 0, programs: 0, textures: 0, textureMB: 0 };
+      }
+      return readInfo(s);
+    },
+
+    fps(n: number) { return sampleFps(Math.max(n, 2)); },
+
+    project(name: string): AnchorPoint | null {
+      return stageOf()?.project(name) ?? null;
+    },
+
+    patch(name: PatchName): Patch | null {
+      const s = stageOf();
+      return s ? readPatch(s, name) : null;
+    },
+
+    probe(): Probe {
+      const s = stageOf();
+      const ladder = wiring.ladder ?? null;
+      const V = wiring.director?.state.V ?? 0;
+      const state = ladder ? ladder.at(V) : null;
+      const chapter: ChapterId = state?.chapter ?? 'H';
+      const key: KeyId = ladder ? keyAt(ladder, V) : 'K0';
+
+      const anchors: Record<string, AnchorPoint | null> = {};
+      for (const alias of Object.keys(ANCHOR_ALIASES)) {
+        anchors[alias] = s?.project(alias) ?? null;
+      }
+      // Every anchor the active world registered, not only the seven aliases.
+      if (s?.active) {
+        for (const name of s.active.anchors.keys()) anchors[name] = s.project(name);
+      }
+
+      return {
+        V,
+        T: state?.T ?? 0,
+        chapter,
+        key,
+        window: windowAt(ladder, V),
+        anchors,
+        info: api.info(),
+      };
+    },
+
+    setKey(id: KeyId) {
+      wiring.rig?.setKey(id);
+      stageOf()?.requestFrame();
+    },
+
+    /** The shotkit's still: set the key, draw exactly one frame, change nothing else. */
+    still(id: KeyId) {
+      wiring.rig?.setKey(id);
+      const s = stageOf();
+      if (s) renderNow(s);
+    },
+
+    commits() { return commitCount; },
+
+    canvasFont(fam: string, wght: number, px: number, style?: string) {
+      const f = fam as Parameters<typeof canvasFont>[0];
+      return canvasFont(f, wght, px, style === 'italic' ? 'italic' : 'normal');
+    },
+
+    leak() { return readLeak(); },
+  };
+  return api;
+}
+
+/**
+ * Install the globals, if a flag asks for it. Idempotent: a second call re-wires the same
+ * object rather than replacing it, so a reference captured by an `--eval` stays valid.
+ */
+export function installDebug(w: DebugWiring = {}, search?: string): RcptDebug | null {
+  if (typeof window === 'undefined') return null;
+  if (!debugEnabled(search)) return null;
+  wiring = { ...wiring, ...w };
+  installed ??= buildApi();
+  window.__rcpt = installed;
+  window.__rcptLeak = readLeak;
+  return installed;
+}
+
+/** Remove both globals. The leak check calls `stage.dispose()` and then `__rcptLeak()`. */
+export function uninstallDebug(): void {
+  if (typeof window === 'undefined') return;
+  delete window.__rcpt;
+  delete window.__rcptLeak;
+  installed = null;
+  wiring = {};
+}
+
+/** The installed API, or null. For a dev page that wants it without re-reading the flags. */
+export function peekDebug(): RcptDebug | null {
+  return installed;
+}
