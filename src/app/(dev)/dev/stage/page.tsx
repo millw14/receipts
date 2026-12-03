@@ -12,6 +12,7 @@
  *   only=<prop,prop>|all                 show only these prop roots
  *   mobile=1                             the mobile artboard and the mobile ladder
  *   dom=<id>                             attach a DOM harness (`director` is core's)
+ *   figures=1                            mount both posed figures in ANY world (see below)
  *   dev|shot|stats                       install `__rcpt` / `__rcptLeak` (quality.ts)
  *
  * `__rcpt.probe()`'s V / T / chapter / key / window are LIVE here with or without
@@ -35,9 +36,42 @@
  * is `hidden`: an acceptance frame is the picture and nothing else (it sat inside the textL
  * hole's bottom-right at 1440 × 900). It stays in the DOM, so an `--eval` can still read its
  * text.
+ *
+ * `?figures=1` (ERRATA 2026-12-03 20:31: K1, K3 and K5 are graded on REAL POSED figures in the
+ * world). Both figures are built with `createFigure` from `src/stage/figure` and added to the
+ * world's own scene at DESIGN §2.2's stations — the stations are the rest poses' `rootPos`
+ * (`cast.ts`: Caller seated at (−8.40, 0, 8.36), Auditor standing at (4.80, 0, 30.20), yaw −90°) —
+ * the Caller with `seatedRest` against the pad matrix `/dev/figure` uses, and each with its §2.5
+ * moves (`callerMoves`, `auditorMoves`), posed by T every frame:
+ *   - the T is the one the world renders: the URL's `?T=` while it is pinned (the kit worlds'
+ *     own convention, `&pin=0` releases it), otherwise the ladder's T at the scroll position;
+ *   - no head drift: §2.4 rule 7's drift is a wall-clock effect and nothing here ticks one, so a
+ *     still is the pose at T and nothing else;
+ *   - `only=` treats them as the roots `caller` and `auditor`, like any prop;
+ *   - a world that built figures of its own (`parts.caller` / `parts.auditor`: the stub RoadWorld
+ *     stands its stub pair on the same stations) has them hidden, so ONE pair stands there;
+ *   - they cast into the world's shadow map like any prop, and they are lit by the one shared
+ *     `uSunDir`, so they sit in whatever light the world set for T;
+ *   - the page sizes the shared line/ink resolution (`setLineResolution`) at mount and on every
+ *     stage resize, as the kit worlds do in their own `resize`. A world that never sizes it (the
+ *     stub RoadWorld, `test`) leaves it at 1 × 1 device px, and the figures' device-px outlines
+ *     and hulls are then drawn whole-screen wide — measured on `?world=test&figures=1`.
+ * They are kept OUT OF EVERY CENSUS RECT: `installDebug` is handed a `censusView`, so every
+ * `__rcpt.patch()` read hides them (and their shadows) for its render, shows any figure of the
+ * world's own that they superseded, and puts everything back — the numbers every owner measured
+ * stay the numbers of the world they built. Under a debug flag, `window.__rcptFigures` carries `T`, `heads()` (each `head.eyes`
+ * socket in CSS px, flagged like `probe()`'s anchors) and `inCensus`, which a positive control
+ * sets to true to let the census see them.
  */
 import { useEffect, useRef, useState } from 'react';
-import { installDebug, uninstallDebug } from '@/stage/debug';
+import * as THREE from 'three';
+import { installDebug, probeAnchor, uninstallDebug } from '@/stage/debug';
+import { auditorMoves, AUDITOR, callerMoves, CALLER, createFigure, padToWorld } from '@/stage/figure';
+import type { PaperFigure } from '@/stage/figure';
+import { seatedRest } from '@/stage/figure/buildPaper';
+import { PAD_C, PAD_L, PAD_TOP_Y, PAD_W, PAD_YAW } from '@/stage/kit/desk';
+import { setLineResolution } from '@/stage/materials/EdgeLines';
+import { attachInkTextures, createMats } from '@/stage/materials/InkPaperMaterial';
 import { ARTBOARD_BREAKPOINT, readFlags } from '@/stage/quality';
 import { disposeStage, getStage } from '@/stage/Stage';
 import { createCameraRig, getDirector, disposeDirector } from '@/stage/stub';
@@ -45,7 +79,7 @@ import { createLoadRegistry } from '@/stage/loadRegistry';
 import { storyFrom } from '@/stage/story';
 import { createLadder } from '@/stage/timeline/ladder';
 import { INTRO_SHOT } from '@/stage/types';
-import type { CameraRig, KeyId, Ladder, Mode, Tier, World } from '@/stage/types';
+import type { AnchorPoint, CameraRig, KeyId, Ladder, Mats, Mode, Tier, World } from '@/stage/types';
 import type { WorldOpts } from '../_worlds/test';
 
 // §5.8 rule 4's PINNED `?shot=1` dataset, from the contract. NOT a local literal and
@@ -66,6 +100,7 @@ interface Q {
   only: string[] | null;
   mobile: boolean;
   dom: string | null;
+  figures: boolean;
 }
 
 function readQuery(): Q {
@@ -83,6 +118,83 @@ function readQuery(): Q {
     only: only === null ? null : only.split(',').map((s) => s.trim()).filter(Boolean),
     mobile: q.get('mobile') === '1',
     dom: q.get('dom'),
+    figures: q.get('figures') === '1',
+  };
+}
+
+/** `window.__rcptFigures`, under `?figures=1` and a debug flag. */
+interface FiguresDebug {
+  /** The path T the figures were last posed at. */
+  readonly T: number;
+  /** Each figure's `head.eyes` socket in CSS px; `visible` is `probe()`'s viewport-clamped flag. */
+  heads(): Record<'caller' | 'auditor', AnchorPoint>;
+  /** false (the default): every `patch()` read hides the figures. true: the census sees them. */
+  inCensus: boolean;
+}
+
+declare global {
+  var __rcptFigures: FiguresDebug | undefined;
+}
+
+interface MountedFigures {
+  caller: PaperFigure;
+  auditor: PaperFigure;
+  /** The census view: the mounted roots hidden, the world's own superseded figures shown. */
+  censusView: Array<readonly [THREE.Object3D, boolean]>;
+  pose(T: number): void;
+  dispose(): void;
+}
+
+/**
+ * Build both figures into `world.scene` at their §2.2 stations, posed by `pose(T)`. See the
+ * header's `?figures=1` paragraph. The pad matrix is `/dev/figure`'s, from `kit/desk.ts`'s
+ * constants, so the Caller writes on the pad every world with a desk draws.
+ */
+function mountFigures(world: World, only: string[] | null): MountedFigures {
+  attachInkTextures();
+  const base = createMats();
+  const made = new Set<THREE.Material>();
+  const mats: Mats = { make(p) { const m = base.make(p); made.add(m); return m; } };
+  const padMatrix = padToWorld({ ...PAD_C, y: PAD_TOP_Y }, PAD_YAW, PAD_W, PAD_L);
+
+  const caller = createFigure(CALLER, mats) as PaperFigure;
+  seatedRest(caller, padMatrix);
+  caller.schedule(callerMoves(padMatrix));
+  const auditor = createFigure(AUDITOR, mats) as PaperFigure;
+  auditor.schedule(auditorMoves());
+
+  // The world's own figures, if it built any, step aside for these — and come back for a census.
+  const superseded: THREE.Object3D[] = [];
+  for (const id of ['caller', 'auditor'] as const) {
+    const own = world.parts[id] as { spec?: unknown; root?: unknown } | undefined;
+    if (own?.spec && own.root instanceof THREE.Object3D && own.root.visible) {
+      own.root.visible = false;
+      superseded.push(own.root);
+    }
+  }
+
+  const both = [caller, auditor];
+  for (const f of both) {
+    f.setDrift(false);
+    f.root.visible = !only || only.includes('all') || only.includes(f.spec.id) || only.includes(f.root.name);
+    world.scene.add(f.root);
+  }
+  return {
+    caller,
+    auditor,
+    censusView: [
+      ...both.map((f) => [f.root, false] as const),
+      ...superseded.map((r) => [r, true] as const),
+    ],
+    pose(T: number) {
+      for (const f of both) f.setTime(T);
+    },
+    dispose() {
+      for (const f of both) { f.root.removeFromParent(); f.dispose(); }
+      for (const r of superseded) r.visible = true;
+      for (const m of made) m.dispose();
+      made.clear();
+    },
   };
 }
 
@@ -139,6 +251,17 @@ export default function DevStagePage() {
     let cancelled = false;
     let offProgress: (() => void) | null = null;
     let world: World | null = null;
+    let figures: MountedFigures | null = null;
+    let offFigureResize: (() => void) | null = null;
+    let figuresInCensus = false;
+    let figuresT = Number.NaN;
+    /** The T the world renders: the URL's while a kit world's pin holds it, else the ladder's. */
+    const figureT = (ladderT: number) => (q.pin && q.T !== null ? q.T : ladderT);
+    const poseFigures = (ladderT: number) => {
+      if (!figures) return;
+      figuresT = figureT(ladderT);
+      figures.pose(figuresT);
+    };
 
     /**
      * The ladder subscriber: V from window scroll, then T into the world. This is the
@@ -161,6 +284,7 @@ export default function DevStagePage() {
       const s = ladder.at(V);
       stage.setT(s.T);
       world.setTime(s.T);
+      poseFigures(s.T);
       stage.bus.emit('progress', s);
       stage.requestFrame();
     };
@@ -182,6 +306,14 @@ export default function DevStagePage() {
       if (cancelled) return;
 
       applyOnly(world, q.only);
+      // After `applyOnly`, which would otherwise show a world's own figure again; `only=` is
+      // applied to the mounted pair inside.
+      if (q.figures) {
+        figures = mountFigures(world, q.only);
+        setLineResolution(window.innerWidth, window.innerHeight, stage.dpr);
+        offFigureResize = stage.bus.on('resize', (r) => setLineResolution(r.w, r.h, r.dpr));
+        poseFigures(ladder.at(0).T);
+      }
       stage.addWorld(world);
       stage.setActive(world.id);
       stage.mount(host);
@@ -197,12 +329,35 @@ export default function DevStagePage() {
         window.scrollTo(0, V * window.innerHeight);
       }
       const T = q.T ?? (q.chapter ? ladder.at(ladder.vOf(q.chapter as Parameters<Ladder['vOf']>[0])).T : null);
-      if (T !== null) { stage.setT(T); world.setTime(T); }
+      if (T !== null) { stage.setT(T); world.setTime(T); poseFigures(T); }
       if (rigged && q.key) rig.setKey(q.key);
 
       // `scrollV` keeps `probe()` live without `?dom=director` (ERRATA 2026-12-03 18:24); a
       // wired Director still takes precedence inside `probe()`, so that path is unchanged.
-      installDebug({ ladder, rig, director: q.dom === 'director' ? getDirector() : null, scrollV });
+      const dbg = installDebug({
+        ladder, rig, director: q.dom === 'director' ? getDirector() : null, scrollV,
+        // ERRATA 2026-12-03 20:31: the mounted figures stay out of every census rect.
+        censusView: () => (figures && !figuresInCensus ? figures.censusView : []),
+      });
+      if (dbg && figures) {
+        const mounted = figures;
+        const eyes = new THREE.Vector3();
+        const cam = world.camera;
+        const headOf = (f: PaperFigure): AnchorPoint => {
+          f.root.updateMatrixWorld(true);
+          f.sockets['head.eyes'].getWorldPosition(eyes);
+          eyes.project(cam);
+          const x = (eyes.x * 0.5 + 0.5) * window.innerWidth;
+          const y = (-eyes.y * 0.5 + 0.5) * window.innerHeight;
+          return probeAnchor({ x, y, visible: eyes.z <= 1 }, window.innerWidth, window.innerHeight)!;
+        };
+        window.__rcptFigures = {
+          get T() { return figuresT; },
+          heads: () => ({ caller: headOf(mounted.caller), auditor: headOf(mounted.auditor) }),
+          get inCensus() { return figuresInCensus; },
+          set inCensus(on: boolean) { figuresInCensus = on; },
+        };
+      }
 
       offProgress = stage.bus.on('raf', onScrollFrame, 0);
       stage.requestFrame();
@@ -232,8 +387,12 @@ export default function DevStagePage() {
     return () => {
       cancelled = true;
       offHud();
+      offFigureResize?.();
       offProgress?.();
       uninstallDebug();
+      delete window.__rcptFigures;
+      figures?.dispose();
+      figures = null;
       disposeDirector();
       stage.unmount();
     };

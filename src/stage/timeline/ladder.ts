@@ -13,8 +13,8 @@
  * `tools/solve.mjs` import `cameraAt` and `auditLadder` from here rather than re-deriving the
  * interpolation; one implementation, one set of numbers.
  */
-import { distanceOf, KEYS, upOf } from '../camera/keys';
-import type { CameraAudit, Chapter, ChapterId, KeyId, Ladder, LadderState, Mode, Vec3, WindowSpan, WindowState } from '../types';
+import { distanceOf, FILM_GAUGE, KEYS, upOf } from '../camera/keys';
+import type { CameraAudit, CameraKey, Chapter, ChapterId, KeyId, Ladder, LadderState, Mode, Vec3, WindowSpan, WindowState } from '../types';
 
 // ---------------------------------------------------------------------------
 // DESIGN §3.2's hold-in / hold-out and the one camera ease
@@ -224,7 +224,6 @@ export const createLadder: (mode: Mode) => Ladder = (mode) => {
 type V3 = [number, number, number];
 
 const sub = (a: Vec3, b: Vec3): V3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
-const dot = (a: Vec3, b: Vec3): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const len3 = (a: Vec3): number => Math.hypot(a[0], a[1], a[2]);
 const cross = (a: Vec3, b: Vec3): V3 => [
   a[1] * b[2] - a[2] * b[1],
@@ -237,23 +236,6 @@ function unit(a: Vec3): V3 {
 }
 function mix(a: Vec3, b: Vec3, t: number): V3 {
   return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
-}
-
-/** Shortest-arc slerp of two unit vectors; falls back to nlerp when they are nearly parallel. */
-function slerpUnit(a: Vec3, b: Vec3, t: number): V3 {
-  const d = Math.min(Math.max(dot(a, b), -1), 1);
-  if (d > 0.9995) return unit(mix(a, b, t));
-  if (d < -0.9995) {
-    // Antipodal: rotate through any perpendicular axis, picked deterministically.
-    const axis = unit(cross(a, Math.abs(a[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0]));
-    const half = slerpUnit(a, axis, Math.min(t * 2, 1));
-    return t <= 0.5 ? half : slerpUnit(axis, b, t * 2 - 1);
-  }
-  const theta = Math.acos(d);
-  const s = Math.sin(theta);
-  const w1 = Math.sin((1 - t) * theta) / s;
-  const w2 = Math.sin(t * theta) / s;
-  return [a[0] * w1 + b[0] * w2, a[1] * w1 + b[1] * w2, a[2] * w1 + b[2] * w2];
 }
 
 /**
@@ -272,10 +254,11 @@ function slerpUnit(a: Vec3, b: Vec3, t: number): V3 {
  * linear in the remapped `t`" — which is true of a slerp and false of the Bézier. The
  * quadratic Bézier reading contradicts §3.0's table; the slerp reading reproduces it.
  *
- * So `cameraAt` slerps `dir` on every move including the crane, and `Chapter.via` is carried
- * on the frozen interface but does NOT enter the position or the orientation. If `cam` wants
- * the via point's visible arc it must come from something that leaves the angular rate at its
- * mean, and the change has to be re-audited: a Bézier position path fails the cap.
+ * So `Chapter.via` is carried on the frozen interface but does NOT enter the position or the
+ * orientation. If `cam` wants the via point's visible arc it must come from something that
+ * leaves the angular rate at its mean, and the change has to be re-audited: a Bézier position
+ * path fails the cap. (Since ERRATA 2026-12-03 21:15 no move slerps `dir` at all: position is
+ * DERIVED from the orientation — see `cameraAt`.)
  */
 export const CRANE_VIA_NOTE = 'via does not drive dir; see CRANE_VIA_NOTE in ladder.ts' as const;
 
@@ -359,16 +342,282 @@ export function remapMove(p: number, lenV: number): number {
   return Math.min(Math.max((p - HOLD_IN_V / lenV) / span, 0), 1);
 }
 
+// ---------------------------------------------------------------------------
+// ERRATA 2026-12-03 21:15 — orientation first, position derived; roll held while the horizon shows
+// ---------------------------------------------------------------------------
+
+const Y_UP: V3 = [0, 1, 0];
+
+/** `v` rotated by the unit quaternion `q`: v + w·t + q.xyz × t, with t = 2 · q.xyz × v. */
+export function rotateByQuat(q: Quat, v: Vec3): V3 {
+  const [x, y, z, w] = q;
+  const tx = 2 * (y * v[2] - z * v[1]);
+  const ty = 2 * (z * v[0] - x * v[2]);
+  const tz = 2 * (x * v[1] - y * v[0]);
+  return [
+    v[0] + w * tx + (y * tz - z * ty),
+    v[1] + w * ty + (z * tx - x * tz),
+    v[2] + w * tz + (x * ty - y * tx),
+  ];
+}
+
+/** The camera's view direction: three.js cameras look down their local −Z. */
+export function forwardOf(q: Quat): V3 {
+  return rotateByQuat(q, [0, 0, -1]);
+}
+
 /**
- * The camera pose at scroll position `V`, exactly as DESIGN §3.2 specifies:
+ * HORIZON ROLL, in degrees: the angle of the camera's right axis out of the horizontal plane,
+ * signed by `atan2(right.y, up.y)`. 0 means the horizon projects LEVEL. It is undefined only when
+ * the camera looks exactly along world Y, where there is no horizon to tilt.
+ */
+export function rollDeg(q: Quat): number {
+  const bx = rotateByQuat(q, [1, 0, 0]);
+  const by = rotateByQuat(q, [0, 1, 0]);
+  return (Math.atan2(bx[1], by[1]) * 180) / Math.PI;
+}
+
+/** The zero-roll orientation looking along `fwd`: three.js's look-at basis with up (0, 1, 0). */
+function levelQuat(fwd: Vec3): Quat {
+  const bz = unit([-fwd[0], -fwd[1], -fwd[2]]);
+  let bx = cross(Y_UP, bz);
+  if (len3(bx) < 1e-9) bx = cross([1, 0, 0], bz);
+  bx = unit(bx);
+  return quatFromBasis(bx, cross(bz, bx), bz);
+}
+
+function quatAngle(a: Quat, b: Quat): number {
+  return 2 * Math.acos(Math.min(Math.abs(quatDot(a, b)), 1));
+}
+
+/**
+ * THE GATE FRAME. ERRATA 21:15: "Roll may begin only once the horizon's projected fy is < 0 for
+ * the current vertical FOV." `cameraAt` is a pure function of the ladder — the rig, the audit and
+ * `tools/solve.mjs` all call it with no viewport — so the gate is taken against the TALLEST frame
+ * the ladder is drawn in, and then it holds on every shorter one:
  *
- *     camera = target(t) + dir(t) · exp(lerp(ln d0, ln d1, railLong(t)))
+ *     tan(vertical half-angle) = HORIZON_GATE_HW × (FILM_GAUGE / 2) / f(t)
  *
- * `target` is the lerped lookAt, `dir` the slerped unit offset and `up` the slerped up —
- * all three LINEAR in the remapped `t`. **Only the log-distance and `f` ride `railLong`**,
- * which holds the angular rate at its mean and is what keeps `maxDegPerV` inside its cap on
- * the crane. The crane adds a quadratic Bézier through its via point, re-projected onto the
- * log-distance rule measured to the lookAt.
+ * three.js sets the film height to `filmGauge / aspect` on a landscape frame and to `filmGauge`
+ * in portrait, so `HW` is the frame's h/w on landscape and 1 in portrait. Desktop 0.80 is a 5:4
+ * monitor (1280 × 1024): above DESIGN's desktop matrix (16:10 0.625; 16:9 with the hero's
+ * k 1.155 and its +Δfy shift ≈ 0.685), and the "taller than 16:10" branch of keys.ts's
+ * `aspectAdaptation` only shrinks it further (k 1, Δfy < 0). Mobile 1.0 is any portrait frame.
+ * A desktop-artboard window taller than 5:4 (≥ 1240 px wide and nearly square) is NOT covered;
+ * covering it costs the crane ≈ 1.2 °/V of its cap margin (see `cameraAt`).
+ */
+export const HORIZON_GATE_HW: Readonly<Record<Mode, number>> = { desktop: 0.8, mobile: 1.0, reduced: 0.8 };
+/** Extra pitch past the gate before roll may begin, so the horizon clears the frame top. */
+export const ROLL_RELEASE_MARGIN_DEG = 0.5;
+
+/** tan of the gate frame's vertical half-angle at focal length `f` (mm). */
+export function gateTanHalfV(mode: Mode, f: number): number {
+  return (HORIZON_GATE_HW[mode] * FILM_GAUGE) / 2 / f;
+}
+
+/**
+ * How one move turns: two legs at ONE constant angular rate.
+ *
+ * `seg1` is LEVEL: zero-roll orientations whose heading `h` and pitch `p` are lerped linearly.
+ * That is the cheapest level path there is, not just a convenient one: a zero-roll frame turns
+ * at angular velocity ḣ·Ŷ + ṗ·r̂ with r̂ (the camera's right) horizontal, so its rate is exactly
+ * √(ḣ² + ṗ²) — the (heading, pitch) plane is FLAT for level frames, straight lines are its
+ * shortest paths, and the rate is constant along them. (A great circle of view directions with
+ * level frames measured 0.70 % slower than the slerp on mobile 3a; this measures 0.16 %.)
+ * `seg2` is one quaternion slerp from `qr` (level, at the release heading and pitch) to the end
+ * key. `tr` is the move-t of the hand-over, set so both legs share one angular rate.
+ *   level    both keys are level: seg1 runs the whole move (tr = 1), roll is 0 throughout.
+ *   release  the end key rolls (K6, M6): seg1 tilts the horizon out of the gate frame, then
+ *            seg2 brings the roll in — roll begins only after the horizon has gone.
+ *   slerp    both keys roll, or the horizon is never in frame: the plain slerp.
+ * A move whose START key rolls is planned end-to-start and read backwards (`reversed`).
+ */
+export interface MovePlan {
+  kind: 'level' | 'release' | 'slerp';
+  reversed: boolean;
+  tr: number;
+  qa: Quat;
+  qb: Quat;
+  /** seg1's start and end heading / pitch, radians. `hr − ha` is the unwrapped heading turn. */
+  ha: number;
+  pa: number;
+  hr: number;
+  pr: number;
+  qr: Quat;
+  /** seg1 + seg2, in degrees: the move's whole rotation. */
+  totalDeg: number;
+  /** The pitch at which roll is released, degrees (release plans only). */
+  releasePitchDeg: number | null;
+}
+
+const ROLL_EPS_DEG = 1e-6;
+const DEG = Math.PI / 180;
+
+function headingPitchDir(h: number, p: number): V3 {
+  return [Math.cos(p) * Math.sin(h), Math.sin(p), Math.cos(p) * Math.cos(h)];
+}
+const headingOf = (f: V3): number => Math.atan2(f[0], f[2]);
+const pitchOf = (f: V3): number => Math.asin(Math.min(Math.max(f[1], -1), 1));
+/** The signed heading turn a → b, in (−π, π]. */
+function headingTurn(a: number, b: number): number {
+  let d = (b - a) % (2 * Math.PI);
+  if (d > Math.PI) d -= 2 * Math.PI;
+  if (d <= -Math.PI) d += 2 * Math.PI;
+  return d;
+}
+
+const isRolled = (q: Quat): boolean => {
+  const f = forwardOf(q);
+  return Math.abs(f[1]) > 1 - 1e-12 || Math.abs(rollDeg(q)) > ROLL_EPS_DEG;
+};
+
+/** f(t) on a move, eased in log space on `railLong` (§3.2). */
+function lensF(a: CameraKey, b: CameraKey, t: number): number {
+  return Math.exp(Math.log(a.f) + (Math.log(b.f) - Math.log(a.f)) * railLong(t));
+}
+
+function slerpPlanOf(qa: Quat, qb: Quat): MovePlan {
+  const fa = forwardOf(qa);
+  return {
+    kind: 'slerp', reversed: false, tr: 0, qa, qb, ha: headingOf(fa), pa: pitchOf(fa), hr: headingOf(fa),
+    pr: pitchOf(fa), qr: qa, totalDeg: quatAngle(qa, qb) / DEG, releasePitchDeg: null,
+  };
+}
+
+/**
+ * Plan a move whose START is level and whose END rolls. The release sits at the gate pitch
+ * plus `ROLL_RELEASE_MARGIN_DEG` below the horizon, at the heading that makes the whole rotation
+ * (seg1 + seg2) shortest: a 2.5° scan over ±90° of heading turn, then a golden section. The gate
+ * depends on f at the hand-over and the hand-over on the split, so the two are iterated to a
+ * fixed point (eight rounds; on the shipped keys it settles in four).
+ */
+function planRelease(a: CameraKey, b: CameraKey, mode: Mode, fAt: (t: number) => number): MovePlan {
+  const qa = poseFrom(a.pos, a.look, upOf(a)).q;
+  const qb = poseFrom(b.pos, b.look, upOf(b)).q;
+  const fa = forwardOf(qa);
+  const ha = headingOf(fa);
+  const pa = pitchOf(fa);
+  const pb = pitchOf(forwardOf(qb));
+
+  const cost = (dh: number, pr: number) => {
+    const l1 = Math.hypot(dh, pr - pa);
+    return { dh, l1, l2: quatAngle(levelQuat(headingPitchDir(ha + dh, pr)), qb) };
+  };
+
+  let tr = 0.2;
+  let best = cost(0, pa);
+  let pr = pa;
+  for (let round = 0; round < 8; round += 1) {
+    pr = -(Math.atan(gateTanHalfV(mode, fAt(tr))) + ROLL_RELEASE_MARGIN_DEG * DEG);
+    // The horizon is already above the gate frame at the start: nothing to hold.
+    if (pa <= pr) return slerpPlanOf(qa, qb);
+    // The END key shows the horizon with its roll: no level path can reach it. Never true of
+    // the shipped keys (ladder.test.ts proves it); the slerp is the honest fallback.
+    if (pb > pr) return slerpPlanOf(qa, qb);
+    let bh = 0;
+    let bc = Infinity;
+    for (let dh = -90; dh <= 90; dh += 2.5) {
+      const c = cost(dh * DEG, pr);
+      if (c.l1 + c.l2 < bc) { bc = c.l1 + c.l2; bh = dh * DEG; }
+    }
+    let lo = bh - 2.5 * DEG;
+    let hi = bh + 2.5 * DEG;
+    for (let i = 0; i < 48; i += 1) {
+      const c1 = cost(lo + (hi - lo) * 0.381966, pr);
+      const c2 = cost(lo + (hi - lo) * 0.618034, pr);
+      if (c1.l1 + c1.l2 <= c2.l1 + c2.l2) hi = c2.dh; else lo = c1.dh;
+    }
+    best = cost((lo + hi) / 2, pr);
+    tr = best.l1 / (best.l1 + best.l2);
+  }
+  const hr = ha + best.dh;
+  return {
+    kind: 'release', reversed: false, tr, qa, qb, ha, pa, hr, pr, qr: levelQuat(headingPitchDir(hr, pr)),
+    totalDeg: (best.l1 + best.l2) / DEG, releasePitchDeg: pr / DEG,
+  };
+}
+
+function buildPlan(a: CameraKey, b: CameraKey, mode: Mode): MovePlan {
+  const qa = poseFrom(a.pos, a.look, upOf(a)).q;
+  const qb = poseFrom(b.pos, b.look, upOf(b)).q;
+  const rollA = isRolled(qa);
+  const rollB = isRolled(qb);
+  if (!rollA && !rollB) {
+    const fa = forwardOf(qa);
+    const fb = forwardOf(qb);
+    const ha = headingOf(fa);
+    const pa = pitchOf(fa);
+    const hr = ha + headingTurn(ha, headingOf(fb));
+    const pr = pitchOf(fb);
+    return {
+      kind: 'level', reversed: false, tr: 1, qa, qb, ha, pa, hr, pr, qr: qb,
+      totalDeg: Math.hypot(hr - ha, pr - pa) / DEG, releasePitchDeg: null,
+    };
+  }
+  if (!rollA) return planRelease(a, b, mode, (t) => lensF(a, b, t));
+  if (!rollB) return { ...planRelease(b, a, mode, (t) => lensF(a, b, 1 - t)), reversed: true };
+  return slerpPlanOf(qa, qb);
+}
+
+const PLANS = new Map<string, MovePlan>();
+const keySig = (k: CameraKey): string => `${k.pos.join(',')}|${k.look.join(',')}|${k.f}|${upOf(k).join(',')}`;
+
+/**
+ * The plan for the move `a → b` on `mode`, cached on the keys' VALUES (pos, look, f, up), so a
+ * tool that edits a key in place gets a fresh plan rather than a stale one.
+ */
+export function movePlan(a: CameraKey, b: CameraKey, mode: Mode): MovePlan {
+  const sig = `${mode}#${keySig(a)}#${keySig(b)}`;
+  let p = PLANS.get(sig);
+  if (!p) { p = buildPlan(a, b, mode); PLANS.set(sig, p); }
+  return p;
+}
+
+/** The orientation a plan gives at move-t `t` (the remapped t, linear in V). */
+export function planQuat(p: MovePlan, t: number): Quat {
+  const s = p.reversed ? 1 - t : t;
+  if (p.kind === 'slerp') return quatSlerp(p.qa, p.qb, s);
+  if (s <= p.tr) {
+    const u = p.tr > 0 ? s / p.tr : 1;
+    return levelQuat(headingPitchDir(p.ha + (p.hr - p.ha) * u, p.pa + (p.pr - p.pa) * u));
+  }
+  return quatSlerp(p.qr, p.qb, (s - p.tr) / (1 - p.tr));
+}
+
+/** The lookAt the ladder interpolates at `V`: the key's on a hold or cut, lerped on a move. */
+export function lookAtAt(ladder: Ladder, V: number): V3 {
+  const ch = chapterAt(ladder, V);
+  if (ch.cut || !ch.from) {
+    const k = KEYS[keyAt(ladder, V)];
+    return [k.look[0], k.look[1], k.look[2]];
+  }
+  const a = KEYS[ch.from];
+  const b = KEYS[ch.to ?? ch.from];
+  return mix(a.look, b.look, remapMove(ladder.at(V).p, ch.v1 - ch.v0));
+}
+
+/**
+ * The camera pose at scroll position `V`. ERRATA 2026-12-03 21:15 re-rules DESIGN §3.2:
+ *
+ *     q(t)   = the move's orientation (`movePlan`, below), linear in the remapped t
+ *     pos(t) = look(t) − forward(q(t)) · d(t),   d(t) = exp(lerp(ln d0, ln d1, railLong(t)))
+ *
+ * so the camera looks at its own lookAt BY CONSTRUCTION. Until 21:15 the position came from a
+ * separately slerped unit offset `dir(t)`; on the crane that `dir` and the slerped orientation
+ * parted by 29.04° at V 13.35–13.40, and the hero road and printer left the frame for ~0.7 V.
+ * `target` is still lerped linearly and only the log-distance and `f` ride `railLong`, so every
+ * move's doublings/V is unchanged to the last digit.
+ *
+ * ROLL. "Roll is held at 0° until the horizon has left the frame." A move between two level
+ * keys (every move but the crane) is level throughout: zero-roll frames with heading and pitch
+ * lerped linearly, which is the shortest level path and runs at a constant angular rate. The crane ends on K6's up (1, 0, 0) — a 48.8°
+ * roll — so it tilts level until the horizon is above the gate frame (`HORIZON_GATE_HW`) and
+ * only then slerps the rest of the way (`MovePlan`). That costs rotation, and it cannot be
+ * free: the single slerp is the unique shortest — and so the unique lowest-peak — path between
+ * two orientations, and it rolls the horizon from the first frame of the move (−7.9° by
+ * V 12.70). The cheapest level-first path found yaws the hand-over 21.38° off K5's heading
+ * (release pitch −15.41°, hand-over at t 0.2016) and measures 88.7332 °/V on desktop against
+ * the slerp's 85.2083 (mobile 44.1 → 44.18), inside the 90 °/V cap. ladder.test.ts holds both the cap and the exact figures.
  *
  * Holds are evaluated as STATIC keys. DESIGN §3.0's audited tables list only the four moves
  * and the three cuts, and the authored intra-hold refinements (H's ×0.97 dolly, K2's 1.0° pan,
@@ -405,33 +654,20 @@ export function cameraAt(ladder: Ladder, V: number): Pose6 & { f: number; d: num
   const d0 = distanceOf(a);
   const d1 = distanceOf(b);
   const d = Math.exp(Math.log(d0) + (Math.log(d1) - Math.log(d0)) * e);
-
-  // `dir` is the SLERPED unit offset on every move, the crane included. See CRANE_VIA_NOTE:
-  // deriving the crane's direction from a quadratic Bézier through `via` makes its rotation
-  // non-linear and the audit reports 303 °/V, failing the 90 cap.
-  const dir = slerpUnit(unit(sub(a.pos, a.look)), unit(sub(b.pos, b.look)), t);
-
-  const pos: V3 = [look[0] + dir[0] * d, look[1] + dir[1] * d, look[2] + dir[2] * d];
   const f = Math.exp(Math.log(a.f) + (Math.log(b.f) - Math.log(a.f)) * e);   // lens eased in log space
 
-  // ORIENTATION is a quaternion slerp of the two END poses, linear in `t`.
-  //
-  // DESIGN §3.2 says `up` slerps linearly "which is what carries K6's (1, 0, 0)", and §3.0
-  // says "rotation is linear in the remapped t, so each move's deg/V is both its mean and its
-  // peak". Both are true of a quaternion slerp and FALSE of a basis rebuilt per frame from a
-  // slerped dir and a slerped up: on the crane, `up` rotates +Y -> +X while the view direction
-  // passes through vertical, and `cross(up, dir)` becomes ill-conditioned exactly there. That
-  // gimbal region makes the roll swing, and the audit measures 145.6 °/V against DESIGN's own
-  // 85.2 — over the cap. The slerp has no such region and reproduces all eight of §3.0's
-  // quaternion deltas (51.5 / 32.7 / 40.1 / 140.6 and 42.4 / 30.7 / 62.2 / 97.0) and all eight
-  // deg/V figures to the last printed digit.
-  //
-  // Position still follows §3.2's formula exactly, so distance, lens and the key end poses are
-  // untouched; only the path between two orientations is interpolated gimbal-free.
-  const qa = poseFrom(a.pos, a.look, upOf(a)).q;
-  const qb = poseFrom(b.pos, b.look, upOf(b)).q;
+  // ORIENTATION FIRST. It is never a basis rebuilt per frame from a slerped dir and a slerped up:
+  // on the crane `up` turns +Y -> +X while the view passes near vertical, `cross(up, dir)` is
+  // ill-conditioned there and the audit measured 145.6 °/V. The plan's two legs (a level
+  // great-circle leg and a quaternion slerp) are both gimbal-free and run at one constant rate.
+  const q = planQuat(movePlan(a, b, s.mode), t);
 
-  return { pos, q: quatSlerp(qa, qb, t), f, d };
+  // POSITION SECOND, from the orientation (ERRATA 21:15): the camera's +Z points back from the
+  // subject, so pos = look + back · d = look − forward · d.
+  const back = rotateByQuat(q, [0, 0, 1]);
+  const pos: V3 = [look[0] + back[0] * d, look[1] + back[1] * d, look[2] + back[2] * d];
+
+  return { pos, q, f, d };
 }
 
 // ---------------------------------------------------------------------------
