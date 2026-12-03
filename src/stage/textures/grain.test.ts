@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { GRAIN_MEAN, GRAIN_SIGMA, GRAIN_SIZE, grainData } from './grain';
 import { worleyData, worleyStats } from './worley';
-import { STIPPLE_SPRAY_MEAN } from '../materials/inkpaper.glsl';
+import { STIPPLE_SPRAY_LO, STIPPLE_SPRAY_MEAN } from '../materials/inkpaper.glsl';
 
 // The grain tile is generated at runtime (BUILD-PLAN §1 rule 6), so its levelling is the only
 // thing between §1.7's "levelled to mean 0.5" and whatever the generator happens to emit.
@@ -63,5 +63,12 @@ describe('grain tile', () => {
   // The stipple's octave crossfade blends about this mean; a regenerated tile must move it too.
   it('pins STIPPLE_SPRAY_MEAN to the Worley tile it blends', () => {
     expect(STIPPLE_SPRAY_MEAN).toBeCloseTo(worleyStats(worleyData()).mean, 4);
+  });
+
+  // ERRATA 21:24's binary fringe maps its weight into the spray's own range from this floor;
+  // a regenerated tile with a different low tail would shorten or lengthen the fringe.
+  it('pins STIPPLE_SPRAY_LO to the Worley tile’s 0.5 % quantile', () => {
+    const v = Array.from(worleyData(), (b) => b / 255).sort((a, b) => a - b);
+    expect(STIPPLE_SPRAY_LO).toBeCloseTo(v[Math.floor(0.005 * v.length)], 3);
   });
 });

@@ -34,7 +34,10 @@
  */
 import * as THREE from 'three';
 
-/** DESIGN §1.5: r 1900, inside the background pass's far 2000. */
+/**
+ * DESIGN §1.5: r 1900, inside the background pass's far 2000 — measured from the CAMERA, which
+ * is why the dome re-centres under it every draw (ERRATA 21:23, see `createSkyDome`).
+ */
 export const SKY_RADIUS = 1900;
 
 /** DESIGN §1.5 / §1.8, the five sky stops and the sun. */
@@ -191,6 +194,32 @@ export function createSkyDome(): SkyDome {
   // First in the background pass, under everything else on it.
   mesh.renderOrder = -1000;
   mesh.userData.noOutline = true;     // §1.5: horizon objects have no outlines
+
+  // THE DOME FOLLOWS THE CAMERA IN x AND z (ERRATA 2026-12-03 21:23). Centred on the world
+  // origin, the r 1900 dome sits up to 1900 + |camera xz| away, and the background pass's far
+  // plane is 2000: at K4 (camera x −175) the whole sky fell past it and drew the clear colour
+  // #ECEAE4 — byte-identical to the DOM paper — and at the old K7 station (z 152.68) the
+  // clipped cap drew a pale trapezoid over the ridges. Re-centred under the camera, the dome is
+  // never farther than √(1900² + y²) — 1900.02 m from K4's camera at (−175, 9.4, 55) — whatever
+  // the key.
+  //
+  // NOTHING ON SCREEN MOVES BECAUSE OF IT. The FRAG takes every colour from the ray through
+  // the pixel, normalize(vWorld − cameraPosition), and a pixel's ray is the same ray wherever
+  // along it the dome's surface happens to sit; only the depth at which it is drawn changes.
+  //
+  // Done here, per draw, rather than by each world: `onBeforeRender` runs before three forms
+  // modelViewMatrix, with the camera of THIS pass, so every world that draws the dome (kitC's
+  // horizon, kitb, the lab, road) gets it without a line of its own. The y stays 0 (the ERRATA's
+  // `mesh.position.set(camera.position.x, 0, camera.position.z)`); a parent transform, if a
+  // world gives the dome one, is undone so the CENTRE lands under the camera in world space.
+  const camWorld = new THREE.Vector3();
+  mesh.onBeforeRender = (_renderer, _scene, camera) => {
+    camWorld.setFromMatrixPosition(camera.matrixWorld);
+    camWorld.y = 0;
+    if (mesh.parent) mesh.parent.worldToLocal(camWorld);
+    mesh.position.copy(camWorld);
+    mesh.updateMatrixWorld();
+  };
 
   return {
     mesh,
