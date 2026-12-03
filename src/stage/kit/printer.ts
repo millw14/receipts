@@ -691,12 +691,24 @@ export function createPrinterKit(m: Mats): PrinterKit {
   // DELIBERATELY that it sits 0.542 below the shell line at that station — inside the throat.
   // `cam`'s K0/K5 checks and `core`'s `printerFace` patch both read it; moving it onto the
   // surface would move the hole anchor by half a metre. Keep it where DESIGN puts it.
+  //
+  // `baseL` / `baseR` ARE THE BODY'S TWO FRONT BASE CORNERS, (±7.250, 0, 0), and not the feet.
+  // §3.1 grades "base L/R (.34 / .66, .78)" at K0 and "printer base L (.43, .66)" at K5, which
+  // are SILHOUETTE fractions — and the feet are hidden at K0 (ERRATA 12-03), so they cannot be
+  // the points those rows name. Measured on this build at K0 / 1440 × 900: the body corners
+  // project to fx 0.34818747028401653 and 0.6514410399559216, inside §3.1's .34 / .66 ± .02,
+  // while the foot CENTRES this anchor pair used to carry read 0.37684541 and 0.62698016 —
+  // outside by 0.037 and 0.033, with no camera error involved, since every fx at K0 is correct
+  // (ERRATA 12-03). The orchestrator's own corroborating ".3482 / .6514 base" is the corners,
+  // so now it reproduces from the anchors instead of only from a hand-written projection.
+  // NOTE FOR `core`: `stub/kit.ts:65` puts them at (±6.65, 0.15, −0.6), the foot's OUTER
+  // corner — a third definition again. Aligning the stub is `core`'s call, not mine.
   const anchors = {
     slot: anchorAt('slot', 0, FRONT_TOP_Y, -0.6),
     top: anchorAt('top', 0, CROWN_Y, ARC_CZ),
     back: anchorAt('back', 0, REAR_TOP_Y, -DEPTH),
-    baseL: anchorAt('baseL', -(HALF_W - FOOT_INSET - FOOT / 2), UNDERSIDE_Y / 2, zFront - FOOT / 2),
-    baseR: anchorAt('baseR', HALF_W - FOOT_INSET - FOOT / 2, UNDERSIDE_Y / 2, zFront - FOOT / 2),
+    baseL: anchorAt('baseL', -HALF_W, 0, 0),
+    baseR: anchorAt('baseR', HALF_W, 0, 0),
     feed: anchorAt('feed', CONTROL_X, FEED_Y, CONTROL_PROUD),
     led: anchorAt('led', CONTROL_X, LED_Y, CONTROL_PROUD),
     badge: anchorAt('badge', -HALF_W, BADGE_Y, BADGE_Z),

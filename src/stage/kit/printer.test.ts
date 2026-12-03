@@ -108,6 +108,26 @@ describe('printer: the top arc, §1.3’s r 17.8 about (0, −3.91, −12.2)', (
     expect(top - 14).toBeCloseTo(0.055302, 5);
   });
 
+  /**
+   * §3.1's "base L/R" are SILHOUETTE fractions and the feet are hidden at K0, so these two
+   * anchors carry the body's front base corners. Pinned because they moved on 12-03, off the
+   * foot centres, and because `core`'s stub carries a third point again (±6.65, 0.15, −0.6).
+   */
+  it('puts baseL/baseR on the body’s front base corners, not on the feet', () => {
+    const a = printer.anchors;
+    expect(a.baseL.position.toArray()).toEqual([-HALF_W, 0, 0]);
+    expect(a.baseR.position.toArray()).toEqual([HALF_W, 0, 0]);
+    expect(a.slot.position.toArray()).toEqual([0, FRONT_TOP_Y, -0.6]);
+    expect(a.top.position.toArray()).toEqual([0, CROWN_Y, ARC_CZ]);
+    expect(a.back.position.toArray()).toEqual([0, REAR_TOP_Y, -DEPTH]);
+    // Cue 5's two controls, and cues 2 and 6 on the LEFT panel at x −7.25.
+    expect(a.feed.position.toArray()).toEqual([5.2, 2.6, 0.05]);
+    expect(a.led.position.toArray()).toEqual([5.2, 4.0, 0.05]);
+    expect(a.badge.position.x).toBe(-HALF_W);
+    expect(a.rollEnd.position.x).toBe(-HALF_W);
+    expect(a.rollEnd.position.z).toBe(ARC_CZ);
+  });
+
   it('reports the same box whatever the LOD, because setLod only hides', () => {
     const before = printer.worldAABB().clone();
     printer.setLod(2);
