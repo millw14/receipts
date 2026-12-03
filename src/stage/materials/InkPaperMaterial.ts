@@ -31,8 +31,8 @@ import type {
 import { sharedGrainTexture } from '../textures/grain';
 import { sharedWorleyTexture } from '../textures/worley';
 import {
-  INKPAPER_FRAG, INKPAPER_VERT, INKPAPER_VERT_DECAL, SHADE_LIT_FLOOR, TAPE_GLOW_HEX,
-  TERMINATOR, TERMINATOR_WIDTH, WORLD_INK_LINEAR,
+  INKPAPER_FRAG, INKPAPER_VERT, INKPAPER_VERT_DECAL, SHADE_LIT_FLOOR, SHADOW_SLOPE_TEXELS,
+  TAPE_GLOW_HEX, TERMINATOR, TERMINATOR_WIDTH, WORLD_INK_LINEAR,
 } from './inkpaper.glsl';
 
 /**
@@ -223,6 +223,8 @@ export const createInkPaperMaterial: CreateInkPaperMaterial = (p: InkPaperParams
     // DESIGN §1.6: "Figures cast shadows but do not receive them." The contract's
     // `receiveShadow` default is true; `NO_SHADOW` is this uniform, not a define.
     uShadowOn: { value: p.receiveShadow === false ? 0 : 1 },
+    // Set per DRAW below, from the object's castShadow (see SHADOW_SLOPE_TEXELS).
+    uSlopeTexels: { value: SHADOW_SLOPE_TEXELS },
     uGlow: { value: p.glow ? 1 : 0 },
     uGlowColor: { value: GLOW.clone() },
     uUnlit: { value: p.unlit ? 1 : 0 },
@@ -266,6 +268,22 @@ export const createInkPaperMaterial: CreateInkPaperMaterial = (p: InkPaperParams
     transparent: false,
     fog: false,
   });
+
+  // THE SLOPE OFFSET FOLLOWS THE OBJECT, NOT THE MATERIAL (SHADOW_SLOPE_TEXELS). Only a
+  // surface that casts can acne on itself, and a receiver that does not cast pays the offset as
+  // shadow edges pulled back toward their casters (K0's numbers are in SHADOW_SLOPE_TEXELS; the
+  // lab cube's contact seam is §1.6's bias, not this), so a shared material — one paper on the
+  // tape and on the ground — must switch per draw. A uniform, not a define: one program (§9.3). three uploads a
+  // ShaderMaterial's uniforms only when the material changes between draws or when
+  // uniformsNeedUpdate is set, so a change is flagged here, and only a change.
+  const slope = uniforms.uSlopeTexels;
+  material.onBeforeRender = (_renderer, _scene, _camera, _geometry, object) => {
+    const want = object.castShadow ? SHADOW_SLOPE_TEXELS : 0;
+    if (slope.value !== want) {
+      slope.value = want;
+      material.uniformsNeedUpdate = true;
+    }
+  };
 
   made.push({ material, vert, frag, defines: JSON.stringify(defines), side: material.side, transparent: false });
   return material;

@@ -128,6 +128,26 @@ export const STIPPLE_SPRAY_MEAN = 0.6943;
  * 1.5 texels of reach needs 1.5 · texel · sin θ, and the shipped 1.5 is that and no more. Its
  * cost is the usual one: a shadow cast onto a receiver starts δ · cot e short of the contact
  * line, which on a 10 m printer's 57 m shadow at e 10° is the last 0.53 m of the tip.
+ *
+ * PER OBJECT, NOT PER MATERIAL (1b-b-r art pass, MAJOR). Acne is SELF-shadowing: only a
+ * surface whose own depth is in the shadow map can compare against itself. So the offset is
+ * `uSlopeTexels`, which `createInkPaperMaterial` sets per draw from the object's own
+ * `castShadow`: 1.5 on everything that casts, 0 on receivers that do not (the lab's ground,
+ * kitC's ground and old roads are built with castShadow false). Applied everywhere, the offset
+ * pulled receivers' shadow edges back: at kitC K0 (1440 d2), forcing 1.5 on every draw against
+ * this per-object build changes 2 277 device px by more than 8 L*, lighter by 11–13 L* along
+ * the big shadow's near boundary and at the tape's foot. Forcing 0 on every draw brings the
+ * acne back (8 142 px over 8 L*, all on the tape), so casters keep it.
+ *
+ * WHAT IT DOES NOT FIX: THE LAB CUBE'S BACK-FACE SEAM. The cube stands on 4 device px of lit
+ * ground at its back face (x 1600, 1440 d2, rows 1487–1490: face L* 22, seam 63 / 65 / 61 / 66,
+ * shadow 29). The art pass laid it on this offset; it is not this offset. On the lab frame the
+ * per-object build and slope 0 on every draw are identical pixel for pixel, slope 1.5 and 12
+ * on every draw leave the seam rows at 63 / 65 / 61 / 66, and so does normalBias 0. Setting
+ * §1.6's `shadow.bias` to 0 alone closes it (30 / 31 / 32 / 31): the lab's −0.0004 over its
+ * 0.5–220 m shadow depth range is 8.78 cm along the light ray, against a 0.80 cm texel, and
+ * ground that close behind the cube's own surface compares as lit. §1.6's bias is DESIGN's
+ * number, not this file's, so the seam is reported, not tuned away here.
  */
 export const SHADOW_SLOPE_TEXELS = 1.5;
 
@@ -376,6 +396,7 @@ uniform float uTerminatorWidth;  // 0.020
 uniform float uGrainK;           // 0.25 printer/candles, 0.5 paper, 1.0 figures, 0.6 dolls
 uniform float uStippleOn;        // per material
 uniform float uShadowOn;         // 0 = NO_SHADOW (figures cast but do not receive)
+uniform float uSlopeTexels;      // per DRAW: SHADOW_SLOPE_TEXELS on casters, 0 on the rest
 uniform float uGlow;             // tape.glow
 uniform vec3  uGlowColor;        // linear #FDFBF4
 uniform float uUnlit;            // horizon, sky-facing flats
@@ -583,15 +604,16 @@ float shadowAtWorld(vec3 wp, float fallback) {
   return getShadow(directionalShadowMap[0], s.shadowMapSize, s.shadowIntensity, s.shadowBias, s.shadowRadius, c);
 }
 
-// The receiver's offset (SHADOW_SLOPE_TEXELS): §1.6's normalBias plus 1.5 texels times sin of
-// the angle to the sun. The texel is one map texel in metres along the shadow camera's x, read
-// off the matrix's first row, so it follows whatever box the world fitted.
+// The receiver's offset (SHADOW_SLOPE_TEXELS): §1.6's normalBias plus uSlopeTexels texels
+// times sin of the angle to the sun — 1.5 on a surface that casts, 0 on one that does not.
+// The texel is one map texel in metres along the shadow camera's x, read off the matrix's
+// first row, so it follows whatever box the world fitted.
 vec3 shadowOffset(vec3 n, vec3 l) {
   DirectionalLightShadow s = directionalLightShadows[0];
   mat4 m = directionalShadowMatrix[0];
   float texelM = 1.0 / (s.shadowMapSize.x * max(length(vec3(m[0][0], m[1][0], m[2][0])), 1e-6));
   float c = clamp(dot(n, l), 0.0, 1.0);
-  return n * (s.shadowNormalBias + ${SHADOW_SLOPE_TEXELS.toFixed(4)} * texelM * sqrt(1.0 - c * c));
+  return n * (s.shadowNormalBias + uSlopeTexels * texelM * sqrt(1.0 - c * c));
 }
 #endif
 
