@@ -104,17 +104,22 @@
   white-space: nowrap;
   transition: color 0.25s var(--r-ease-pen);
 }
-.r-nav-link::before {
+/* The highlighter swipe (§5.6.6), ONE rule for the nav and the footer links:
+   scaleX 0 → 1 from the left on `pen`, −1° tilt, `multiply`, 3 px overhang.
+   The ends are cut on the slant of a chisel marker, so the swipe reads as a
+   stroke laid down by hand rather than a rounded selection box. */
+.r-nav-link::before,
+.r-foot-link::before {
   content: "";
   position: absolute;
-  left: -3px;
-  right: -3px;
-  top: calc(50% - 0.55em);
-  height: 1.15em;
+  left: -4px;
+  right: -4px;
+  top: calc(50% - 0.5em);
+  height: 1.1em;
   z-index: -1;
   background: var(--r-hi);
   mix-blend-mode: multiply;
-  border-radius: 1px 3px 2px 4px;
+  clip-path: polygon(3px 0, 100% 0, calc(100% - 3px) 100%, 0 100%);
   transform-origin: 0 50%;
   transform: scaleX(0) rotate(-1deg);
   transition: transform 0.35s var(--r-ease-pen);
@@ -123,7 +128,8 @@
   color: var(--r-ink);
 }
 .r-nav-link:hover::before,
-.r-nav-link[data-force~="hover"]::before {
+.r-nav-link[data-force~="hover"]::before,
+.r-foot-link:hover::before {
   transform: scaleX(1) rotate(-1deg);
 }
 .r-nav-link[aria-current="page"] {
@@ -212,10 +218,15 @@
   width: 5px;
   height: 5px;
 }
+/* STALE sits against the value it qualifies — 6 px after it, on its
+   baseline, in the label face — not out at the column's far edge. */
 .r-hud-state {
-  margin-left: auto;
-  font-size: 9px;
-  letter-spacing: 0.1em;
+  margin-left: 6px;
+  font-family: var(--r-ff-mono), ui-monospace, monospace;
+  font-variation-settings: "wdth" 100;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
   color: var(--r-ink-3);
 }
 .r-nav[data-compact="1"] .r-hud-label {
@@ -331,9 +342,6 @@
     display: flex;
     height: 14px;
     opacity: 1;
-  }
-  .r-hud-col[data-col="mark"] .r-hud-state {
-    margin-left: 2px;
   }
   .r-nav-menu {
     display: inline-flex;
@@ -480,14 +488,18 @@ a.r-menu-row:hover::before,
 a.r-menu-row:active::before {
   transform: scaleX(1) rotate(-0.6deg);
 }
+/* The current row's violet dot hangs in the left gutter, so every label in
+   the list shares one left edge. */
 a.r-menu-row[aria-current="page"]::after {
   content: "";
-  width: 7px;
-  height: 7px;
+  position: absolute;
+  left: -11px;
+  top: calc(50% - 3px);
+  width: 6px;
+  height: 6px;
   border-radius: 999px;
   background: var(--r-violet);
-  margin-left: -4px;
-  order: -1;
+  box-shadow: 0 0 0 1px var(--r-ink);
 }
 .r-menu-row:focus-visible {
   outline: 2px solid var(--r-ink);
@@ -580,23 +592,7 @@ a.r-menu-row[aria-current="page"]::after {
   color: var(--r-ink);
   text-decoration: none;
 }
-.r-foot-link::before {
-  content: "";
-  position: absolute;
-  left: -3px;
-  right: -3px;
-  top: calc(50% - 0.55em);
-  height: 1.15em;
-  z-index: -1;
-  background: var(--r-hi);
-  mix-blend-mode: multiply;
-  transform-origin: 0 50%;
-  transform: scaleX(0) rotate(-1deg);
-  transition: transform 0.35s var(--r-ease-pen);
-}
-.r-foot-link:hover::before {
-  transform: scaleX(1) rotate(-1deg);
-}
+/* .r-foot-link::before is the nav's highlighter rule, shared above. */
 .r-foot-link .ico {
   color: var(--r-ink-3);
   font-size: 13px;
@@ -622,23 +618,66 @@ a.r-menu-row[aria-current="page"]::after {
   letter-spacing: 0.08em;
   color: var(--r-ink-2);
 }
+/* Every app page ends on this deboss, so the note's footprint is reserved
+   HERE rather than as page padding: the band under the footer's last line is
+   at least `--r-demo-h` tall, so the small print scrolls clear of the note,
+   while the wordmark still bleeds off the foot of the page. The deboss is
+   aria-hidden decoration; the note may sit on it. At 1440 the band (0.82 ×
+   252 px) is already taller than the note, so nothing moves; at 390 it grows
+   from 74 px to the note's 104. */
 .r-foot-mark {
   display: block;
   overflow: hidden;
-  padding-top: 8px;
+  padding-top: max(8px, calc(var(--r-demo-h, 0px) - 0.82 * clamp(80px, 17.6vw, 252px)));
   user-select: none;
 }
+/* The deboss bleeds off the foot of the page, and the crop is placed, not
+   approximated. Doto draws on a dot matrix of pitch 0.1 em: row centres at
+   0.05, 0.15 … 0.65 em above the baseline, dots 0.087 em tall, so the only
+   clean cuts are the 0.013 em gaps between rows (pol1/deboss.mjs). The old
+   `translateY(14%)` cut at baseline − 0.053 em, through the middle of the
+   bottom row: half-dots. At line-height 0.82 the line box ends 0.062 em BELOW
+   the baseline (half-leading −0.189 em + ascent 0.947 em of Doto's 1.198 em
+   content box) at 252 px — but 0.070 em at 80 px, where Chrome rounds the
+   ascent and descent to whole pixels. The shift is 0.066 em, between the two,
+   so the crop lands inside the 0.012 em gap that straddles the baseline at
+   every size: measured −0.004 em at 1440 and +0.004 em at 360, 390 and 430,
+   with the last row whole and no sliver of the p's descender row. The ink's
+   side margins measure equal (129.5 px at 1440, 16.0 px at 390 and 360).
+
+   Horizontally the INK is centred, not the box: a Doto glyph's ink starts
+   0.007 em into its 0.6 em advance and ends 0.107 em short of it, so the box
+   centre sits 0.05 em left of the ink's (measured 117 vs 142 px at 1440).
+
+   `--wm-ls` tightens the tracking only when the 4.69 em of ink would come
+   within 16 px of either edge — never below the 80 px floor of §9.4's deboss
+   exception. At 1440 and 430 it is 0; at 390 −2.4 px; at 360 −6.7 px. */
 .r-foot-mark .r-wordmark {
+  --wm-ls: min(0px, calc((100vw - 32px - 4.69em) / 7));
   display: block;
   font-size: clamp(80px, 17.6vw, 252px);
   line-height: 0.82;
-  transform: translateY(14%);
+  letter-spacing: var(--wm-ls);
   text-align: center;
+  translate: calc(0.05em + var(--wm-ls) / 2) 0.066em;
 }
 
 /* ── the demo note (§8.2) ────────────────────────────────────────────────
    A `--r-canary` sticky note, rot −2°, bottom-left, `--r-sh-1`, held on by a
-   strip of tape. It keeps the `Exit demo` button and the line. */
+   strip of tape. It keeps the `Exit demo` button and the line.
+
+   One layout at every width: the title over the line on the left, Exit on the
+   right, centred against them, and the line balanced (`text-wrap: balance`)
+   so it never leaves a one-word widow. Measured (pol1/pill.mjs, offsetHeight
+   before the rotation): 75 px tall at 1440, 73 px at 430 and 390 (two lines),
+   89 px at 360, where "Seeded rows, overprinted" (186 px) no longer fits the
+   176 px column and the line takes three. The old phone strip was 106 px at
+   360 and 390 and 91 px at 430; the old desktop square was 143 px.
+
+   It never covers what it sits over: `DemoPill` publishes its footprint as
+   `--r-demo-h` (bottom offset + rotated height + 8 px); the rule after this
+   block lifts every bottom-sticky bar above it, and `.r-foot-mark` reserves it
+   under the footer's last line. */
 .r-demo {
   position: fixed;
   left: 16px;
@@ -647,8 +686,13 @@ a.r-menu-row[aria-current="page"]::after {
      it, and the menu backdrop (44), the sheet (60) and toasts (70) all sit
      above it. */
   z-index: 41;
-  width: min(272px, calc(100vw - 32px));
-  padding: 18px 16px 10px;
+  display: grid;
+  grid-template-columns: minmax(0, auto) auto;
+  grid-template-rows: auto auto;
+  align-items: center;
+  column-gap: 10px;
+  max-width: calc(100vw - 32px);
+  padding: 10px 6px 11px 16px;
   background: var(--r-canary);
   color: var(--r-ink);
   box-shadow: var(--r-sh-1);
@@ -668,57 +712,73 @@ a.r-menu-row[aria-current="page"]::after {
   box-shadow: 0 0 0 1px rgb(34 29 43 / 0.05);
   rotate: 3deg;
 }
+/* The title is ink: the stencil is the note's voice, not an outcome, and §0
+   keeps red for loss and short alone. */
 .r-demo-title {
+  grid-column: 1;
+  grid-row: 1;
+  margin: 0;
   font-family: var(--r-ff-stencil), Impact, "Arial Narrow", sans-serif;
   font-weight: 800;
-  font-size: 22px;
-  line-height: 0.9;
+  font-size: 18px;
+  line-height: 18px;
   letter-spacing: 0.06em;
-  color: var(--r-short);
+  color: var(--r-ink);
 }
 .r-demo-line {
-  margin: 8px 0 6px;
+  grid-column: 1;
+  grid-row: 2;
+  max-width: 31ch;
+  margin: 4px 0 0;
   font-family: var(--r-ff-mono), ui-monospace, monospace;
   font-variation-settings: "wdth" 100;
   font-size: 11px;
-  line-height: 1.45;
+  line-height: 16px;
   color: var(--r-ink-2);
+  text-wrap: balance;
 }
+/* Exit: the ghost PaperButton, with the close mark set INTO its label rather
+   than in a ruled-off icon square — one control, "× EXIT DEMO", not two. */
 .r-demo .btn {
-  margin-left: -10px;
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  align-self: center;
+}
+.r-demo .btn-ico {
+  flex: 0 0 auto;
+  width: auto;
+  padding-left: 10px;
+  border-right: 0;
+  font-size: 13px;
+}
+.r-demo .btn-label {
+  padding: 0 10px 0 7px;
+}
+.r-demo .btn:hover .btn-ico,
+.r-demo .btn:focus-visible .btn-ico {
+  color: var(--r-ink);
 }
 @media (pointer: coarse) {
   .r-demo .btn {
     --r-btn-h: 44px;
   }
 }
-/* On a phone the note is a strip, not a square: the title and the line on the
-   left, Exit on the right, so it covers about 80 px of the page, not 140. */
 @media (max-width: 639.98px) {
   .r-demo {
-    display: grid;
-    grid-template-columns: 1fr auto;
-    align-items: center;
-    column-gap: 8px;
-    width: calc(100vw - 32px);
-    padding: 12px 8px 10px 14px;
     rotate: -1deg;
+    padding-left: 14px;
   }
   .r-demo-title {
-    grid-column: 1;
-    grid-row: 1;
-    font-size: 18px;
+    font-size: 16px;
+    line-height: 16px;
   }
-  .r-demo-line {
-    grid-column: 1 / span 2;
-    grid-row: 2;
-    margin: 2px 0 0;
-  }
-  .r-demo .btn {
-    grid-column: 2;
-    grid-row: 1;
-    margin-left: 0;
-  }
+}
+
+/* The reservation. A bar pinned to the bottom of the viewport (`sticky
+   bottom-0` — today NewCallForm's commit bar) stands on the note instead of
+   under it. Unlayered, so it beats the utility. 0 px outside demo mode. */
+.r-app .sticky.bottom-0 {
+  bottom: var(--r-demo-h, 0px);
 }
 @keyframes r-demo-in {
   from {

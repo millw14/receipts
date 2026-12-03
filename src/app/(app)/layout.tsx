@@ -4,6 +4,7 @@ import { Footer } from "@/components/chrome/Footer";
 import { Grain } from "@/components/chrome/Grain";
 import { Nav } from "@/components/chrome/Nav";
 import { Providers } from "@/components/Providers";
+import { RING_MASK_VARS } from "@/components/ui/ringMask";
 // The dsys aliases (`.btn`, `.stamp`, `.r-num`, `.perf`, `.ico`, `.ticket`,
 // `.deboss`) on every app route, whether or not a page renders the component
 // that would otherwise import them: this is globals.css's re-export (§8.0).
@@ -42,11 +43,12 @@ import { Host_Grotesk } from 'next/font/google'; const ui = Host_Grotesk({ subse
  *
  * The page is `.r-app`: `--r-paper` with the 16 px dot grid (§8.1), plus the
  * §5.7 grain on the root layout's `#r-grain`, attached here. `font-sans` sits
- * on this element because `--r-ff-ui` is declared here, below <body>.
+ * on this element because `--r-ff-ui` is declared here, below <body>. The §6
+ * hand ring's mask is set here too, built from dsys's `ring` path (ui/ringMask).
  */
 export default function AppLayout({ children }: { children: ReactNode }) {
   return (
-    <div className={`${ui.variable} r-app font-sans flex flex-1 flex-col`}>
+    <div className={`${ui.variable} r-app font-sans flex flex-1 flex-col`} style={RING_MASK_VARS}>
       <Grain />
       <Providers>
         <Nav />

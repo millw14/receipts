@@ -17,10 +17,12 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Suspense, useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
+import { RING_VIEWBOX } from "@/components/ui/ringMask";
 import { useNavClick } from "@/components/ui/useNavClick";
 import { ConnectButton } from "@/components/wallet/ConnectButton";
 import { DotoNum } from "@/design/DotoNum";
 import { Glyph } from "@/design/glyphs/Glyph";
+import { GLYPH_PATHS } from "@/design/glyphs/paths";
 import { PaperButton } from "@/design/PaperButton";
 import { NAV } from "@/design/tokens";
 import { useApi } from "@/lib/client/useApi";
@@ -67,33 +69,63 @@ function isActive(href: string, path: string | null): boolean {
 
 /* ───────────────────────────── HUD ───────────────────────────── */
 
-interface HudData {
+interface IntroWire {
   slot: number;
   solMark: number;
   source: "live" | "cache" | "fallback";
 }
 
-async function fetchHud(): Promise<HudData> {
-  const r = await fetch("/api/intro", { cache: "no-store" });
-  if (!r.ok) throw new Error(`intro ${r.status}`);
-  const j = (await r.json()) as HudData;
-  return { slot: j.slot, solMark: j.solMark, source: j.source };
+/** What the strip prints. `mark` is only ever a number some `live` answer carried. */
+interface HudData {
+  slot: number | null;
+  mark: number | null;
+  state: "live" | "stale" | "absent";
 }
 
 /**
- * The HUD's three states. `live`: ink, with the violet LED. `stale` (the route
- * answered from cache or its documented fallback): the same number in
- * `--r-ink-3`, no LED and a STALE tag — a stale mark is never shown as live
- * (§5.8 rule 2). Absent (no answer yet, or no slot): `DotoNum`'s dash row.
+ * The last mark a `live` answer carried. Module-scoped (one per tab, shared by
+ * the strip and the menu) and written only here, in the fetcher, never during
+ * render.
  */
-function useHud() {
+let lastLiveMark: number | null = null;
+
+const realPrice = (n: number) => Number.isFinite(n) && n > 0;
+
+/**
+ * Only a `live` answer can put a number in the SOL column. The route answers
+ * `cache` when ONE of its two primaries failed, and does not say which: when it
+ * was the mark that failed, `solMark` is §5.8's documented fallback constant
+ * (142.31 against a market at ~68, measured), not a price. So under `cache` the
+ * strip holds the last live mark and tags it STALE; under `fallback`, or before
+ * any live answer has arrived, it prints §7.13's absent dashes. A made-up price
+ * in a receipts product's own header is the one thing the HUD must never show.
+ *
+ * The slot keeps the route's word: a non-zero slot is always a real chain slot
+ * (the RPC's, or the one the Phoenix mark was observed at), and `0` is the
+ * route's "unknown", which prints dashes.
+ */
+async function fetchHud(): Promise<HudData> {
+  const r = await fetch("/api/intro", { cache: "no-store" });
+  if (!r.ok) throw new Error(`intro ${r.status}`);
+  const j = (await r.json()) as IntroWire;
+  const slot = j.slot > 0 ? j.slot : null;
+  if (j.source === "live" && realPrice(j.solMark)) {
+    lastLiveMark = j.solMark;
+    return { slot, mark: j.solMark, state: "live" };
+  }
+  if (j.source === "cache" && lastLiveMark != null) return { slot, mark: lastLiveMark, state: "stale" };
+  return { slot, mark: null, state: slot == null ? "absent" : "stale" };
+}
+
+/**
+ * The HUD's three states. `live`: ink, with the violet LED. `stale`: the held
+ * live mark in `--r-ink-3`, no LED, and a STALE tag set against the value — a
+ * stale mark is never shown as live (§5.8 rule 2). `absent` (no answer yet, or
+ * nothing real to print): `DotoNum`'s dash row.
+ */
+function useHud(): HudData {
   const { data } = useApi<HudData>("hud:intro", fetchHud, { refreshMs: 5_000, maxAgeMs: 4_000 });
-  const live = data?.source === "live";
-  return {
-    slot: data && data.slot > 0 ? data.slot : null,
-    mark: data && Number.isFinite(data.solMark) && data.solMark > 0 ? data.solMark : null,
-    state: !data ? ("absent" as const) : live ? ("live" as const) : ("stale" as const),
-  };
+  return data ?? { slot: null, mark: null, state: "absent" };
 }
 
 function HudSlot({ slot, state }: { slot: number | null; state: string }) {
@@ -142,10 +174,14 @@ function Hud() {
         <span className="r-hud-label" aria-hidden="true">
           {state === "live" ? <span className="live-dot" /> : null}
           SOL
-          {state === "stale" ? <span className="r-hud-state">Stale</span> : null}
         </span>
         <span className="r-hud-val">
           <HudMark mark={mark} state={state} />
+          {state === "stale" && mark != null ? (
+            <span className="r-hud-state" aria-hidden="true">
+              Stale
+            </span>
+          ) : null}
         </span>
       </div>
     </div>
@@ -154,12 +190,12 @@ function Hud() {
 
 /* ───────────────────────────── links ───────────────────────────── */
 
-/** The §6 hand ring, stretched round the current link and drawn on. */
+/** The §6 hand ring — dsys's one `ring` path — stretched round the current link and drawn on. */
 function Ring() {
   return (
-    <svg className="r-nav-ring" viewBox="2.4 3.6 19.2 16.8" preserveAspectRatio="none" aria-hidden="true">
+    <svg className="r-nav-ring" viewBox={RING_VIEWBOX} preserveAspectRatio="none" aria-hidden="true">
       <path
-        d="M20.5 12A8.5 7.4 0 1 1 3.5 12A8.5 7.4 0 1 1 20.5 12A8.5 7.4 0 0 1 20.314 13.539"
+        d={GLYPH_PATHS.ring}
         fill="none"
         stroke="currentColor"
         strokeWidth={1.6}
