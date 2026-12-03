@@ -455,6 +455,19 @@
   mask-mode: alpha;
 }
 
+/*
+ * Inside the host, the stamp is a BLOCK that hugs its text. As an inline-block
+ * it would sit in a line box whose height carries the strut's descent, and the
+ * sub-line's `margin-top` would then measure from that line box rather than from
+ * the stamp's bottom rule — which is the one edge §8.0's 4px is quoted against.
+ * Standalone `.stamp` in app markup keeps its inline-block.
+ */
+.r-stamp > .stamp {
+  display: block;
+  width: fit-content;
+  margin-inline: auto;
+}
+
 .stamp[data-tone="violet"] { --r-stamp-tone: var(--r-stamp-violet); }
 .stamp[data-tone="long"] { --r-stamp-tone: var(--r-stamp-long); }
 .stamp[data-tone="short"] { --r-stamp-tone: var(--r-stamp-short); }
@@ -701,6 +714,7 @@
  * Auditor is four measurable differences, not a second font.
  */
 .r-hand {
+  position: relative;
   font-family: var(--r-ff-hand), cursive;
   font-weight: 400;
   font-size: var(--r-fs-hand);
@@ -730,17 +744,23 @@
 .r-hand[data-revealed="1"] .r-hand-wipe { clip-path: inset(0 0 0 0); }
 .r-hand-tip {
   position: absolute;
+  top: 55%;
+  left: 0;
   width: 3px;
   height: 3px;
   border-radius: 999px;
   background: currentColor;
   opacity: 0;
-  transition: opacity 0.2s linear;
+  transition:
+    left var(--r-hand-dur, 0.6s) var(--r-ease-pen),
+    opacity 0.2s linear;
 }
-.r-hand[data-revealed="1"] .r-hand-tip { opacity: 0; }
+.r-hand[data-revealed="1"] .r-hand-tip { left: 100%; }
 .r-hand[data-writing="1"] .r-hand-tip { opacity: 1; }
+.r-hand[data-revealed="1"]:not([data-writing="1"]) .r-hand-tip { opacity: 0; }
 @media (prefers-reduced-motion: reduce) {
-  .r-hand-wipe { transition-duration: 0.01ms; }
+  .r-hand-wipe,
+  .r-hand-tip { transition-duration: 0.01ms; }
 }
 
 /* Burn (§5.6 item 3), for Doto text that is not a number. `DotoNum` burns its
