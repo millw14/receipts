@@ -37,7 +37,7 @@
  */
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import { Burn } from "@/design/Burn";
-import { DotoNum, splitDotoNum } from "@/design/DotoNum";
+import { DOTO_RUN_CLASS, DotoNum, splitDotoNum } from "@/design/DotoNum";
 import { Hand } from "@/design/Hand";
 import { PaperButton } from "@/design/PaperButton";
 import { PaperLink } from "@/design/PaperLink";
@@ -49,8 +49,17 @@ import { GLYPH_GROUP, GLYPH_NAMES, GLYPH_NOTCHES } from "@/design/glyphs/paths";
 import { attachGrain, buildGrainTile } from "@/design/grain";
 import "@/design/paper.css";
 
-/** The nine aliases of DESIGN §8.0 that `dsys` owns, in the accept's order. */
-const ALIASES = ["btn", "stamp", "stamp-sub", "r-num", "r-num-doto", "perf", "ico", "ticket", "deboss"] as const;
+/**
+ * The nine aliases of DESIGN §8.0 that `dsys` owns, in the accept's order.
+ *
+ * The Doto-run class is IMPORTED rather than spelled. §7.13's single-owner rule
+ * is enforced by `doto-no-dot.test.ts`, which now scans `src/app` too and reads
+ * the class token WITHOUT its leading dot as a second EMITTER; a page that only
+ * needs to SELECT it should not look like one. Every other reference on this page
+ * is already a `.`-prefixed selector, which the test counts as a mention — this
+ * sentence included.
+ */
+const ALIASES = ["btn", "stamp", "stamp-sub", "r-num", DOTO_RUN_CLASS, "perf", "ico", "ticket", "deboss"] as const;
 
 /** The property whose resolved value proves each alias's rule actually applied. */
 const ALIAS_PROOF: Record<(typeof ALIASES)[number], string> = {
@@ -58,7 +67,7 @@ const ALIAS_PROOF: Record<(typeof ALIASES)[number], string> = {
   stamp: "maskImage",
   "stamp-sub": "letterSpacing",
   "r-num": "fontVariantNumeric",
-  "r-num-doto": "fontVariationSettings",
+  [DOTO_RUN_CLASS]: "fontVariationSettings",
   perf: "backgroundImage",
   ico: "strokeWidth",
   ticket: "clipPath",
@@ -420,12 +429,62 @@ export default function DsysView() {
        * 2. Type: the Doto burn at 176u and at 22u, and the hand in both voices.
        * ------------------------------------------------------------------ */}
       <section style={SECTION}>
-        <h2 style={H}>Doto burn · 176u (hero title) and 22u (HUD) · §5.6 item 3</h2>
+        <h2 style={H}>
+          Doto burn · the hero role (176u) and the HUD role (22u) · §5.6 item 3
+        </h2>
+        {/*
+         * §4.3's OWN COPY, not a stand-in. The v1.1 specimen rendered
+         * `<Burn size={132}>Call it.</Burn>` here — beat 1's title, labelled as
+         * the hero's — and its trailing period came out as the sub-baseline dot
+         * cluster §7.13 opens by naming, because nothing enforced the rule on
+         * `Burn`: `doto-no-dot.test.ts` matched no `<Burn>` element, never
+         * scanned `src/app`, and its scanner never reached any JSX at all.
+         * `Receipts,` has a COMMA, which §7.13's table lists as a clean Doto
+         * glyph and which is verified in `312,447,901`.
+         *
+         * `size` is the §5.3 weight bucket and the burn target, NOT a font-size
+         * (the role's `max()` sets that): 132 is what the 176u role resolves to
+         * at a 1440 viewport, which puts it in the >= 64 bucket at wght 760 —
+         * §4.3's stated weight.
+         *
+         * The shipping hero adds `rond={40}`, §5.3's second authorised ROND
+         * value. The specimen leaves it at 0 so accept (2b)'s census of `ROND 40`
+         * call sites stays exactly the two §5.3 authorises — the nav wordmark and
+         * the hero itself — and is not inflated by a dev page.
+         */}
         <div style={{ fontSize: "var(--r-fs-hero-title)", lineHeight: 0.92 }}>
           <Burn size={132} as="div">
-            Call it.
+            Receipts,
           </Burn>
         </div>
+        {/*
+         * A TITLE'S STOP, composed the way DESIGN §4.4 says to compose it: "the
+         * comma is a Doto glyph; the final period is a `.r-dp` span (§7.13),
+         * never a Doto glyph". This is the positive specimen for every beat
+         * title, and `Burn` now throws in development if a caller tries to put
+         * the stop inside the burn instead.
+         *
+         * `marginLeft: 0` overrides `.r-dp`'s `margin: 0 .10em`. That margin is
+         * half of the DECIMAL point's `.36em` advance (§7.13's CSS block) and is
+         * correct between two digits; before a SENTENCE stop it reads as a word
+         * space — 13 px at this size. A beat card wants the same override.
+         */}
+        {/* 84u resolves to 63px at 1440, which is §4.4's 32-63 bucket at wght
+            820 — not the 760 the hero takes. `size` is px here for the same
+            reason it is 132 above. */}
+        <div style={{ fontSize: "var(--r-fs-beat-title)", lineHeight: 0.96, marginTop: 14 }}>
+          <Burn size={63} as="span">
+            Call it
+          </Burn>
+          <span className="r-dp" aria-hidden="true" style={{ marginLeft: 0 }} />
+        </div>
+        {/*
+         * The HUD role. `--r-fs-hud` is `max(calc(22 * var(--r-u)), 18px)` with
+         * `--r-u: 100vw/1920`, so it resolves to the 18px FLOOR at 1440 and
+         * reaches 22px only at exactly 1920 — `size={18}` is the weight bucket
+         * for the viewport the accepts are shot at, and 18px is not "the" HUD
+         * size at any other width.
+         */}
         <div style={{ fontSize: "var(--r-fs-hud)", lineHeight: 1.1, marginTop: 14 }}>
           <Burn size={18} as="div">
             SLOT MARK UTC

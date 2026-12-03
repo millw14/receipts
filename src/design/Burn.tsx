@@ -14,11 +14,16 @@
  * its own digit spans through the same two declarations in `paper.css`, so the
  * two never drift.
  *
+ * GLYPH POLICY. Its children are Doto glyphs, so §7.13's ban on a raw Doto `.`
+ * or `%` applies to them exactly as it applies to a numeral, and `assertDotoText`
+ * (the guard `DotoNum` uses) enforces it in development. A title's stop is a
+ * `.r-dp` span composed BESIDE the burn, per DESIGN §4.4.
+ *
  * React + CSS only (BUILD-PLAN §1 rule 5): the burn is a CSS transition on
  * `font-weight` and `color`, with the pre-state carried by one attribute.
  */
 import { useEffect, useState, type CSSProperties } from "react";
-import { dotoWeight } from "./DotoNum";
+import { assertDotoText, dotoWeight } from "./DotoNum";
 import "./paper.css";
 
 /** §5.5: the glyph-burn stagger. */
@@ -85,6 +90,29 @@ export function Burn({
     const id = requestAnimationFrame(() => setLitText(children));
     return () => cancelAnimationFrame(id);
   }, [children, burn, litText]);
+
+  /*
+   * §7.13's GLYPH POLICY, ENFORCED HERE TOO (RULED 2026-12-03).
+   *
+   * Until today this component had no throw of any kind, and `doto-no-dot.test.ts`
+   * matched no `<Burn>` element however it was written, so the one rule §7.13
+   * opens by naming — Doto draws a trailing period as a sub-baseline dot cluster —
+   * was unenforced on the LARGEST type in the product: §4.3's hero title and all
+   * five §4.4 beat titles render through this component. The specimen in
+   * `dev/_views/dsys.tsx` shipped the artefact for exactly that reason.
+   *
+   * It is deliberately a throw and not a silent substitution. Substituting here
+   * would duplicate the policy in a second place — the drift §7.13's single-owner
+   * rule exists to prevent — and would make the source-text half of the test a
+   * false-positive generator, since `<Burn>Call it.</Burn>` would then be safe.
+   * One policy, one owner, and the caller composes the stop that DESIGN §4.4
+   * already tells it to compose.
+   *
+   * The check runs AFTER the hooks on purpose: a `throw` before them is a
+   * conditional hook call to `react-hooks/rules-of-hooks`, and the rule is right —
+   * the path that throws must not change the hook order on the path that does not.
+   */
+  assertDotoText(children, "Burn");
 
   const chars = [...children];
 

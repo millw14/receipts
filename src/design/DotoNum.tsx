@@ -92,6 +92,47 @@ export const ABSENT_READING = "unavailable";
 const WORD_UNITS = new Set<string>(["USDC", "SOL", "bps", "bp"]);
 
 /**
+ * The class every Doto digit run carries.
+ *
+ * It is exported, and a token this small is exported for a reason: §7.13's
+ * single-owner rule is enforced by `__tests__/doto-no-dot.test.ts`, which asserts
+ * that exactly ONE module under the scanned roots spells the bare token. Anything
+ * that needs to SELECT the class — a dev probe's `querySelector`, an accept's
+ * alias list — writes `.${DOTO_RUN_CLASS}` or imports this constant, so a second
+ * bare spelling in the tree means a second EMITTER and not a mention.
+ */
+export const DOTO_RUN_CLASS = "r-num-doto";
+
+/**
+ * §7.13's two banned characters, in one guard that BOTH Doto renderers use.
+ *
+ * Doto is a dot-matrix face whose punctuation does not survive at display sizes:
+ * a trailing period draws as a sub-baseline dot cluster and `%` as a shape close
+ * to `X`. The policy was enforced here for numerals from the start; it was
+ * UNENFORCED for Doto TEXT until 2026-12-03, because `Burn` carried no throw and
+ * `doto-no-dot.test.ts` matched no `<Burn>` element. §4.3's hero title and every
+ * §4.4 beat title go through `Burn`, so the largest type in the product was the
+ * one place the rule could not fail. Both halves now call this.
+ *
+ * DEV only: a throw is an author-time instrument, and a production surface that
+ * has already shipped a mangled stop is better than a production surface that
+ * white-screens. `splitDotoNum`'s MALFORMED-STRING throw is a different animal
+ * and stays unconditional — a malformed string has no correct rendering at all.
+ */
+export function assertDotoText(text: string, where: string): void {
+  if (!DEV || !/[.%]/.test(text)) return;
+  throw new Error(
+    `${where}: Doto may never render '.' or '%' (DESIGN §7.13). Got ${JSON.stringify(text)}. ` +
+      `Substitute instead: a decimal point OR a sentence stop is a ` +
+      `<span className="r-dp" aria-hidden="true" /> — one Doto dot cell, sitting ON the ` +
+      `baseline — and '%' is Martian Mono 500 at 0.62em. A NUMBER goes through <DotoNum>, ` +
+      `which does both for you. A TITLE composes its own stop, which is what DESIGN §4.4 ` +
+      `means by "the comma is a Doto glyph; the final period is a .r-dp span, never a Doto ` +
+      `glyph": write <Burn>Call it</Burn><span className="r-dp" aria-hidden="true" />.`,
+  );
+}
+
+/**
  * THE MECHANICAL `frac` RULE (§7.13), as a pure function of (value, unit).
  *
  * In order, first match wins:
@@ -259,12 +300,8 @@ export function splitDotoNum(value: number | string | null, o: SplitOptions = {}
   }
   if (unit) runs.push({ t: "mono", s: unit });
 
-  if (DEV) {
-    for (const r of runs) {
-      if (r.t === "doto" && /[.%]/.test(r.s)) {
-        throw new Error(`splitDotoNum: a Doto run may never contain '.' or '%'. Got ${JSON.stringify(r.s)}.`);
-      }
-    }
+  for (const r of runs) {
+    if (r.t === "doto") assertDotoText(r.s, "splitDotoNum: a Doto run");
   }
   return runs;
 }
@@ -306,7 +343,7 @@ function DotoRunSpan({
   roll: boolean;
   sign: boolean;
 }) {
-  const cls = sign ? "r-num-doto r-num-sign" : "r-num-doto";
+  const cls = sign ? `${DOTO_RUN_CLASS} r-num-sign` : DOTO_RUN_CLASS;
   if (!burn && !roll) {
     return (
       <span aria-hidden="true" className={cls}>
