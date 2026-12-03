@@ -17,8 +17,14 @@ import { describe, expect, it } from 'vitest';
 import {
   FLAT_Y, FLAT_Z0, GND_R, HANG_Y1, HANG_Z, LIP_APEX_Y, LIP_R,
   PRINT_FRONT_CLAMP, PRINT_FRONT_START, S_HANG_BOTTOM, S_HANG_TOP, S_START, S_TEAR,
-  printFrontAt, tapePathAt,
+  FLAT_Z1, TAPE_HALF, TAPE_T, TEAR_DEPTH, TEAR_TEETH, createTapeKit, printFrontAt,
+  tapePathAt,
 } from './tape';
+import * as THREE from 'three';
+import { createMats } from '../materials/InkPaperMaterial';
+import { TICK_COUNT, TICK_EVERY, TICK_W, TICK_X, TICK_X0, tickLabels } from './printBlocks';
+import { storyFrom } from '../story';
+import { INTRO_SHOT } from '../types';
 
 const DEG = 180 / Math.PI;
 /** The exact crease: the lip curl's entry is at z −0.6 on r 0.9 about z 0, so cos th0 = −2/3. */
@@ -136,5 +142,75 @@ describe('tape: §1.4’s authored front tween and its clamp', () => {
     for (const T of [19.4, 25.4, 26.3, 48.6, 1e6]) {
       expect(printFrontAt(T)).toBe(PRINT_FRONT_CLAMP);
     }
+  });
+});
+
+/**
+ * The time ticks print ON the tape, so their footprint is graded here against the tape's edge.
+ * kitA3: the quads ran 0.6 m past the near edge at x −4.0 and every one printed `candles[0].t`.
+ */
+describe('printBlocks: §1.4’s time ticks on the tape', () => {
+  it('labels tick i with candles[5i].t — eight different times, not one repeated', () => {
+    const st = storyFrom(INTRO_SHOT.solMark, Date.parse(INTRO_SHOT.at));
+    const labels = tickLabels(st);
+    expect(labels).toHaveLength(TICK_COUNT);
+    labels.forEach((t, i) => expect(t).toBe(st.candles[i * TICK_EVERY].t));
+    expect(new Set(labels).size).toBe(TICK_COUNT);
+  });
+
+  it('prints em dashes for a missing candle, never a borrowed time', () => {
+    expect(tickLabels({ candles: [] })).toEqual(new Array(TICK_COUNT).fill('——:——'));
+  });
+
+  it('keeps every quad 0.1 m inside the near edge and clear of the candle bodies', () => {
+    expect(TICK_X0).toBeGreaterThanOrEqual(-TAPE_HALF + 0.1 - 1e-12);
+    expect(TICK_X0).toBeLessThanOrEqual(TICK_X);       // the label starts on the margin
+    expect(TICK_X0 + TICK_W).toBeLessThanOrEqual(-0.5); // candle bodies are x −0.5..0.5
+  });
+});
+
+/**
+ * One sheet, one rule. kitA3: the outline was EdgesGeometry over the whole 0.02 m sheet, so
+ * every edge and the tear carried a second rule along the BACK face, 2 cm from the first.
+ */
+describe('tape: the outline is the printable face’s, drawn once', () => {
+  const tape = createTapeKit(createMats());
+  const segs: Array<[THREE.Vector3, THREE.Vector3]> = [];
+  tape.outlines?.traverse((o) => {
+    const g = (o as THREE.Mesh).geometry as THREE.BufferGeometry | undefined;
+    const st = g?.getAttribute('instanceStart') as THREE.InterleavedBufferAttribute | undefined;
+    const en = g?.getAttribute('instanceEnd') as THREE.InterleavedBufferAttribute | undefined;
+    if (!st || !en) return;
+    for (let i = 0; i < st.count; i += 1) {
+      segs.push([new THREE.Vector3().fromBufferAttribute(st, i), new THREE.Vector3().fromBufferAttribute(en, i)]);
+    }
+  });
+  const onFlat = (v: THREE.Vector3) => v.z > FLAT_Z0 + 0.01;
+  const back = FLAT_Y - TAPE_T;
+
+  it('has no rule on the flat run’s back face', () => {
+    expect(segs.length).toBeGreaterThan(0);
+    const onBack = segs.filter(([a, b]) => onFlat(a) && onFlat(b)
+      && Math.abs(a.y - back) < 1e-4 && Math.abs(b.y - back) < 1e-4);
+    expect(onBack).toHaveLength(0);
+  });
+
+  it('draws each flat edge once, at the printable face', () => {
+    for (const x of [-TAPE_HALF, TAPE_HALF]) {
+      const edge = segs.filter(([a, b]) => onFlat(a) && onFlat(b)
+        && Math.abs(a.x - x) < 1e-4 && Math.abs(b.x - x) < 1e-4);
+      expect(edge.length).toBeGreaterThan(0);
+      for (const [a, b] of edge) { expect(a.y).toBeCloseTo(FLAT_Y, 4); expect(b.y).toBeCloseTo(FLAT_Y, 4); }
+    }
+  });
+
+  it('draws the tear as one zigzag, with no straight rule across the valleys', () => {
+    const tips = segs.filter(([a, b]) => Math.abs(a.z - FLAT_Z1) < 1e-4 || Math.abs(b.z - FLAT_Z1) < 1e-4);
+    expect(tips).toHaveLength(2 * TEAR_TEETH);
+    const vz = FLAT_Z1 - TEAR_DEPTH;
+    const across = segs.filter(([a, b]) => Math.abs(a.z - vz) < 1e-4 && Math.abs(b.z - vz) < 1e-4);
+    expect(across).toHaveLength(0);
+    // Two flanks per tooth and nothing else: every tip segment is on the printable face.
+    for (const [a, b] of tips) { expect(a.y).toBeCloseTo(FLAT_Y, 4); expect(b.y).toBeCloseTo(FLAT_Y, 4); }
   });
 });

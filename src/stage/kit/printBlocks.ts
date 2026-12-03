@@ -35,7 +35,8 @@
  *   - the imprint's reveal is a uniform alpha ramp over a canvas whose speckle is baked in,
  *     not §1.4's per-pixel Worley threshold: there is no threshold uniform on the decal path.
  *   - §1.4's "fade in over 0.4 m of front with feed(6) stepping" is a 2 %-of-span ramp.
- *   - the ticks' per-tick reveal is a per-instance SCALE, not a per-instance shader attribute.
+ *   - the ticks' per-tick reveal is a per-tick vertex SCALE in one merged draw, not a
+ *     per-instance shader attribute.
  */
 import * as THREE from 'three';
 import { splitDotoNum, dotoWeight, type DotoRun } from '@/design/DotoNum';
@@ -75,12 +76,37 @@ export const B2_LINES = 5;
 export const B2_PITCH = 2.0;
 export const B2_CAP = 1.1;
 
-/** §1.4: the ticks sit at x −3.6, "beside every 5th candle". 40 candles gives eight. */
+/**
+ * §1.4: the ticks sit at x −3.6, "beside every 5th candle". 40 candles gives eight.
+ *
+ * x −3.6 is the print margin (`PRINT_W` leaves 0.4 m each side of the 8 m tape), and the label
+ * is LEFT-ALIGNED on it, reading inward toward its candle. Until kitA3 the quad was 2.0 m wide
+ * CENTRED on −3.6, so it ran from x −4.6 — 0.6 m past the tape's near edge at −4.0. `mat`'s
+ * decal is opaque paper wherever the canvas is bare, so every tick printed a paper notch over
+ * the ground and through the near-edge outline (the K4 hairline and the K6 aerial both show
+ * eight of them). The quad now starts at `TICK_X0`, 0.1 m inside that edge.
+ */
 export const TICK_X = -3.6;
 export const TICK_EVERY = 5;
 export const TICK_COUNT = Math.ceil(CANDLE_COUNT / TICK_EVERY);
-export const TICK_W = 2.0;
+/** The quad's outer (−X) edge: 0.1 m inside the tape's near edge at x −4.0. */
+export const TICK_X0 = -TAPE_W / 2 + 0.1;
+/** The quad's width across the tape: x −3.9 .. −1.5, clear of the candle bodies at |x| <= 0.5. */
+export const TICK_W = 2.4;
 export const TICK_L = 0.9;
+/** The label's font size, metres. 0.62 of `TICK_L`, the size the shared canvas drew at. */
+export const TICK_FONT_M = 0.62 * TICK_L;
+/** The atlas: all eight labels on one 1024 × 256 canvas, four across and two down. */
+const TICK_COLS = 4;
+const TICK_ROWS = Math.ceil(TICK_COUNT / TICK_COLS);
+
+/**
+ * Tick i's label: the time of the candle it stands beside, `candles[5i].t` (§1.4 `{hh:mm}`).
+ * §1.4's absent-value rule: a missing candle prints em dashes, never a silently wrong time.
+ */
+export function tickLabels(st: Pick<StoryValues, 'candles'>): string[] {
+  return Array.from({ length: TICK_COUNT }, (_, i) => st.candles[i * TICK_EVERY]?.t ?? '——:——');
+}
 
 /**
  * §1.3's candle stations, `z_i = 34 + 1.1·i`, so candle 0 is at z 34 and candle 31 at 68.1.
@@ -129,8 +155,8 @@ interface Sheet {
   ppm: number;
 }
 
-function sheet(worldW: number, worldL: number, label: string): Sheet {
-  const [w, h] = sizeFor(worldW, worldL);
+function sheet(worldW: number, worldL: number, label: string, px?: readonly [number, number]): Sheet {
+  const [w, h] = px ?? sizeFor(worldW, worldL);
   const canvas = document.createElement('canvas');
   canvas.width = w;
   canvas.height = h;
@@ -507,18 +533,43 @@ export function createPrintBlocksKit(
     label(ctx, ' · PHOENIX MARK', x, y, Math.round(px * 0.72));
   };
 
-  const drawTick = (sh: Sheet, _dd: IntroData, st: StoryValues) => {
+  /**
+   * The eight tick labels, one atlas cell each (`TICK_COLS` × `TICK_ROWS` on 1024 × 256).
+   *
+   * Tick i prints `candles[5i].t`, the candle it stands beside. Until kitA3 one shared canvas
+   * drew `candles[0].t` and the instanced quad repeated it, so the K6 aerial read `23:20`
+   * eight times down a 40-minute series.
+   *
+   * §5.10 puts `:` in Martian Mono, and `splitDotoNum` has no clock grammar —
+   * `splitDotoNum('12:34')` throws by design — so a time label is a mono string, not a Doto
+   * numeral. Everything outside the glyphs stays `clearRect` transparent.
+   *
+   * A cell is 256 × 128 px for 2.4 × 0.9 m, so its texels are not square (106.7 px/m across,
+   * 142.2 along). The labels are set in along-tape pixels and squeezed across by the ratio,
+   * so the glyphs keep their proportions on the road.
+   */
+  const drawTicks = (sh: Sheet, _dd: IntroData, st: StoryValues) => {
     void _dd;
     clear(sh);
     const { ctx, canvas } = sh;
-    // One shared canvas for all eight ticks: §5.10 puts `:` in Martian Mono, and
-    // `splitDotoNum` has no clock grammar — `splitDotoNum('12:34')` throws by design — so a
-    // time label is a mono string, not a Doto numeral. The time itself comes from the story's
-    // own candle series so the labels are the candles' times.
-    const t = st.candles[0]?.t ?? '00:00';
-    ctx.textAlign = 'center';
-    label(ctx, t, canvas.width / 2, Math.round(canvas.height * 0.76), Math.round(canvas.height * 0.62));
-    ctx.textAlign = 'left';
+    const cw = canvas.width / TICK_COLS;
+    const ch = canvas.height / TICK_ROWS;
+    const ppmX = cw / TICK_W;
+    const ppmZ = ch / TICK_L;
+    const x0 = (TICK_X - TICK_X0) * ppmZ;          // the margin, in along-tape px
+    const room = (TICK_W - (TICK_X - TICK_X0) - 0.2) * ppmZ;
+    const base = Math.round(ch * 0.76);
+    tickLabels(st).forEach((t, i) => {
+      const c = i % TICK_COLS;
+      const r = Math.floor(i / TICK_COLS);
+      ctx.setTransform(ppmX / ppmZ, 0, 0, 1, c * cw, r * ch);
+      let px = Math.round(TICK_FONT_M * ppmZ);
+      ctx.font = canvasFont('mono', 500, px);
+      const wide = ctx.measureText(t).width;
+      if (wide > room) px = Math.floor((px * room) / wide);
+      label(ctx, t, x0, base, px);
+    });
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
   };
 
   const drawResult = (sh: Sheet, _dd: IntroData, st: StoryValues) => {
@@ -586,8 +637,9 @@ export function createPrintBlocksKit(
     own: { value: number } | null,
     draw: Block['draw'],
     count = 0,
+    px?: readonly [number, number],
   ): Block => {
-    const sh = sheet(w, l, row > 0 || id === 'b2' ? `${id}${row}` : id);
+    const sh = sheet(w, l, row > 0 || id === 'b2' ? `${id}${row}` : id, px);
     draw(sh, live, story);
     sh.tex.needsUpdate = true;
     const mat = m.make({
@@ -690,27 +742,76 @@ export function createPrintBlocksKit(
   const entryB = mkReveal('entry', drawEntry);
   const resultB = mkReveal('result', drawResult);
 
-  // The ticks: ONE instanced draw for all eight, with the per-tick reveal carried as the
-  // instance's SCALE. §9.3 rule 7 wants >= 6 identical copies instanced, and `mat`'s decal
-  // mask is a uniform, so a per-instance shader reveal is not available on the shipped
-  // material — the geometric gate is the honest substitute and it is per-tick, as the
-  // contract's `i` requires.
-  const tickGeo = roadQuad(TICK_X, TICK_W, -TICK_L / 2, TICK_L / 2);
-  const [ts0, ts1, tickOwn] = privateSpan(TICK_L);
-  const ticksB = add('ticks', 0, tickGeo, TICK_W, TICK_L, ts0, ts1, tickOwn, drawTick, TICK_COUNT);
-  const ticks = ticksB.mesh as THREE.InstancedMesh;
-  tickOwn.value = ts0 + TICK_L;        // the shared front is fully past; the scale is the gate
-  const tickMx = new THREE.Matrix4();
+  /*
+   * The ticks: ONE draw for all eight, as one merged geometry of eight quads over one atlas.
+   *
+   * They were an `InstancedMesh` of one quad, which is why all eight printed the same label:
+   * instances share UVs, and `mat`'s shader has no per-instance UV offset to pick a cell
+   * with. Eight quads in one buffer, each mapped to its own cell, keep the single draw and
+   * give each tick its own candle's time.
+   *
+   * The per-tick reveal stays geometric — `mat`'s decal mask is a uniform, so there is no
+   * per-tick shader reveal on the shipped material. `setReveal('ticks', k, i)` rewrites tick
+   * i's four vertices scaled by k about its own margin point (TICK_X, candleZ(5i)); k 0 is a
+   * zero-area quad that rasterises nothing. The old instance scale was about x 0, so a tick
+   * at k 0.5 stood at x −1.8 and slid out from under the candles as it grew.
+   *
+   * DEPTH. The quad is opaque paper wherever the canvas is bare, and the tape's near-edge
+   * outline runs 0.1 m outside it — under a pixel at K4. So the ticks write NO depth, and they
+   * draw at renderOrder 0.5: after the tape and every other renderOrder-0 opaque (the
+   * `oldRoads.ts` lesson: a decal that leaves no depth behind is painted over by a road that
+   * sorts after it), before the outlines at `OUTLINE_RENDER_ORDER` 1. Their depth TEST is
+   * untouched, so a candle or a figure in front of a tick still hides it.
+   */
+  const tickPos = new Float32Array(TICK_COUNT * 12);
+  const tickUv = new Float32Array(TICK_COUNT * 8);
+  const tickIdx: number[] = [];
+  for (let i = 0; i < TICK_COUNT; i += 1) {
+    const c = i % TICK_COLS;
+    const r = Math.floor(i / TICK_COLS);
+    const u0 = c / TICK_COLS;
+    const u1 = (c + 1) / TICK_COLS;
+    const vFar = 1 - r / TICK_ROWS;          // the cell's top row (CanvasTexture flips Y)
+    const vNear = 1 - (r + 1) / TICK_ROWS;
+    // roadQuad's corner order: near-left, near-right, far-right, far-left.
+    tickUv.set([u0, vNear, u1, vNear, u1, vFar, u0, vFar], i * 8);
+    const o = i * 4;
+    tickIdx.push(o, o + 1, o + 2, o, o + 2, o + 3);
+  }
+  const tickGeo = new THREE.BufferGeometry();
+  const tickPosAttr = new THREE.BufferAttribute(tickPos, 3);
+  tickPosAttr.setUsage(THREE.DynamicDrawUsage);
+  tickGeo.setAttribute('position', tickPosAttr);
+  tickGeo.setAttribute('normal', new THREE.Float32BufferAttribute(
+    Array.from({ length: TICK_COUNT * 4 }, () => [0, 1, 0]).flat(), 3));
+  tickGeo.setAttribute('uv', new THREE.BufferAttribute(tickUv, 2));
+  tickGeo.setIndex(tickIdx);
   const writeTicks = () => {
     for (let i = 0; i < TICK_COUNT; i += 1) {
       const k = tickReveals[i];
-      tickMx.makeScale(k, 1, k);
-      tickMx.setPosition(0, 0, candleZ(i * TICK_EVERY));
-      ticks.setMatrixAt(i, tickMx);
+      const zc = candleZ(i * TICK_EVERY);
+      const xa = TICK_X + k * (TICK_X0 - TICK_X);
+      const xb = TICK_X + k * (TICK_X0 + TICK_W - TICK_X);
+      const za = zc - k * (TICK_L / 2);
+      const zb = zc + k * (TICK_L / 2);
+      tickPos.set([xa, DECAL_Y, zb, xb, DECAL_Y, zb, xb, DECAL_Y, za, xa, DECAL_Y, za], i * 12);
     }
-    ticks.instanceMatrix.needsUpdate = true;
+    tickPosAttr.needsUpdate = true;
   };
+  // Bound the FULL-size layout once; a reveal only shrinks a quad inside it.
+  tickReveals.fill(1);
   writeTicks();
+  tickGeo.computeBoundingBox();
+  tickGeo.computeBoundingSphere();
+  tickReveals.fill(0);
+  writeTicks();
+  const [ts0, ts1, tickOwn] = privateSpan(TICK_L);
+  const ticksB = add('ticks', 0, tickGeo, TICK_W * TICK_COLS, TICK_L * TICK_ROWS, ts0, ts1, tickOwn,
+    drawTicks, 0, [CANVAS_MAX_W, CANVAS_MAX_H]);
+  tickOwn.value = ts0 + TICK_L;        // the private front is fully past; the geometry is the gate
+  const tickMat = ticksB.mesh.material as THREE.Material;
+  tickMat.depthWrite = false;
+  ticksB.mesh.renderOrder = 0.5;
 
   // ---- anchors ---------------------------------------------------------------------------
   const mid = (sp: readonly [number, number]) => (sp[0] + sp[1]) / 2;
@@ -749,8 +850,10 @@ export function createPrintBlocksKit(
    */
   void ensureCanvasFonts().then(redrawAll).catch(() => {});
 
+  // Index count / 3 per draw, times its instances: the ticks are one draw of eight quads.
   const triangles = blocks.reduce(
-    (n, b) => n + 2 * (b.mesh instanceof THREE.InstancedMesh ? b.mesh.count : 1),
+    (n, b) => n + ((b.mesh.geometry.index?.count ?? 0) / 3)
+      * (b.mesh instanceof THREE.InstancedMesh ? b.mesh.count : 1),
     0,
   );
 

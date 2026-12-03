@@ -21,7 +21,8 @@ import { describe, expect, it } from 'vitest';
 import { createMats } from '../materials/InkPaperMaterial';
 import {
   ARC_CY, ARC_CZ, ARC_R, CROWN_Y, DEPTH, FOOT, FOOT_INSET, FRONT_TOP_Y, HALF_W,
-  LID_SEAM_Z, BARREL_R, DOT_PROUD, REAR_TOP_Y, UNDERSIDE_Y, createPrinterKit,
+  LID_SEAM_Z, BARREL_R, DOT_PROUD, REAR_TOP_Y, SLOT_W, SLOT_Z0, SLOT_Z1, THROAT_Y,
+  UNDERSIDE_Y, createPrinterKit,
 } from './printer';
 
 /** The distinct (x, z) of every body vertex standing on the ground — i.e. the four feet. */
@@ -66,10 +67,10 @@ describe('printer: §1.3 note 10, the four feet inset 0.6 from the body’s x an
     // the failure mode is "something protrudes", not "this number changed".
     expect(box.min.z).toBeGreaterThanOrEqual(-DEPTH - 1e-6);
     expect(box.min.y).toBeCloseTo(0, 6);                         // the feet reach the ground
-    // The two side faces are not the x extremes and are not meant to be: cue 7's seam rib
-    // stands 0.02 proud of both panels and cue 6's badge dots stand DOT_PROUD off the left
-    // one, so the box is HALF_W + 0.02 on the right and −(HALF_W + DOT_PROUD) on the left.
-    expect(box.max.x).toBeCloseTo(HALF_W + 0.02, 6);
+    // The right panel IS the x extreme: cue 7's seam is a flush scribe since kitA3, not the
+    // 0.02-proud rib that stepped the K0 silhouette, so nothing stands off it. Cue 6's badge
+    // dots stand DOT_PROUD off the left panel, so the box is −(HALF_W + DOT_PROUD) there.
+    expect(box.max.x).toBeCloseTo(HALF_W, 6);
     expect(box.min.x).toBeCloseTo(-(HALF_W + DOT_PROUD), 6);
   });
 
@@ -135,5 +136,47 @@ describe('printer: the top arc, §1.3’s r 17.8 about (0, −3.91, −12.2)', (
     expect(after.min.toArray()).toEqual(before.min.toArray());
     expect(after.max.toArray()).toEqual(before.max.toArray());
     printer.setLod(0);
+  });
+});
+
+/**
+ * The slot throat's four walls face INTO the throat. kitA3: all four were wound outward, so at
+ * FrontSide the rear wall a K0 lens sees between the lips was culled and the slot showed sky.
+ */
+describe('printer: cue 4’s slot throat is wound inward', () => {
+  const printer = createPrinterKit(createMats());
+  let body: THREE.Mesh | null = null;
+  printer.root.traverse((o) => { if (o.name === 'printer.bodyMesh') body = o as THREE.Mesh; });
+
+  /** Summed geometric normal of every body triangle whose three vertices satisfy `on`. */
+  const faceNormal = (on: (v: THREE.Vector3) => boolean): THREE.Vector3 => {
+    const g = (body as unknown as THREE.Mesh).geometry;
+    const pos = g.getAttribute('position');
+    const idx = g.index;
+    const n = new THREE.Vector3();
+    const [a, b, c] = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
+    const tris = idx ? idx.count / 3 : pos.count / 3;
+    for (let t = 0; t < tris; t += 1) {
+      const i = idx ? [idx.getX(3 * t), idx.getX(3 * t + 1), idx.getX(3 * t + 2)] : [3 * t, 3 * t + 1, 3 * t + 2];
+      a.fromBufferAttribute(pos, i[0]); b.fromBufferAttribute(pos, i[1]); c.fromBufferAttribute(pos, i[2]);
+      if (![a, b, c].every(on)) continue;
+      n.add(new THREE.Vector3().subVectors(b, a).cross(new THREE.Vector3().subVectors(c, a)));
+    }
+    return n;
+  };
+  const hs = SLOT_W / 2;
+  const inThroat = (v: THREE.Vector3) => Math.abs(v.x) <= hs + 1e-6 && v.y >= THROAT_Y - 1e-6 && v.y < FRONT_TOP_Y + 1;
+  const eps = 1e-6;
+
+  it('rear wall +Z, forward wall −Z', () => {
+    expect(faceNormal((v) => inThroat(v) && Math.abs(v.z - SLOT_Z1) < eps).z).toBeGreaterThan(0);
+    expect(faceNormal((v) => inThroat(v) && Math.abs(v.z - SLOT_Z0) < eps).z).toBeLessThan(0);
+  });
+
+  it('the +X end faces −X and the −X end faces +X; the floor faces +Y', () => {
+    const between = (v: THREE.Vector3) => v.z <= SLOT_Z0 + eps && v.z >= SLOT_Z1 - eps;
+    expect(faceNormal((v) => inThroat(v) && between(v) && Math.abs(v.x - hs) < eps).x).toBeLessThan(0);
+    expect(faceNormal((v) => inThroat(v) && between(v) && Math.abs(v.x + hs) < eps).x).toBeGreaterThan(0);
+    expect(faceNormal((v) => between(v) && Math.abs(v.y - THROAT_Y) < eps).y).toBeGreaterThan(0);
   });
 });

@@ -547,19 +547,29 @@ export function createPrinterKit(m: Mats): PrinterKit {
   {
     const yF = filletY(SLOT_Z0);
     const yR = topArcY(SLOT_Z1);
+    /*
+     * WINDING (kitA3). `Mesher.quad` takes its normal from (b − a) × (c − a), and the four
+     * walls below were all written inside-out until kitA3: forward +Z, rear −Z, right end +X,
+     * left end −X — every one facing OUT of the throat. With the body at FrontSide the rear
+     * wall, the one a K0 lens sees between the two lips, was culled, and the slot showed the
+     * hollow shell's culled interior and then the SKY: a pale lilac bar along the tear bar
+     * that read as flecks between the teeth. Hiding the 36 teeth left the bar in place, which
+     * is how it was traced to the throat and not to the teeth. Each wall now faces INTO the
+     * throat; the floor was already +Y.
+     */
     // Forward wall, inner face toward −Z (into the throat).
-    body.quad(V(halfSlot, yF, SLOT_Z0), V(-halfSlot, yF, SLOT_Z0),
-      V(-halfSlot, THROAT_Y, SLOT_Z0), V(halfSlot, THROAT_Y, SLOT_Z0));
+    body.quad(V(halfSlot, THROAT_Y, SLOT_Z0), V(-halfSlot, THROAT_Y, SLOT_Z0),
+      V(-halfSlot, yF, SLOT_Z0), V(halfSlot, yF, SLOT_Z0));
     // Rear wall, inner face toward +Z. This is the plane that reads as the dark aperture at
     // K0: the sun's azimuth is behind-left all the way to T 34, so a +Z face is a back face
     // and takes §1.7's deepest ink.
-    body.quad(V(-halfSlot, yR, SLOT_Z1), V(halfSlot, yR, SLOT_Z1),
-      V(halfSlot, THROAT_Y, SLOT_Z1), V(-halfSlot, THROAT_Y, SLOT_Z1));
-    // The two ends of the aperture.
-    body.quad(V(halfSlot, yF, SLOT_Z0), V(halfSlot, THROAT_Y, SLOT_Z0),
-      V(halfSlot, THROAT_Y, SLOT_Z1), V(halfSlot, yR, SLOT_Z1));
-    body.quad(V(-halfSlot, THROAT_Y, SLOT_Z0), V(-halfSlot, yF, SLOT_Z0),
-      V(-halfSlot, yR, SLOT_Z1), V(-halfSlot, THROAT_Y, SLOT_Z1));
+    body.quad(V(-halfSlot, THROAT_Y, SLOT_Z1), V(halfSlot, THROAT_Y, SLOT_Z1),
+      V(halfSlot, yR, SLOT_Z1), V(-halfSlot, yR, SLOT_Z1));
+    // The two ends of the aperture: the +X end faces −X and the −X end faces +X.
+    body.quad(V(halfSlot, yR, SLOT_Z1), V(halfSlot, THROAT_Y, SLOT_Z1),
+      V(halfSlot, THROAT_Y, SLOT_Z0), V(halfSlot, yF, SLOT_Z0));
+    body.quad(V(-halfSlot, THROAT_Y, SLOT_Z1), V(-halfSlot, yR, SLOT_Z1),
+      V(-halfSlot, yF, SLOT_Z0), V(-halfSlot, THROAT_Y, SLOT_Z0));
     // Floor.
     body.quad(V(-halfSlot, THROAT_Y, SLOT_Z0), V(halfSlot, THROAT_Y, SLOT_Z0),
       V(halfSlot, THROAT_Y, SLOT_Z1), V(-halfSlot, THROAT_Y, SLOT_Z1));
@@ -598,19 +608,14 @@ export function createPrinterKit(m: Mats): PrinterKit {
   const seamY = topArcY(LID_SEAM_Z);
   for (const sx of [-1, 1]) barrel(body, sx * BARREL_X, seamY, LID_SEAM_Z, BARREL_R, BARREL_L);
 
-  // ---- cue 7: the panel seam scribed on both side panels, z 0 .. −19 ---------------------
-  // Note 11 calls for a scribe for the full depth. Modelled as a 0.02-proud rib rather than a
-  // cut groove: at every key that sees a panel the printer is >= 20 m away, where the rib and
-  // a groove differ only in which side of the line catches the sun, and the rib puts two real
-  // EdgesGeometry lines into the merged 1.1 px outline for 24 triangles.
-  for (const sx of [-1, 1]) {
-    const xOuter = sx * (HALF_W + 0.02);
-    const xInner = sx * HALF_W;
-    body.box(
-      V(Math.min(xOuter, xInner), PANEL_SEAM_Y - GROOVE / 2, -DEPTH),
-      V(Math.max(xOuter, xInner), PANEL_SEAM_Y + GROOVE / 2, 0),
-    );
-  }
+  // ---- cue 7: the panel seam on both side panels, z −0.06 .. −19 --------------------------
+  // Note 11 calls for a scribe for the full depth. It is a FLUSH scribe — one outline segment
+  // per panel, appended to the merged outline below — and no geometry. Until kitA3 it was a
+  // 0.02-proud rib box, and a proud rib breaks the panel's silhouette wherever the panel is
+  // the silhouette: at K0 the right panel's rear edge stepped out 1–2 device px over the
+  // rib's 0.06 m height (rows 1096–1121 at dpr 2), a notch in the one line §1.7 most wants
+  // clean. The front face keeps its real 0.06 V-groove (profile P2–P4), so the seam still
+  // turns the corner as geometry where it is seen face-on.
 
   const bodyMat = m.make({ lit: PRINTER_LIT, bite: BITE.structure, grain: GRAIN.clean });
   const bodyMesh = new THREE.Mesh(body.geometry('printer.body'), bodyMat);
@@ -727,7 +732,21 @@ export function createPrinterKit(m: Mats): PrinterKit {
   outlines.name = 'printer.outlines';
   root.add(outlines);
   root.updateWorldMatrix(false, true);
-  const merged = edgeLinesFor([bodyMesh, teeth, controlMesh], { widthPx: WIDTH.prop });
+  // `edgeLinesFor` is typed as an Object3D and returns a LineSegments2 (EdgeLines.ts).
+  const merged = edgeLinesFor([bodyMesh, teeth, controlMesh], { widthPx: WIDTH.prop }) as LineSegments2;
+  {
+    // Cue 7's scribe, appended to the same merged draw: from the V-groove's tip on each side
+    // panel (z −GROOVE, where the panel's own contour sits at y 7.6) to the back face. The
+    // segments lie ON the panel; the outline material's polygon offset is what every other
+    // coplanar edge in this outline already relies on.
+    const start = merged.geometry.attributes.instanceStart as THREE.InterleavedBufferAttribute;
+    const flat = Array.from(start.data.array as Float32Array);
+    for (const sx of [-1, 1]) {
+      flat.push(sx * HALF_W, PANEL_SEAM_Y, -GROOVE, sx * HALF_W, PANEL_SEAM_Y, -DEPTH);
+    }
+    merged.geometry.setPositions(flat);
+    merged.userData.segments = flat.length / 6;
+  }
   outlines.add(merged);
 
   const spiralGeo = new LineSegmentsGeometry();
