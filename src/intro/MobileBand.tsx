@@ -30,18 +30,18 @@
  * note un-writes, the CTA lifts, the receipt and body un-burn, the title un-burns, and the
  * paper feeds down last on the time-reversed `feed(8)`.
  *
- * THE UNIT. §9.1's `u_m` is `100vw / 390`, authored for a phone held upright. Below 1240 px
- * the mobile artboard also covers a desktop window narrowed to 1100 × 720, a phone held
- * sideways (844 × 390) and an iPad upright (820 × 1180) — where `100vw / 390` is 2.1–2.8 px
- * and the band would cover 50–125 % of the height. So the band bounds the unit LOCALLY:
- * `min(100vw / 390, 100lvh / 844)` — identical to `u_m` on any phone held upright (390 ×
- * 844 is 1.000 both ways, 375 × 812 0.9615 / 0.9621, 430 × 932 1.1026 / 1.1043) — and
- * redeclares the §9.1 type roles it uses so they resolve against the bounded unit (a
- * custom property computes where it is DECLARED, so `:root`'s roles would ignore it).
- * `lvh`, not `dvh`: the unit must not re-flow the band every time Safari's toolbar slides.
- * The 40 % cap itself is then held three ways: the bounded unit, the short-height tiers at
- * the bottom of the sheet, and a last guard (`max-height: 40dvh`, overflowing at the TOP so
- * the CTA can never be the thing that is cut).
+ * THE UNIT. The band reads §9.1's `u_m` and type roles from tokens.css and declares neither.
+ * `--r-um` is bounded there, once, for the whole mobile artboard (ERRATA 2026-12-03 19:01):
+ * `min(100vw / 390, 100lvh / 844)`. Below 1240 px the artboard also covers a desktop window
+ * narrowed to 1100 × 720, a phone held sideways (844 × 390) and an iPad upright (820 ×
+ * 1180), where an unbounded `100vw / 390` is 2.1–2.8 px and the band would cover 50–125 % of
+ * the height; on a phone held upright the two terms agree (390 × 844 is 1.000 both ways,
+ * 375 × 812 0.9615 / 0.9621, 430 × 932 1.1026 / 1.1043). The roles are tokens.css's mobile
+ * block, which resolves against that same unit, so the band cannot drift from the other
+ * mobile components. The one unit the band sets is `--r-k`, the control scale, floored so a
+ * 48u button is never under the 44 px touch target. The 40 % cap is held three ways: the
+ * bounded unit, the short-height tiers at the bottom of the sheet, and a last guard
+ * (`max-height: 40dvh`, overflowing at the TOP so the CTA can never be the thing that is cut).
  *
  * THE HOLE. The live band height IS the mobile hole's bottom inset (§9.1's table, "read
  * from the element each frame"). `readMobileBandInset()` is that read: the PaperWindow
@@ -52,7 +52,7 @@
  * `data-motion="reduced"`, set once from `useReducedMotion()` (OS setting or `?reduced=1`),
  * and off the media feature directly, so it holds even before hydration.
  */
-import { useEffect, useId, useRef, type CSSProperties, type MouseEvent, type ReactNode } from 'react';
+import { useEffect, useId, useRef, type CSSProperties, type MouseEvent } from 'react';
 import { Burn } from '@/design/Burn';
 import { DotoNum } from '@/design/DotoNum';
 import { Hand, HAND_MS_PER_GLYPH } from '@/design/Hand';
@@ -62,7 +62,8 @@ import { Glyph } from '@/design/glyphs/Glyph';
 import type { GlyphName } from '@/design/glyphs/Glyph';
 import { EASE, HANDOFF_KEY, STAGGER } from '@/design/tokens';
 import type { ChapterId } from '@/stage/types';
-import { AERIAL, B5, COMPOSER, TICKET, firstSentence } from './copy';
+import type { BeatCardProps } from './BeatCard';
+import { AERIAL, B5, BEATS, COMPOSER, TICKET, firstSentence } from './copy';
 import { getDirector } from './director';
 import { useReducedMotion } from './gate';
 
@@ -71,35 +72,11 @@ import { useReducedMotion } from './gate';
 // ---------------------------------------------------------------------------
 
 /*
- * `BeatCardProps` is domB's (BUILD-PLAN §4) and has not landed in a module this file can
- * import, so it is MIRRORED here field for field and structurally identical: a domB value
- * passes straight in. REQUESTS [to-domB] asks for it to be exported so this mirror can be
- * deleted. `bodyShort` is the one addition, optional, and filed in the same line: §9.1
- * allows two body lines and four of the five §4 bodies run to four or five at 390 px.
+ * A band takes domB's `BeatCardProps` (BUILD-PLAN §4, exported from BeatCard.tsx) as it is:
+ * the same value a desktop BeatCard takes passes straight in, and the band adds no field of
+ * its own. Its short body is not a prop; it is read from copy.ts (`bandBody` below).
  */
-export type ReceiptLine = { label: string; value: string };
-
-export interface BeatCardProps {
-  n: 1 | 2 | 3 | 4 | 5 | 6;
-  side: 'L' | 'R';
-  chapterIn: ChapterId;
-  chapterHold: ChapterId;
-  eyebrow: string;
-  title: [string, string?];
-  body: string;
-  lines: [ReceiptLine, ReceiptLine];
-  cta: {
-    label: string;
-    href?: string;
-    handoff?: boolean;
-    featuredId?: string | null;
-    fallback?: { label: string; href?: string; handoff?: boolean };
-  };
-  marginalia?: { text: string; anchor: string };
-  children?: ReactNode;
-  /** Mobile only: the band's two-line body. Absent → the body's lead sentence(s). */
-  bodyShort?: string;
-}
+export type { BeatCardProps };
 
 export interface MobileBandProps {
   beat: BeatCardProps;
@@ -185,13 +162,15 @@ export function readMobileBandInset(): number {
 const CIRCLED = /^[①-⑳❶-❿]\s*/;
 
 /**
- * The band's body: `bodyShort`, else the FIRST SENTENCE of the desktop body, verbatim, as
- * copy.ts derives it (ERRATA 2026-12-03 19:03: "the band body is the first sentence of the
- * desktop body, verbatim; no new copy"). No colon cut and no second sentence — both would be
- * copy §4 does not print. The line clamp stays only as the last guard.
+ * The band's body: the beat's `short` in copy.ts, the FIRST SENTENCE of the desktop body,
+ * verbatim, derived there and never authored (ERRATA 2026-12-03 19:03: "the band body is the
+ * first sentence of the desktop body, verbatim; no new copy"). It is matched on the beat's
+ * number AND its body, so a band never prints the short of a body it was not given; a body
+ * copy.ts does not carry gets the same derivation through copy.ts's own `firstSentence`.
+ * There is no override prop: nothing can put copy on the band that §4 does not print.
  */
-export function bandBody(beat: Pick<BeatCardProps, 'body' | 'bodyShort'>): string {
-  return beat.bodyShort || firstSentence(beat.body);
+export function bandBody(beat: Pick<BeatCardProps, 'n' | 'body'>): string {
+  return BEATS.find((b) => b.n === beat.n && b.body === beat.body)?.short ?? firstSentence(beat.body);
 }
 
 /** A cubic-bezier's value at `t` (bisection on x). Build-time only. */
@@ -576,19 +555,9 @@ const CLOSE_FEED_S = 0.5;
  */
 const BAND_CSS = `
 .mb {
-  /* THE UNIT, bounded locally (see the header) and the §9.1 roles redeclared on it. */
-  --r-um: min(calc(100vw / 390), calc(100lvh / 844));
+  /* --r-um and the §9.1 roles are tokens.css's (see THE UNIT in the header). The control
+     scale is the band's: a 48u button never under the 44 px touch target. */
   --r-k: max(var(--r-um), calc(44px / 48));
-  --r-fs-eyebrow-num: max(calc(28 * var(--r-um)), 24px);
-  --r-fs-beat-title: max(calc(40 * var(--r-um)), 34px);
-  --r-fs-body: max(calc(16 * var(--r-um)), 15px);
-  --r-fs-receipt: max(calc(13 * var(--r-um)), 12px);
-  --r-fs-label: max(calc(11 * var(--r-um)), 11px);
-  --r-fs-field: max(calc(15 * var(--r-um)), 14px);
-  --r-fs-eyebrow: max(calc(24 * var(--r-um)), 22px);
-  --r-fs-hand: max(calc(27 * var(--r-um)), 26px);
-  --r-fs-stamp: max(calc(26 * var(--r-um)), 24px);
-  --r-fs-stamp-sm: max(calc(22 * var(--r-um)), 20px);
   /* §5.4's space scale in u_m. */
   --s1: calc(4 * var(--r-um));
   --s2: calc(8 * var(--r-um));

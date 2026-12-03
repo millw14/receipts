@@ -67,10 +67,11 @@ const VALUES = { slot: SLOT, mark: p2(STORY.entry), t31: STORY.t31, h31: p2(STOR
 const COMPOSER_TEXT = fill(COMPOSER.field, VALUES);
 
 /**
- * One band's props from its §4 beat. Only the strings come from copy.ts; the routing is this
- * harness's (B2's live receipt resolves through `featuredId`, B3/B5 hand off to `/app`).
- * `bodyShort` is copy.ts's derived first sentence (ERRATA 2026-12-03 19:03), and the
- * Auditor's note drops copy.ts's `*em*` marks because `Hand` prints its text raw.
+ * One band's props from its §4 beat: the same `BeatCardProps` a desktop BeatCard takes. Only
+ * the strings come from copy.ts; the routing is this harness's (B2's live receipt resolves
+ * through `featuredId`, B3/B5 hand off to `/app`). The band reads its short body from copy.ts
+ * itself (ERRATA 2026-12-03 19:03), so nothing here passes one. The Auditor's note drops
+ * copy.ts's `*em*` marks because `Hand` prints its text raw.
  */
 function band(
   b: BeatCopy,
@@ -86,7 +87,6 @@ function band(
     eyebrow: b.eyebrow,
     title: [t1, t2],
     body: b.body,
-    bodyShort: b.short,
     lines: [
       { label: b.lines[0].label, value: fill(b.lines[0].value, VALUES) },
       { label: b.lines[1].label, value: fill(b.lines[1].value, VALUES) },

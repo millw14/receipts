@@ -7,13 +7,14 @@
  * the PaperWindow and the bands, and shows one still per chapter of the REDUCED ladder
  * (§9.2's table: H K0, B1 K1 … Aerial K6, Spike K7 — 4.6 V).
  *
- * WHICH FILE. Art direction is the browser's, not ours: four `<source media>` rows pick
- * artboard × density with no script, so the first still paints before hydration.
- *   desktop artboard (≥ 1240) · landscape → K*-d  (1920 × 1080)
- *   desktop artboard          · portrait  → K*-m  (780 × 1688)  a tablet on the desktop artboard
- *   mobile artboard           · landscape → M*-d               a desktop browser in a narrow window
- *   mobile artboard           · portrait  → M*-m               a phone
- * `keys` names DESKTOP keys in ladder order; the mobile artboard shows each one's M twin.
+ * WHICH FILE. Chosen by ASPECT, on either artboard (ERRATA 2026-12-03 19:02), and by the
+ * browser with no script, so the first still paints before hydration:
+ *   landscape (w > h) → K*-d  (1920 × 1080)  one `<source media="(orientation: landscape)">`
+ *   portrait  (w ≤ h) → M*-m  (780 × 1688)   the `<img>` itself
+ * The M stills are art-directed for a portrait phone; under `object-fit: cover` in landscape
+ * their subject sat off-centre, and the K stills are already framed for landscape. So a phone
+ * held sideways, a narrowed desktop window and an iPad in landscape take K*-d, and a portrait
+ * window on the desktop artboard takes M*-m. `keys` names DESKTOP keys in ladder order.
  *
  * THE SWAP. On a chapter change (`Director.onChapter`, which runs outside the frame phase)
  * the layer blinks — opacity only, 0.075 s out + 0.075 s in = **0.15 s** under reduced
@@ -30,11 +31,10 @@
  * reader sees ONE cut, not a window that jumps over a still that is still fully visible.
  */
 import { useEffect, useLayoutEffect, useRef } from 'react';
-import { ARTBOARD_BREAKPOINT } from '@/stage/quality';
 import { createLadder } from '@/stage/timeline/ladder';
 import type { ChapterId, KeyId } from '@/stage/types';
 import { getDirector } from './director';
-import { artboardOf, stillKeyFor, stillUrl, type StillsMode } from './gate';
+import { LANDSCAPE_MQ, stillUrl, type StillsMode } from './gate';
 
 export interface StillsFallbackProps {
   mode: StillsMode;
@@ -54,23 +54,16 @@ const EASE: Record<StillsMode, [string, string]> = {
   low: ['cubic-bezier(.7, 0, .84, .3)', 'cubic-bezier(.12, .55, .25, 1)'],
 };
 
-const DESKTOP_MQ = `(min-width: ${ARTBOARD_BREAKPOINT}px)`;
-
 function sourcesFor(key: KeyId): Array<{ media: string; srcSet: string }> {
-  const k = stillKeyFor(key, 'desktop');
-  const m = stillKeyFor(key, 'mobile');
-  return [
-    { media: `${DESKTOP_MQ} and (orientation: landscape)`, srcSet: stillUrl(k, 'd') },
-    { media: DESKTOP_MQ, srcSet: stillUrl(k, 'm') },
-    { media: '(orientation: landscape)', srcSet: stillUrl(m, 'd') },
-  ];
+  return [{ media: LANDSCAPE_MQ, srcSet: stillUrl(key, 'landscape') }];
 }
 
-/** The one file the browser will pick for `key` right now — for decode-ahead. */
+/**
+ * The one file the browser will pick for `key` right now — for decode-ahead. It asks the
+ * SAME media query the `<source>` row carries, so what is decoded ahead is what is shown.
+ */
 function currentUrl(key: KeyId): string {
-  const art = artboardOf(window.innerWidth);
-  const density = window.innerWidth > window.innerHeight ? 'd' : 'm';
-  return stillUrl(stillKeyFor(key, art), density);
+  return stillUrl(key, window.matchMedia(LANDSCAPE_MQ).matches ? 'landscape' : 'portrait');
 }
 
 export function StillsFallback({ mode, keys, onSwap }: StillsFallbackProps) {
@@ -120,7 +113,7 @@ export function StillsFallback({ mode, keys, onSwap }: StillsFallbackProps) {
     const point = (k: KeyId) => {
       const rows = sourcesFor(k);
       sources.forEach((s, i) => { if (rows[i]) s.srcset = rows[i].srcSet; });
-      img.src = stillUrl(stillKeyFor(k, 'mobile'), 'm');
+      img.src = stillUrl(k, 'portrait');
       el.dataset.still = k;
       shown = k;
     };
@@ -171,7 +164,7 @@ export function StillsFallback({ mode, keys, onSwap }: StillsFallbackProps) {
       <style href="rcpt-stills" precedence="medium">{STILLS_CSS}</style>
       <picture ref={picture}>
         {sourcesFor(first).map((s) => <source key={s.media} media={s.media} srcSet={s.srcSet} />)}
-        <img src={stillUrl(stillKeyFor(first, 'mobile'), 'm')} alt="" decoding="async" fetchPriority="high" />
+        <img src={stillUrl(first, 'portrait')} alt="" decoding="async" fetchPriority="high" />
       </picture>
     </div>
   );

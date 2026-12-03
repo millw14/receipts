@@ -28,6 +28,9 @@
  *   K*-m  1560 × 3376 @0.5 → 780 × 1688        desktop ladder (≥ 1240 wide), portrait
  *   M*-d  1920 × 1080 @1, `mobile=1`           mobile ladder, landscape
  *   M*-m   390 ×  844 @2 → 780 × 1688, mobile  mobile ladder
+ * StillsFallback SERVES two of the four sets, chosen by aspect on either artboard (ERRATA
+ * 2026-12-03 19:02): K*-d in landscape (w > h), M*-m in portrait. K*-m and M*-d are still
+ * made, because §9.2 and BUILD-PLAN count 32 files.
  *
  * usage
  *   SK=/path/to/shot.mjs node scripts/make-stills.mjs [--base http://localhost:3000]
