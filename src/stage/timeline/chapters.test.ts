@@ -7,11 +7,13 @@
 import { describe, expect, it } from 'vitest';
 import { STAGGER } from '@/design/tokens';
 import { POP_DUR, POP_STAGGER, POP_T0 } from '../kit/candles';
+import { TICK_COUNT as KIT_TICK_COUNT, TICK_EVERY as KIT_TICK_EVERY } from '../kit/printBlocks';
 import { CANDLE_COUNT, FIRST_TOUCH } from '../story';
 import type { World } from '../types';
 import {
   BOARD_OVERSHOOT, CANDLE_31_T, CANDLE_END_T, CANDLE_POP_DUR, CANDLE_STAGGER, CANDLE_T0, GATE_OVERSHOOT,
-  buildWorldTimeline, overshoot,
+  OUTCOME_PARTS, OUTCOME_T0, OUTCOME_T1, TICK_COUNT, TICK_EVERY,
+  buildWorldTimeline, overshoot, tickWindow,
 } from './chapters';
 import { createLadder } from './ladder';
 
@@ -157,6 +159,123 @@ describe('chapters.ts — DESIGN §1.3 / §4.8 schedules', () => {
     // Candle 39's own pop progress at the last T the prop ever receives: 1, not part-grown.
     const u39 = (last - (CANDLE_T0 + 39 * CANDLE_STAGGER)) / CANDLE_POP_DUR;
     expect(u39).toBeGreaterThanOrEqual(1 - 1e-9);
+    tl.kill();
+  });
+});
+
+/** A fake prop that records the last value each setter received; `undefined` = never written. */
+function inkRecorder() {
+  const last: Record<string, number | undefined> = {};
+  const parts: Record<string, unknown> = {};
+  for (const n of OUTCOME_PARTS) {
+    parts[n] = { setOutcomeInk: (k: number) => { last[n] = k; } };
+  }
+  (parts.candles as Record<string, unknown>).setPopped = () => {};
+  return { last, parts };
+}
+
+describe('chapters.ts — DESIGN §4.8 "First green": the outcome inks', () => {
+  /**
+   * THE BLOCKER THIS EXISTS FOR (Wave 1b-b-r art direction). The shipped timeline's only
+   * `uOutcomeInk` driver was `ramp('candles', 'setOutcomeInk', 32.1, 33.0)`: candles read 0
+   * at every T from 28.4 to 32.1, and `finishTapes` and `oldRoads` were never written at all.
+   * B4 — "Scored by candles" — was a violet chart for its whole hold. Restore that line and
+   * every assertion below that reads 1 inside B4 fails.
+   */
+  it('ramps 0 → 1 over T 28.4–29.4 on candles, finish tapes AND older roads', () => {
+    expect(OUTCOME_T0).toBe(28.4);
+    expect(OUTCOME_T1).toBe(29.4);
+    expect([...OUTCOME_PARTS]).toEqual(['candles', 'finishTapes', 'oldRoads']);
+
+    const { last, parts } = inkRecorder();
+    const tl = buildWorldTimeline({ parts: {} } as unknown as World, createLadder('desktop'), parts);
+    const skipped = (tl.data as { skipped: string[] }).skipped;
+    for (const n of OUTCOME_PARTS) expect(skipped).not.toContain(`${n}.setOutcomeInk`);
+
+    // Before candle 0 pops: nothing green anywhere (unwritten, or written 0).
+    tl.time(28.3);
+    for (const n of OUTCOME_PARTS) expect(last[n] ?? 0, `${n} at 28.3`).toBe(0);
+    // Halfway through the ramp, all three together.
+    tl.time(28.9);
+    for (const n of OUTCOME_PARTS) expect(last[n], `${n} at 28.9`).toBeCloseTo(0.5, 9);
+    // Fully on at 29.4, and still on through the rest of B4's hold and the crane.
+    for (const T of [29.4, 30.0, 31.3, 32.1, 37.2, 45]) {
+      tl.time(T);
+      for (const n of OUTCOME_PARTS) expect(last[n], `${n} at ${T}`).toBe(1);
+    }
+    // Scrubbing back before beat 4 withdraws it again: green is withheld until beat 4 (§0).
+    tl.time(20);
+    for (const n of OUTCOME_PARTS) expect(last[n], `${n} back at 20`).toBe(0);
+    tl.kill();
+  });
+
+  it('a world without older roads records the skip and still drives the other two', () => {
+    const { last, parts } = inkRecorder();
+    delete parts.oldRoads;
+    const tl = buildWorldTimeline({ parts: {} } as unknown as World, createLadder('mobile'), parts);
+    expect((tl.data as { skipped: string[] }).skipped).toContain('oldRoads.setOutcomeInk');
+    tl.time(29.4);
+    expect(last.candles).toBe(1);
+    expect(last.finishTapes).toBe(1);
+    expect(last.oldRoads).toBeUndefined();
+    tl.kill();
+  });
+});
+
+describe('chapters.ts — DESIGN §1.4 "Each tick reveals with its own candle"', () => {
+  it('eight ticks, one beside every 5th candle — the same count the kit draws', () => {
+    expect(TICK_EVERY).toBe(5);
+    expect(TICK_COUNT).toBe(8);
+    expect(TICK_EVERY).toBe(KIT_TICK_EVERY);
+    expect(TICK_COUNT).toBe(KIT_TICK_COUNT);
+  });
+
+  it('tick i fades in over candle 5i\'s pop: tick 0 from 28.4, tick 7 from 31.389', () => {
+    for (let i = 0; i < TICK_COUNT; i += 1) {
+      const [t0, t1] = tickWindow(i);
+      expect(t0, `tick ${i} start`).toBeCloseTo(CANDLE_T0 + CANDLE_STAGGER * i * TICK_EVERY, 12);
+      expect(t1 - t0, `tick ${i} fade`).toBeCloseTo(CANDLE_POP_DUR, 12);
+    }
+    expect(tickWindow(0)[0]).toBe(28.4);
+    expect(tickWindow(7)[0]).toBeCloseTo(31.389, 9);
+    expect(tickWindow(7)[1]).toBeCloseTo(31.639, 9);
+  });
+
+  /**
+   * THE MAJOR THIS EXISTS FOR. Production called `setReveal('ticks', k)` with no index, which
+   * the kit reads as tick 0, so ticks 1–7 never printed (measured: `{"0":1}` at every T). The
+   * first two assertions below fail on that line; the tick-7 pair fails on any schedule that
+   * staggers the ticks by their own index (all eight in by T 29.08).
+   */
+  it('production writes every tick by index, each with its own candle', () => {
+    const tick: number[] = new Array<number>(TICK_COUNT).fill(0);
+    const writes = new Set<number>();
+    const blocks = {
+      setImprint: () => {},
+      setReveal: (block: string, k: number, i = 0) => {
+        if (block !== 'ticks') return;
+        tick[i] = k;
+        writes.add(i);
+      },
+    };
+    const tl = buildWorldTimeline({ parts: {} } as unknown as World, createLadder('desktop'), { blocks });
+
+    tl.time(40);
+    expect([...writes].sort((a, b) => a - b)).toEqual([0, 1, 2, 3, 4, 5, 6, 7]);
+    expect(tick).toEqual([1, 1, 1, 1, 1, 1, 1, 1]);
+
+    tl.time(20);
+    expect(tick.every((k) => k === 0)).toBe(true);
+    // The art director's pair: tick 7 (beside candle 35) is still blank at T 31.38 and fully
+    // printed at T 31.65.
+    tl.time(31.38);
+    expect(tick[7]).toBe(0);
+    expect(tick[6]).toBe(1);
+    tl.time(31.65);
+    expect(tick[7]).toBe(1);
+    // And at T 30.0 exactly ticks 0–3 are in (candle 20 lands 30.358; tick 4 starts 30.108).
+    tl.time(30.0);
+    expect(tick.map((k) => (k >= 1 ? 1 : 0))).toEqual([1, 1, 1, 1, 0, 0, 0, 0]);
     tl.kill();
   });
 });

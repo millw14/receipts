@@ -62,7 +62,7 @@ import {
 } from '@/stage/materials/InkPaperMaterial';
 import { setLineResolution } from '@/stage/materials/EdgeLines';
 import { ensureCanvasFonts } from '@/stage/textures/canvasText';
-import { EASE, STAGGER } from '@/design/tokens';
+import { EASE } from '@/design/tokens';
 import { createPrinterKit } from '@/stage/kit/printer';
 import type { PrinterKit } from '@/stage/kit/printer';
 import { createTapeKit, printFrontAt } from '@/stage/kit/tape';
@@ -71,6 +71,7 @@ import { createPrintBlocksKit, TICK_COUNT } from '@/stage/kit/printBlocks';
 import type { PrintBlocksKit } from '@/stage/kit/printBlocks';
 import { createDeskKit } from '@/stage/kit/desk';
 import type { DeskKit } from '@/stage/kit/desk';
+import { tickWindow } from '@/stage/timeline/chapters';
 import type { WorldOpts } from './test';
 
 /** DESIGN §1.3: the ground is a 600 × 600 plane at y 0. */
@@ -92,18 +93,14 @@ const REVEAL = {
   entry: [25.6, 26.2],
   result: [31.5, 32.1],
 } as const;
-/**
- * §1.4: "from T 28.4, one per tick at a … path-s stagger" — the CANDLE stagger, so it is
- * `STAGGER.candle` from tokens.ts and not a literal: 0.0854 by ERRATA 2026-12-03 18:22, not
- * the 0.094 §1.4 printed.
+/*
+ * The ticks' schedule is `tickWindow(i)` from `timeline/chapters.ts`, the same function the
+ * production timeline drives: §1.4 "Each tick reveals with its own candle", so tick i (beside
+ * candle 5i) fades in over candle 5i's 0.25 path-s pop — tick 0 at T 28.4, tick 7 at T 31.389.
+ * Until the Wave 1b-b-r polish this file started tick i at 28.4 + 0.0854 · i, the TICK's index
+ * on the candle stagger, so all eight were printed by T 29.08 while candle 35, which tick 7
+ * labels, did not pop until T 31.39.
  */
-const TICKS_T0 = 28.4;
-const TICK_STAGGER = STAGGER.candle;
-/**
- * One tick's own fade. §1.4 gives only the stagger, so each tick fades in over exactly one
- * stagger step: tick i is fully in as tick i + 1 starts, and the eight never overlap.
- */
-const TICK_FADE = TICK_STAGGER;
 
 /**
  * `--r-ease-drift` = `cubic-bezier(.17, 0, .95, 1)`, evaluated. The array is imported from
@@ -342,8 +339,7 @@ export default async function createWorld(opts: WorldOpts): Promise<World> {
       blocks.setReveal('entry', ramp(T, REVEAL.entry));
       blocks.setReveal('result', ramp(T, REVEAL.result));
       for (let i = 0; i < TICK_COUNT; i += 1) {
-        const t0 = TICKS_T0 + TICK_STAGGER * i;
-        blocks.setReveal('ticks', ramp(T, [t0, t0 + TICK_FADE]), i);
+        blocks.setReveal('ticks', ramp(T, tickWindow(i)), i);
       }
     }
   };
