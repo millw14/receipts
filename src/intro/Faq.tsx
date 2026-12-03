@@ -84,7 +84,7 @@ export function Faq({ items, defaultOpen = null }: FaqProps) {
               >
                 <span className="r-faq-n" aria-hidden="true">{String(i + 1).padStart(2, '0')}</span>
                 <span className="r-faq-qt">{item.q}</span>
-                <span className="r-faq-mark" aria-hidden="true"><Glyph name="arrow-hook" size="100%" /></span>
+                <span className="r-faq-mark" aria-hidden="true"><Glyph name="chevron-d" size="100%" /></span>
               </button>
             </h3>
             <div
@@ -135,14 +135,17 @@ const CSS = String.raw`
   transition: color 0.45s var(--r-ease-pen);
 }
 .r-faq-q:hover { color: var(--r-ink); }
+/* The open question is where the reader is: it takes the full ink. */
+.r-faq-q[aria-expanded="true"] { color: var(--r-ink); }
 .r-faq-q:focus-visible { outline: 2px solid var(--r-ink); outline-offset: 2px; }
 .r-faq-n {
   font-family: var(--r-ff-mono), ui-monospace, monospace;
   font-style: normal;
   font-size: var(--r-fs-label);
   letter-spacing: 0.08em;
+  /* Full strength: ink-3 at 0.7 on the pink ply measured 2.70:1; at 1, 4.58:1 from the
+     computed colours (AA for text). */
   color: inherit;
-  opacity: 0.7;
 }
 .r-faq-mark {
   display: block;
@@ -152,11 +155,11 @@ const CSS = String.raw`
   height: calc(22 * var(--q-u));
   min-width: 18px;
   min-height: 18px;
-  rotate: 90deg;
   transition: rotate 0.5s var(--r-ease-pen);
 }
 .r-faq-mark svg { width: 100%; height: 100%; }
-.r-faq-row[data-open="1"] .r-faq-mark { rotate: 180deg; }
+/* §6.1's UI chevron (square caps), not a hand mark: down when closed, up when open. */
+.r-faq-q[aria-expanded="true"] .r-faq-mark { rotate: 180deg; }
 
 .r-faq-a {
   display: grid;

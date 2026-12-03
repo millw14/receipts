@@ -253,15 +253,23 @@ const DEFAULT_V = 16.744;
 
 interface Pt { x: number; y: number }
 
-/** The leader's drawn tip: the end of its curve subpath, read from the DOM `d` the browser renders. */
+/**
+ * The leader's drawn tip, where it is RENDERED: the end of the curve subpath in the path's own
+ * user units, mapped through `getScreenCTM()` into viewport px. Reading the `d` numbers alone
+ * would not see a transform on the SVG or any ancestor (the polish verifier translated the
+ * leader by (60, 30) and the old reading still said 0.003 px); this one moves with it.
+ */
 function drawnTip(): Pt | null {
   const path = document.querySelector<SVGPathElement>('.r-spike-leader-path');
   const d = path?.getAttribute('d') ?? '';
   const curve = /C[^M]*/.exec(d)?.[0];
-  if (!curve) return null;
+  if (!path || !curve) return null;
   const nums = curve.slice(1).trim().split(/[\s,]+/).map(Number);
   if (nums.length < 6) return null;
-  return { x: nums[nums.length - 2], y: nums[nums.length - 1] };
+  const ctm = path.getScreenCTM();
+  if (!ctm) return null;
+  const p = new DOMPoint(nums[nums.length - 2], nums[nums.length - 1]).matrixTransform(ctm);
+  return { x: p.x, y: p.y };
 }
 
 const frames = (n: number) => new Promise<void>((resolve) => {

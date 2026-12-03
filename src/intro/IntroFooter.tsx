@@ -100,6 +100,21 @@ export function IntroFooter({ copy, onOpenApp, href = '/app' }: IntroFooterProps
     };
   }, []);
 
+  // The small print's knock-out bands, snapped to the dot grid (reduced motion included).
+  useEffect(() => {
+    const root = rootRef.current;
+    const board = root?.querySelector<HTMLElement>('.r-foot-board');
+    if (!root || !board) return undefined;
+    const lines = Array.from(root.querySelectorAll<HTMLElement>('.r-foot-print p'));
+    const run = () => snapKnockouts(board, lines);
+    run();
+    let cancelled = false;
+    void document.fonts?.ready.then(() => { if (!cancelled) run(); });
+    const ro = new ResizeObserver(run);
+    for (const l of lines) ro.observe(l);
+    return () => { cancelled = true; ro.disconnect(); };
+  }, []);
+
   const stop = copy.title.endsWith('.');
   const words = stop ? copy.title.slice(0, -1) : copy.title;
   assertDotoText(words, 'IntroFooter title');
@@ -130,12 +145,51 @@ export function IntroFooter({ copy, onOpenApp, href = '/app' }: IntroFooterProps
           <div className="r-foot-stripe r-foot-stripe-2" />
         </div>
         <div className="r-foot-print">
-          {copy.smallPrint.map((line) => <p key={line}>{keepHyphens(line)}</p>)}
+          {copy.smallPrint.map((line) => <p key={line}>{keepHyphens(bindSeparators(line))}</p>)}
         </div>
         <div className="r-foot-tear" aria-hidden="true" />
       </div>
     </footer>
   );
+}
+
+/**
+ * Each " · " separator is bound to the item before it with a no-break space, so a wrapped line
+ * ends on "·" and never opens with one.
+ */
+function bindSeparators(line: string): string {
+  return line.replace(/ · /g, '\u00a0· ');
+}
+
+/**
+ * A knock-out band's edge that runs through a dot of the 16u grid leaves half a dot behind.
+ * Each band (a `::before` under its line) is grown, edge by edge, just past any dot it would
+ * cut: dots sit at multiples of 16u from the board's padding edge with radius 1u (soft to
+ * 1.2u), so an edge within 1.5u of a dot row or column moves out to clear that dot whole.
+ * Positions are offsets (transform-free), so the board's entry tween does not disturb them.
+ */
+function snapKnockouts(board: HTMLElement, lines: HTMLElement[]): void {
+  const pitch = parseFloat(getComputedStyle(board).backgroundSize);
+  if (!Number.isFinite(pitch) || pitch <= 0) return;
+  const reach = (1.5 / 16) * pitch;
+  /** How far an edge at `x` must move AWAY from the band (dir −1 up/left, +1 down/right). */
+  const grow = (x: number, dir: -1 | 1): number => {
+    const k = Math.round(x / pitch) * pitch;
+    if (Math.abs(x - k) >= reach) return 0;
+    return dir < 0 ? Math.max(0, x - (k - reach)) : Math.max(0, k + reach - x);
+  };
+  for (const el of lines) {
+    let top = 0;
+    let left = 0;
+    let n: HTMLElement | null = el;
+    while (n && n !== board) { top += n.offsetTop; left += n.offsetLeft; n = n.offsetParent as HTMLElement | null; }
+    const bottom = top + el.offsetHeight;
+    const right = left + el.offsetWidth;
+    el.style.setProperty('--kt', `${grow(top, -1).toFixed(2)}px`);
+    el.style.setProperty('--kb', `${grow(bottom, 1).toFixed(2)}px`);
+    el.style.setProperty('--kl', `${grow(left, -1).toFixed(2)}px`);
+    el.style.setProperty('--kr', `${grow(right, 1).toFixed(2)}px`);
+  }
 }
 
 /**
@@ -161,7 +215,9 @@ const CSS = String.raw`
   overflow: clip;
   overflow-clip-margin: calc(12 * var(--f-u));
   color: var(--r-ink);
-  filter: drop-shadow(0 max(calc(1 * var(--f-u)), 1px) 0 var(--r-hair-2));
+  /* A hairline under the teeth, and a hard --r-sh-2-weight drop under that, so the torn edge
+     reads as an edge of paper even where the page beneath is paper too. */
+  filter: drop-shadow(0 max(calc(1 * var(--f-u)), 1px) 0 var(--r-hair-2)) drop-shadow(0 calc(3 * var(--f-u)) 0 rgb(34 29 43 / .08));
 }
 @media (max-width: 1239.98px) {
   .r-foot { --f-u: var(--r-um); --r-content-w: calc(358 * var(--r-um)); }
@@ -181,13 +237,20 @@ const CSS = String.raw`
   background-image: radial-gradient(circle, var(--r-dot) calc(1 * var(--f-u)), transparent calc(1.2 * var(--f-u)));
   background-size: calc(16 * var(--f-u)) calc(16 * var(--f-u));
   background-position: calc(8 * var(--f-u)) calc(8 * var(--f-u));
-  /* The tear's zigzag is cut from the board itself: the field ends in teeth. */
+  /* The tear's zigzag is cut from the board itself: the field ends in FILLED teeth, 10u deep
+     at a 16u pitch (§4.14). The board is whole, and the GAPS between the teeth are subtracted
+     from it (one layer meeting the field only at points, so no seam line where two layers'
+     edges would anti-alias on the same row). The gap is everything outside a wedge from the
+     tile's bottom centre whose half-angle, atan(8/10) = 38.66°, reaches the tile's top corners:
+     a 90° wedge in a 16u x 10u tile reaches its sides 8u up and leaves 8u teeth. */
   -webkit-mask:
-    linear-gradient(#000 0 0) top / 100% calc(100% - 10 * var(--f-u)) no-repeat,
-    conic-gradient(from -45deg at 50% 100%, #000 90deg, #0000 0) bottom / calc(16 * var(--f-u)) calc(10 * var(--f-u)) repeat-x;
+    linear-gradient(#000 0 0),
+    conic-gradient(from -38.66deg at 50% 100%, #0000 77.32deg, #000 0) bottom / calc(16 * var(--f-u)) calc(10 * var(--f-u)) repeat-x;
+  -webkit-mask-composite: source-out;
   mask:
-    linear-gradient(#000 0 0) top / 100% calc(100% - 10 * var(--f-u)) no-repeat,
-    conic-gradient(from -45deg at 50% 100%, #000 90deg, #0000 0) bottom / calc(16 * var(--f-u)) calc(10 * var(--f-u)) repeat-x;
+    linear-gradient(#000 0 0),
+    conic-gradient(from -38.66deg at 50% 100%, #0000 77.32deg, #000 0) bottom / calc(16 * var(--f-u)) calc(10 * var(--f-u)) repeat-x;
+  mask-composite: subtract;
 }
 @media (max-width: 1239.98px) {
   .r-foot-board { min-height: max(calc(560 * var(--r-um)), 470px); }
@@ -255,11 +318,20 @@ const CSS = String.raw`
 }
 /* Small print at 11 px sits on a 12 px dot grid, so a grid row can fall on a baseline and read
    as punctuation ("RETURN·POLICY"). Each line is knocked out of the grid: a band of the same
-   --r-paper, so nothing shows but the missing dots. */
+   --r-paper under it, so nothing shows but the missing dots. The band's edges are grown past
+   any dot they would cut (snapKnockouts), so no half dot is left at its rim. */
 .r-foot-print p {
+  position: relative;
+  isolation: isolate;
   margin: 0 auto;
   width: fit-content;            /* not display: table — it swallows the space after a span */
   padding: 0 0.7em;
+}
+.r-foot-print p::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: calc(-1 * var(--kt, 0px)) calc(-1 * var(--kr, 0px)) calc(-1 * var(--kb, 0px)) calc(-1 * var(--kl, 0px));
   background: var(--r-paper);
 }
 .r-foot-nb { white-space: nowrap; }

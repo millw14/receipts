@@ -102,7 +102,12 @@ export const PLY_TRIGGER_IDS = ['ply-1', 'ply-2', 'ply-3'] as const;
 export const STUB_PATH = 'M 0 48 L 40 0 L 184 0 L 224 48 Z';
 export const STUB_HOLE = { cx: 48, cy: 24, r: 7 } as const;
 
-function Stub({ n, label, left }: { n: number; label: string; left: string }) {
+/**
+ * `fit` is the glyph count every stub's label is FITTED to: the longest of the three, so the
+ * three labels share one size (a set of tabs from one pad), not three sizes fitted each to
+ * its own word.
+ */
+function Stub({ n, label, left, fit }: { n: number; label: string; left: string; fit: number }) {
   return (
     <div className="r-ply-stub" style={{ left } as CSSProperties} data-ply-stub={n}>
       <svg className="r-ply-stub-svg" viewBox="0 0 224 48" preserveAspectRatio="none" aria-hidden="true">
@@ -112,8 +117,10 @@ function Stub({ n, label, left }: { n: number; label: string; left: string }) {
       {/* The punched hole is a true circle at any stub width (the 31 % clamp squeezes the
           SVG on mobile; a hole drawn inside it would turn into an ellipse). */}
       <span className="r-ply-stub-hole" aria-hidden="true" />
-      <span className="r-ply-stub-num" aria-hidden="true"><DotoNum value={n} size={20} burn={false} /></span>
-      <span className="r-ply-stub-label" style={{ '--n': label.length } as CSSProperties}>{label}</span>
+      <span className="r-ply-stub-text">
+        <span className="r-ply-stub-num" aria-hidden="true"><DotoNum value={n} size={20} burn={false} /></span>
+        <span className="r-ply-stub-label" style={{ '--n': fit } as CSSProperties}>{label}</span>
+      </span>
     </div>
   );
 }
@@ -124,19 +131,40 @@ function Stub({ n, label, left }: { n: number; label: string; left: string }) {
 
 function DotoTitle({ runs, className }: { runs: readonly DotoTitleRun[]; className: string }) {
   const text = runs.map((r) => (typeof r === 'string' ? r : 'num' in r ? String(r.num) : r.code)).join('');
+  const words = (r: string, key: string): ReactNode[] => {
+    const out: ReactNode[] = [];
+    r.split(/(\.)/).forEach((seg, j) => {
+      if (seg === '.') out.push(<span key={`${key}-${j}`} className="r-dp" />);
+      else if (seg) {
+        assertDotoText(seg, 'Plies title');
+        out.push(<span key={`${key}-${j}`}>{seg}</span>);
+      }
+    });
+    return out;
+  };
   const parts: ReactNode[] = [];
   runs.forEach((r, i) => {
+    const next = runs[i + 1];
+    const chip = next !== undefined && typeof next !== 'string' && 'code' in next ? next.code : null;
     if (typeof r === 'string') {
-      r.split(/(\.)/).forEach((seg, j) => {
-        if (seg === '.') parts.push(<span key={`${i}-${j}`} className="r-dp" />);
-        else if (seg) {
-          assertDotoText(seg, 'Plies title');
-          parts.push(<span key={`${i}-${j}`}>{seg}</span>);
-        }
-      });
+      // A code chip never stands alone on a line: the word before it ("Zero sorry") is kept
+      // with it in one unbreakable run.
+      const m = chip === null ? null : /^([\s\S]*?)(\S+\s+)$/.exec(r);
+      if (m && chip !== null) {
+        assertDotoText(chip, 'Plies title code');
+        parts.push(...words(m[1], `${i}a`));
+        parts.push(
+          <span key={`${i}-keep`} className="r-ply-title-keep">
+            {words(m[2], `${i}b`)}
+            <span className="r-ply-title-code">{chip}</span>
+          </span>,
+        );
+      } else parts.push(...words(r, String(i)));
     } else if ('num' in r) {
       parts.push(<DotoNum key={i} value={r.num} frac={0} size={64} className="r-ply-title-num" />);
     } else {
+      const prev = runs[i - 1];
+      if (typeof prev === 'string' && /\S\s+$/.test(prev)) return; // already kept with its word
       assertDotoText(r.code, 'Plies title code');
       parts.push(<span key={i} className="r-ply-title-code">{r.code}</span>);
     }
@@ -146,6 +174,11 @@ function DotoTitle({ runs, className }: { runs: readonly DotoTitleRun[]; classNa
       <span aria-hidden="true">{parts}</span>
     </h3>
   );
+}
+
+/** Bind every " · " separator to the item before it, so a wrapped line never opens on "·". */
+export function bindSeparators(line: string): string {
+  return line.replace(/ · /g, '\u00a0· ');
 }
 
 function shortWallet(w: string): string {
@@ -215,7 +248,7 @@ function Proofs({ copy, explorer, host }: { copy: PliesCopy['proofs']; explorer?
           </li>
         ))}
       </ol>
-      <p className="r-ply-foot">{copy.foot}</p>
+      <p className="r-ply-foot">{bindSeparators(copy.foot)}</p>
       <p className="r-ply-src">
         <PaperLink
           href={copy.sourceHref}
@@ -314,6 +347,7 @@ export function Plies({ leaderboard, copy, proofExplorer, sheetHost }: PliesProp
 
   const stubs = [copy.leaderboard.stub, copy.proofs.stub, copy.questions.stub];
   const lefts = ['5%', '35%', '65%'];
+  const fit = Math.max(...stubs.map((s) => s.length));
 
   return (
     <div className="r-plies" ref={rootRef}>
@@ -321,7 +355,7 @@ export function Plies({ leaderboard, copy, proofExplorer, sheetHost }: PliesProp
       {[0, 1, 2].map((i) => (
         <section className="r-ply" data-ply={i + 1} key={i} aria-label={stubs[i]}>
           <div className="r-ply-form">
-            <Stub n={i + 1} label={stubs[i]} left={lefts[i]} />
+            <Stub n={i + 1} label={stubs[i]} left={lefts[i]} fit={fit} />
             <div className="r-ply-perf" aria-hidden="true" />
             <div className="r-ply-field">
               <div className="r-ply-col">
@@ -358,7 +392,9 @@ const CSS = `
      (the footer's clamped end first) would be measured against that longer page. Clip the
      block's own bottom; flow-root keeps ply 1's top margin, where stub 1 stands, inside it. */
   display: flow-root;
-  overflow-y: clip;
+  /* Both axes: a form mid-settle (2° about its top centre) also pokes its corners past the
+     page's sides, and that overflow would scroll the page sideways (1441 at 1440, 392 at 390). */
+  overflow: clip;
 }
 @media (max-width: 1239.98px) { .r-plies { --p-u: var(--r-um); --r-content-w: calc(358 * var(--r-um)); } }
 
@@ -384,6 +420,9 @@ const CSS = `
   width: min(calc(224 * var(--p-u)), 31%);
   height: calc(48 * var(--p-u));
   filter: drop-shadow(4px 5px 0 rgb(34 29 43 / .10));
+  /* The shadow falls right and down; below the stub's foot it would lay a grey band over the
+     perforation, so it is cut at the foot (a clip-path applies after the filter). */
+  clip-path: inset(-12px -12px 0 -12px);
   color: var(--ply-ink);
   container-type: inline-size;
 }
@@ -401,49 +440,59 @@ const CSS = `
 }
 .r-ply-stub-edge { fill: none; stroke: var(--r-hair); stroke-width: 1; vector-effect: non-scaling-stroke; }
 /*
- * Numeral and label. The label may run from just right of the numeral (or of the hole, where
- * there is no numeral) to 195u, where the right chamfer crosses the caps' top line (x = 184 +
- * 40 * 18/48 = 199u, less 4u of paper). "LEADERBOARD" at --r-fs-label is 126u at 1440 in
- * Martian wdth 100 — wider than that span — so the label is set at wdth 87.5 (§5's range for
- * machine labels, 0.73em a glyph with the +.08em) and FITTED to its span through the stub's
- * own container width: never larger than --r-fs-label, never smaller than 9 px.
- * Below a 166 px stub (every mobile width, where §4.13's 31 % clamp makes it 121 px at 390) the
- * hole, a numeral and an 11-glyph label cannot share 224u of chamfered paper, so the numeral
- * yields and the tracking drops to +.06em (the low end of §5's range); the stubs' 5 / 35 /
- * 65 % stagger and the section labels still carry the order.
+ * Numeral and label share one row, centred in the stub's free paper: from 7u past the hole's
+ * ring (the ring ends at 55u; the hole keeps r 7u however the stub is squeezed) to 192u, where
+ * the label's cap line clears the right chamfer (x = 184 + 40 * 18/48 = 199u at the caps' top)
+ * by 7u. Numeral, 8u, label.
+ *
+ * The label is set in Martian wdth 87.5 (§5's range for machine labels) and FITTED to the room
+ * the numeral leaves: never larger than --r-fs-label. All three stubs fit the LONGEST label
+ * (--n, "LEADERBOARD"), so the three tabs share one size. DISCLOSED: the fit steps below
+ * §5.9's 11 px label floor wherever the stub is narrower than ~205 px — 10.1 px at 1440, 9.4
+ * at 1366, 8.8 at 1280 and 8 px on mobile (floor of the fit) — because an 11-glyph label, a
+ * numeral and a 7u-ringed hole cannot share 224u of chamfered paper at those widths at 11 px.
+ * Below a 140 px stub (the mobile artboard, where §4.13's 31 % clamp makes it 121 px at 390)
+ * the numeral yields to the label and the row starts 9u past the ring instead.
  */
-.r-ply-stub-num {
+.r-ply-stub-text {
+  --left: calc(${STUB_HOLE.cx} / 224 * 100cqw + 16 * var(--p-u));
+  --right: calc(32 / 224 * 100cqw);
+  --num-w: 0px;
+  --gap: 0px;
   position: absolute;
-  left: calc(61 / 224 * 100%);      /* the hole's ring ends at 56u; Doto's "1" flag needs air */
-  top: 50%;
-  translate: 0 -46%;
-  line-height: 1;
-  display: none;
+  top: 0;
+  bottom: 0;
+  left: var(--left);
+  right: var(--right);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--gap);
 }
+.r-ply-stub-num { display: none; flex: none; line-height: 1; translate: 0 4%; }
 .r-ply-stub-num .r-num { font-size: var(--r-fs-rule-dots); }
 .r-ply-stub-label {
-  /* Without a numeral: from 3u past the hole's ring (the hole keeps r 7u however the stub is
-     squeezed) to 195u of the stub's own width. */
-  --l: calc(48 / 224 * 100cqw + 10 * var(--p-u));
-  --span: calc(195 / 224 * 100cqw - var(--l));
+  --span: calc(100cqw - var(--left) - var(--right) - var(--num-w) - var(--gap));
   --em: 0.71;                        /* Martian wdth 87.5, +.06em: one glyph's advance */
-  position: absolute;
-  left: var(--l);
-  width: var(--span);
-  top: 50%;
-  translate: 0 -50%;
-  text-align: center;
+  flex: none;
   font-family: var(--r-ff-mono), ui-monospace, monospace;
   font-variation-settings: "wdth" 87.5;
-  font-size: clamp(9px, var(--span) / (var(--n, 11) * var(--em)), var(--r-fs-label));
+  font-size: clamp(8px, var(--span) / (var(--n, 11) * var(--em)), var(--r-fs-label));
+  line-height: 1;
   letter-spacing: 0.06em;
   text-transform: uppercase;
   white-space: nowrap;
 }
-@container (min-width: 166px) {
+@container (min-width: 140px) {
+  .r-ply-stub-text {
+    --left: calc(${STUB_HOLE.cx} / 224 * 100cqw + 14 * var(--p-u));
+    /* Doto's digit cell, ~0.6em of the numeral's size. */
+    --num-w: calc(0.6 * var(--r-fs-rule-dots));
+    --gap: calc(8 * var(--p-u));
+  }
   .r-ply-stub-num { display: block; }
-  /* With the numeral (61u .. 75.4u): from 6u past it. Full +.08em tracking at this size. */
-  .r-ply-stub-label { --l: calc(81.4 / 224 * 100cqw); --em: 0.73; letter-spacing: 0.08em; }
+  /* Full +.08em tracking with the numeral. */
+  .r-ply-stub-label { --em: 0.73; letter-spacing: 0.08em; }
 }
 
 /* §7.8 perforation: 1u dashed --r-rule (3u/3u), punched holes r 0.6u at 6u pitch. */
@@ -458,7 +507,7 @@ const CSS = `
   background-size: calc(6 * var(--p-u)) max(calc(1 * var(--p-u)), 1px), calc(6 * var(--p-u)) calc(4 * var(--p-u));
   background-image:
     repeating-linear-gradient(to right, var(--r-rule) 0 calc(3 * var(--p-u)), transparent calc(3 * var(--p-u)) calc(6 * var(--p-u))),
-    radial-gradient(circle at calc(3 * var(--p-u)) 50%, var(--r-paper-lo) 0 calc(0.6 * var(--p-u)), var(--r-hair-2) calc(0.6 * var(--p-u)) calc(0.6 * var(--p-u) + 1px), transparent calc(0.6 * var(--p-u) + 1px));
+    radial-gradient(circle at calc(3 * var(--p-u)) 50%, var(--r-paper-lo) 0 calc(0.6 * var(--p-u)), var(--r-hair) calc(0.6 * var(--p-u)) calc(0.6 * var(--p-u) + 1px), transparent calc(0.6 * var(--p-u) + 1px));
 }
 
 .r-ply-field {
@@ -495,7 +544,7 @@ const CSS = `
   grid-template-columns: calc(72 * var(--p-u)) minmax(0, 1.5fr) minmax(0, .7fr) minmax(0, .8fr) minmax(0, .9fr) calc(10 * var(--mini) + 9 * var(--mini-gap));
   align-items: center;
   column-gap: calc(16 * var(--p-u));
-  min-height: max(40px, calc(64 * var(--p-u)));
+  min-height: 40px;                  /* §4.13 / §8 .r-row: a 40 px ledger row */
   border-bottom: 1px dashed var(--r-rule);
 }
 .r-ply-head {
@@ -556,7 +605,9 @@ const CSS = `
   font-size: var(--r-fs-card-title);
   line-height: 0.96;
   color: var(--ply-ink);
+  text-wrap: balance;
 }
+.r-ply-title-keep { white-space: nowrap; }
 .r-ply-title .r-num { font-size: inherit; color: inherit; }
 .r-ply-title-code { padding: 0 0.08em; background: rgb(255 255 255 / .45); box-shadow: inset 0 -0.06em 0 var(--r-hair); }
 @media (max-width: 1239.98px) { .r-ply-title { font-weight: 820; } }
@@ -597,10 +648,12 @@ const CSS = `
   background: radial-gradient(circle closest-side, var(--r-rule) 96%, #0000) 0 0 / var(--pitch) var(--dot) repeat-x;
 }
 .r-ply-plain { flex: none; text-align: right; }
+/* Below 1240 a row cannot hold name, leader and line on one line, and a wrapped leader runs
+   into nothing: the name stacks over its plain line, both flush left, and the leader goes. */
 @media (max-width: 1239.98px) {
-  .r-ply-proof { flex-wrap: wrap; }
-  .r-ply-lead { margin-right: 0; }
-  .r-ply-plain { flex-basis: 100%; line-height: 1.45; padding-bottom: 2px; }
+  .r-ply-proof { flex-direction: column; align-items: flex-start; padding: 6px 0; }
+  .r-ply-lead { display: none; }
+  .r-ply-plain { text-align: left; line-height: 1.45; text-wrap: pretty; }
 }
 .r-ply-foot {
   margin: calc(32 * var(--p-u)) 0 0;
@@ -608,8 +661,26 @@ const CSS = `
   font-size: var(--r-fs-label);
   letter-spacing: 0.08em;
   color: var(--r-ink-3);
+  text-wrap: balance;
 }
-.r-ply-src { margin: calc(16 * var(--p-u)) 0 0; font-family: var(--r-ff-news), Georgia, serif; font-size: var(--r-fs-body); }
+/* PaperLink's dotted underline is drawn in --r-k, which is --r-u (0.2 px at 390) unless set:
+   it follows the ply's own unit here, with the 40 px / 48 floor the CTAs use. The link's
+   unused ::after is its 44 px hit area (§9.4), centred on the line. */
+.r-ply-src {
+  --r-k: max(var(--p-u), 40px / 48);
+  margin: calc(16 * var(--p-u)) 0 0;
+  font-family: var(--r-ff-news), Georgia, serif;
+  font-size: var(--r-fs-body);
+}
+.r-ply-src .r-link::after {
+  content: '';
+  position: absolute;
+  left: -8px;
+  right: -8px;
+  top: 50%;
+  height: 44px;
+  translate: 0 -50%;
+}
 
 .r-ply-sheet-body {
   max-height: calc(100dvh - 120px);
@@ -617,6 +688,31 @@ const CSS = `
   overscroll-behavior: contain;
   scrollbar-width: thin;
   outline: none;
+  /*
+   * INTERIM PAPER SKIN for app3's ProofExplorer, scoped to this Sheet. The explorer is app3's
+   * and still wears the retired dark theme (bg-ink-2 panels, text-hi #e8ff47, bone text), and
+   * its font-mono resolves --ff-martian at :root, where --r-ff-mono is not yet declared, so it
+   * falls back to ui-monospace. Its utilities all read the legacy --color-* / --ff-* custom
+   * properties, so re-pointing them HERE re-skins it to paper without touching its file — the
+   * same mapping as §8.0's alias flip. Filed for app3 in REQUESTS.md; delete this block once
+   * the explorer is re-skinned at its source.
+   */
+  --color-ink: var(--r-paper-hi);
+  --color-ink-2: var(--r-paper-lo);
+  --color-ink-3: var(--r-paper-lo);
+  --color-ink-4: var(--r-rule);
+  --color-bone: var(--r-ink);
+  --color-bone-2: var(--r-ink-2);
+  --color-bone-3: var(--r-ink-2);
+  --color-bone-4: var(--r-ink-3);
+  --color-hair: var(--r-hair);
+  --color-hair-2: var(--r-hair-2);
+  --color-hi: var(--r-violet);
+  --color-hi-ink: var(--r-paper-hi);
+  --ff-martian: var(--r-ff-mono);
+  --font-mono: var(--r-ff-mono), ui-monospace, monospace;
+  font-family: var(--r-ff-news), Georgia, serif;
+  color: var(--r-ink);
 }
 
 /* ---- QUESTIONS --------------------------------------------------------------------------- */
@@ -627,7 +723,7 @@ const CSS = `
     grid-template-columns: calc(40 * var(--p-u)) minmax(0, 1fr) calc(52 * var(--p-u)) calc(68 * var(--p-u));
     grid-template-areas: "rank who win avg" "rank last last last";
     row-gap: 6px;
-    padding: 10px 0;
+    padding: 6px 0;
   }
   .r-ply-c0 { grid-area: rank; }
   .r-ply-c1 { grid-area: who; }
