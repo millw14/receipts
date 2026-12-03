@@ -281,7 +281,9 @@ export const createFinishTapes = ((m: Mats): KitBFinishTapesProp => {
         raise,
         snap,
         targetY: halves[0].hinge.position.y,
-        stopY: stops[0].position.y,
+        // The stop ribbon rides its hinge now, so the height is read there and not off the
+        // mesh, which sits at the hinge origin.
+        stopY: stopHinges[0].position.y,
         halves: halves.map((h) => ({
           side: h.side,
           which: h.which,
