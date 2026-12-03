@@ -39,6 +39,9 @@
  */
 import * as THREE from 'three';
 import { BITE, GRAIN } from '../materials/InkPaperMaterial';
+import { OUTLINE_HEX, OUTLINE_RENDER_ORDER, WIDTH, outlineMaterial } from '../materials/EdgeLines';
+import { LineSegments2 } from '../materials/lines/LineSegments2';
+import { LineSegmentsGeometry } from '../materials/lines/LineSegmentsGeometry';
 import { STAND_IN } from './candles';
 import { canvasFont, ensureCanvasFonts } from '../textures/canvasText';
 import { lcg } from '../textures/worley';
@@ -82,20 +85,65 @@ export interface RoadRow {
 }
 
 /**
- * DESIGN §1.3's "fixed seed table", written out so it can be read rather than re-derived:
- * one row per road, the yaw small enough that six tapes read as a plain of calls and not as a
- * star. `x` alternates sides; `len` walks the 40–90 band; the labels cycle §4.10's four.
+ * DESIGN §1.3's "fixed seed table", written out so it can be read rather than re-derived.
+ *
+ * RE-SEEDED in Wave 1b-b-r (art direction MAJOR "old roads"). The 1b-b table broke three
+ * rules the art pass then stated: SIX of its fifteen pairs OVERLAPPED (rows 0/2, 0/4, 1/3,
+ * 1/5, 2/4, 3/5), which merged pairs into one bent white polygon at K6; and rows 0 and 1 were
+ * CUT by the K0 frame — row 0's far corner sat inside the left frustum edge and drew a white
+ * streak into the hero hole at CSS x 0–80. This table was found by a seeded search against
+ * every rule below at once and is graded by `horizon.test.ts`:
+ *
+ *   - every pair >= 2 m apart (measured: >= 3.25 m), every road >= 14 m from the hero edge;
+ *   - |yaw| <= 12.5°, length inside 40–90;
+ *   - at K0, at 1280 × 800, 1366 × 768, 1440 × 900 and 1920 × 1080, at the key and at the
+ *     ×0.97 hold dolly, every footprint lies WHOLLY OUTSIDE the frustum with >= 2° to spare
+ *     (all four corners beyond one side plane turned 2° outward) — so no road is ever cut;
+ *   - at K6, each road's stamp (its middle 26 m) is inside the frame by >= 24 px at all four
+ *     artboards. That is what puts two roads on the −x side and four on +x: on −x the K6
+ *     frame ends at x −36.1 (16:9) and the hero clearance starts at −22.3, a band one road
+ *     wide, so the two −x roads run end to end.
  */
 const TABLE: ReadonlyArray<{ x: number; z: number; len: number; yawDeg: number; label: OutcomeLabel }> = [
-  { x: -27.0, z: 38.0, len: 62, yawDeg: -7.0, label: 'TARGET HIT' },
-  { x: 26.5, z: 52.0, len: 48, yawDeg: 5.5, label: 'STOPPED OUT' },
-  { x: -34.0, z: 71.0, len: 86, yawDeg: 11.0, label: 'EXPIRED' },
-  { x: 33.0, z: 24.0, len: 40, yawDeg: -12.5, label: 'ON RECORD' },
-  // x −24.6 and not −23.5: at 74 m long and 3° of yaw the footprint reaches 5.932 m in x, and
-  // −23.5 measured 13.269 m of clearance — inside §1.3's 14 m. Caught by `horizon.test.ts`.
-  { x: -24.6, z: 96.0, len: 74, yawDeg: 3.0, label: 'TARGET HIT' },
-  { x: 30.0, z: 84.0, len: 90, yawDeg: -4.0, label: 'STOPPED OUT' },
+  { x: -25.9, z: 33.2, len: 44, yawDeg: 8.2, label: 'TARGET HIT' },
+  { x: 40.7, z: 22.2, len: 45, yawDeg: -10.5, label: 'STOPPED OUT' },
+  { x: -27.2, z: 98.5, len: 75, yawDeg: -5.9, label: 'EXPIRED' },
+  { x: 27.1, z: 98.0, len: 50, yawDeg: 6.7, label: 'ON RECORD' },
+  { x: 34.7, z: -14.4, len: 89, yawDeg: -8.8, label: 'TARGET HIT' },
+  { x: 42.8, z: 100.3, len: 65, yawDeg: 3.7, label: 'STOPPED OUT' },
 ];
+
+/** The serrated tear at each end of every road: the hero tape's own (§1.3, "16 teeth, depth 0.35"). */
+export const TEAR_TEETH = 16;
+export const TEAR_DEPTH = 0.35;
+
+/**
+ * One road's outline in its OWN frame (dx across, dz along), clockwise from above: the two
+ * long edges and a 16-tooth serrated tear at each end, tips on the road's nominal end and
+ * valleys TEAR_DEPTH inside it; the corners are valleys, as a tear-bar cut leaves them.
+ */
+export function roadOutline2D(len: number): Array<[number, number]> {
+  const pts: Array<[number, number]> = [];
+  const pitch = ROAD_W / TEAR_TEETH;
+  const half = len / 2;
+  // Far end (+dz), left → right: valley, tip, valley, ... (17 valleys, 16 tips).
+  for (let j = 0; j <= 2 * TEAR_TEETH; j += 1) {
+    const dx = -ROAD_W / 2 + (j * pitch) / 2;
+    pts.push([dx, j % 2 === 1 ? half : half - TEAR_DEPTH]);
+  }
+  // Near end (−dz), right → left, the same 16 teeth.
+  for (let j = 0; j <= 2 * TEAR_TEETH; j += 1) {
+    const dx = ROAD_W / 2 - (j * pitch) / 2;
+    pts.push([dx, j % 2 === 1 ? -half : -half + TEAR_DEPTH]);
+  }
+  return pts;
+}
+
+/** A road-frame point in world space (yaw about +Y, the same law as the imprint quads). */
+export function roadToWorld(r: { x: number; z: number; yawDeg: number }, dx: number, dz: number): [number, number] {
+  const a = (r.yawDeg * Math.PI) / 180;
+  return [r.x + dx * Math.cos(a) + dz * Math.sin(a), r.z - dx * Math.sin(a) + dz * Math.cos(a)];
+}
 
 /**
  * The shortest distance from a yawed road's footprint to the hero road's edge at |x| 4.3.
@@ -124,8 +172,11 @@ export function roadRows(): RoadRow[] {
 // The imprint atlas.
 // ---------------------------------------------------------------------------
 
-/** 6 cells in a 3 × 2 grid on one 1024² canvas: one word per road, white on alpha 0. */
-export const ATLAS_W = 1024;
+/**
+ * 6 cells in a 3 × 2 grid on one 2048 × 1024 canvas: one stamp per road, white on alpha 0.
+ * 2048 wide (1b-b: 1024) so the 0.12 m rule is ~5 texels and survives the speckle.
+ */
+export const ATLAS_W = 2048;
 export const ATLAS_H = 1024;
 export const ATLAS_COLS = 3;
 export const ATLAS_ROWS = 2;
@@ -138,8 +189,77 @@ export interface AtlasCell {
   px: { x: number; y: number; w: number; h: number };
 }
 
+/** The stamp's height across its road, rule included: 75 % of the 8 m tape (1b-b: 55 %, word only). */
+export const IMPRINT_ACROSS = ROAD_W * 0.75;
+/** The hand skew every stamp is pressed at, degrees (§4.9 presses `COPIED` at the same). */
+export const IMPRINT_SKEW_DEG = -7;
+/** Art direction (MAJOR "imprints"): one rule around each word, 0.12 m, 0.4 m off the word. */
+export const IMPRINT_RULE_M = 0.12;
+export const IMPRINT_RULE_INSET_M = 0.4;
+/** ...and a rubber stamp's speckle: this fraction of inked texels dropped, edges first. */
+export const IMPRINT_DROPOUT = 0.15;
+
 /**
- * Draw the six words and return each one's INK box.
+ * Drop `frac` of the inked texels (alpha > 127) of an RGBA buffer, in place: value noise at
+ * the glyph-stroke scale (`cell` px and cell/2 octaves; the atlas passes 10, where a stencil
+ * stroke is ~30 texels) minus an EDGE term — the share of transparent texels in the 3 × 3
+ * around it — so holes bite the outline first and the edges erode, the way a dry rubber stamp
+ * prints, without eating a thin rule whole. The cut is the
+ * score's `frac` quantile, so the dropped share is exact rather than tuned. Pure and
+ * deterministic in `seed`, so vitest runs it with no canvas. Returns the share dropped.
+ */
+export function speckleAlpha(
+  px: Uint8ClampedArray, w: number, h: number, seed: number, frac: number, cell = 6,
+): number {
+  const ink = new Uint8Array(w * h);
+  for (let i = 0; i < w * h; i += 1) ink[i] = px[i * 4 + 3] > 127 ? 1 : 0;
+  // Summed-area table of TRANSPARENT texels, for the 3 × 3 edge count.
+  const sat = new Uint32Array((w + 1) * (h + 1));
+  for (let y = 0; y < h; y += 1) {
+    let row = 0;
+    for (let x = 0; x < w; x += 1) {
+      row += 1 - ink[y * w + x];
+      sat[(y + 1) * (w + 1) + x + 1] = sat[y * (w + 1) + x + 1] + row;
+    }
+  }
+  const hash = (ix: number, iy: number): number => {
+    let v = (Math.imul(ix, 374761393) + Math.imul(iy, 668265263) + Math.imul(seed, 2246822519)) | 0;
+    v = Math.imul(v ^ (v >>> 13), 1274126177);
+    return ((v ^ (v >>> 16)) >>> 0) / 4294967296;
+  };
+  const vnoise = (x: number, y: number): number => {
+    const ix = Math.floor(x); const iy = Math.floor(y);
+    const fx = x - ix; const fy = y - iy;
+    const sx = fx * fx * (3 - 2 * fx); const sy = fy * fy * (3 - 2 * fy);
+    const a = hash(ix, iy); const b = hash(ix + 1, iy); const c = hash(ix, iy + 1); const d = hash(ix + 1, iy + 1);
+    return (a + (b - a) * sx) + ((c + (d - c) * sx) - (a + (b - a) * sx)) * sy;
+  };
+  const idx: number[] = [];
+  const score: number[] = [];
+  for (let y = 0; y < h; y += 1) {
+    for (let x = 0; x < w; x += 1) {
+      const i = y * w + x;
+      if (!ink[i]) continue;
+      const x0 = Math.max(0, x - 1); const x1 = Math.min(w, x + 2);
+      const y0 = Math.max(0, y - 1); const y1 = Math.min(h, y + 2);
+      const clear = sat[y1 * (w + 1) + x1] - sat[y0 * (w + 1) + x1] - sat[y1 * (w + 1) + x0] + sat[y0 * (w + 1) + x0];
+      const edge = clear / ((x1 - x0) * (y1 - y0));
+      idx.push(i);
+      score.push(0.65 * vnoise(x / cell, y / cell) + 0.35 * vnoise((2 * x) / cell + 17.3, (2 * y) / cell + 5.1) - 0.6 * edge);
+    }
+  }
+  if (idx.length === 0 || frac <= 0) return 0;
+  const sorted = Float64Array.from(score).sort();
+  const cut = sorted[Math.min(sorted.length - 1, Math.floor(frac * sorted.length))];
+  let dropped = 0;
+  for (let k = 0; k < idx.length; k += 1) {
+    if (score[k] < cut) { px[idx[k] * 4 + 3] = 0; dropped += 1; }
+  }
+  return dropped / idx.length;
+}
+
+/**
+ * Draw the six stamps — word, rule, speckle — and return each one's INK box.
  *
  * TextMetrics sign convention, and it is the one that has cost this build time before:
  * `actualBoundingBoxAscent` is positive UP from the baseline and `actualBoundingBoxDescent`
@@ -147,6 +267,12 @@ export interface AtlasCell {
  * `top = baseline − ascent`, `bottom = baseline + descent`, and its height is
  * `ascent + descent`. A NEGATIVE descent is ink that stops above the baseline and must still
  * be added, not averaged.
+ *
+ * THE RULE IS SIZED IN METRES. The quad maps the stamp's rotated box onto IMPRINT_ACROSS
+ * across the road, so the cell's scale is k = H_rot / IMPRINT_ACROSS px per metre, and
+ * H_rot itself contains the rule: with b = inset + rule, H_rot = s·(w + 2bk) + c·(h + 2bk),
+ * whose solution is H_rot = (s·w + c·h) / (1 − 2b(s + c) / IMPRINT_ACROSS). The size is the
+ * largest at which the rotated box still fits the cell with 8 px to spare.
  */
 export function drawImprintAtlas(
   canvas: HTMLCanvasElement,
@@ -159,50 +285,56 @@ export function drawImprintAtlas(
   ctx.clearRect(0, 0, ATLAS_W, ATLAS_H);
   const cw = ATLAS_W / ATLAS_COLS;
   const ch = ATLAS_H / ATLAS_ROWS;
+  const a = (IMPRINT_SKEW_DEG * Math.PI) / 180;
+  const c = Math.cos(a); const sn = Math.abs(Math.sin(a));
+  const b = IMPRINT_RULE_INSET_M + IMPRINT_RULE_M;
 
   const cells: AtlasCell[] = [];
   rows.forEach((r, i) => {
-    const cx = (i % ATLAS_COLS) * cw;
-    const cy = Math.floor(i / ATLAS_COLS) * ch;
+    const cx = (i % ATLAS_COLS) * cw + cw / 2;
+    const cy = Math.floor(i / ATLAS_COLS) * ch + ch / 2;
     const text = r.label;
 
-    // One size per cell, chosen so the longest word still fits with a 12 px margin.
-    let size = 132;
-    ctx.font = canvasFont('stencil', 800, size);
-    let mw = ctx.measureText(text).width;
-    const avail = cw - 24;
-    if (mw > avail) {
-      size = Math.max(24, Math.floor((size * avail) / mw));
-      ctx.font = canvasFont('stencil', 800, size);
-      mw = ctx.measureText(text).width;
-    }
-    const mm = ctx.measureText(text);
-    const baseX = cx + (cw - mw) / 2;
-    const baseY = cy + ch / 2 + size * 0.34;
+    // Measure at 100 px; every extent scales linearly with the size.
+    ctx.font = canvasFont('stencil', 800, 100);
+    const m100 = ctx.measureText(text);
+    const w100 = m100.actualBoundingBoxLeft + m100.actualBoundingBoxRight;
+    const h100 = m100.actualBoundingBoxAscent + m100.actualBoundingBoxDescent;
+    const fit = (size: number) => {
+      const w = (w100 * size) / 100; const h = (h100 * size) / 100;
+      const hRot = (sn * w + c * h) / (1 - (2 * b * (sn + c)) / IMPRINT_ACROSS);
+      const k = hRot / IMPRINT_ACROSS;
+      const wo = w + 2 * b * k; const ho = h + 2 * b * k;
+      return { w, h, k, wo, ho, wRot: c * wo + sn * ho, hRot };
+    };
+    let size = 160;
+    while (size > 24 && (fit(size).wRot > cw - 16 || fit(size).hRot > ch - 16)) size -= 1;
+    const f = fit(size);
 
     ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(a);
     ctx.fillStyle = '#FFFFFF';         // WHITE: the ink colour is the material's, not the map's
+    ctx.strokeStyle = '#FFFFFF';
+    ctx.font = canvasFont('stencil', 800, size);
+    const m = ctx.measureText(text);
+    // Centre the INK box (not the advance box) on the cell centre.
+    const left = m.actualBoundingBoxLeft; const right = m.actualBoundingBoxRight;
+    const asc = m.actualBoundingBoxAscent; const desc = m.actualBoundingBoxDescent;
     ctx.textAlign = 'left';
     ctx.textBaseline = 'alphabetic';
-    // A stamp is never square to the paper. −7°, the same angle §4.9 presses `COPIED` at.
-    ctx.translate(baseX + mw / 2, baseY);
-    ctx.rotate((-7 * Math.PI) / 180);
-    ctx.fillText(text, -mw / 2, 0);
+    ctx.fillText(text, -(left + right) / 2 + left, (asc - desc) / 2);
+    // The rule: centred on the stroke, so its OUTER edge is b·k off the word's ink box.
+    const t = IMPRINT_RULE_M * f.k;
+    const off = (IMPRINT_RULE_INSET_M + IMPRINT_RULE_M / 2) * f.k;
+    ctx.lineWidth = t;
+    ctx.strokeRect(-f.w / 2 - off, -f.h / 2 - off, f.w + 2 * off, f.h + 2 * off);
     ctx.restore();
 
-    // The ink box, from the metrics, with the −7° rotation's extra reach added.
-    const ascent = mm.actualBoundingBoxAscent;
-    const descent = mm.actualBoundingBoxDescent;
-    const inkH = ascent + descent;                      // ascent UP + descent DOWN
-    const a = (7 * Math.PI) / 180;
-    const rotW = Math.cos(a) * mw + Math.sin(a) * inkH;
-    const rotH = Math.sin(a) * mw + Math.cos(a) * inkH;
-    const midY = baseY - ascent + inkH / 2;
-    const x0 = Math.max(cx, baseX + mw / 2 - rotW / 2 - 2);
-    const y0 = Math.max(cy, midY - rotH / 2 - 2);
-    const x1 = Math.min(cx + cw, baseX + mw / 2 + rotW / 2 + 2);
-    const y1 = Math.min(cy + ch, midY + rotH / 2 + 2);
-
+    const x0 = Math.max(cx - cw / 2, cx - f.wRot / 2 - 2);
+    const x1 = Math.min(cx + cw / 2, cx + f.wRot / 2 + 2);
+    const y0 = Math.max(cy - ch / 2, cy - f.hRot / 2 - 2);
+    const y1 = Math.min(cy + ch / 2, cy + f.hRot / 2 + 2);
     cells.push({
       i,
       u0: x0 / ATLAS_W,
@@ -213,6 +345,11 @@ export function drawImprintAtlas(
       px: { x: x0, y: y0, w: x1 - x0, h: y1 - y0 },
     });
   });
+
+  // The rubber stamp's speckle, over the whole atlas at once.
+  const img = ctx.getImageData(0, 0, ATLAS_W, ATLAS_H);
+  speckleAlpha(img.data, ATLAS_W, ATLAS_H, OLD_ROADS_SEED, IMPRINT_DROPOUT, 10);
+  ctx.putImageData(img, 0, 0);
   return cells;
 }
 
@@ -236,9 +373,9 @@ export const createOldRoads = ((m: Mats, seed: number): KitCOldRoadsProp => {
 
   const rows = roadRows();
 
-  // --- the six tapes: ONE instanced draw -----------------------------------
-  const plane = new THREE.PlaneGeometry(1, 1);
-  plane.rotateX(-Math.PI / 2);                 // lie flat, +Y up
+  // --- the six tapes: ONE merged draw, serrated, and ONE merged outline -------
+  // Merged rather than instanced because the tear's teeth are a fixed 0.35 m deep: a unit
+  // quad scaled per instance would stretch them with each road's length.
   const roadMat = m.make({
     // §1.3 calls them "flat tapes", so the tape albedo (§1.8 `tape` #F3F0E8); the ink bite is
     // the ground row's 0.90, which `BITE.ground`'s own doc comment assigns to "ground, old
@@ -247,26 +384,55 @@ export const createOldRoads = ((m: Mats, seed: number): KitCOldRoadsProp => {
     bite: BITE.ground,
     grain: GRAIN.paper,
   });
-  const roads = new THREE.InstancedMesh(plane, roadMat, ROAD_COUNT);
+  const roadGeo = new THREE.BufferGeometry();
+  const outlinePos: number[] = [];
+  {
+    const pos: number[] = [];
+    const nrm: number[] = [];
+    const uvs: number[] = [];
+    const idx: number[] = [];
+    // Each road a hair higher than the last (0.4 mm), so two tapes can never z-fight even
+    // where a crane move sees them at a grazing angle; all stay under IMPRINT_Y.
+    rows.forEach((r) => {
+      const y = ROAD_Y - 0.0004 * (ROAD_COUNT - 1 - r.i);
+      const ring = roadOutline2D(r.len);
+      const base = pos.length / 3;
+      const contour = ring.map(([dx, dz]) => new THREE.Vector2(dx, dz));
+      for (const [dx, dz] of ring) {
+        const [wx, wz] = roadToWorld(r, dx, dz);
+        pos.push(wx, y, wz); nrm.push(0, 1, 0); uvs.push(dx / ROAD_W + 0.5, dz / r.len + 0.5);
+      }
+      for (const t of THREE.ShapeUtils.triangulateShape(contour, [])) {
+        // The ring runs clockwise seen from +Y in (dx, dz), so (a, c, b) faces +Y.
+        idx.push(base + t[0], base + t[2], base + t[1]);
+      }
+      for (let j = 0; j < ring.length; j += 1) {
+        const [ax, az] = roadToWorld(r, ring[j][0], ring[j][1]);
+        const k = (j + 1) % ring.length;
+        const [bx, bz] = roadToWorld(r, ring[k][0], ring[k][1]);
+        outlinePos.push(ax, IMPRINT_Y + 0.002, az, bx, IMPRINT_Y + 0.002, bz);
+      }
+    });
+    roadGeo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    roadGeo.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3));
+    roadGeo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    roadGeo.setIndex(idx);
+    roadGeo.computeBoundingSphere();
+  }
+  const roads = new THREE.Mesh(roadGeo, roadMat);
   roads.name = 'oldRoads.tapes';
   roads.castShadow = false;
   roads.receiveShadow = true;
-  {
-    const mx = new THREE.Matrix4();
-    const q = new THREE.Quaternion();
-    const up = new THREE.Vector3(0, 1, 0);
-    rows.forEach((r) => {
-      q.setFromAxisAngle(up, (r.yawDeg * Math.PI) / 180);
-      mx.compose(
-        new THREE.Vector3(r.x, ROAD_Y, r.z),
-        q,
-        new THREE.Vector3(ROAD_W, 1, r.len),
-      );
-      roads.setMatrixAt(r.i, mx);
-    });
-    roads.instanceMatrix.needsUpdate = true;
-  }
   root.add(roads);
+
+  const outlineGeo = new LineSegmentsGeometry();
+  outlineGeo.setPositions(outlinePos);
+  const outlines = new LineSegments2(outlineGeo, outlineMaterial(WIDTH.prop, OUTLINE_HEX));
+  outlines.name = 'oldRoads.outline';
+  outlines.renderOrder = OUTLINE_RENDER_ORDER;
+  outlines.castShadow = false;
+  outlines.receiveShadow = false;
+  root.add(outlines);
 
   // --- the imprints: one mesh per ink --------------------------------------
   const canvas = document.createElement('canvas');
@@ -306,7 +472,6 @@ export const createOldRoads = ((m: Mats, seed: number): KitCOldRoadsProp => {
    * that height times the ink box's own aspect, so the glyphs are never stretched by the
    * quad, and capped at 34 % of the road so a stamp never runs off a short tape.
    */
-  const IMPRINT_ACROSS = ROAD_W * 0.55;
   const quadsFor = (list: RoadRow[]): { pos: number[]; uv: number[] } => {
     const pos: number[] = [];
     const uv: number[] = [];
@@ -394,7 +559,7 @@ export const createOldRoads = ((m: Mats, seed: number): KitCOldRoadsProp => {
   setOutcomeInk(0);
 
   const triangles = (): number => {
-    let t = ROAD_COUNT * 2;                 // six instanced quads
+    let t = (roadGeo.index ? roadGeo.index.count : 0) / 3;   // six serrated tapes
     for (const g of groups) {
       const p = g.geo.getAttribute('position');
       t += p.count / 3;
@@ -405,20 +570,20 @@ export const createOldRoads = ((m: Mats, seed: number): KitCOldRoadsProp => {
   const prop: KitCOldRoadsProp = {
     root,
     anchors: {} as OldRoadsProp['anchors'],
-    outlines: null,
+    outlines,
     setOutcomeInk,
     rows: () => rows.map((r) => ({ ...r })),
     inkNow: () => groups.map((g) => `#${g.mat.color.getHexString().toUpperCase()}`),
     state: () => ({
       outcomeInk,
       roads: ROAD_COUNT,
-      draws: 1 + groups.length,
+      draws: 2 + groups.length,             // tapes, outline, one per ink
       triangles: triangles(),
       minClearance: Math.min(...rows.map((r) => r.clearance)),
     }),
     dispose() {
-      plane.dispose();
-      roads.dispose();
+      roadGeo.dispose();
+      outlineGeo.dispose();
       for (const g of groups) { g.geo.dispose(); g.mat.dispose(); }
       groups.length = 0;
       map.dispose();
