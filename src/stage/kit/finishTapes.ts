@@ -56,7 +56,7 @@
  * ---------------------------------------------------------------------------------------
  */
 import * as THREE from 'three';
-import { EASE } from '@/design/tokens';
+import { EASE } from '../../design/tokens';
 import { BITE, GRAIN, shadeOf } from '../materials/InkPaperMaterial';
 import { OUTLINE_HEX, THRESHOLD_PROP_DEG, WIDTH, outlineMaterial } from '../materials/EdgeLines';
 import { LineSegments2 } from '../materials/lines/LineSegments2';

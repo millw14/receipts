@@ -59,6 +59,7 @@ export function createStubMats(): Mats {
         fragmentShader: STUB_FRAG,
         uniforms: {
           uLit: { value: new THREE.Color(p.lit) },
+          uShade: { value: new THREE.Color(p.shade ?? p.lit) },
           uSunDir: { value: new THREE.Vector3(0.35, 0.62, 0.70).normalize() },
         },
       });
