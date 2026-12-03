@@ -83,9 +83,26 @@ export const SEG_FLAT = 2.0;
 // arc-length parameter and `pathAt(s)` is exact rather than a lookup into a baked polyline.
 // ---------------------------------------------------------------------------
 
+/**
+ * `nSign` is which radial direction the PRINTABLE side of the sheet faces on an arc: +1 the
+ * outward radial, −1 the inward one. It is not a convention, it is the curvature sign, and the
+ * two curls have opposite ones because the strip is an S-curve.
+ *
+ *   The lip curl bends the sheet AWAY from the road: the cylinder sits under the paper, the
+ *   paper wraps its outside, so the printed face is the outer one (+1). Measured: at the curl's
+ *   forward tangency the outward radial is +Z, which is the side the header has to be on.
+ *
+ *   The ground curl bends it back the other way: its centre (2.100, 1.220) is on the same side
+ *   as the print — +Z of the hanging run and +Y of the flat run — so the printed face is the
+ *   INNER one (−1). With +1 here the normal flips 180° at BOTH ends of that quarter circle,
+ *   which is the bug this field exists to make impossible: the strip rendered with the road's
+ *   print on its underside, and `pathAt(s).normal` handed every later owner a vector pointing
+ *   into the ground. Found by sampling `pathAt` at 0.01 m and watching `|Δnormal|` read 2.0 at
+ *   s 0.225 and s 2.105 — the two junctions — while `|Δpos|` stayed at exactly 0.01.
+ */
 type Seg =
   | { kind: 'line'; len: number; z0: number; y0: number; dz: number; dy: number }
-  | { kind: 'arc'; len: number; cz: number; cy: number; r: number; th0: number; th1: number };
+  | { kind: 'arc'; len: number; cz: number; cy: number; r: number; th0: number; th1: number; nSign: 1 | -1 };
 
 /** The rise's top: where the vertical line at z −0.600 meets the lip curl, on its upper branch. */
 const RISE_Y1 = LIP_CY + Math.sqrt(LIP_R * LIP_R - (RISE_Z - LIP_CZ) ** 2);
@@ -101,7 +118,7 @@ function buildSegments(): Seg[] {
   // S2 — the lip curl, from the entry angle round the apex to the hanging tangent at th 0.
   segs.push({
     kind: 'arc', len: LIP_R * (LIP_TH0 - 0), cz: LIP_CZ, cy: LIP_CY, r: LIP_R,
-    th0: LIP_TH0, th1: 0,
+    th0: LIP_TH0, th1: 0, nSign: 1,
   });
 
   // S3 — the hanging run, straight down the plane z 0.900.
@@ -110,7 +127,7 @@ function buildSegments(): Seg[] {
   // S4 — the ground curl, a quarter circle from th 180° to th 270°.
   segs.push({
     kind: 'arc', len: (GND_R * Math.PI) / 2, cz: GND_CZ, cy: GND_CY, r: GND_R,
-    th0: Math.PI, th1: Math.PI * 1.5,
+    th0: Math.PI, th1: Math.PI * 1.5, nSign: -1,
   });
 
   // S5 — the flat run, to the valley line of the serrated tear.
@@ -177,9 +194,8 @@ export function tapePathAt(s: number): PathPoint {
   const th = seg.th0 + dir * (u / seg.r);
   const cz = Math.cos(th);
   const sy = Math.sin(th);
-  // Outward radial. On both curls the sheet's printable side faces outward, which is why the
-  // header is readable on the hanging face and the print is readable on the road.
-  const normal = new THREE.Vector3(0, sy, cz);
+  // The printable side is the radial the curl's own curvature puts the print on — see `nSign`.
+  const normal = new THREE.Vector3(0, seg.nSign * sy, seg.nSign * cz);
   const tangent = new THREE.Vector3(0, dir * cz, -dir * sy);
   return {
     pos: new THREE.Vector3(0, seg.cy + seg.r * sy, seg.cz + seg.r * cz),
