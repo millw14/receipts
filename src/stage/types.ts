@@ -375,7 +375,23 @@ export interface CameraRig {
   readonly camera: THREE.PerspectiveCamera;
   setTime(T: number, mode: Mode): void;        // log-distance interpolation on railLong, lens lerped in log space
   setKey(id: KeyId): void;                     // the instantaneous change a feed cut fires
-  /** Scrubbed key-to-key move; log-distance and f eased on railLong, target/dir/up linear in t (DESIGN §3.2/§3.5). */
+  /**
+   * Scrubbed key-to-key move. Position is DESIGN §3.2's formula: `target(t) + dir(t) ·
+   * exp(lerp(ln d0, ln d1, railLong(t)))`, with the log-distance and `f` the ONLY quantities
+   * eased on `railLong`.
+   *
+   * ORIENTATION IS ONE QUATERNION SLERP of the two end poses — it is NOT a look-at basis
+   * rebuilt per frame from a lerped target plus a separately slerped `up`, and the crane's
+   * `Chapter.via` does NOT enter it. Both of those were measured and rejected before C0
+   * (`CRANE_VIA_NOTE` in `timeline/ladder.ts`, lines 260-280, binding on `cam`): rebuilding
+   * the basis puts the crane at 145.6 deg/V and taking `via` literally at 303.3 deg/V, both
+   * over the 90 cap, because `cross(up, dir)` is ill-conditioned exactly where the crane's
+   * view direction passes through vertical. The slerp reproduces all eight of DESIGN §3.0's
+   * quaternion deltas to the last printed digit.
+   *
+   * `cam` imports `cameraAt`, `auditLadder`, `railLong`, `remapMove` and `poseAngleDeg` from
+   * `timeline/ladder.ts` rather than re-deriving any of this (REQUESTS, `[cam]`).
+   */
   setPath(from: KeyId, to: KeyId, t: number): void;
   update(norm: number, pointer: BusMap['pointer'] | null): boolean; // parallax; off during cuts, ×0.5 at K7
   shadowBoxAt(T: number): THREE.Box3;
