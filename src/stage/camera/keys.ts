@@ -52,7 +52,18 @@ export const KEYS: Keys = {
   // this ladder produced. DESIGN §3.1:719-720 still prints the old pair and its 51.4296°
   // quaternion figure; both are filed for the orchestrator.
   K0: { id: 'K0', pos: [10.10, 2.70, 103.26], look: [0.18, 10.29, 0.87], f: 75, hole: 'hero',  far: 420, shadowBox: [[-14, 0, -20], [22, 14, 104]] },
-  K1: { id: 'K1', pos: [-11.82, 1.40, 12.90], look: [-8.07, 1.28, 9.23],  f: 55, hole: 'textR', far: 160, shadowBox: [[-14, 0, -2],  [6, 10, 15]] },
+  // K1: LOOK-ONLY re-aim by the `cam2` polisher, 2026-12-03 (art-direction MAJOR: "the held
+  // subject sits below centre under an empty field"). pos, f and the distance to the lookAt
+  // (5.248409) are DESIGN's; the aim pitches 2.88° further down and 0.13° right. Graded on the
+  // shipped desk and the fig Caller at T 10.8, 1440×900: pad (.4908, .6091), Caller head
+  // (.4394, .4616), phone (.6628, .5888) — was (.4955, .7537) / (.4447, .6054) / (.6682, .7333).
+  // That is the minimax of the three against §3.1's (.50, .66) / (.43, .41) / (.67, .64):
+  // 0.0516, head fy against pad fy, the floor of any look-only aim (it was 0.1954). The fourth
+  // anchor, the hanging face at (.36, .13), is NOT reachable from this station by any aim: it
+  // sits ~16.6° above the axis against an 11.3° half-angle, so meeting it would lift the pad off
+  // the bottom of the hole. It now reads fy −.548 (was −.389); filed as design-level.
+  // Previous look: (−8.07, 1.28, 9.23).
+  K1: { id: 'K1', pos: [-11.82, 1.40, 12.90], look: [-8.0708, 1.0163, 9.2474], f: 55, hole: 'textR', far: 160, shadowBox: [[-14, 0, -2],  [6, 10, 15]] },
   K2: { id: 'K2', pos: [-16.06, 9.19, 74.18], look: [-4.42, 4.66, 24.08], f: 38, hole: 'textL', far: 300, shadowBox: [[-11, 0, 14],  [13, 16.5, 44]] },
   // K3 and K4: LOOK-ONLY nudges (DESIGN §3.1: "may nudge `look` only — never `f`, and never
   // `pos.y` below 1.35"), made by `cam2` on 2026-12-03 against the shipped kit at 1440×900, the
@@ -217,9 +228,12 @@ export const ASPECT_END_16_9 = { dfy: 0.0322, k: 1.095 } as const;
  *   K3 −0.0338   0.0568 → 0.0398 (still over: K3 is 0.0214 at 1440 × 900 before any aspect)
  *   K6 −0.0303   0.0332 → 0.0239  (FAIL → PASS at 1366 × 768)
  *   K7 −0.0290   0.0429 → 0.0205  (FAIL → PASS)
+ *   K1 −0.0295   0.0791 → 0.0496 over pad / Caller head / phone (cam2 polish, after K1's
+ *                look-only re-aim; 1440 × 900 reads 0.0516, so the 16:9 frame now holds the
+ *                16:10 one). K1 still FAILS its row on the unreachable hanging face (see K1).
  * K4 takes none: its worst is `candles.c39` fx, which no dfy moves.
  */
-export const KEY_DFY_16_9: Partial<Record<KeyId, number>> = { K3: -0.0338, K6: -0.0303, K7: -0.029 };
+export const KEY_DFY_16_9: Partial<Record<KeyId, number>> = { K1: -0.0295, K3: -0.0338, K6: -0.0303, K7: -0.029 };
 
 export interface AspectAdaptation {
   /** Hole-fraction aim offset (+ = content down). */

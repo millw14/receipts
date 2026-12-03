@@ -179,9 +179,16 @@ describe('KEYS — DESIGN §3.1', () => {
     }
   });
 
-  it('K1 is exactly (−11.82, 1.40, 12.90) looking at (−8.07, 1.28, 9.23)', () => {
+  // §3.0's eye-line rule set K1's STATION, (−11.82, 1.40, 12.90), looking at (−8.07, 1.28, 9.23)
+  // at d = 5.25. §3.1:744 then permits a look-only nudge — never pos, never f — and the cam2
+  // polish took one (art-direction MAJOR, the subject sat low under blank tape): the station
+  // and the distance are held, only the aim moves.
+  it('K1 stands exactly at (−11.82, 1.40, 12.90); its look-only nudge holds the 5.25 m distance', () => {
     expect(KEYS.K1.pos).toEqual([-11.82, 1.40, 12.90]);
-    expect(KEYS.K1.look).toEqual([-8.07, 1.28, 9.23]);
+    expect(KEYS.K1.look).toEqual([-8.0708, 1.0163, 9.2474]);
+    const d0 = Math.hypot(-11.82 + 8.07, 1.40 - 1.28, 12.90 - 9.23);
+    const d = Math.hypot(KEYS.K1.pos[0] - KEYS.K1.look[0], KEYS.K1.pos[1] - KEYS.K1.look[1], KEYS.K1.pos[2] - KEYS.K1.look[2]);
+    expect(Math.abs(d - d0)).toBeLessThan(1e-4);
   });
 
   it('carries K6 up (1,0,0) and M6 up (0,0,−1), and (0,1,0) everywhere else', () => {
@@ -261,7 +268,11 @@ const AUDIT_TABLE: Record<'desktop' | 'mobile', Array<[ChapterId, number, number
   // 2 dp), because K3's look took §3.1's look-only nudge (2.46, 4.58, 26.45) -> (2.3239, 3.9413,
   // 26.4042). Measured independently of this file's audit (own 0.05 V windowing over
   // `cameraAt`, three.js quaternion angleTo), which reproduces the OLD 53.5049 on the old key.
-  desktop: [['1a', 3.60, 27.8], ['2a', 3.79, 24.2], ['3a', 3.03, 53.0], ['6', 3.29, 85.2]],
+  // 1a deg/V RE-MEASURED 2026-12-03 (cam2 polish): 27.8 -> 28.1 (28.0653; dbl/V 3.5998,
+  // unchanged), because K1's look took §3.1's look-only re-aim (-8.07, 1.28, 9.23) ->
+  // (-8.0708, 1.0163, 9.2474). Same independent windowing ($SCR/cam2p/move-indep.mjs), which
+  // reproduces the OLD 27.7998 on the old key; 2a moves 24.2552 -> 24.2063, inside its 24.2.
+  desktop: [['1a', 3.60, 28.1], ['2a', 3.79, 24.2], ['3a', 3.03, 53.0], ['6', 3.29, 85.2]],
   mobile: [['1a', 3.97, 24.9], ['2a', 3.90, 23.6], ['3a', 2.01, 73.2], ['6', 3.95, 44.1]],
 };
 
