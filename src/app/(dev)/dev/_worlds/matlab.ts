@@ -87,10 +87,13 @@ import { SILHOUETTE_WIDTH_PX, silhouetteFor } from '@/stage/materials/Silhouette
 import { SKY, createSkyDome } from '@/stage/materials/SkyDome';
 import {
   CANVAS_FONT_TUPLES,
+  type CanvasFontVerdict,
   canvasFont,
   canvasFontsReady,
+  canvasFontsVerified,
   ensureCanvasFonts,
 } from '@/stage/textures/canvasText';
+import { createWorleyTexture } from '@/stage/textures/worley';
 import { INK_LSTAR, PAPER_LSTAR, lStar, luminance, srgbToLinear } from '@/stage/debug';
 import type { WorldOpts } from './test';
 
@@ -166,8 +169,8 @@ export const LENS_PSI_DEG = 120;
  * surface in DESIGN §1.8's palette is `ground` lit at L* 74.1 — everything else is ink
  * (< 45) or paper (> 78). So the lit road has to be held to about a sixth of the frame, and
  * the rest of it has to be cube, cast shadow, tape and sky. At 46 m a cube yawed 45° to the
- * lens is 0.7071 × 22 = 15.6 m across the frame — 765 of 1440 px — and 11 m tall puts its top
- * edge 32 px below the frame's top, which is where accept (1)'s back-face-over-sky ratio is
+ * lens is 0.7071 × 22 = 15.6 m across the frame — 765 of 1440 px — and 11 m tall (10.1 above the road, CUBE_SINK_M) puts its top
+ * edge 72 px below the frame's top (32 before the sink), which is where accept (1)'s back-face-over-sky ratio is
  * read. Its two camera-facing faces then hold about 16 % of the frame each: one paper, one
  * ink, and the census starts from there.
  *
@@ -180,6 +183,23 @@ export const LENS_PSI_DEG = 120;
 export const CUBE = { w: 11, h: 11, d: 11 } as const;
 /** Left of centre: the shadow sweeps right, and it needs the width to do it in. */
 export const CUBE_AT = { lat: -2, depth: 38 } as const;
+
+/**
+ * How far the cube stands IN the road, in metres: its base is CUBE_SINK_M below y 0 and its top
+ * at CUBE.h − CUBE_SINK_M. ERRATA 2026-12-03 18:24: accept (5)'s bench cube "moves so its top
+ * edge stays in frame at 1920 × 1080".
+ *
+ * WHY DOWN, AND WHY NOT BACK. `setFocalLength` fixes the HORIZONTAL field, so 16:9 keeps
+ * tan(half-height) × 0.9 of 16:10's: 10.13° against 11.25°. The lens is pitched 9.26° down
+ * (y 10 looking at y 2.5 from 46.0 m), so ANY point at the camera's own height sits 9.26°
+ * above centre, and a top edge 1 m above it at 30 m sits at 9.26 + 1.90 = 11.16° — out of a
+ * 16:9 frame however far back the cube goes, because moving it back only shrinks the 1.90°
+ * toward 0 and never below the 9.26°. Bringing the top to 10.1 m (0.1 m above the lens, so the
+ * top face stays unseen and the silhouette stays the lit face's own top edge, which is the
+ * edge `lineWidth()` reads) puts it at 9.26 + atan(0.1 / 30.2) = 9.45°: about 36 CSS px inside
+ * the 1920 × 1080 frame and 72 inside 1440 × 900, against 32 before.
+ */
+export const CUBE_SINK_M = 0.9;
 
 /**
  * The sphere. Its radius is SET by accept (3), not chosen.
@@ -229,10 +249,10 @@ export const CARD_AT = { lat: 12, depth: 50, y: 6 } as const;
 /**
  * THE ROAD IS 150 m, NOT 6 km, AND THAT IS THE CENSUS TALKING.
  *
- * DESIGN §1.5's dome is `sky.hor` FLAT below the geometric horizon — `mix(uHor, color,
- * step(0.0, s))` in `SkyDome.ts` — so the band between the road's far edge and the true
- * horizon is the same L* 93.5 paper as the sky above it, and the two read as one horizon with
- * a single line across it. A road that reaches the horizon instead fills that band with lit
+ * The dome below the geometric horizon is a flat fill — `sky.hor` until the 1b-b-r art pass,
+ * `SKY.groundFar` #CBC5D2 (L* 80.3, still the paper class) since — so the band between the
+ * road's far edge and the true horizon reads as one quiet strip under a single horizon line.
+ * A road that reaches the horizon instead fills that band with lit
  * asphalt: the far ground from 100 m out to infinity is 300 px of the frame at this eye
  * height, all of it the palette's ONLY mid-band value (L* 74.1), and accept (2) caps mid at
  * 25 %. The angular height of that band is `atan(eye / d_far)`, so no pitch, focal length or
@@ -252,6 +272,9 @@ export const LAB_COLOURS = {
 } as const;
 
 /** DESIGN §1.8's tabulated L*, for `pairs()` to print beside what it actually read. */
+/** The `sky.hor` swatch's height in CSS px: a strip standing on the horizon (see `skySwatch`). */
+const SKY_STRIP_PX = 6;
+
 const EXPECT_L: Record<string, number> = {
   'ground.lit': 74.1,
   'ground.shade': 28.9,
@@ -473,7 +496,7 @@ export default async function createWorld(opts: WorldOpts): Promise<World> {
     mats.make({ lit: LAB_COLOURS.printer, bite: BITE.structure, grain: GRAIN.clean }),
   );
   cube.name = 'printer.body';
-  cube.position.copy(atLat(CUBE_AT.lat, CUBE_AT.depth, CUBE.h / 2));
+  cube.position.copy(atLat(CUBE_AT.lat, CUBE_AT.depth, CUBE.h / 2 - CUBE_SINK_M));
   cube.rotation.y = cubeYaw;
   cube.castShadow = true;
   cube.receiveShadow = true;
@@ -715,6 +738,9 @@ export default async function createWorld(opts: WorldOpts): Promise<World> {
           const c = new THREE.Vector3(half.x * sx, half.y * sy, half.z * sz)
             .applyQuaternion(cube.quaternion)
             .add(cube.position);
+          // Only the part of the cube above the plane casts onto it (CUBE_SINK_M): a corner
+          // below it is replaced by the point where its vertical edge meets the plane.
+          c.y = Math.max(c.y, planeY);
           dropToPlane(c, sun, planeY, drop);
           out.push([drop.x, drop.z]);
         }
@@ -1103,7 +1129,8 @@ export default async function createWorld(opts: WorldOpts): Promise<World> {
           if (!q) { ok = false; break; }
           const ql = q.clone().applyMatrix4(invCube);
           const mx = backFace.halfU - Math.abs(ql.dot(backFace.lu));
-          const my = CUBE.h / 2 - Math.abs(ql.y);
+          // Above the ROAD, not above the buried base (CUBE_SINK_M).
+          const my = Math.min(CUBE.h / 2 - ql.y, ql.y + CUBE.h / 2 - CUBE_SINK_M);
           if (mx < 0.03 || my < 0.03) { ok = false; break; }
           margin = Math.min(margin, mx, my);
         }
@@ -1242,23 +1269,22 @@ export default async function createWorld(opts: WorldOpts): Promise<World> {
 
   /** A patch of clear sky, at the elevation DESIGN §1.8 tabulates `sky.hor` for. */
   /**
-   * −0.5°, NOT 0.75°, AND THE SWEEP IS WHY.
+   * A 40 × 6 CSS px STRIP STANDING ON THE HORIZON, NOT A 40 px SQUARE.
    *
    * §1.8 tabulates `sky.hor` as `#EFEBF1`, L* 93.5, and §1.5 tints it toward `sky.haze`
-   * ACROSS the 0–1.5° band — so every sample above the horizon is a mixture, and the swatch
-   * is 40 px tall, which is about 0.9° of elevation here, a mixture of mixtures. Measured up
-   * the dome, in L*:
+   * ACROSS the 0–1.5° band, so only the dome's first few tenths of a degree carry it
+   * unmixed. Until the 1b-b-r art pass the swatch was a 40 px square at −0.5°, where the
+   * dome's below-horizon clamp repeated `sky.hor` flat; that clamp is now `SKY.groundFar`
+   * (#CBC5D2, the art pass's BLOCKER on the K0 / K2 horizon), and the old square read L* 80.49
+   * at 1440 d2 against 93.5. The 40 px squares of `skySweep()` up the dome now read
    *
-   *   −2.0  93.50 | −0.5  93.50 | 0  92.94 | 0.2  92.36 | 0.4  91.63 | 0.75  89.99 | 1.5+ 86.62
+   *   −2.0  80.34 | −0.5  80.49 | 0  86.84 | 0.2  88.91 | 0.4  90.57 | 0.75  89.99 | 1.5  86.62
    *
-   * The flat below-horizon clamp in `SkyDome`'s FRAG (`mix(uHor, color, step(0.0, s))`) is
-   * what makes the first two exact, and in this frame that strip is visible sky: the road
-   * ends at 150 m, which from the lens at y 10 is −3.8°, so −0.95° to −0.05° is dome. That
-   * is where the frame shows §1.8's horizon colour unmixed, and it reads 93.50 against
-   * 93.50. The printer-back ratio is 10.4:1 there against 9.50:1 at 0.75°, both far over
-   * accept (1)'s 5.0.
+   * (a 40 px square is about 0.9° tall, so every one of those is a mixture), while the raw
+   * column at x 105 CSS reads 93–94 for the 6 CSS px above the horizon. So the swatch
+   * is a strip `stripPx` tall whose bottom edge sits 1 CSS px above the horizon's projection.
    */
-  function skySwatch(elevDeg = -0.5, sidePx = 40): Swatch | null {
+  function skySwatch(elevDeg = 0, sidePx = 40, stripPx = 0): Swatch | null {
     // A point on the dome at that elevation, in the lens's own azimuth, then projected live.
     const az = Math.atan2(camFwd.x, -camFwd.z);
     const el = THREE.MathUtils.degToRad(elevDeg);
@@ -1272,7 +1298,10 @@ export default async function createWorld(opts: WorldOpts): Promise<World> {
     const cy = (-far.y * 0.5 + 0.5) * cssH;
     // Slide left, away from the cube, into clear sky; the cube is on the lens axis.
     const x = Math.round(Math.max(sidePx, cssW * 0.06));
-    const rect = { x, y: Math.round(cy - sidePx / 2), w: sidePx, h: sidePx };
+    // stripPx > 0: a strip standing 1 CSS px above that elevation. 0: a square centred on it.
+    const rect = stripPx > 0
+      ? { x, y: Math.round(cy - 1 - stripPx), w: sidePx, h: stripPx }
+      : { x, y: Math.round(cy - sidePx / 2), w: sidePx, h: sidePx };
     const p = readRect(rect.x, rect.y, rect.w, rect.h);
     if (!p) return null;
     const st = statsOf(p);
@@ -1287,7 +1316,7 @@ export default async function createWorld(opts: WorldOpts): Promise<World> {
     };
   }
 
-  /** For the elevation sweep below, exposed so the choice of 0.75° can be checked. */
+  /** The 40 px squares up the dome, exposed so the strip's placement can be checked. */
   function skySweep(): Record<string, number> {
     const out: Record<string, number> = {};
     for (const e of [-2, -0.5, 0, 0.2, 0.4, 0.75, 1.5, 3]) {
@@ -1315,7 +1344,7 @@ export default async function createWorld(opts: WorldOpts): Promise<World> {
     push(swatchAt('printer.lit', 'lab.printerLit', SWATCH_PX));
     push(swatchAt('printer.back', 'lab.printerBack', SWATCH_PX));
     push(swatchAt('skin.lit', 'caller.head', SWATCH_PX));
-    push(skySwatch());
+    push(skySwatch(0, 40, SKY_STRIP_PX));
 
     const by = new Map(list.map((s) => [s.name, s]));
     const out: Pair[] = [];
@@ -1805,7 +1834,7 @@ export default async function createWorld(opts: WorldOpts): Promise<World> {
     const setGrain = (on: boolean) => grainy.forEach((g) => { g.u.value = on ? g.k : 0; });
 
     const along = nLit.clone().cross(UP).normalize();
-    const topMid = nLit.clone().multiplyScalar(CUBE.w / 2).add(cube.position).setY(CUBE.h);
+    const topMid = nLit.clone().multiplyScalar(CUBE.w / 2).add(cube.position).setY(CUBE.h - CUBE_SINK_M);
     const propA = topMid.clone().addScaledVector(along, -0.3 * CUBE.w);
     const propB = topMid.clone().addScaledVector(along, 0.3 * CUBE.w);
     // A figure edge: the swatch card's top edge, card over whatever is behind it.
@@ -2226,18 +2255,209 @@ export default async function createWorld(opts: WorldOpts): Promise<World> {
     };
   }
 
-  /** Accept (4), second half: two frames one centimetre of dolly apart. */
-  function dollyDiff(metres = 0.01): { d8: number; d32: number; meanAbs: number; metres: number } {
+  /**
+   * Accept (4b): two frames one centimetre of dolly apart, GRADED ON THE STIPPLE BAND ONLY
+   * (ERRATA 2026-12-03 18:24).
+   *
+   * The band is the population accept (4a) grades: every pixel the stipple moves by more than
+   * 2 bytes at the base camera (stipple on vs off, the same `diffPx(on, off, 2)`). `d8` / `d32`
+   * are the share of THOSE pixels that change by more than 8 / 32 bytes between the two dolly
+   * frames. Over the whole frame the same 1 cm also moves every outline and grain pixel, and a
+   * stipple that crawled across its whole band would still read under 2 % of a frame it covers
+   * 1 % of — the old figure could not fail. `frame8` keeps that old number on the record.
+   *
+   * `control: true` is the POSITIVE CONTROL: frame b is drawn with the stipple's Worley swapped
+   * for a different-seed tile — a stipple that does not hold still — and must read far above
+   * the rigid shift below.
+   *
+   * THE FLOOR IS A RIGID SUB-PIXEL RASTER SHIFT (1b-b-r verifier, must-fix 2). A pattern
+   * glued to the receiver still moves on screen when the lens dollies, and a 1-px stipple
+   * re-rasterised half a pixel over changes most of its pixels by more than 8 bytes. `rigid`
+   * re-renders frame a with the WHOLE RASTER moved by the dolly's own median band motion —
+   * `camera.setViewOffset`, no change to the world, so the stipple is world-stuck by
+   * construction — once in the dolly's direction (`same`) and once against it (`opposite`).
+   * That is what a perfectly stable stipple scores at this motion. `d8 / rigid8` near 1 is a
+   * stipple at the floor; the swapped-spray control's ratio must be far above it.
+   *
+   * `zoom` IS THE SAME CONTROL AT FIRST ORDER. A dolly is not a translation: points move
+   * radially from the principal point by r · δ / depth, so far from the frame's centre the motion
+   * differs from the median by more than the median itself (at 1920 d2 the band's mean residual
+   * against the median is 0.154 px on a 0.17 px median). `zoom` fits Δp = s · (p − c) + t to
+   * the band's own motion vectors and re-renders frame a through `setViewOffset` scaled by
+   * 1 + s and shifted by t — still no world change, so still world-stuck by construction — and
+   * `vsZoom8` is the dolly against that. `setViewOffset` also SETS `camera.aspect` to
+   * fullWidth / fullHeight; both controls keep it at the lens's own cssW / cssH and restore it.
+   * Two swaps are
+   * reported: `control: true` (a different-seed Worley in the dollied frame — same statistics,
+   * different speckle) and, on every call, `swapGrain8` (the verifier's: the spray tile replaced
+   * by the GRAIN tile, no motion, which also moves the band's mean).
+   *
+   * WHAT IT REPLACES. The 1b-b-r build graded against `floor8`: frame a BILINEARLY RESAMPLED
+   * by the same motion. A resample of the rendered frame is not a re-rasterisation; it smooths
+   * the very speckle it is meant to predict, and it understated the floor 2.5–3× (the
+   * verifier's rigid shift scored 24.1–24.5 % on the 1440 d2 band where floor8 read 9.76).
+   */
+  function dollyDiff(metres = 0.01, opts: { control?: boolean } = {}): {
+    d8: number; d32: number; meanAbs: number; metres: number; bandPx: number; frame8: number; control: boolean;
+    /** The dolly's median image motion on the band, in buffer px (x right, y up), and its length. */
+    motion: [number, number]; motionPx: number;
+    /** The rigid-shift floor: d8 / d32 of frame a against itself re-rendered shifted. */
+    rigid: { same: { d8: number; d32: number }; opposite: { d8: number; d32: number } };
+    /** `d8 / rigid.same.d8`: ≈ 1 for a world-stuck stipple; the control must read far above. */
+    vsRigid8: number;
+    /** The first-order (zoom + shift) control, its fit, and the dolly against it. */
+    zoom: { d8: number; d32: number; s: number; t: [number, number]; residualPx: number; rigidResidualPx: number };
+    vsZoom8: number;
+    /** The verifier's control: frame a with the spray tile swapped for the grain tile, no motion. */
+    swapGrain8: number; swapGrainVsRigid8: number;
+  } {
+    const was = inkUniforms.uStipple.value;
+    setStippleEnabled(false);
+    const off = framebuffer();
+    setStippleEnabled(true);
     const a = framebuffer();
     camera.position.copy(baseCam).addScaledVector(camFwd, metres);
     camera.updateMatrixWorld(true);
+    const keepTex = inkUniforms.uWorleyTex.value;
+    let swapped: THREE.DataTexture | null = null;
+    if (opts.control) {
+      swapped = createWorleyTexture({ seed: 0x0badc0de });
+      inkUniforms.uWorleyTex.value = swapped;
+    }
     const b = framebuffer();
+    inkUniforms.uWorleyTex.value = keepTex;
+    swapped?.dispose();
     camera.position.copy(baseCam);
     camera.updateMatrixWorld(true);
-    if (!a || !b) return { d8: NaN, d32: NaN, meanAbs: NaN, metres };
-    const r8 = diffPx(a, b, 8);
-    const r32 = diffPx(a, b, 32);
-    return { d8: r8.pct, d32: r32.pct, meanAbs: r8.meanAbs, metres };
+    const nan2 = { d8: NaN, d32: NaN };
+    const nil = {
+      d8: NaN, d32: NaN, meanAbs: NaN, metres, bandPx: 0, frame8: NaN, control: !!opts.control,
+      motion: [NaN, NaN] as [number, number], motionPx: NaN,
+      rigid: { same: nan2, opposite: nan2 }, vsRigid8: NaN, swapGrain8: NaN, swapGrainVsRigid8: NaN,
+      zoom: { d8: NaN, d32: NaN, s: NaN, t: [NaN, NaN] as [number, number], residualPx: NaN, rigidResidualPx: NaN },
+      vsZoom8: NaN,
+    };
+    const band = a && off ? diffPx(a, off, 2).idx : [];
+    if (!a || !b || !off || !band.length) {
+      inkUniforms.uStipple.value = was;
+      return nil;
+    }
+
+    // The band's receiver points, through both lenses (every 13th pixel is plenty for a median).
+    const mvx: number[] = [];
+    const mvy: number[] = [];
+    const pts: THREE.Vector3[] = [];
+    for (let k = 0; k < band.length; k += 13) {
+      const i = band[k];
+      const hit = receiverAt(i % a.w, Math.floor(i / a.w), a.h);
+      if (hit) pts.push(hit.p);
+    }
+    const p0 = pts.map((p) => p.clone().project(camera));
+    camera.position.copy(baseCam).addScaledVector(camFwd, metres);
+    camera.updateMatrixWorld(true);
+    pts.forEach((p, k) => {
+      const q = p.clone().project(camera);
+      mvx.push(((q.x - p0[k].x) / 2) * a.w);
+      mvy.push(((q.y - p0[k].y) / 2) * a.h);
+    });
+    camera.position.copy(baseCam);
+    camera.updateMatrixWorld(true);
+    const med = (v: number[]) => { const t = [...v].sort((x, y) => x - y); return t.length ? t[t.length >> 1] : 0; };
+    const mx = med(mvx);
+    const my = med(mvy);
+
+    /** Share of the band changed by more than 8 / 32 bytes between two frames. */
+    const onBand = (p: Px, q: Px): { d8: number; d32: number; meanAbs: number } => {
+      let c8 = 0;
+      let c32 = 0;
+      let sum = 0;
+      for (const i of band) {
+        const o = i * 4;
+        const d = Math.max(
+          Math.abs(p.buf[o] - q.buf[o]),
+          Math.abs(p.buf[o + 1] - q.buf[o + 1]),
+          Math.abs(p.buf[o + 2] - q.buf[o + 2]),
+        );
+        sum += d;
+        if (d > 8) c8 += 1;
+        if (d > 32) c32 += 1;
+      }
+      return { d8: (c8 / band.length) * 100, d32: (c32 / band.length) * 100, meanAbs: sum / band.length };
+    };
+
+    // The rigid shift, stipple ON, real spray. setViewOffset's window moves right / down by its
+    // offset, so the CONTENT moves by (−x, +y) in buffer px with y up: `same` moves it by
+    // (mx, my), the dolly's own motion; `opposite` by (−mx, −my).
+    const shifted = (sgn: number): { d8: number; d32: number } => {
+      camera.setViewOffset(cssW, cssH, (-sgn * mx) / dpr, (sgn * my) / dpr, cssW, cssH);
+      camera.updateProjectionMatrix();
+      const s = framebuffer();
+      camera.clearViewOffset();
+      camera.aspect = cssW / cssH;
+      camera.updateProjectionMatrix();
+      if (!s) return nan2;
+      const r = onBand(s, a);
+      return { d8: r.d8, d32: r.d32 };
+    };
+    const rigid = { same: shifted(1), opposite: shifted(-1) };
+
+    // The first-order fit, about the frame centre, in buffer px: least squares for (s, tx, ty)
+    // in Δ = s · p + t, p = the sample's NDC position × half the buffer.
+    let sxx = 0, sx = 0, sy = 0, sd = 0, smx = 0, smy = 0;
+    const n = p0.length;
+    const P = p0.map((q) => [(q.x * a.w) / 2, (q.y * a.h) / 2] as const);
+    P.forEach(([x, y], k) => {
+      sxx += x * x + y * y; sx += x; sy += y; sd += x * mvx[k] + y * mvy[k]; smx += mvx[k]; smy += mvy[k];
+    });
+    // Normal equations [[sxx, sx, sy], [sx, n, 0], [sy, 0, n]] · (s, tx, ty) = (sd, smx, smy).
+    const zs = n > 2 ? (sd - (sx * smx + sy * smy) / n) / (sxx - (sx * sx + sy * sy) / n) : 0;
+    const ztx = n > 0 ? (smx - zs * sx) / n : 0;
+    const zty = n > 0 ? (smy - zs * sy) / n : 0;
+    let res = 0;
+    let res0 = 0;
+    P.forEach(([x, y], k) => {
+      res += Math.hypot(mvx[k] - (zs * x + ztx), mvy[k] - (zs * y + zty));
+      res0 += Math.hypot(mvx[k] - mx, mvy[k] - my);
+    });
+    const fw = cssW * (1 + zs);
+    const fh = cssH * (1 + zs);
+    const aspect = camera.aspect;
+    camera.setViewOffset(fw, fh, (fw - cssW) / 2 - ztx / dpr, (fh - cssH) / 2 + zty / dpr, cssW, cssH);
+    camera.updateProjectionMatrix();
+    const zf = framebuffer();
+    camera.clearViewOffset();
+    camera.aspect = aspect;
+    camera.updateProjectionMatrix();
+    const zr = zf ? onBand(zf, a) : { d8: NaN, d32: NaN };
+    const zoom = {
+      d8: zr.d8, d32: zr.d32, s: zs, t: [ztx, zty] as [number, number],
+      residualPx: n ? res / n : NaN, rigidResidualPx: n ? res0 / n : NaN,
+    };
+    const keepSpray = inkUniforms.uWorleyTex.value;
+    inkUniforms.uWorleyTex.value = inkUniforms.uGrainTex.value;
+    const g = framebuffer();
+    inkUniforms.uWorleyTex.value = keepSpray;
+    const swapGrain8 = g ? onBand(g, a).d8 : NaN;
+    inkUniforms.uStipple.value = was;
+
+    const dolly = onBand(b, a);
+    return {
+      d8: dolly.d8,
+      d32: dolly.d32,
+      meanAbs: dolly.meanAbs,
+      metres,
+      bandPx: band.length,
+      frame8: diffPx(a, b, 8).pct,
+      control: !!opts.control,
+      motion: [mx, my],
+      motionPx: Math.hypot(mx, my),
+      rigid,
+      vsRigid8: dolly.d8 / rigid.same.d8,
+      swapGrain8,
+      swapGrainVsRigid8: swapGrain8 / rigid.same.d8,
+      zoom,
+      vsZoom8: dolly.d8 / zoom.d8,
+    };
   }
 
   /**
@@ -2294,6 +2514,17 @@ export default async function createWorld(opts: WorldOpts): Promise<World> {
       glow: true,
       decal: { map: tex, printFront, s0: 0, s1: 1 },
     });
+    // The plane's normal is +Z and the camera is at +Z. Pointing uSunDir at −Z puts the sun
+    // squarely BEHIND the sheet: ndl = −1, so `back` = 1 − step(0, −1) = 1 and f = 0. This is
+    // the hanging face's own geometry, reduced to its essentials.
+    //
+    // SET BEFORE THE CLONE (ERRATA 2026-12-03 18:24). `ShaderMaterial.clone()` deep-copies its
+    // uniforms, so the control arm's `uSunDir` is a SNAPSHOT of the shared one at clone time and
+    // never sees a later write: set after the clone, the control rendered at the lab's own sun,
+    // where `back` is 0 on this face. `sunAtRender` below reports both arms' value.
+    const keep = inkUniforms.uSunDir.value.clone();
+    inkUniforms.uSunDir.value.set(0, 0, -1);
+
     // `Material.clone()` is typed as `Material` in three's d.ts although it returns `this`'s
     // constructor; the cast is the type only, not a behaviour change.
     const before = mat.clone() as THREE.ShaderMaterial;
@@ -2314,12 +2545,6 @@ export default async function createWorld(opts: WorldOpts): Promise<World> {
     cam2.position.set(0, 0, 2);
     cam2.lookAt(0, 0, 0);
 
-    // The plane's normal is +Z and the camera is at +Z. Pointing uSunDir at −Z puts the sun
-    // squarely BEHIND the sheet: ndl = −1, so `back` = 1 − step(0, −1) = 1 and f = 0. This is
-    // the hanging face's own geometry, reduced to its essentials.
-    const keep = inkUniforms.uSunDir.value.clone();
-    inkUniforms.uSunDir.value.set(0, 0, -1);
-
     const read = (m: THREE.ShaderMaterial): { bare: number[]; ink: number[] } => {
       quad.material = m;
       r.render(scene2, cam2);
@@ -2333,6 +2558,10 @@ export default async function createWorld(opts: WorldOpts): Promise<World> {
       return { bare: at(16, 8), ink: at(48, 8) };
     };
 
+    const sunAtRender = {
+      now: (mat.uniforms.uSunDir.value as THREE.Vector3).toArray(),
+      before: (before.uniforms.uSunDir.value as THREE.Vector3).toArray(),
+    };
     const now = read(mat);
     const old = read(before);
     inkUniforms.uSunDir.value.copy(keep);
@@ -2353,6 +2582,8 @@ export default async function createWorld(opts: WorldOpts): Promise<World> {
     const same = (a: number[], b: number[]) => a.every((v, i) => v === b[i]);
     const out = {
       patchedLine,
+      sunAtRender,
+      bothArmsBackLit: [sunAtRender.now, sunAtRender.before].every((v) => v[0] === 0 && v[1] === 0 && v[2] === -1),
       bare: { now: now.bare, before: old.bare, wantGlowColor: want },
       ink: { now: now.ink, before: old.ink, wantShadeLawInk: wantInk },
       // (a) — the half that must NOT move.
@@ -2387,14 +2618,42 @@ export default async function createWorld(opts: WorldOpts): Promise<World> {
     };
   }
 
-  function fonts(): {
+  /**
+   * Accept (6). `checks` is the v1.1 read, kept on the record; it CANNOT fail (see
+   * `canvasFontsVerified`). `verified` is ERRATA 2026-12-03 18:24's: membership with status
+   * "loaded" AND a `measureText` advance ≥ 2 % off the generic fallback's, per tuple.
+   *
+   * `control` is its POSITIVE CONTROL, run in the same call: `--r-ff-<ghost>` (default `news`)
+   * is overridden on `<html>` with a family no stylesheet declares, the eight tuples are
+   * verified again, and the variable is restored. The renamed family's tuples must come back
+   * `ok: false` and every other tuple must not move. `checksUnderGhost` is what v1.1's
+   * `document.fonts.check()` says about the SAME ghost — the blind spot, measured.
+   */
+  function fonts(ghost: 'doto' | 'mono' | 'news' | 'hand' | 'stencil' = 'news'): {
     ready: boolean[]; tuples: number; doto: string; newsItalic: string; checks: boolean[]; italicFirst: boolean;
+    verified: CanvasFontVerdict[]; ok: boolean;
+    control: { ghost: string; stack: string; verified: CanvasFontVerdict[]; ghostFails: boolean; othersHold: boolean; checksUnderGhost: boolean[] };
   } {
     const doto = canvasFont('doto', 850, 24);
     const newsItalic = canvasFont('news', 400, 48, 'italic');
     const checks = typeof document !== 'undefined' && document.fonts
       ? [document.fonts.check(doto), document.fonts.check(newsItalic)]
       : [];
+    const verified = canvasFontsVerified();
+
+    const root = document.documentElement;
+    const name = `--r-ff-${ghost}`;
+    const prior = root.style.getPropertyValue(name);
+    const stack = `"rcpt-ghost-${ghost}", ${ghost === 'mono' || ghost === 'doto' ? 'monospace' : 'serif'}`;
+    root.style.setProperty(name, stack);
+    const ghosted = canvasFontsVerified();
+    const g1 = canvasFont(ghost, 400, 48);
+    const g2 = canvasFont(ghost, 400, 48, 'italic');
+    const checksUnderGhost = document.fonts ? [document.fonts.check(g1), document.fonts.check(g2)] : [];
+    if (prior) root.style.setProperty(name, prior);
+    else root.style.removeProperty(name);
+
+    const isGhost = (i: number) => CANVAS_FONT_TUPLES[i][0] === ghost;
     return {
       ready: canvasFontsReady(),
       tuples: CANVAS_FONT_TUPLES.length,
@@ -2402,6 +2661,16 @@ export default async function createWorld(opts: WorldOpts): Promise<World> {
       newsItalic,
       checks,
       italicFirst: newsItalic.startsWith('italic '),
+      verified,
+      ok: verified.length === CANVAS_FONT_TUPLES.length && verified.every((v) => v.ok),
+      control: {
+        ghost,
+        stack,
+        verified: ghosted,
+        ghostFails: ghosted.length > 0 && ghosted.every((v, i) => !isGhost(i) || !v.ok),
+        othersHold: ghosted.every((v, i) => isGhost(i) || v.ok === verified[i]?.ok),
+        checksUnderGhost,
+      },
     };
   }
 

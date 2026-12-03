@@ -147,6 +147,94 @@ export function canvasFontsReady(): boolean[] {
 }
 
 /**
+ * ERRATA 2026-12-03 18:24: accept (6)'s font check, made able to fail.
+ *
+ * `document.fonts.check()` answers "would drawing this string need a font that is still
+ * loading?", and for a family `document.fonts` has never heard of the answer is NO — so it
+ * returned [true, true] for a verifier who had renamed every canvas family to a ghost while the
+ * header drew visibly in a serif. This asks the two questions that can say no:
+ *
+ *   MEMBERSHIP — the stack's FIRST family (the `next/font` face, not its metric-matched
+ *   `_Fallback`) has a FontFace in `document.fonts` of the tuple's style and a weight range
+ *   containing the tuple's weight, with status "loaded";
+ *   ADVANCE — `measureText` of a fixed sample in the tuple's font differs from the same sample
+ *   in the stack's GENERIC family (its last `serif` / `monospace` / `cursive` / …) by at least
+ *   FONT_ADVANCE_MIN. Not the `_Fallback` face: next/font size-adjusts that one to match the
+ *   real advance, which is its purpose and would make this read as "fallback" when it is not.
+ *
+ * `ok` is both. The positive control lives with its caller (matlab's `fonts()`): it renames one
+ * family's CSS variable to a ghost and shows that family's tuples come back `ok: false`.
+ */
+export const FONT_ADVANCE_MIN = 0.02;
+const FONT_SAMPLE = 'Receipts 0123456789 TRADE CALL — wmMW';
+const GENERIC_FAMILIES = new Set([
+  'serif', 'sans-serif', 'monospace', 'cursive', 'fantasy', 'system-ui', 'math', 'emoji',
+  'fangsong', 'ui-serif', 'ui-sans-serif', 'ui-monospace', 'ui-rounded',
+]);
+
+export interface CanvasFontVerdict {
+  tuple: string;
+  family: string;
+  generic: string;
+  member: boolean;
+  status: string;
+  advance: number;
+  genericAdvance: number;
+  deltaPct: number;
+  ok: boolean;
+}
+
+const unquote = (v: string): string => v.trim().replace(/^['"]|['"]$/g, '');
+
+function weightCovers(w: string, want: number): boolean {
+  const num = (t: string) => (t === 'normal' ? 400 : t === 'bold' ? 700 : Number(t));
+  const parts = w.trim().split(/\s+/).map(num);
+  if (parts.some((v) => !Number.isFinite(v))) return false;
+  return parts.length === 1 ? parts[0] === want : want >= parts[0] && want <= parts[1];
+}
+
+function styleCovers(st: string, want: CanvasStyle): boolean {
+  const s = st.trim().toLowerCase();
+  return want === 'italic' ? s.startsWith('italic') || s.startsWith('oblique') : s === 'normal';
+}
+
+/** Membership AND advance for each of the eight tuples, in `CANVAS_FONT_TUPLES` order. */
+export function canvasFontsVerified(): CanvasFontVerdict[] {
+  if (typeof document === 'undefined' || !document.fonts) return [];
+  const ctx = document.createElement('canvas').getContext('2d');
+  const faces: FontFace[] = [];
+  document.fonts.forEach((f) => { faces.push(f); });
+  return CANVAS_FONT_TUPLES.map(([f, w, px, style]) => {
+    const stack = (FONTS[f]() || f).split(',').map(unquote).filter(Boolean);
+    const family = stack[0] ?? f;
+    const generic = [...stack].reverse().find((x) => GENERIC_FAMILIES.has(x.toLowerCase())) ?? 'serif';
+    const mine = faces.filter((ff) => unquote(ff.family) === family && styleCovers(ff.style, style) && weightCovers(ff.weight, w));
+    const loaded = mine.some((ff) => ff.status === 'loaded');
+    const status = loaded ? 'loaded' : mine[0]?.status ?? 'absent';
+    let advance = NaN;
+    let genericAdvance = NaN;
+    if (ctx) {
+      ctx.font = canvasFont(f, w, px, style);
+      advance = ctx.measureText(FONT_SAMPLE).width;
+      ctx.font = `${style === 'italic' ? 'italic ' : ''}${w} ${px}px ${generic}`;
+      genericAdvance = ctx.measureText(FONT_SAMPLE).width;
+    }
+    const deltaPct = (Math.abs(advance - genericAdvance) / genericAdvance) * 100;
+    return {
+      tuple: `${style === 'italic' ? 'italic ' : ''}${w} ${px}px ${f}`,
+      family,
+      generic,
+      member: loaded,
+      status,
+      advance,
+      genericAdvance,
+      deltaPct,
+      ok: loaded && deltaPct >= FONT_ADVANCE_MIN * 100,
+    };
+  });
+}
+
+/**
  * Throws in development if any decal is about to draw before `ensureCanvasFonts()` resolved.
  *
  * `label` names the caller, so the message points at the draw rather than at this file. A

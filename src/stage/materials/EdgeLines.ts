@@ -24,7 +24,7 @@
  */
 import * as THREE from 'three';
 import type { EdgeLinesFor, EdgeLinesOpts, SetLineResolution } from '../types';
-import { inkUniforms } from './InkPaperMaterial';
+import { grainFrame, inkUniforms } from './InkPaperMaterial';
 import { LineMaterial } from './lines/LineMaterial';
 import { LineSegments2 } from './lines/LineSegments2';
 import { LineSegmentsGeometry } from './lines/LineSegmentsGeometry';
@@ -63,6 +63,8 @@ const materials = new Set<LineMaterial>();
  */
 export const setLineResolution: SetLineResolution = (w, h, dpr) => {
   inkUniforms.uResolution.value.set(w * dpr, h * dpr);
+  // The grain's lens term reads the CSS height (InkPaperMaterial.ts, `grainFrame`).
+  grainFrame.uCssHeight.value = h;
   for (const m of materials) m.resolution.set(w * dpr, h * dpr);
 };
 
