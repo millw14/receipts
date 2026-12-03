@@ -6,6 +6,9 @@
  *   d  desktop density, 1920 × 1080, q78 (≈ 160 kB)
  *   m  mobile density,  780 × 1688,  q78
  *   every file ≤ 220 kB, and the old proof still `P.webp` is deleted.
+ *   `smartSubsample` keeps chroma at full resolution where it matters, so the 1-device-px
+ *   violet hairlines and the paper speckle do not smear into the paper at 4:2:0. Quality
+ *   stays q78 — that number is §9.2's.
  *
  * HOW. Each still is a shotkit capture of `/dev/stage?world=road&still=<key>&chapter=<hold>&shot=1`
  * on a running dev server (`NEXT_PUBLIC_DEV_PAGES=1`), encoded to WebP with sharp. Run them
@@ -135,7 +138,7 @@ for (const key of keys) {
       img = img.resize(target.w, target.h, { fit: 'cover' });
       note = `${note ? `${note}; ` : ''}resized ${meta.width}×${meta.height}`;
     }
-    await img.webp({ quality, effort: 6 }).toFile(webp);
+    await img.webp({ quality, effort: 6, smartSubsample: true }).toFile(webp);
     const kb = statSync(webp).size / 1024;
     const over = kb > maxKB;
     if (over) bad += 1;
