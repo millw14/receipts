@@ -7,7 +7,8 @@
  * Die     5.0 × 0.35 × 1.6, face carries `ON RECORD` IN MIRROR
  * Rod     telescoping, r 0.25, from the gate's beam at (0, 15.0, 26) down to the body
  * Rest    die bottom at y 5.5          Contact  die bottom at y 0.06
- * Slam    T 18.9, 0.30 path-s on `--r-ease-slam`; squash 0.94 for 0.06 path-s at contact
+ * Slam    CONTACT at T 18.9; the 0.30 path-s fall on `--r-ease-slam` runs 18.60 -> 18.90,
+ *         then the 0.94 squash 18.90 -> 18.96 and the 0.4 path-s hold to 19.36 (`SLAM`)
  * Lift    T 19.5–20.4 on `--r-ease-pen`
  * ```
  *
@@ -45,6 +46,65 @@ export const CONTACT_Y = 0.06;
 export const BEAM_Y = 15.0;
 /** DESIGN §4.6: "squashes to 0.94 for 0.06 s". */
 export const SQUASH = 0.94;
+
+/**
+ * THE SLAM SCHEDULE, in path-seconds. **T 18.9 IS CONTACT, NOT THE START OF THE FALL.**
+ * RULED 2026-12-03 (ERRATA; BUILD-PLAN §5's kitB row), against this owner's own request to
+ * move the accept to T 19.22 — the accept was right and the driver was wrong.
+ *
+ * DESIGN:1289 is one sentence and settles every number here: "Slam at T 18.9 (V 6.3). The
+ * stamp falls from y 5.5 to 0.06 in 0.30 path-s on `--r-ease-slam`, squashes to 0.94 for
+ * 0.06 s, then holds 0.4 s. … Lift. The stamp lifts slowly, T 19.5–20.4." The fall is
+ * 0.30 path-s and §1.3 puts the squash AT contact, after it — so 18.9 is where the fall ENDS
+ * and 18.60 is where it starts.
+ *
+ * The argument is physical, not lexical. §1.4 ramps the imprint FROM 18.9 and says the
+ * imprint is made by the die, so a fall starting at 18.9 and landing at 19.20 would draw 60 %
+ * of the imprint before the die touched the paper, and §2's startle would fire 0.3 s before
+ * impact. The schedule below also closes §4.6 internally: the hold ends at 19.36, a clear
+ * 0.14 path-s before the 19.5 lift, where a 19.20 contact runs the hold to 19.66 and the lift
+ * cuts it 0.16 s short. Three other owners key off 18.9 — kitA's imprint ramp, fig's §2
+ * startle, cam's §1.6 B2 light row — so moving it would desync all three.
+ */
+export const SLAM = {
+  /** Contact: the die bottom reaches `CONTACT_Y` here and stays until the lift. */
+  contactT: 18.9,
+  /** The fall, 0.30 path-s, ENDING at contact. */
+  fallT0: 18.6,
+  fallT1: 18.9,
+  /** The squash, 0.94 for 0.06 path-s, AT contact — so it follows the fall. */
+  squashT0: 18.9,
+  squashT1: 18.96,
+  /** The hold, 0.4 path-s from the end of the squash. */
+  holdT0: 18.96,
+  holdT1: 19.36,
+  /** The lift, DESIGN:1289's own window. */
+  liftT0: 19.5,
+  liftT1: 20.4,
+} as const;
+
+const clamp01 = (x: number): number => (x < 0 ? 0 : x > 1 ? 1 : x);
+const ramp = (T: number, t0: number, t1: number): number => clamp01((T - t0) / (t1 - t0));
+
+/**
+ * `setDrop`'s k as a function of path-time: 0 → 1 over the fall, 1 through the squash and the
+ * hold, 1 → 0 over the lift.
+ *
+ * LINEAR IN T ON PURPOSE. `--r-ease-slam` `cubic-bezier(.6,0,.95,.45)` and the lift's `pen`
+ * are presentation curves applied to k by whoever drives it — `cam`'s `timeline/chapters.ts`
+ * for the shipping timeline — and a prop or a schedule that eased k would ease it twice (see
+ * this file's header). Both curves are 0 at p 0 and 1 at p 1, so every frame the accepts
+ * grade — the fall's endpoints, contact, the hold, the lift's endpoints — is identical under
+ * either, and only the mid-fall frames differ.
+ */
+export function slamDrop(T: number): number {
+  return ramp(T, SLAM.fallT0, SLAM.fallT1) * (1 - ramp(T, SLAM.liftT0, SLAM.liftT1));
+}
+
+/** The squash factor at path-time `T`: `SQUASH` inside the 0.06 path-s window, else 1. */
+export function slamSquash(T: number): number {
+  return T >= SLAM.squashT0 && T < SLAM.squashT1 ? SQUASH : 1;
+}
 
 const SOLID_LIT = '#D8D3CC';
 
