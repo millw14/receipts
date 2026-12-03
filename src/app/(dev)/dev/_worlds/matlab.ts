@@ -2267,17 +2267,49 @@ export default async function createWorld(opts: WorldOpts): Promise<World> {
    * 1 % of — the old figure could not fail. `frame8` keeps that old number on the record.
    *
    * `control: true` is the POSITIVE CONTROL: frame b is drawn with the stipple's Worley swapped
-   * for a different-seed tile — a stipple that does not hold still — and must read far above 2 %.
+   * for a different-seed tile — a stipple that does not hold still — and must read far above
+   * the rigid shift below.
+   *
+   * THE FLOOR IS A RIGID SUB-PIXEL RASTER SHIFT (1b-b-r verifier, must-fix 2). A pattern
+   * glued to the receiver still moves on screen when the lens dollies, and a 1-px stipple
+   * re-rasterised half a pixel over changes most of its pixels by more than 8 bytes. `rigid`
+   * re-renders frame a with the WHOLE RASTER moved by the dolly's own median band motion —
+   * `camera.setViewOffset`, no change to the world, so the stipple is world-stuck by
+   * construction — once in the dolly's direction (`same`) and once against it (`opposite`).
+   * That is what a perfectly stable stipple scores at this motion. `d8 / rigid8` near 1 is a
+   * stipple at the floor; the swapped-spray control's ratio must be far above it.
+   *
+   * `zoom` IS THE SAME CONTROL AT FIRST ORDER. A dolly is not a translation: points move
+   * radially from the principal point by r · δ / depth, so far from the frame's centre the motion
+   * differs from the median by more than the median itself (at 1920 d2 the band's mean residual
+   * against the median is 0.154 px on a 0.17 px median). `zoom` fits Δp = s · (p − c) + t to
+   * the band's own motion vectors and re-renders frame a through `setViewOffset` scaled by
+   * 1 + s and shifted by t — still no world change, so still world-stuck by construction — and
+   * `vsZoom8` is the dolly against that. `setViewOffset` also SETS `camera.aspect` to
+   * fullWidth / fullHeight; both controls keep it at the lens's own cssW / cssH and restore it.
+   * Two swaps are
+   * reported: `control: true` (a different-seed Worley in the dollied frame — same statistics,
+   * different speckle) and, on every call, `swapGrain8` (the verifier's: the spray tile replaced
+   * by the GRAIN tile, no motion, which also moves the band's mean).
+   *
+   * WHAT IT REPLACES. The 1b-b-r build graded against `floor8`: frame a BILINEARLY RESAMPLED
+   * by the same motion. A resample of the rendered frame is not a re-rasterisation; it smooths
+   * the very speckle it is meant to predict, and it understated the floor 2.5–3× (the
+   * verifier's rigid shift scored 24.1–24.5 % on the 1440 d2 band where floor8 read 9.76).
    */
   function dollyDiff(metres = 0.01, opts: { control?: boolean } = {}): {
     d8: number; d32: number; meanAbs: number; metres: number; bandPx: number; frame8: number; control: boolean;
-    /**
-     * THE METRIC'S OWN FLOOR. A pattern glued to the receiver still moves on screen when the
-     * lens dollies: `motionPx` is the median image motion of the band's own receiver points
-     * (unprojected, re-projected through the dollied lens), and `floor8` is `d8` between frame
-     * a and frame a RESAMPLED by that motion — what a perfectly stable stipple would score.
-     */
-    motionPx: number; floor8: number; floor32: number;
+    /** The dolly's median image motion on the band, in buffer px (x right, y up), and its length. */
+    motion: [number, number]; motionPx: number;
+    /** The rigid-shift floor: d8 / d32 of frame a against itself re-rendered shifted. */
+    rigid: { same: { d8: number; d32: number }; opposite: { d8: number; d32: number } };
+    /** `d8 / rigid.same.d8`: ≈ 1 for a world-stuck stipple; the control must read far above. */
+    vsRigid8: number;
+    /** The first-order (zoom + shift) control, its fit, and the dolly against it. */
+    zoom: { d8: number; d32: number; s: number; t: [number, number]; residualPx: number; rigidResidualPx: number };
+    vsZoom8: number;
+    /** The verifier's control: frame a with the spray tile swapped for the grain tile, no motion. */
+    swapGrain8: number; swapGrainVsRigid8: number;
   } {
     const was = inkUniforms.uStipple.value;
     setStippleEnabled(false);
@@ -2297,14 +2329,19 @@ export default async function createWorld(opts: WorldOpts): Promise<World> {
     swapped?.dispose();
     camera.position.copy(baseCam);
     camera.updateMatrixWorld(true);
-    inkUniforms.uStipple.value = was;
+    const nan2 = { d8: NaN, d32: NaN };
     const nil = {
       d8: NaN, d32: NaN, meanAbs: NaN, metres, bandPx: 0, frame8: NaN, control: !!opts.control,
-      motionPx: NaN, floor8: NaN, floor32: NaN,
+      motion: [NaN, NaN] as [number, number], motionPx: NaN,
+      rigid: { same: nan2, opposite: nan2 }, vsRigid8: NaN, swapGrain8: NaN, swapGrainVsRigid8: NaN,
+      zoom: { d8: NaN, d32: NaN, s: NaN, t: [NaN, NaN] as [number, number], residualPx: NaN, rigidResidualPx: NaN },
+      vsZoom8: NaN,
     };
-    if (!a || !b || !off) return nil;
-    const band = diffPx(a, off, 2).idx;
-    if (!band.length) return nil;
+    const band = a && off ? diffPx(a, off, 2).idx : [];
+    if (!a || !b || !off || !band.length) {
+      inkUniforms.uStipple.value = was;
+      return nil;
+    }
 
     // The band's receiver points, through both lenses (every 13th pixel is plenty for a median).
     const mvx: number[] = [];
@@ -2328,50 +2365,98 @@ export default async function createWorld(opts: WorldOpts): Promise<World> {
     const med = (v: number[]) => { const t = [...v].sort((x, y) => x - y); return t.length ? t[t.length >> 1] : 0; };
     const mx = med(mvx);
     const my = med(mvy);
-    const sample = (x: number, y: number, ch: number) => {
-      const x0 = Math.max(0, Math.min(a.w - 2, Math.floor(x)));
-      const y0 = Math.max(0, Math.min(a.h - 2, Math.floor(y)));
-      const fx = x - x0;
-      const fy = y - y0;
-      const at = (xx: number, yy: number) => a.buf[(yy * a.w + xx) * 4 + ch];
-      return (at(x0, y0) * (1 - fx) + at(x0 + 1, y0) * fx) * (1 - fy)
-        + (at(x0, y0 + 1) * (1 - fx) + at(x0 + 1, y0 + 1) * fx) * fy;
+
+    /** Share of the band changed by more than 8 / 32 bytes between two frames. */
+    const onBand = (p: Px, q: Px): { d8: number; d32: number; meanAbs: number } => {
+      let c8 = 0;
+      let c32 = 0;
+      let sum = 0;
+      for (const i of band) {
+        const o = i * 4;
+        const d = Math.max(
+          Math.abs(p.buf[o] - q.buf[o]),
+          Math.abs(p.buf[o + 1] - q.buf[o + 1]),
+          Math.abs(p.buf[o + 2] - q.buf[o + 2]),
+        );
+        sum += d;
+        if (d > 8) c8 += 1;
+        if (d > 32) c32 += 1;
+      }
+      return { d8: (c8 / band.length) * 100, d32: (c32 / band.length) * 100, meanAbs: sum / band.length };
     };
-    let f8 = 0;
-    let f32 = 0;
-    for (const i of band) {
-      const x = i % a.w;
-      const y = Math.floor(i / a.w);
-      let dmax = 0;
-      for (let ch = 0; ch < 3; ch += 1) dmax = Math.max(dmax, Math.abs(sample(x - mx, y - my, ch) - a.buf[i * 4 + ch]));
-      if (dmax > 8) f8 += 1;
-      if (dmax > 32) f32 += 1;
-    }
-    let c8 = 0;
-    let c32 = 0;
-    let sum = 0;
-    for (const i of band) {
-      const o = i * 4;
-      const d = Math.max(
-        Math.abs(a.buf[o] - b.buf[o]),
-        Math.abs(a.buf[o + 1] - b.buf[o + 1]),
-        Math.abs(a.buf[o + 2] - b.buf[o + 2]),
-      );
-      sum += d;
-      if (d > 8) c8 += 1;
-      if (d > 32) c32 += 1;
-    }
+
+    // The rigid shift, stipple ON, real spray. setViewOffset's window moves right / down by its
+    // offset, so the CONTENT moves by (−x, +y) in buffer px with y up: `same` moves it by
+    // (mx, my), the dolly's own motion; `opposite` by (−mx, −my).
+    const shifted = (sgn: number): { d8: number; d32: number } => {
+      camera.setViewOffset(cssW, cssH, (-sgn * mx) / dpr, (sgn * my) / dpr, cssW, cssH);
+      camera.updateProjectionMatrix();
+      const s = framebuffer();
+      camera.clearViewOffset();
+      camera.aspect = cssW / cssH;
+      camera.updateProjectionMatrix();
+      if (!s) return nan2;
+      const r = onBand(s, a);
+      return { d8: r.d8, d32: r.d32 };
+    };
+    const rigid = { same: shifted(1), opposite: shifted(-1) };
+
+    // The first-order fit, about the frame centre, in buffer px: least squares for (s, tx, ty)
+    // in Δ = s · p + t, p = the sample's NDC position × half the buffer.
+    let sxx = 0, sx = 0, sy = 0, sd = 0, smx = 0, smy = 0;
+    const n = p0.length;
+    const P = p0.map((q) => [(q.x * a.w) / 2, (q.y * a.h) / 2] as const);
+    P.forEach(([x, y], k) => {
+      sxx += x * x + y * y; sx += x; sy += y; sd += x * mvx[k] + y * mvy[k]; smx += mvx[k]; smy += mvy[k];
+    });
+    // Normal equations [[sxx, sx, sy], [sx, n, 0], [sy, 0, n]] · (s, tx, ty) = (sd, smx, smy).
+    const zs = n > 2 ? (sd - (sx * smx + sy * smy) / n) / (sxx - (sx * sx + sy * sy) / n) : 0;
+    const ztx = n > 0 ? (smx - zs * sx) / n : 0;
+    const zty = n > 0 ? (smy - zs * sy) / n : 0;
+    let res = 0;
+    let res0 = 0;
+    P.forEach(([x, y], k) => {
+      res += Math.hypot(mvx[k] - (zs * x + ztx), mvy[k] - (zs * y + zty));
+      res0 += Math.hypot(mvx[k] - mx, mvy[k] - my);
+    });
+    const fw = cssW * (1 + zs);
+    const fh = cssH * (1 + zs);
+    const aspect = camera.aspect;
+    camera.setViewOffset(fw, fh, (fw - cssW) / 2 - ztx / dpr, (fh - cssH) / 2 + zty / dpr, cssW, cssH);
+    camera.updateProjectionMatrix();
+    const zf = framebuffer();
+    camera.clearViewOffset();
+    camera.aspect = aspect;
+    camera.updateProjectionMatrix();
+    const zr = zf ? onBand(zf, a) : { d8: NaN, d32: NaN };
+    const zoom = {
+      d8: zr.d8, d32: zr.d32, s: zs, t: [ztx, zty] as [number, number],
+      residualPx: n ? res / n : NaN, rigidResidualPx: n ? res0 / n : NaN,
+    };
+    const keepSpray = inkUniforms.uWorleyTex.value;
+    inkUniforms.uWorleyTex.value = inkUniforms.uGrainTex.value;
+    const g = framebuffer();
+    inkUniforms.uWorleyTex.value = keepSpray;
+    const swapGrain8 = g ? onBand(g, a).d8 : NaN;
+    inkUniforms.uStipple.value = was;
+
+    const dolly = onBand(b, a);
     return {
-      d8: (c8 / band.length) * 100,
-      d32: (c32 / band.length) * 100,
-      meanAbs: sum / band.length,
+      d8: dolly.d8,
+      d32: dolly.d32,
+      meanAbs: dolly.meanAbs,
       metres,
       bandPx: band.length,
       frame8: diffPx(a, b, 8).pct,
       control: !!opts.control,
+      motion: [mx, my],
       motionPx: Math.hypot(mx, my),
-      floor8: (f8 / band.length) * 100,
-      floor32: (f32 / band.length) * 100,
+      rigid,
+      vsRigid8: dolly.d8 / rigid.same.d8,
+      swapGrain8,
+      swapGrainVsRigid8: swapGrain8 / rigid.same.d8,
+      zoom,
+      vsZoom8: dolly.d8 / zoom.d8,
     };
   }
 
