@@ -22,10 +22,13 @@
  * `pen`, with a 3px ink dot riding the wipe edge that fades 0.2s after the line
  * ends. Marks are `design/glyphs/Glyph.tsx` paths at 120 px/s.
  */
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useState, type CSSProperties } from "react";
 import "./paper.css";
 
 export type HandVoice = "caller" | "auditor";
+
+/** idle = unwritten, writing = the wipe is running, done = the tip has dropped. */
+type HandPhase = "idle" | "writing" | "done";
 
 /** §6: 0.06 s per glyph, on `pen`. */
 export const HAND_MS_PER_GLYPH = 60;
@@ -44,36 +47,42 @@ export interface HandProps {
 }
 
 export function Hand({ children, voice = "caller", reveal = true, delay = 0, durMs, className }: HandProps) {
-  const [state, setState] = useState<"idle" | "writing" | "done">(reveal ? "idle" : "done");
-  const timers = useRef<number[]>([]);
   const glyphs = [...children].length;
   const dur = durMs ?? glyphs * HAND_MS_PER_GLYPH;
 
+  /**
+   * A RUN is one write-on: a given text at a given timing. The phase is
+   * DERIVED from whether the run now mounted is the run the stored mark belongs
+   * to, which is what lets a new text read `idle` without the effect body
+   * resetting it and `reveal: false` read `done` with no state at all. Both
+   * writes sit in setTimeout callbacks, so the effect body calls no setState
+   * (`react-hooks/set-state-in-effect`).
+   */
+  const run = `${children}\u0000${delay}\u0000${dur}`;
+  const [mark, setMark] = useState<{ run: string; phase: HandPhase } | null>(null);
+  const phase: HandPhase = !reveal ? "done" : mark?.run === run ? mark.phase : "idle";
+
   useEffect(() => {
-    if (!reveal) {
-      setState("done");
-      return;
-    }
-    setState("idle");
+    if (!reveal) return;
     const reduced =
       typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    const run = reduced ? 0 : dur;
-    const t: number[] = [];
-    t.push(window.setTimeout(() => setState("writing"), delay));
-    // The pen tip fades 0.2s AFTER the line ends (§6), so `done` is what drops it.
-    t.push(window.setTimeout(() => setState("done"), delay + run + 16));
-    timers.current = t;
+    const ms = reduced ? 0 : dur;
+    const t = [
+      window.setTimeout(() => setMark({ run, phase: "writing" }), delay),
+      // The pen tip fades 0.2s AFTER the line ends (§6), so `done` is what drops it.
+      window.setTimeout(() => setMark({ run, phase: "done" }), delay + ms + 16),
+    ];
     return () => {
       t.forEach((id) => window.clearTimeout(id));
     };
-  }, [children, reveal, delay, dur]);
+  }, [run, reveal, delay, dur]);
 
   return (
     <span
       className={className ? `r-hand ${className}` : "r-hand"}
       data-voice={voice}
-      data-revealed={state === "done" || state === "writing" ? "1" : undefined}
-      data-writing={state === "writing" ? "1" : undefined}
+      data-revealed={phase === "done" || phase === "writing" ? "1" : undefined}
+      data-writing={phase === "writing" ? "1" : undefined}
       style={{ "--r-hand-dur": `${dur}ms` } as CSSProperties}
     >
       <span className="r-hand-wipe">{children}</span>

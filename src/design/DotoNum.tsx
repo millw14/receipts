@@ -17,7 +17,7 @@
  *
  * React + CSS only (BUILD-PLAN §1 rule 5): the burn is a CSS transition, not gsap.
  */
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useState, type CSSProperties } from "react";
 import "./paper.css";
 
 export type DotoUnit = "" | "%" | "×" | "/" | "USDC" | "SOL" | "bps" | "bp";
@@ -273,21 +273,27 @@ export function DotoNum(p: DotoNumProps) {
 
   /*
    * The pre-burn pass. The spans render with `data-burn="pre"` (--r-preheat at
-   * wght 120) and the attribute is dropped on the next frame, so the CSS
-   * transition in `paper.css` runs the 0.4s burn. Keyed on the printed string,
-   * so a live tick re-burns only after the digits actually changed — the first
-   * paint and every change burn, a re-render with the same value does not.
+   * wght 120) and the attribute flips on the next frame, so the CSS transition
+   * in `paper.css` runs the 0.4s burn. Keyed on the printed string, so a live
+   * tick re-burns only after the digits actually changed — the first paint and
+   * every change burn, a re-render with the same value does not.
+   *
+   * `litText` is the string that has already been given its pre-burn frame, and
+   * `lit` is DERIVED from it rather than latched by a ref the effect writes. A
+   * ref latch loses the burn outright under StrictMode's mount -> unmount ->
+   * mount: the first pass records the string and its rAF is cancelled by the
+   * cleanup, then the second pass sees its own record and returns early, so
+   * `lit` never becomes true. Measured before this change: `data-burn` read
+   * `"pre"` on every `.r-num` on /dev/type, forever.
    */
-  const [lit, setLit] = useState(false);
-  const shown = useRef<string | null>(null);
+  const [litText, setLitText] = useState<string | null>(null);
+  const lit = litText === plain;
   useEffect(() => {
     if (!burn && !roll) return;
-    if (shown.current === plain) return;
-    shown.current = plain;
-    setLit(false);
-    const id = requestAnimationFrame(() => setLit(true));
+    if (litText === plain) return;
+    const id = requestAnimationFrame(() => setLitText(plain));
     return () => cancelAnimationFrame(id);
-  }, [plain, burn, roll]);
+  }, [plain, burn, roll, litText]);
 
   const style: Record<string, string> = {
     "--r-fs": `${p.size}px`,

@@ -42,8 +42,19 @@ export interface SheetProps {
 const FOCUSABLE =
   'a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])';
 
-export function Sheet({
-  open,
+/**
+ * A closed sheet renders nothing, and the panel below holds every piece of
+ * state, so a sheet that closes UNMOUNTS that state. The next open therefore
+ * starts un-torn by construction instead of by an effect resetting the flag,
+ * and the panel's effect body calls no setState at all
+ * (`react-hooks/set-state-in-effect`).
+ */
+export function Sheet(props: SheetProps) {
+  if (!props.open) return null;
+  return <SheetPanel {...props} />;
+}
+
+function SheetPanel({
   onClose,
   title,
   hideTitle = false,
@@ -64,10 +75,6 @@ export function Sheet({
   const begin = useCallback(() => setLeaving(true), []);
 
   useEffect(() => {
-    if (!open) {
-      setLeaving(false);
-      return;
-    }
     restore.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     if (autoFocus) {
       const first = panel.current?.querySelector<HTMLElement>(FOCUSABLE) ?? panel.current;
@@ -94,9 +101,7 @@ export function Sheet({
       document.removeEventListener("keydown", onKey);
       if (autoFocus) restore.current?.focus();
     };
-  }, [open, begin, autoFocus]);
-
-  if (!open) return null;
+  }, [begin, autoFocus]);
 
   return (
     <>

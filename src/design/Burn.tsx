@@ -17,7 +17,7 @@
  * React + CSS only (BUILD-PLAN §1 rule 5): the burn is a CSS transition on
  * `font-weight` and `color`, with the pre-state carried by one attribute.
  */
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useState, type CSSProperties } from "react";
 import { dotoWeight } from "./DotoNum";
 import "./paper.css";
 
@@ -41,7 +41,8 @@ export interface BurnProps {
   /**
    * The ROND axis. 0 everywhere but the two roles §5.3 rounds: the nav wordmark
    * and the hero title. (Phrased around the axis name so this comment is not
-   * counted by BUILD-PLAN §5's `grep -rn "ROND. 40" src/` call-site census.)
+   * counted by BUILD-PLAN §5's call-site census, which greps `src/` for the
+   * axis name, any one character, a space and 40.)
    */
   rond?: 0 | 40;
   /** Run the burn. Default true. */
@@ -64,22 +65,26 @@ export function Burn({
   style,
   as: Tag = "span",
 }: BurnProps) {
-  const [lit, setLit] = useState(!burn);
-  const shown = useRef<string | null>(null);
+  /**
+   * `lit` is DERIVED, never assigned from inside an effect body. `litText` is
+   * the string this component has already given a pre-burn frame to, so the
+   * burn is on exactly when the mounted string is that one. Two things fall out
+   * of that: a re-render with the SAME text cannot re-run the burn (which is
+   * what would make a live tape flicker on every poll), and a new text reads
+   * `lit === false` by derivation rather than by a `setLit(false)` the effect
+   * has to fire first. The only state write left is inside the rAF callback, so
+   * the effect body calls none (`react-hooks/set-state-in-effect`).
+   */
+  const [litText, setLitText] = useState<string | null>(burn ? null : children);
+  const lit = !burn || litText === children;
 
   useEffect(() => {
-    if (!burn) {
-      setLit(true);
-      return;
-    }
-    // Re-burn only after the text actually changed: a re-render with the same
-    // string must not re-run the burn, or a live tape flickers every poll.
-    if (shown.current === children) return;
-    shown.current = children;
-    setLit(false);
-    const id = requestAnimationFrame(() => setLit(true));
+    if (!burn || litText === children) return;
+    // One frame at `wght 120` before the transition starts, or there is nothing
+    // to transition FROM and the text simply appears at its target weight.
+    const id = requestAnimationFrame(() => setLitText(children));
     return () => cancelAnimationFrame(id);
-  }, [children, burn]);
+  }, [children, burn, litText]);
 
   const chars = [...children];
 

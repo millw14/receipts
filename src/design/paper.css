@@ -119,9 +119,10 @@
  * in the whole design, the nav wordmark and the hero title, and neither is a
  * number).
  *
- * That sentence is phrased around the axis name on purpose: BUILD-PLAN §5's
- * accept counts the call sites with `grep -rn "ROND. 40" src/`, and prose that
- * matched the pattern would make a comment indistinguishable from a real one.
+ * That sentence is phrased around the axis name on purpose. BUILD-PLAN §5's
+ * accept counts the call sites by grepping `src/` for the axis name, any one
+ * character, a space and 40 — so a comment written in that shape is counted as
+ * a call site, and this one is deliberately not written in it.
  *
  * `display: inline-block` with `line-height: var(--r-bl-doto)` puts this box's
  * bottom edge exactly on its own text baseline (see --r-bl-* above), and
