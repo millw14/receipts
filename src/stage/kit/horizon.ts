@@ -321,6 +321,54 @@ export const CLOUD_TABLE: ReadonlyArray<readonly [number, number, number, number
   [-360, 200, -1500, 60],
   [60, 200, -1100, 90],
 ];
+/**
+ * Each cloud's curl (CLOUD_CURL), authored with its placement: the two K0 clouds curl their
+ * OUTER ends (cloud 1 its left, cloud 2 its right) by different amounts, so the pair reads as
+ * two torn slips and not one shape stamped twice. A seeded draw put every curl on the right.
+ */
+export const CLOUD_CURLS: ReadonlyArray<{ end: -1 | 1; deg: number }> = [
+  { end: 1, deg: 12 },
+  { end: -1, deg: 14 },
+  { end: 1, deg: 9 },
+];
+/**
+ * One torn end of every cloud CURLS, as a receipt's free end does: the last `span` of the
+ * strip's length bends up along a circular arc whose tangent turns `deg` degrees by the tip
+ * (art direction POLISH "cloud curl", 8–15° over the last 15 %). Which end, and how far, are
+ * authored per shipped cloud (CLOUD_CURLS); any other outline takes them from a seeded stream
+ * of its own, so the outline before the bend is unchanged either way.
+ * It is a bend IN the strip's plane (a silhouette), not a 3D roll: K0's sun is behind the
+ * clouds, so a rolled-over underside would face away from the light and the "lit sliver" a
+ * 3D curl promises would draw in the same explicit shade as the rest of the strip.
+ */
+export const CLOUD_CURL = { deg: [8, 15] as const, span: 0.15 } as const;
+
+/**
+ * Bend the outline's `end` (−1 left, +1 right) up through `deg` over the last `span × w`:
+ * every point past the pivot is mapped onto a circular arc of curvature deg/(span·w) whose
+ * centre stands above the pivot, keeping its distance along the strip and its offset from the
+ * centre line. Points before the pivot are untouched, so the bend is C1 at the pivot.
+ */
+export function curlOutline(pts: Array<[number, number]>, w: number, end: -1 | 1, deg: number): Array<[number, number]> {
+  const L = CLOUD_CURL.span * w;
+  const theta = (deg * Math.PI) / 180;
+  const R = L / theta;
+  const xp = end * (w / 2 - L);
+  return pts.map(([x, y]) => {
+    const d = end * (x - xp);
+    if (d <= 0) return [x, y];
+    const a = d / R;
+    return [xp + end * (R - y) * Math.sin(a), R - (R - y) * Math.cos(a)];
+  });
+}
+
+/** Which end of a cloud curls and by how much: its own stream, so the tear is unchanged. */
+export function cloudCurl(seed: number): { end: -1 | 1; deg: number } {
+  const rnd = lcg(seed ^ 0xc0e1);
+  const end: -1 | 1 = rnd() < 0.5 ? -1 : 1;
+  return { end, deg: CLOUD_CURL.deg[0] + (CLOUD_CURL.deg[1] - CLOUD_CURL.deg[0]) * rnd() };
+}
+
 /** The clouds' TORN ends (ERRATA 18:20): fibre teeth in metres, and how far a tear slants. */
 export const CLOUD_TEAR = { teeth: [0.22, 0.75] as const, slant: [1.2, 4.2] as const, bite: [1.0, 1.9] as const };
 
@@ -662,7 +710,9 @@ function ridgeRing(R: number, edge: RidgeEdge): THREE.BufferGeometry {
  *
  * Returned CLOCKWISE in (x, y), top edge left → right first, as `THREE.ShapeUtils` expects.
  */
-export function cloudOutline(w: number, seed: number): Array<[number, number]> {
+export function cloudOutline(
+  w: number, seed: number, curl: { end: -1 | 1; deg: number } = cloudCurl(seed),
+): Array<[number, number]> {
   const rnd = lcg(seed);
   const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
   const half = CLOUD.h / 2;
@@ -724,7 +774,7 @@ export function cloudOutline(w: number, seed: number): Array<[number, number]> {
   }
   // Left tear: generated top → bottom like the right one, then walked bottom → top.
   out.push(...tearPts(L.xTop, L.xBot, -1).reverse());
-  return out;
+  return curlOutline(out, w, curl.end, curl.deg);
 }
 
 /**
@@ -733,12 +783,12 @@ export function cloudOutline(w: number, seed: number): Array<[number, number]> {
  * which keeps three DIFFERENT outlines on one draw call — an InstancedMesh would force one
  * shared outline scaled in x, which is exactly what flattened the 1b-b tear into bars.
  */
-function cloudGeometry(rows: Array<{ w: number; seed: number }>): {
+function cloudGeometry(rows: Array<{ w: number; seed: number; curl: { end: -1 | 1; deg: number } }>): {
   geo: THREE.BufferGeometry; local: Float32Array; ranges: Array<[number, number]>;
 } {
   const parts = rows.map((r) => {
     const s = new THREE.Shape();
-    const pts = cloudOutline(r.w, r.seed);
+    const pts = cloudOutline(r.w, r.seed, r.curl);
     s.moveTo(pts[0][0], pts[0][1]);
     for (let k = 1; k < pts.length; k += 1) s.lineTo(pts[k][0], pts[k][1]);
     s.closePath();
@@ -1077,11 +1127,14 @@ export const createHorizon = ((m: Mats, ridge: number[] | null, seed: number): K
   disposables.push({ dispose: () => { slipGeo.dispose(); slips.dispose(); } });
 
   // --- 3 clouds ------------------------------------------------------------
-  interface CloudRow { i: number; x0: number; y: number; z: number; w: number; x: number; seed: number }
+  interface CloudRow {
+    i: number; x0: number; y: number; z: number; w: number; x: number; seed: number;
+    curl: { end: -1 | 1; deg: number };
+  }
   const cloudRows: CloudRow[] = [];
   CLOUD_TABLE.forEach(([x0, y, z, w], i) => {
     // See CLOUD_TABLE for how each row was chosen; the seeds are the 1b-b ones, by index.
-    cloudRows.push({ i, x0, y, z, w, x: 0, seed: HORIZON_SEED ^ (0xc10 + i * 0x101) });
+    cloudRows.push({ i, x0, y, z, w, x: 0, seed: HORIZON_SEED ^ (0xc10 + i * 0x101), curl: CLOUD_CURLS[i] });
   });
   const cg = cloudGeometry(cloudRows);
   const cloudGeo = cg.geo;

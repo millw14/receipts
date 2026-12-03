@@ -8,11 +8,11 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import {
-  CLOUD, CLOUD_DRIFT, CLOUD_SHADE, CLOUD_TABLE, CLOUD_TEAR, CLOUD_WRAP, DAY_T0, DAY_T1, HORIZON_SEED, RIDGE,
+  CLOUD, CLOUD_CURL, CLOUD_CURLS, CLOUD_DRIFT, CLOUD_SHADE, CLOUD_TABLE, CLOUD_TEAR, CLOUD_WRAP, DAY_T0, DAY_T1, HORIZON_SEED, RIDGE,
   RIDGE_BACK_SHIFT, RIDGE_DECKLE_GAP_SEP_M, RIDGE_DECKLE_M, RIDGE_DECKLE_MIN_M, RIDGE_DECKLE_STEP_M,
   RIDGE_FRONT_SHIFT, RIDGE_HAZE_STRENGTH, RIDGE_HAZE_TARGET,
   RIDGE_SAMPLES, RIDGE_SEED, SPINDLE, SPINDLE_TABLE, SPINDLE_TIP,
-  closeTheta, cloudOutline, cloudWrapT, cloudX, hazedRidgeColor, normaliseRidge, ridgeContrast,
+  closeTheta, cloudCurl, cloudOutline, cloudWrapT, cloudX, curlOutline, hazedRidgeColor, normaliseRidge, ridgeContrast,
   ridgeEdge, ridgeHaze, ridgeHazeLaw,
 } from './horizon';
 import { SKY } from '../materials/SkyDome';
@@ -360,10 +360,11 @@ describe('horizon: the clouds (ERRATA 18:20)', () => {
   for (const w of [CLOUD.wMin, (CLOUD.wMin + CLOUD.wMax) / 2, CLOUD.wMax]) {
     it(`outline of a ${w} m cloud stays inside its strip, clockwise, with TORN ends`, () => {
       const pts = cloudOutline(w, HORIZON_SEED ^ 0xc10);
-      // Bounds: the strip's half-length plus the longest outward tooth; half-height plus drift.
+      // Bounds: the strip's half-length plus the longest outward tooth; half-height plus drift;
+      // plus the curl, whose outer (lower) edge swings out and up by < 2 m at 15°.
       for (const [x, y] of pts) {
-        expect(Math.abs(x)).toBeLessThanOrEqual(w / 2 + CLOUD_TEAR.teeth[1] + 1e-9);
-        expect(Math.abs(y)).toBeLessThanOrEqual(CLOUD.h / 2 + 1.4 + 1e-9);
+        expect(Math.abs(x)).toBeLessThanOrEqual(w / 2 + CLOUD_TEAR.teeth[1] + 2);
+        expect(Math.abs(y)).toBeLessThanOrEqual(CLOUD.h / 2 + 1.4 + 2);
       }
       // Clockwise in (x, y): negative shoelace area.
       let a = 0;
@@ -381,6 +382,43 @@ describe('horizon: the clouds (ERRATA 18:20)', () => {
       for (let k = 1; k < xs.length; k += 1) expect(xs[k]).not.toBe(xs[k - 1]);
     });
   }
+
+  it('curls ONE end of every cloud by 8–15°: the shipped ones as authored, any other seeded', () => {
+    expect(CLOUD_CURLS).toHaveLength(CLOUD.count);
+    for (let i = 0; i < CLOUD.count; i += 1) {
+      for (const c of [CLOUD_CURLS[i], cloudCurl(HORIZON_SEED ^ (0xc10 + i * 0x101))]) {
+        expect([-1, 1]).toContain(c.end);
+        expect(c.deg).toBeGreaterThanOrEqual(CLOUD_CURL.deg[0]);
+        expect(c.deg).toBeLessThanOrEqual(CLOUD_CURL.deg[1]);
+      }
+    }
+    // The two K0 clouds (1 low left, 2 high right) curl their outer ends, by different amounts.
+    expect([CLOUD_CURLS[1].end, CLOUD_CURLS[2].end]).toEqual([-1, 1]);
+    expect(Math.abs(CLOUD_CURLS[1].deg - CLOUD_CURLS[2].deg)).toBeGreaterThanOrEqual(3);
+  });
+
+  it('bends the last 15 % along an arc: tip tangent turned by deg, length kept, the rest untouched', () => {
+    const w = 80; const deg = 12;
+    const line: Array<[number, number]> = Array.from({ length: 801 }, (_, k) => [-w / 2 + (k * w) / 800, 0]);
+    const bent = curlOutline(line, w, 1, deg);
+    // Untouched up to the pivot at x = w/2 − 0.15 w.
+    const pivot = w / 2 - CLOUD_CURL.span * w;
+    line.forEach(([x], k) => { if (x <= pivot) expect(bent[k]).toEqual(line[k]); });
+    // The tip's tangent has turned by `deg`, upward.
+    const [a, b] = [bent[799], bent[800]];
+    expect((Math.atan2(b[1] - a[1], b[0] - a[0]) * 180) / Math.PI).toBeCloseTo(deg, 1);
+    // Arc length preserved.
+    let len = 0; for (let k = 1; k < bent.length; k += 1) len += Math.hypot(bent[k][0] - bent[k - 1][0], bent[k][1] - bent[k - 1][1]);
+    expect(len).toBeCloseTo(w, 3);
+  });
+
+  it('POSITIVE CONTROL: curling the right end leaves the left end where it was', () => {
+    const w = 80;
+    const line: Array<[number, number]> = [[-40, 0], [-35, 0], [35, 0], [40, 0]];
+    const bent = curlOutline(line, w, 1, 15);
+    expect(bent[0]).toEqual(line[0]);
+    expect(bent[3][1]).toBeGreaterThan(0.5);
+  });
 
   it('POSITIVE CONTROL: a square-cut bar fails the torn-end spread', () => {
     const w = 60;
