@@ -25,12 +25,14 @@
  *   plumb     drops T 24.8 -> 25.6
  *   entry     prints T 25.6 -> 26.2
  *   ribbons   rise T 27.2 -> 28.0; candle 31 snaps the target at T 31.3
- *   candles   pop from T 28.4, 0.094 path-s stagger, 40 of them
+ *   candles   pop from T 28.4, 0.0854 path-s stagger (ERRATA 12-03 18:22), 40 of them
  *   result    prints T 31.5 -> 32.1
  *   ticks     T 25.4 -> 26.3 is where `revealOf('entry')` goes 0 -> 1 (kitA's measured row)
  *   outcome   older roads' inks already on by the crane, T 37.2
  */
 import { gsap } from 'gsap';
+import { STAGGER } from '@/design/tokens';
+import { CANDLE_COUNT } from '../story';
 import type { BuildWorldTimeline, IntroData, Ladder, RevealBlock, World } from '../types';
 
 type Fn = (...args: never[]) => unknown;
@@ -40,10 +42,19 @@ const call = (o: unknown, k: string, ...args: unknown[]): void => {
   ((o as Record<string, Fn>)[k] as unknown as (...a: unknown[]) => unknown)(...args);
 };
 
-/** DESIGN §1.3: 40 candles from T 28.4 at a 0.094 path-s stagger. */
+/**
+ * DESIGN §1.3: 40 candles from T 28.4, each popping over 0.25 path-s (§4.8), at
+ * `STAGGER.candle` — 0.0854 path-s by ERRATA 2026-12-03 18:22, not §4.8's 0.094. Candle 31
+ * then pops T 31.0474 → 31.2974, before the T 31.3 snap it causes, and candle 39 lands at
+ * T 31.9806 inside B4's hold.
+ */
 export const CANDLE_T0 = 28.4;
-export const CANDLE_STAGGER = 0.094;
+export const CANDLE_STAGGER = STAGGER.candle;
+/** §4.8: "each scales y from its low over 0.25 path-s". Must equal `kit/candles.ts` POP_DUR. */
+export const CANDLE_POP_DUR = 0.25;
 export const CANDLE_31_T = 31.3;
+/** The last candle's pop ends here, and so must the tween that drives `setPopped`. */
+export const CANDLE_END_T = CANDLE_T0 + CANDLE_STAGGER * (CANDLE_COUNT - 1) + CANDLE_POP_DUR;
 
 /** DESIGN §3.2's overshoots: the gate 8 %, the board 12 %. */
 export const GATE_OVERSHOOT = 0.08;
@@ -163,12 +174,15 @@ export const buildWorldTimeline: BuildWorldTimeline = (world: World, ladder: Lad
   ramp('finishTapes', 'setRaise', 27.2, 28.0, (k) => call(part('finishTapes'), 'setRaise', k));
   ramp('finishTapes', 'setSnap', CANDLE_31_T, CANDLE_31_T + 0.4, (k) => call(part('finishTapes'), 'setSnap', k));
 
-  // ---- candles: 40 pops on a 0.094 path-s stagger, then the outcome inks --
+  // ---- candles: 40 pops on the STAGGER.candle stagger, then the outcome inks --
   {
     const o = part('candles');
     if (has(o, 'setPopped')) {
       const state = { T: CANDLE_T0 };
-      const t1 = CANDLE_T0 + CANDLE_STAGGER * 40;
+      // To the END of the last pop, not `T0 + 40 × stagger`: that is the 41st candle's START,
+      // 0.1646 path-s before candle 39 lands, and a finished tween holds its last value — so
+      // `setPopped` never saw a T past it and candles 38 and 39 froze part-grown for good.
+      const t1 = CANDLE_END_T;
       tl.fromTo(state, { T: CANDLE_T0 }, {
         T: t1, duration: t1 - CANDLE_T0, ease: 'none', onUpdate: () => call(o, 'setPopped', state.T),
       }, CANDLE_T0);

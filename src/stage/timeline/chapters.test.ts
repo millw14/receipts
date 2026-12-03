@@ -5,7 +5,15 @@
  * angle, so §3.2's "8 % overshoot" and "12 % overshoot" were invisible rather than wrong.
  */
 import { describe, expect, it } from 'vitest';
-import { BOARD_OVERSHOOT, CANDLE_31_T, CANDLE_STAGGER, CANDLE_T0, GATE_OVERSHOOT, overshoot } from './chapters';
+import { STAGGER } from '@/design/tokens';
+import { POP_DUR, POP_STAGGER, POP_T0 } from '../kit/candles';
+import { CANDLE_COUNT, FIRST_TOUCH } from '../story';
+import type { World } from '../types';
+import {
+  BOARD_OVERSHOOT, CANDLE_31_T, CANDLE_END_T, CANDLE_POP_DUR, CANDLE_STAGGER, CANDLE_T0, GATE_OVERSHOOT,
+  buildWorldTimeline, overshoot,
+} from './chapters';
+import { createLadder } from './ladder';
 
 /** The curve's maximum and where it falls, on a fine grid of its own u. */
 function peak(o: number): { max: number; at: number } {
@@ -79,28 +87,76 @@ describe('overshoot() — DESIGN §3.2\'s hinge follow-through', () => {
 });
 
 describe('chapters.ts — DESIGN §1.3 / §4.8 schedules', () => {
-  it('keeps the candle schedule DESIGN §4.8 states', () => {
+  it('keeps the candle schedule: T0 28.4, the snap at 31.3, and ONE stagger everywhere', () => {
     expect(CANDLE_T0).toBe(28.4);
-    expect(CANDLE_STAGGER).toBe(0.094);
     expect(CANDLE_31_T).toBe(31.3);
+    expect(CANDLE_POP_DUR).toBe(0.25);
+    // ERRATA 2026-12-03 18:22: 0.0854, not §4.8's printed 0.094 — and every consumer reads it
+    // from tokens.ts, so the prop and the timeline cannot drift apart again.
+    expect(STAGGER.candle).toBe(0.0854);
+    expect(CANDLE_STAGGER).toBe(STAGGER.candle);
+    expect(POP_STAGGER).toBe(STAGGER.candle);
+    expect(POP_T0).toBe(CANDLE_T0);
+    expect(POP_DUR).toBe(CANDLE_POP_DUR);
   });
 
   /**
-   * A §4.8 CONFLICT FOUND AT THE WAVE 1b-b MERGE, recorded as arithmetic rather than smoothed
-   * over. §4.8 says candles "pop from T 28.4 at a 0.094 path-s stagger", which puts candle 31's
-   * own pop at 28.4 + 31 × 0.094 = 31.314, and separately that "at T 31.3 candle 31's high
-   * crosses the target" and the ribbon flashes. The snap therefore fires 14 ms BEFORE the
-   * candle that causes it starts moving, and 250 ms before it finishes (each pop "scales y from
-   * its low over 0.25 path-s", so 31.314 → 31.564). Either the stagger, CANDLE_31_T, or the
-   * reading of "crosses" has to move; all three are §4.8's, so this is filed for the
-   * orchestrator and not patched here. If the schedule is fixed, this test fails and says so.
+   * THE FIXED SCHEDULE. At the Wave 1b-b merge this case RECORDED §4.8's inversion: at a 0.094
+   * stagger candle 31 started popping at 28.4 + 31 × 0.094 = 31.314, 14 ms AFTER the target
+   * ribbon's snap at T 31.3 that it is supposed to cause, and landed 264 ms after it. The
+   * orchestrator ruled the stagger the free variable (ERRATA 2026-12-03 18:22), because the
+   * result print and B4's hold are timed off the snap. Set STAGGER.candle back to 0.094 and
+   * every assertion below that names candle 31 fails.
    */
-  it('RECORDS §4.8\'s 14 ms inversion: candle 31 pops at 31.314, after the 31.3 snap', () => {
-    const pop31 = CANDLE_T0 + 31 * CANDLE_STAGGER;
-    expect(pop31).toBeCloseTo(31.314, 10);
-    expect(pop31).toBeGreaterThan(CANDLE_31_T);
-    expect((pop31 - CANDLE_31_T) * 1000).toBeCloseTo(14, 6);
-    // The rest of the series is consistent: candle 0 pops exactly at §4.8's T 28.4.
+  it('candle 31 pops T 31.0474 → 31.2974 and lands BEFORE the T 31.3 snap it causes', () => {
+    const pop31 = CANDLE_T0 + FIRST_TOUCH * CANDLE_STAGGER;
+    const land31 = pop31 + CANDLE_POP_DUR;
+    expect(FIRST_TOUCH).toBe(31);
+    expect(pop31).toBeCloseTo(31.0474, 10);
+    expect(land31).toBeCloseTo(31.2974, 10);
+    expect(land31).toBeLessThan(CANDLE_31_T);
+    // 2.6 ms of daylight between the candle landing and the ribbon snapping, not −14 ms.
+    expect((CANDLE_31_T - land31) * 1000).toBeCloseTo(2.6, 6);
+    // Candle 0 still pops exactly at §4.8's T 28.4.
     expect(CANDLE_T0 + 0 * CANDLE_STAGGER).toBe(28.4);
+  });
+
+  it('candle 39 lands at T 31.9806, inside B4\'s hold on both ladders', () => {
+    const land39 = CANDLE_T0 + (CANDLE_COUNT - 1) * CANDLE_STAGGER + CANDLE_POP_DUR;
+    expect(CANDLE_COUNT).toBe(40);
+    expect(land39).toBeCloseTo(31.9806, 10);
+    expect(CANDLE_END_T).toBeCloseTo(land39, 12);
+    for (const mode of ['desktop', 'mobile'] as const) {
+      const hold = createLadder(mode).chapters.find((c) => c.id === '4b');
+      expect(hold, `${mode} 4b`).toBeDefined();
+      if (!hold) continue;
+      expect(hold.t0).toBe(28.2);
+      expect(hold.t1).toBe(32.4);
+      expect(CANDLE_T0).toBeGreaterThanOrEqual(hold.t0);
+      expect(land39).toBeLessThanOrEqual(hold.t1);
+    }
+  });
+
+  /**
+   * The world timeline is the one production caller of `setPopped`, so the schedule has to
+   * survive it. It used to end the candle tween at T0 + 40 × stagger — the 41st candle's
+   * START — and a finished tween holds its last value, so candles 38 and 39 froze part-grown.
+   */
+  it('the world timeline drives setPopped through the END of candle 39\'s pop', () => {
+    const seen: number[] = [];
+    const candles = { setPopped: (T: number) => { seen.push(T); }, setOutcomeInk: () => {} };
+    const world = { parts: {} } as unknown as World;
+    const tl = buildWorldTimeline(world, createLadder('desktop'), { candles });
+    expect((tl.data as { skipped: string[] }).skipped).not.toContain('candles.setPopped');
+
+    tl.time(CANDLE_31_T);
+    expect(seen.at(-1)).toBeCloseTo(CANDLE_31_T, 9);
+    tl.time(40);
+    const last = seen.at(-1) ?? 0;
+    expect(last).toBeCloseTo(CANDLE_END_T, 9);
+    // Candle 39's own pop progress at the last T the prop ever receives: 1, not part-grown.
+    const u39 = (last - (CANDLE_T0 + 39 * CANDLE_STAGGER)) / CANDLE_POP_DUR;
+    expect(u39).toBeGreaterThanOrEqual(1 - 1e-9);
+    tl.kill();
   });
 });

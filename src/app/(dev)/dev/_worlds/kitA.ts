@@ -62,7 +62,7 @@ import {
 } from '@/stage/materials/InkPaperMaterial';
 import { setLineResolution } from '@/stage/materials/EdgeLines';
 import { ensureCanvasFonts } from '@/stage/textures/canvasText';
-import { EASE } from '@/design/tokens';
+import { EASE, STAGGER } from '@/design/tokens';
 import { createPrinterKit } from '@/stage/kit/printer';
 import type { PrinterKit } from '@/stage/kit/printer';
 import { createTapeKit, printFrontAt } from '@/stage/kit/tape';
@@ -92,10 +92,17 @@ const REVEAL = {
   entry: [25.6, 26.2],
   result: [31.5, 32.1],
 } as const;
-/** §1.4: "from T 28.4, one per tick at a 0.094 path-s stagger". */
+/**
+ * §1.4: "from T 28.4, one per tick at a … path-s stagger" — the CANDLE stagger, so it is
+ * `STAGGER.candle` from tokens.ts and not a literal: 0.0854 by ERRATA 2026-12-03 18:22, not
+ * the 0.094 §1.4 printed.
+ */
 const TICKS_T0 = 28.4;
-const TICK_STAGGER = 0.094;
-/** One tick's own fade. Not in §1.4, which gives only the stagger; see the derivation below. */
+const TICK_STAGGER = STAGGER.candle;
+/**
+ * One tick's own fade. §1.4 gives only the stagger, so each tick fades in over exactly one
+ * stagger step: tick i is fully in as tick i + 1 starts, and the eight never overlap.
+ */
 const TICK_FADE = TICK_STAGGER;
 
 /**
@@ -157,21 +164,25 @@ function readKitQuery(): KitQuery {
 }
 
 /**
- * `&glow=0` — zero `uGlow` on every material in this world, for ONE measurement.
+ * `&glow=0` — zero `uGlow` on every material in this world, for ONE measurement. Kept as the
+ * regression lever for the glow composite in `inkpaper.glsl.ts`.
  *
- * DESIGN §1.8's `tape.glow` is `color = mix(color, uGlowColor, uGlow * back)` in
- * `inkpaper.glsl.ts`: where it fires it REPLACES the colour outright. The hanging face at
- * z 0.900 faces +Z and the sun is behind-left from the loader to T 34, so `back` is 1 there
- * for the whole hero — and the header decal's ink is computed BEFORE that line and is wiped
- * by it. §1.4 prints the header "During the loader, by the open" and it is invisible.
+ * DESIGN §1.8's `tape.glow` fires on a backlit sheet face. The hanging face at z 0.900 faces
+ * +Z and the sun is behind-left from the loader to T 34, so `back` is 1 there for the whole
+ * hero. Until the Wave 1b-b merge the composite was `mix(color, uGlowColor, uGlow * back)`, a
+ * REPLACEMENT that ran after the header decal's ink and wiped it, and this knob is how that
+ * was proved rather than argued: with the glow zeroed the header read, without it the face
+ * was blank.
  *
- * This knob exists so the claim is a measurement and not an argument: the same still with
- * and without it differs by exactly the header's ink. It changes nothing in any shipped path
- * — no production route reads `?glow=`, and `createWorld` only applies it when the flag is
- * present. The repair is one line in `mat`'s shader (gate the glow by `1 - a * fed` on the
- * PRINT_DECAL variant) and is filed in REQUESTS, not worked around here: dropping
- * `glow: true` from the header quad instead puts a dark rectangle through a glowing sheet,
- * which is the defect the quad's own docblock records at L* 37.11 against 99.22.
+ * THE COMPARISON HAS INVERTED, AND THAT IS THE FIX WORKING. `mat`'s composite now spares the
+ * ink — `uGlow * back * (1.0 - inkCov)` — so the shipped path is the legible one. Measured at
+ * `?world=kitA&key=K0&T=0&shot=1`, 1440 × 900, renderer dpr 1.8, as a two-class Otsu split of
+ * the header quad's projected rect: 9.44 : 1 without the knob (ink L* 22.6 on paper L* 96.2),
+ * 1.70 : 1 with `&glow=0`, because zeroing the glow drops the whole sheet to the world ink
+ * (paper L* 32.7). If those two readings ever swap back, the fix has been lost.
+ *
+ * It changes nothing in any shipped path — no production route reads `?glow=`, and
+ * `createWorld` only applies it when the flag is present.
  */
 function killGlow(scene: THREE.Object3D): void {
   scene.traverse((o) => {

@@ -14,6 +14,12 @@
  *   dom=<id>                             attach a DOM harness (`director` is core's)
  *   dev|shot|stats                       install `__rcpt` / `__rcptLeak` (quality.ts)
  *
+ * `__rcpt.probe()`'s V / T / chapter / key / window are LIVE here with or without
+ * `?dom=director`: V is this page's `scrollY / innerHeight`, the same value its ladder
+ * subscriber feeds `ladder.at()`. They report the LADDER's state at the scroll position. A world
+ * that pins its own T from `?T=` (kitA, kitb, kitC do) renders that T whatever the ladder says,
+ * so on such a URL `probe().T` is the scroll's T, not the pinned one.
+ *
  * A CLIENT component that reads `window.location.search` rather than the `searchParams` prop.
  * Under Cache Components, touching `searchParams` outside a `<Suspense>` boundary raises the
  * blocking-prerender-runtime insight, and every parameter above is only meaningful once there
@@ -129,9 +135,11 @@ export default function DevStagePage() {
      * floor (one frame every 11th skip) and `skippedPct` reads ~91.
      */
     let lastV = Number.NaN;
+    /** The page's V. ONE definition: the ladder subscriber reads it and so does `probe()`. */
+    const scrollV = () => window.scrollY / Math.max(window.innerHeight, 1);
     const onScrollFrame = () => {
       if (!world) return;
-      const V = window.scrollY / Math.max(window.innerHeight, 1);
+      const V = scrollV();
       if (V === lastV) return;
       lastV = V;
       const s = ladder.at(V);
@@ -176,7 +184,9 @@ export default function DevStagePage() {
       if (T !== null) { stage.setT(T); world.setTime(T); }
       if (rigged && q.key) rig.setKey(q.key);
 
-      installDebug({ ladder, rig, director: q.dom === 'director' ? getDirector() : null });
+      // `scrollV` keeps `probe()` live without `?dom=director` (ERRATA 2026-12-03 18:24); a
+      // wired Director still takes precedence inside `probe()`, so that path is unchanged.
+      installDebug({ ladder, rig, director: q.dom === 'director' ? getDirector() : null, scrollV });
 
       offProgress = stage.bus.on('raf', onScrollFrame, 0);
       stage.requestFrame();
@@ -185,6 +195,10 @@ export default function DevStagePage() {
 
       if (q.still) {
         rig.setKey(q.still);
+        // `await stage.firstRender` resumes in a microtask of the SAME rAF task that drew the
+        // first frame, before it is composited, and `autoClear` is false — so without this
+        // clear the still is drawn over that frame's depth (the defect `renderNow` fixes).
+        stage.renderer.clear(true, true, true);
         world.render(stage.renderer);
       }
       setStatus(`${q.world} · ${mode} · ${stage.tier} · dpr ${stage.dpr}`);
