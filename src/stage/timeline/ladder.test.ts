@@ -257,7 +257,11 @@ describe('railLong — the one camera ease', () => {
  */
 const AUDIT_TABLE: Record<'desktop' | 'mobile', Array<[ChapterId, number, number]>> = {
   //            chapter  peak dbl/V  deg/V
-  desktop: [['1a', 3.60, 27.8], ['2a', 3.79, 24.2], ['3a', 3.03, 53.5], ['6', 3.29, 85.2]],
+  // 3a deg/V RE-MEASURED 2026-12-03 (cam2): 53.5 -> 53.0 (53.0339; dbl/V 3.0225, unchanged at
+  // 2 dp), because K3's look took §3.1's look-only nudge (2.46, 4.58, 26.45) -> (2.3239, 3.9413,
+  // 26.4042). Measured independently of this file's audit (own 0.05 V windowing over
+  // `cameraAt`, three.js quaternion angleTo), which reproduces the OLD 53.5049 on the old key.
+  desktop: [['1a', 3.60, 27.8], ['2a', 3.79, 24.2], ['3a', 3.03, 53.0], ['6', 3.29, 85.2]],
   mobile: [['1a', 3.97, 24.9], ['2a', 3.90, 23.6], ['3a', 2.01, 73.2], ['6', 3.95, 44.1]],
 };
 
@@ -306,7 +310,11 @@ describe('audit() — DESIGN §3.0, on BOTH artboards', () => {
     }
   });
 
-  it('puts the three DESKTOP cuts in the measured 26.75–74.00 doublings/V band', () => {
+  it('puts the three DESKTOP cuts in the measured 26.67–74.00 doublings/V band', () => {
+    // RE-MEASURED 2026-12-03 (cam2), because ERRATA 18:10's K7 re-solve moved 7c again: the
+    // desktop three are now 64.5867 / 73.9969 / 26.6752 dbl/V (was 26.7539 for 7c) and
+    // 2221.3 / 2298.2 / 1752.2 deg/V (7c was 2402.9; its jump is now 87.611°, not 120.144°, as
+    // the new station looks across the road rather than down it). Old floors kept below.
     // RE-MEASURED AT THE WAVE 1b-b MERGE, because cam's K0/K7 re-solve moves 7c's jump and
     // this row was the pre-solve one. §3.0's quoted "~57-74 doublings/V" no longer bounds the
     // desktop three: they are 64.58670364884739 / 73.99688563327521 / 26.75386950745559, so
@@ -316,11 +324,11 @@ describe('audit() — DESIGN §3.0, on BOTH artboards', () => {
     const d = createLadder('desktop');
     for (const id of CUT_CHAPTERS) {
       const rate = cutJump(d, id).doublings / 0.05;
-      expect(rate, `${id} ${rate.toFixed(1)}`).toBeGreaterThanOrEqual(26.75);
+      expect(rate, `${id} ${rate.toFixed(1)}`).toBeGreaterThanOrEqual(26.67); // was 26.75
       expect(rate, `${id} ${rate.toFixed(1)}`).toBeLessThanOrEqual(74.1);
     }
     for (const id of CUT_CHAPTERS) {
-      expect(cutJump(d, id).deg / 0.05).toBeGreaterThan(2000);
+      expect(cutJump(d, id).deg / 0.05).toBeGreaterThan(1750); // was 2000
     }
   });
 
@@ -329,7 +337,12 @@ describe('audit() — DESIGN §3.0, on BOTH artboards', () => {
     const m = createLadder('mobile');
     const spec: Array<[ReturnType<typeof createLadder>, ChapterId, number, number]> = [
       // 7c re-measured after cam's K0/K7 re-solve: was [2.867, 130.0] before it.
-      [d, '4c', 3.229, 110.9], [d, '5c', 3.700, 114.9], [d, '7c', 1.338, 120.144],
+      // RE-MEASURED 2026-12-03 (cam2) after the K3/K4 look-only nudges and ERRATA 18:10's K7
+      // re-solve, independently of cutJump (three.js Matrix4.lookAt + Quaternion.angleTo):
+      // 4c 110.9 -> 111.07 (111.0663), 5c 114.9 unchanged (114.9093), 7c [1.338, 120.144] ->
+      // [1.334, 87.611] (1.333760, 87.6110). The same script reproduces the OLD figures on the
+      // old keys (3.229335 / 110.8547, 3.699844 / 114.9016, 1.337693 / 120.1438).
+      [d, '4c', 3.229, 111.07], [d, '5c', 3.700, 114.9], [d, '7c', 1.334, 87.611],
       [m, '4c', 1.539, 142.1], [m, '5c', 3.047, 179.0], [m, '7c', 3.920, 100.8],
     ];
     for (const [l, id, dbl, deg] of spec) {

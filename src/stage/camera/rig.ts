@@ -21,7 +21,9 @@
  * exported so that figure is reproducible without a browser.
  */
 import * as THREE from 'three';
-import { aspectTiltDeg, distanceOf, FILM_GAUGE, KEYS, nearFor, upOf } from './keys';
+import {
+  aspectLens, distanceOf, EYE_LINE_MIN_Y, FILM_GAUGE, HUMAN_KEYS, KEYS, nearFor, upOf,
+} from './keys';
 import { fitShadow, sunDirectionAt } from './light';
 import {
   auditLadder, cameraAt, chapterAt, easeBetween, keyAt, remapMove, vOfT,
@@ -81,6 +83,55 @@ export function refinementAt(chapter: ChapterId, p: number, T: number): Refineme
 }
 
 // ---------------------------------------------------------------------------
+// DESIGN §3.1 — Aspect adaptation, as a LENS (ERRATA 2026-12-03 18:12)
+// ---------------------------------------------------------------------------
+
+export interface AspectLens { zoom: number; shiftY: number }
+const NO_LENS: AspectLens = { zoom: 1, shiftY: 0 };
+
+/**
+ * Write §3.1's aspect adaptation to a camera: `camera.zoom = 1 / k` (the film scale, an
+ * effective focal length f / k that `keys.ts` never sees) and a PRINCIPAL-POINT SHIFT through
+ * `setViewOffset` (the aim offset Δfy). Neither moves `camera.position` and neither rotates the
+ * camera, so the §3.0 eye-line floor holds at the authored `pos.y` on every aspect — the
+ * orbit and the in-place tilt this replaces both failed that (the orbit dropped K3 to 0.9958 m
+ * at 3440 × 1440) or left the hole's centre unaimed.
+ *
+ * WHY `setViewOffset(aspect, 1, 0, shiftY, aspect, 1)` AND NOT `(1, 1, 0, shiftY, 1, 1)`:
+ * three.js's `setViewOffset` also writes `this.aspect = fullWidth / fullHeight`, so a unit full
+ * frame would silently square the camera (measured: every `fx` off by up to 0.59 of the hole).
+ * With the frame's own aspect as the full width the offset is a pure translation of the
+ * frustum by `shiftY` frame heights — a uniform `fy` shift, verified exact to 1e-12 and with
+ * zero `fx` change on K0, K3 and K7 at 1920 × 1080.
+ *
+ * Both fields survive `setFocalLength` and `updateProjectionMatrix`, so a world that re-applies
+ * the key's f on resize keeps the lens; it must call this again only when the aspect changes,
+ * because `shiftY` is a function of the viewport.
+ */
+export function applyAspectLens(camera: THREE.PerspectiveCamera, lens: AspectLens): void {
+  camera.zoom = lens.zoom;
+  if (lens.shiftY !== 0) camera.setViewOffset(camera.aspect, 1, 0, lens.shiftY, camera.aspect, 1);
+  else if (camera.view !== null) camera.clearViewOffset();
+  camera.updateProjectionMatrix();
+}
+
+/**
+ * The lens for key `id` on the viewport the camera is drawing into. The width is
+ * `window.innerWidth` — the quantity `tokens.css`'s hole-cell media query is measured against,
+ * and needed because the cell switches at 1921 px, which a ratio cannot say — and the height
+ * follows from `camera.aspect`. With no window (node, tests) the identity: nothing there has a
+ * hole to adapt to.
+ */
+export function aspectLensFor(id: KeyId, aspect: number): AspectLens {
+  if (typeof window === 'undefined' || !(aspect > 0)) return NO_LENS;
+  const w = window.innerWidth;
+  return aspectLens(id, w, w / aspect);
+}
+
+/** Parallax and the refinements orbit about the lookAt, which moves `pos.y`; §3.0's floor caps it. */
+const HUMAN = new Set<KeyId>(HUMAN_KEYS);
+
+// ---------------------------------------------------------------------------
 
 interface Placed { pos: readonly number[]; q: readonly number[]; f: number; d: number }
 
@@ -123,8 +174,12 @@ export const createCameraRig: CreateCameraRig = (ladder) => {
   const tmpQ = new THREE.Quaternion();
   const tmpV = new THREE.Vector3();
   const right = new THREE.Vector3();
+  // The pose `applyPose` produced, before any parallax: the floor check's reference.
+  const restPos = new THREE.Vector3();
+  const restQuat = new THREE.Quaternion();
+  const probe = new THREE.Vector3();
 
-  function applyPose(p: Placed, far: number, refine: Refinement): void {
+  function applyPose(p: Placed, far: number, refine: Refinement, lens: AspectLens): void {
     basePos.set(p.pos[0], p.pos[1], p.pos[2]);
     baseQuat.set(p.q[0], p.q[1], p.q[2], p.q[3]);
     baseDist = p.d;
@@ -142,42 +197,16 @@ export const createCameraRig: CreateCameraRig = (ladder) => {
       if (refine.tiltDeg !== 0) orbit(0, THREE.MathUtils.degToRad(refine.tiltDeg));
     }
 
-    // DESIGN §3.1's Aspect adaptation, from `camera.aspect` as the Stage last set it. It is
-    // exactly 0 from 16:9 to 16:10, which is every artboard the anchor matrix is graded at, so
-    // this line changes no measured number; outside that band it is the offset §3.1 declares.
-    //
-    // IT IS A TILT IN PLACE AND NOT AN ORBIT (fixed at the Wave 1b-b merge). As an
-    // `orbit(0, …)` about the lookAt it did two wrong things at once, both measured on this
-    // rig: (1) it MOVED `pos.y`, breaking DESIGN §3.0's 1.35 m eye-line floor on every board
-    // wider than 16:9 — at 3440×1440 K1 fell to 1.3076, K3 to 0.9958 and K5 to 1.1634, and at
-    // 5120×1440 to 1.2916 / 0.9226 / 1.1225, which is 42–427 mm under a floor this file's own
-    // keys.ts header calls absolute; and (2) it delivered NO aim offset at all, because an
-    // orbit about the lookAt rotates the camera and carries it round together, which leaves the
-    // lookAt exactly at frame centre by construction — the key's own look point moved by
-    // −1.7e-16 of the frame at 3440×1440 against the 0.080501 of hole §3.1 asked for.
-    //
-    // `aspectTiltDeg`'s own derivation is a pure rotation ("pitching the camera UP by δ moves
-    // content DOWN the image"), so the faithful form is to turn `baseQuat` about the camera's
-    // right axis and leave `basePos` alone. The floor then holds at the authored `pos.y` on
-    // every aspect — worst desktop human key 1.40 at 3440×1440 — and the offset lands: the same
-    // probe reads the look point at 0.568970 of the frame (K3 0.568976) instead of 0.500000,
-    // and the tilt itself is 1.052555° on the shipped hole cell against 1.008527° on the
-    // hardwired one this merge also fixed.
-    // The viewport width goes with the aspect because the HOLE CELL switches at 1920 px and a
-    // ratio cannot say which side of that it is on (see `holeCellsPerWidth`). `window.innerWidth`
-    // is the quantity `tokens.css`'s own `min-width` media query is measured against. Filed:
-    // the Stage knows its drawing size exactly and should pass it, which is core's call site.
-    const vw = typeof window === 'undefined' ? undefined : window.innerWidth;
-    const aspectTilt = aspectTiltDeg(KEYS[baseKey], camera.aspect, vw);
-    if (aspectTilt !== 0) tiltInPlace(THREE.MathUtils.degToRad(aspectTilt));
-
     camera.position.copy(basePos);
     camera.quaternion.copy(baseQuat);
     camera.filmGauge = FILM_GAUGE;
     camera.setFocalLength(p.f);
     camera.near = nearFor(baseDist);
     camera.far = far;
-    camera.updateProjectionMatrix();
+    // DESIGN §3.1's Aspect adaptation: a lens, after the key's authored f. It moves no pos.
+    applyAspectLens(camera, lens);
+    restPos.copy(basePos);
+    restQuat.copy(baseQuat);
     camera.updateMatrixWorld();
     appliedX = 0;
     appliedY = 0;
@@ -199,15 +228,41 @@ export const createCameraRig: CreateCameraRig = (ladder) => {
   }
 
   /**
-   * A pitch about the camera's own right axis with `basePos` HELD — the aim offset of §3.1's
-   * aspect adaptation. `baseTarget` is deliberately not re-derived: it stays the key's authored
-   * lookAt, so the parallax orbit keeps pivoting on the subject rather than on the tilted axis.
+   * The lens follows the pose: on a hold it is the key's own, and across a move it is lerped
+   * on the SAME remapped t `shadowBoxAt` uses, so a 16:9 viewport never sees the aim offset
+   * jump at a chapter boundary. A cut switches it with the pose, behind the shut window.
    */
-  function tiltInPlace(pitch: number): void {
-    if (pitch === 0) return;
-    right.set(1, 0, 0).applyQuaternion(baseQuat).normalize();
-    tmpQ.setFromAxisAngle(right, pitch);
-    baseQuat.premultiply(tmpQ);
+  function lensAt(V: number): AspectLens {
+    const ch = chapterAt(ladder, V);
+    const a = aspectLensFor(keyAt(ladder, V), camera.aspect);
+    if (!ch.from || ch.cut || !ch.to || ch.to === ch.from) return a;
+    const t = remapMove(ladder.at(V).p, ch.v1 - ch.v0);
+    const from = aspectLensFor(ch.from, camera.aspect);
+    const to = aspectLensFor(ch.to, camera.aspect);
+    return { zoom: from.zoom + (to.zoom - from.zoom) * t, shiftY: from.shiftY + (to.shiftY - from.shiftY) * t };
+  }
+
+  /**
+   * §3.0's eye-line floor under §3.3's parallax. The pitch half of the parallax is an ORBIT
+   * about the lookAt, so on a key that looks UP at its subject a pointer near the top of the
+   * screen lowers the camera by up to d × 0.020 rad — measured before this clamp: K3 to 1.05 m
+   * and K1 to 1.295 m, under the floor `keys.ts` calls absolute. On a human key the pitch is
+   * scaled back (bisected, 24 halvings) to the largest fraction whose orbit keeps `pos.y` at
+   * or above `EYE_LINE_MIN_Y`; a pitch that RAISES the camera passes untouched. Yaw is about
+   * world up and cannot move `pos.y`.
+   */
+  function floorPitch(pitch: number): number {
+    if (pitch === 0 || !HUMAN.has(baseKey)) return pitch;
+    right.set(1, 0, 0).applyQuaternion(restQuat).normalize();
+    const yAt = (p: number) => {
+      tmpQ.setFromAxisAngle(right, p);
+      return baseTarget.y + probe.copy(restPos).sub(baseTarget).applyQuaternion(tmpQ).y;
+    };
+    const floor = Math.min(EYE_LINE_MIN_Y, restPos.y);
+    if (yAt(pitch) >= floor) return pitch;
+    let lo = 0, hi = 1;
+    for (let i = 0; i < 24; i += 1) { const mid = (lo + hi) / 2; if (yAt(pitch * mid) >= floor) lo = mid; else hi = mid; }
+    return pitch * lo;
   }
 
   function place(V: number): void {
@@ -217,7 +272,7 @@ export const createCameraRig: CreateCameraRig = (ladder) => {
     baseKey = keyAt(ladder, V);
     inCut = Boolean(ch.cut);
     const refine = ch.cut || ch.from ? NO_REFINEMENT : refinementAt(s.chapter, s.p, s.T);
-    applyPose(pose, KEYS[baseKey].far, refine);
+    applyPose(pose, KEYS[baseKey].far, refine, lensAt(V));
   }
 
   const rig: CameraRig = {
@@ -232,7 +287,7 @@ export const createCameraRig: CreateCameraRig = (ladder) => {
     setKey(id: KeyId) {
       baseKey = id;
       inCut = false;
-      applyPose(poseOfKey(id), KEYS[id].far, NO_REFINEMENT);
+      applyPose(poseOfKey(id), KEYS[id].far, NO_REFINEMENT, aspectLensFor(id, camera.aspect));
     },
 
     setPath(from: KeyId, to: KeyId, t: number) {
@@ -258,7 +313,7 @@ export const createCameraRig: CreateCameraRig = (ladder) => {
 
       const k = PARALLAX_SCALE[baseKey] ?? 1;
       const yaw = -s2x * PARALLAX_YAW * k;
-      const pitch = -s2y * PARALLAX_PITCH * k;
+      const pitch = floorPitch(-s2y * PARALLAX_PITCH * k);
       if (Math.abs(yaw - appliedX) < PARALLAX_EPS && Math.abs(pitch - appliedY) < PARALLAX_EPS) return false;
 
       // Undo the previous orbit, then apply the new one, so nothing accumulates.
