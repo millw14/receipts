@@ -18,8 +18,8 @@ import {
 } from './buildPaper';
 import type { PaperFigure } from './buildPaper';
 import {
-  AUDITOR, AUDITOR_ARMS_AS_WRITTEN, AUDITOR_REST, CALLER, SEATED_LEAN_FIX_DEG, SLOTS, SLOT_BITE,
-  SLOT_SHADE,
+  AUDITOR, AUDITOR_ARMS_AS_WRITTEN, AUDITOR_ARMS_FIG2, AUDITOR_REST, CALLER, SEATED_LEAN_FIX_DEG,
+  SLOTS, SLOT_BITE, SLOT_SHADE,
 } from './cast';
 import {
   createDoll, dollProfile, minTripleCross, DOLL_A_HAT, DOLL_B_PHONE, DOLL_CROTCH, DOLL_HEIGHT,
@@ -27,9 +27,9 @@ import {
 } from './dolls';
 import {
   BAND, CUP, CUP_SINK, FRINGE_T, FRINGE_Y, HEAD_CENTRE_Y, PEN, PEN_AXIS, SHELL, VISOR, bandPath,
-  hairMesh, headSurfaceR, shellApex, shellPoint, shellRidgeX, shellRings,
+  cupCentreX, hairMesh, headSurfaceR, shellApex, shellPoint, shellRidgeX, shellRings,
 } from './accessories';
-import { solveArmToWrist } from './ik';
+import { palmFromDownDeg, solveArmToWrist } from './ik';
 import { radiusAt } from './cast';
 import {
   auditorMoves, axisOverlaps, callerMoves, CASCADE_CAP, HIPS_ABS, PHONE_ABS, retargets,
@@ -390,6 +390,7 @@ describe('ik', () => {
       let worstResidual = 0;
       let slabFrames = 0;
       let frames = 0;
+      let maxSwivel = 0;
       for (let T = 7.4; T <= 12.02 + 1e-9; T += 0.02) {
         f.setTime(T);
         f.root.updateMatrixWorld(true);
@@ -397,21 +398,26 @@ describe('ik', () => {
         elbow.setFromMatrixPosition(f.rig.bones.forearmR.matrixWorld);
         worstClear = Math.min(worstClear, wrist.y - PAD_TOP_Y);
         worstResidual = Math.max(worstResidual, f.penTip(tip).distanceTo(track.target(T)));
+        maxSwivel = Math.max(maxSwivel, Math.abs(f.wristSwivelDeg));
         if (inSlab() > 0) slabFrames += 1;
         frames += 1;
       }
-      return { worstClear, worstResidual, slabFrames, frames };
+      return { worstClear, worstResidual, slabFrames, frames, maxSwivel };
     };
 
     const on = sweep();
     expect(on.worstClear).toBeGreaterThanOrEqual(-1e-9);          // the wrist never dips
     expect(on.slabFrames).toBe(0);                                 // and the forearm clears the desk
     expect(on.worstResidual * 1000).toBeLessThan(1e-9);            // tip still exact (4.0e-15 mm)
-    // The cost the integrator measured and the art pass accepted: 69.895° (53.312° on the bare
-    // plane). Bounded at 70, so a regression that swivels further still fails.
-    expect(Math.abs(f.wristSwivelDeg)).toBeLessThanOrEqual(70);
+    // The cost. Wrist floor alone (ERRATA 20:30 (1)): 69.895°. fig4's mitten floor (the round-2
+    // art pass's MAJOR — no hand vertex under the paper) needs more: measured max 139.0° over
+    // the write, at line 3 where the floor cannot be met (see the mitten test below). Bounded
+    // at 140, so a regression that swivels further still fails.
+    expect(on.maxSwivel).toBeLessThanOrEqual(140);
+    expect(on.maxSwivel).toBeGreaterThan(70);                     // the mitten floor is live
 
-    // POSITIVE CONTROL: the same sweep with the floor removed must see the original defect.
+    // POSITIVE CONTROL: the same sweep with BOTH floors removed must see the original defect.
+    f.setHandFloor(null);
     f.setWritePlane(null);
     const off = sweep();
     expect(off.worstClear * 1000).toBeLessThan(-100);              // −100.4807 mm
@@ -440,7 +446,9 @@ describe('ik', () => {
     };
     expect(minLift()).toBeGreaterThanOrEqual(-1e-9);
     // POSITIVE CONTROL: the pre-ERRATA floor (the bare paper plane) sinks the mitten by its
-    // own radius — measured −0.034 m — so this case can fail.
+    // own radius — measured −0.034 m — so this case can fail. fig4's mitten floor holds the
+    // whole hand up on its own, so it comes off too for the control to see the wrist floor.
+    f.setHandFloor(null);
     f.setWritePlane(PAD_TOP_Y);
     expect(minLift()).toBeLessThan(-0.033);
     f.dispose();
@@ -1192,3 +1200,222 @@ function smoothstepAt(T: number): number {
   const x = Math.min(Math.max((T - t0) / (t1 - t0), 0), 1);
   return x * x * (3 - 2 * x);
 }
+
+/**
+ * fig4 — the round-2 art pass's BLOCKER / MAJOR / POLISH items that stay inside DESIGN, each
+ * with its own positive control. The world-render probes (the red/green pen material in kitC
+ * K1 at 1440×900, the viewed crops) are in the fig4 hand-off; these are their CPU halves.
+ */
+describe('fig4 — the round-2 art pass', () => {
+  const meshOf = (f: PaperFigure, n: string) => f.root.getObjectByName(`${f.spec.id}.${n}`) as THREE.Mesh;
+  /** CPU-skinned world copies of every visible figure mesh but the named ones. */
+  const occluders = (f: PaperFigure, skip: RegExp): THREE.Mesh[] => {
+    const out: THREE.Mesh[] = [];
+    f.root.updateMatrixWorld(true);
+    f.root.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (!m.isMesh || !m.visible || skip.test(m.name)) return;
+      const pos = m.geometry.getAttribute('position');
+      const arr = new Float32Array(pos.count * 3);
+      const v = new THREE.Vector3();
+      const sk = m as THREE.SkinnedMesh;
+      if (sk.isSkinnedMesh) sk.skeleton.update();
+      for (let i = 0; i < pos.count; i += 1) {
+        if (sk.isSkinnedMesh) sk.getVertexPosition(i, v); else v.fromBufferAttribute(pos, i);
+        v.applyMatrix4(m.matrixWorld).toArray(arr, i * 3);
+      }
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.BufferAttribute(arr, 3));
+      if (m.geometry.index) g.setIndex(m.geometry.index);
+      out.push(new THREE.Mesh(g, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide })));
+    });
+    return out;
+  };
+  /** Lowest CPU-skinned world y of every vertex a hand bone moves (mitten + thumb). */
+  const handLow = (f: PaperFigure, side: 'L' | 'R', minW = 1e-6): number => {
+    f.root.updateMatrixWorld(true);
+    const bi = f.rig.boneIndex[side === 'L' ? 'handL' : 'handR'];
+    const v = new THREE.Vector3();
+    let low = Infinity;
+    for (const n of [`arm${side}`, `thumb${side}`]) {
+      const m = f.root.getObjectByName(`${f.spec.id}.${n}`) as THREE.SkinnedMesh;
+      m.skeleton.update();
+      const si = m.geometry.getAttribute('skinIndex');
+      const sw = m.geometry.getAttribute('skinWeight');
+      for (let i = 0; i < si.count; i += 1) {
+        let w = 0;
+        for (let k = 0; k < 4; k += 1) if (si.getComponent(i, k) === bi) w += sw.getComponent(i, k);
+        if (w < minW) continue;
+        low = Math.min(low, m.getVertexPosition(i, v).applyMatrix4(m.matrixWorld).y);
+      }
+    }
+    return low;
+  };
+  const k1 = () => {
+    const k = KEYS.K1;
+    const cm = new THREE.PerspectiveCamera(50, 1440 / 900, 0.05, 1000);
+    cm.filmGauge = FILM_GAUGE;
+    cm.position.set(...k.pos);
+    cm.setFocalLength(k.f);
+    cm.lookAt(...k.look);
+    cm.updateMatrixWorld(true);
+    return cm;
+  };
+
+  /**
+   * BLOCKER, the pen at K1. The art pass: penBack y ≥ 0.87, ≥ 20 CSS px of barrel and > 0 px
+   * of clip visible at T 9.0 / 9.5 / 11.8, tip unmoved. Measured: penBack 0.8771 / 0.8799 /
+   * 0.8957; unoccluded barrel 42.1 / 43.3 / 46.9 px of 57.6 / 57.9 / 61.1 projected.
+   */
+  it('stands the pen up out of the fist where K1 sees it, its clip on the camera side', () => {
+    const f = caller();
+    const cam = k1();
+    const sock = f.sockets['handR.pen'];
+    const rc = new THREE.Raycaster();
+    const px = (p: THREE.Vector3) => { const q = p.clone().project(cam); return new THREE.Vector2(q.x * 720, q.y * 450); };
+    const measure = (axis: THREE.Vector3, occ: THREE.Mesh[]) => {
+      const tip = new THREE.Vector3().setFromMatrixPosition(sock.matrixWorld);
+      const back = axis.clone().multiplyScalar(-PEN.len).applyMatrix4(sock.matrixWorld);
+      let vis = 0; let prev: { p: THREE.Vector2; v: boolean } | null = null;
+      for (let i = 0; i <= 56; i += 1) {
+        const p = tip.clone().lerp(back, i / 56);
+        const d = p.clone().sub(cam.position);
+        rc.set(cam.position, d.clone().normalize()); rc.far = d.length() - 0.004;
+        const cur = { p: px(p), v: rc.intersectObjects(occ, false).length === 0 };
+        if (prev && prev.v && cur.v) vis += prev.p.distanceTo(cur.p);
+        prev = cur;
+      }
+      return { tipY: tip.y, backY: back.y, vis };
+    };
+    const clip = meshOf(f, 'penClip');
+    const OLD_AXIS = new THREE.Vector3(0, 0.02, 0.13).normalize();
+    for (const T of [9.0, 9.5, 11.8]) {
+      f.setTime(T);
+      const occ = occluders(f, /pen/);
+      const m = measure(PEN_AXIS, occ);
+      expect(m.backY, `penBack y @${T}`).toBeGreaterThanOrEqual(0.87);
+      expect(m.vis, `visible barrel px @${T}`).toBeGreaterThanOrEqual(20);
+      if (T !== 9.0) expect(Math.abs(m.tipY - PAD_TOP_Y) * 1000, `tip @${T}`).toBeLessThan(2);
+      // The clip's ridge faces the camera: its centre's offset off the barrel axis, against
+      // the camera's direction resolved across the barrel.
+      clip.geometry.computeBoundingBox();
+      const c = clip.geometry.boundingBox!.getCenter(new THREE.Vector3());
+      const axisL = c.dot(PEN_AXIS);
+      const off = c.clone().sub(PEN_AXIS.clone().multiplyScalar(axisL)).normalize();
+      const offW = off.transformDirection(sock.matrixWorld);
+      const axW = PEN_AXIS.clone().transformDirection(sock.matrixWorld);
+      const toCam = cam.position.clone().sub(c.clone().applyMatrix4(sock.matrixWorld));
+      toCam.sub(axW.clone().multiplyScalar(toCam.dot(axW))).normalize();
+      expect(offW.dot(toCam), `clip faces K1 @${T}`).toBeGreaterThan(0.85);
+      // POSITIVE CONTROL: the old axis down the palm normal, in this same pose, fails the back.
+      expect(measure(OLD_AXIS, occ).backY, `old penBack @${T}`).toBeLessThan(0.87);
+    }
+    // POSITIVE CONTROL for the occlusion: the old axis in the old pose (no mitten floor) is the
+    // art pass's 0 px — the barrel ran behind the mitten and forearm.
+    f.setHandFloor(null);
+    f.setTime(9.5);
+    expect(measure(OLD_AXIS, occluders(f, /pen/)).vis).toBeLessThan(1);
+    f.dispose();
+  });
+
+  /**
+   * MAJOR, the writing mitten in the pad. The gate: no hand vertex under 0.757 at T 9.0 / 9.5 /
+   * 11.8. Met at 9.0 and 9.5. NOT met at line 3 (T 11.35–12.01, 34 of 231 frames, worst 7.6 mm
+   * under at 11.51, 5.7 mm at 11.8): no swivel clears it there with §2.6's hand X −20, and a
+   * higher wrist floor does not help (0.80 / 0.81 / 0.82 measured: same 34 frames, same 7.6 mm)
+   * — filed for a ruling on the hand frame rather than accepted silently. Bounded here so it
+   * cannot grow.
+   */
+  it('holds the whole writing mitten on the paper, not in it', () => {
+    const f = caller();
+    for (const T of [9.0, 9.5]) {
+      f.setTime(T);
+      expect(handLow(f, 'R') - PAD_TOP_Y, `mitten @${T}`).toBeGreaterThanOrEqual(-1e-4);
+    }
+    const sweep = () => {
+      let worst = Infinity; let below = 0; let n = 0;
+      for (let T = 7.41; T <= 12.02 + 1e-9; T += 0.02) {
+        f.setTime(T);
+        const low = handLow(f, 'R');
+        worst = Math.min(worst, low); n += 1;
+        if (low < PAD_TOP_Y - 1e-4) below += 1;
+      }
+      return { worst, below, n };
+    };
+    const on = sweep();
+    expect(on.below).toBeLessThanOrEqual(34);
+    expect(on.worst - PAD_TOP_Y).toBeGreaterThan(-0.008);
+    // POSITIVE CONTROL: the floor off is the defect the art pass saw — every frame, 63 mm deep.
+    f.setHandFloor(null);
+    const off = sweep();
+    expect(off.below).toBe(off.n);
+    expect(off.worst - PAD_TOP_Y).toBeLessThan(-0.05);
+    f.dispose();
+  });
+
+  /** MAJOR, the left hand "on its edge … a claw": local Z 63.5° off vertical at K1. */
+  it('lays the resting left mitten palm-down on the desk, the wrist where ERRATA 20:30 put it', () => {
+    const f = caller();
+    const w = new THREE.Vector3();
+    for (const T of [0, 9.5, 20, 37]) {
+      f.setTime(T);
+      f.root.updateMatrixWorld(true);
+      expect(f.restPalmDeg!, `palm @${T}`).toBeLessThanOrEqual(20);            // 6.3° measured
+      const low = handLow(f, 'L', 0.5);
+      expect(low, `mitten on the desk @${T}`).toBeGreaterThanOrEqual(0.75);   // not through it
+      expect(low, `mitten on the desk @${T}`).toBeLessThan(0.7525);           // and not over it
+      w.setFromMatrixPosition(f.rig.bones.handL.matrixWorld);
+      expect(w.distanceTo(HANDL_REST_TARGET), `wrist @${T}`).toBeLessThan(1e-6);
+    }
+    // POSITIVE CONTROL: the same hold without the roll and flex (the hand at its rest Euler,
+    // as fig2 left it) is the art pass's claw.
+    f.setTime(9.5);
+    f.rig.bones.handL.quaternion.identity();
+    expect(palmFromDownDeg(f.rig, 'L')).toBeGreaterThan(45);
+    f.dispose();
+  });
+
+  /** MAJOR, the crossed arms "carrying a tray": wrists ≤ 0.18 m from the chest axis. */
+  it('folds the Auditor\'s forearms in against his chest', () => {
+    const f = auditor();
+    const reach = () => {
+      f.root.updateMatrixWorld(true);
+      const inv = new THREE.Matrix4().copy(f.rig.bones.chest.matrixWorld).invert();
+      return (['handL', 'handR'] as const).map((b) => {
+        const p = new THREE.Vector3().setFromMatrixPosition(f.rig.bones[b].matrixWorld).applyMatrix4(inv);
+        return Math.hypot(p.x, p.z);
+      });
+    };
+    for (const T of [0, 19.2]) {
+      f.setTime(T);
+      for (const d of reach()) expect(d, `wrist to chest axis @${T}`).toBeLessThanOrEqual(0.18);
+    }
+    // POSITIVE CONTROL: fig2's pose, the one the art pass measured at 0.26 m.
+    f.setRest({ ...AUDITOR_REST, bones: { ...AUDITOR_REST.bones, ...AUDITOR_ARMS_FIG2 } });
+    f.setTime(0);
+    for (const d of reach()) expect(d).toBeGreaterThan(0.25);
+    f.dispose();
+  });
+
+  /** POLISH, the band end "pokes past the cup": its end rings now sit inside the cups. */
+  it('ends the headphone band inside the cups, on their centre planes', () => {
+    const c = createFigure(CALLER, mats) as PaperFigure;
+    const pos = meshOf(c, 'band').geometry.getAttribute('position');
+    const cx = cupCentreX();
+    const ap = CUP.r * Math.cos(Math.PI / 10);           // the 10-sided cup's apothem
+    let n = 0;
+    for (let i = 0; i < pos.count; i += 1) {
+      const x = pos.getX(i); const y = pos.getY(i); const z = pos.getZ(i);
+      const end = new THREE.Vector3(Math.sign(x) * cx, CUP.y, 0);
+      if (new THREE.Vector3(x, y, z).distanceTo(end) > BAND.tube + 1e-6) continue;
+      n += 1;
+      expect(Math.abs(Math.abs(x) - cx)).toBeLessThanOrEqual(CUP.h / 2);
+      expect(Math.hypot(y - CUP.y, z)).toBeLessThanOrEqual(ap);
+    }
+    expect(n).toBeGreaterThan(0);
+    // POSITIVE CONTROL: the old end, the ridge + 1 mm, puts the end ring's inner side 9 mm
+    // inside the cup's inner face — in the gap between the shell and the sunk cup.
+    expect(bandPath(BAND.proud)[0].x - 0.9 * BAND.tube).toBeLessThan(cx - CUP.h / 2);
+    c.dispose();
+  });
+});

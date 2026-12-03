@@ -52,7 +52,9 @@ import {
 } from './accessories';
 import { evalPose } from './pose';
 import { axisOverlaps } from './moves';
-import { solveArmToTip, solveArmToWrist } from './ik';
+import {
+  flexToFloor, palmFromDownDeg, rollPalmDown, solveArmToTip, solveArmToWrist, type HandFloor,
+} from './ik';
 import { HOVER_H, padLines, penTrack } from './pen';
 import { createDoll } from './dolls';
 
@@ -95,6 +97,14 @@ export interface PaperFigure extends Figure {
    */
   setWritePlane(y: number | null): void;
   readonly writePlaneY: number | null;
+  /**
+   * fig4: the world y NO vertex of the writing mitten (or its thumb) may go under — the pad's
+   * own top. `seatedRest` sets it; `null` turns it off and leaves the wrist floor alone.
+   */
+  setHandFloor(y: number | null): void;
+  readonly handFloorY: number | null;
+  /** The writing hand's own vertices in hand-local space, the points `handFloor` holds up. */
+  readonly handPointsR: readonly THREE.Vector3[];
   /** Degrees of swivel the constraint added at the current T. 0 when it was not needed. */
   readonly wristSwivelDeg: number;
   /**
@@ -103,6 +113,14 @@ export interface PaperFigure extends Figure {
    * desk stays on the desk while the torso leans. `null` restores the rest Eulers alone.
    */
   setRestHand(target: THREE.Vector3 | null, minElbowY?: number): void;
+  /**
+   * fig4: the held left hand's palm normal, degrees from straight down, after `rollPalmDown`
+   * and `flexToFloor` at the current T. `null` while no rest hold ran (an IK move or an
+   * authored arm move had the arm).
+   */
+  readonly restPalmDeg: number | null;
+  /** fig4: the held left hand's wrist flex onto the desk (`flexToFloor`), degrees, or `null`. */
+  readonly restFlexDeg: number | null;
 }
 
 /**
@@ -260,7 +278,41 @@ function scorePoints(rig: Rig, spec: FigureSpec, headCentre: THREE.Object3D): Sk
  * space, whose h = 0 IS the writing surface, so this needs no `kit/desk.ts` import.
  */
 export function writePlaneFor(fig: PaperFigure, padMatrix: THREE.Matrix4): number {
-  return new THREE.Vector3(0, 0, 0).applyMatrix4(padMatrix).y + fig.spec.rings.handR![1];
+  return padTopFor(padMatrix) + fig.spec.rings.handR![1];
+}
+
+/** The pad's writing surface, world y — the floor `setHandFloor` holds the whole mitten over. */
+export function padTopFor(padMatrix: THREE.Matrix4): number {
+  return new THREE.Vector3(0, 0, 0).applyMatrix4(padMatrix).y;
+}
+
+/**
+ * A hand's own vertices — the chain mesh's and the thumb's, every vertex weighted ≥ 0.5 to that
+ * hand — in HAND-LOCAL space (through the skeleton's bind inverse), deduplicated to 0.1 mm.
+ * These are the points `ik.ts`'s hand floor carries round the swivel axis.
+ */
+export function handLocalPoints(rig: Rig, meshes: readonly THREE.SkinnedMesh[], bone: 'handL' | 'handR'): THREE.Vector3[] {
+  const bi = rig.boneIndex[bone];
+  const inv = rig.skeleton.boneInverses[bi];
+  const seen = new Set<string>();
+  const out: THREE.Vector3[] = [];
+  for (const mesh of meshes) {
+    const g = mesh.geometry;
+    const si = g.getAttribute('skinIndex');
+    const sw = g.getAttribute('skinWeight');
+    const pos = g.getAttribute('position');
+    for (let i = 0; i < pos.count; i += 1) {
+      let w = 0;
+      for (let c = 0; c < si.itemSize; c += 1) if (si.getComponent(i, c) === bi) w += sw.getComponent(i, c);
+      if (w < 0.5) continue;
+      const p = new THREE.Vector3().fromBufferAttribute(pos, i).applyMatrix4(inv);
+      const k = `${Math.round(p.x * 1e4)},${Math.round(p.y * 1e4)},${Math.round(p.z * 1e4)}`;
+      if (seen.has(k)) continue;
+      seen.add(k);
+      out.push(p);
+    }
+  }
+  return out;
 }
 
 /**
@@ -292,6 +344,12 @@ export const HANDL_REST_TARGET = new THREE.Vector3(-8.20, 0.75 + CALLER_RINGS.ha
  */
 export const HANDL_ELBOW_FLOOR = 0.75 + CALLER_RINGS.forearmL[0];
 
+/**
+ * fig4: the desk top (`kit/desk.ts` `TOP_Y` 0.75) the held palm-down left mitten rests its
+ * lowest point on (`flexToFloor`), + 1 mm so the contact does not z-fight the desk's own top.
+ */
+export const HANDL_DESK_Y = 0.75 + 0.001;
+
 export function seatedRest(fig: PaperFigure, padMatrix: THREE.Matrix4): Pose {
   const base = restFor(fig.spec);
   fig.setRest(base);
@@ -299,10 +357,12 @@ export function seatedRest(fig: PaperFigure, padMatrix: THREE.Matrix4): Pose {
 
   const planeY = writePlaneFor(fig, padMatrix);
   fig.setWritePlane(planeY);
+  const handY = padTopFor(padMatrix);
+  fig.setHandFloor(handY);
 
   const track = penTrack(padLines(), 0, padMatrix);
   const hover = track.target(-1);        // before the first stroke: above line 1's start
-  const right = solveArmToTip(rig, 'R', hover, undefined, planeY);
+  const right = solveArmToTip(rig, 'R', hover, undefined, planeY, { y: handY, points: fig.handPointsR });
   const left = solveArmToWrist(rig, 'L', HANDL_REST_TARGET, HANDL_ELBOW_FLOOR);
 
   const deg = (b: BoneName): [number, number, number] => {
@@ -334,7 +394,8 @@ export function seatedRestSolve(fig: PaperFigure, padMatrix: THREE.Matrix4): {
   fig.setRest(base);
   const planeY = writePlaneFor(fig, padMatrix);
   const track = penTrack(padLines(), 0, padMatrix);
-  const right = solveArmToTip(fig.rig, 'R', track.target(-1), undefined, planeY);
+  const right = solveArmToTip(fig.rig, 'R', track.target(-1), undefined, planeY,
+    { y: padTopFor(padMatrix), points: fig.handPointsR });
   const left = solveArmToWrist(fig.rig, 'L', HANDL_REST_TARGET, HANDL_ELBOW_FLOOR);
   return {
     rightResidual: right.residual,
@@ -504,8 +565,13 @@ export const createFigure: CreateFigure = (spec: FigureSpec, m: Mats): Figure =>
   let ikResidual = 0;
   /** The paper plane the writing wrist must stay above. `null` until `setWritePlane`. */
   let writePlaneY: number | null = null;
+  let handFloorY: number | null = null;
+  const handPointsR = handLocalPoints(rig, meshes, 'handR');
   let wristSwivelDeg = 0;
   let restHand: { target: THREE.Vector3; minElbowY?: number } | null = null;
+  let restPalmDeg: number | null = null;
+  let restFlexDeg: number | null = null;
+  const handPointsL = handLocalPoints(rig, meshes, 'handL');
 
   // §2.2's standing note "feet 0.22 apart" is NOT applied as a pose change: §2.2's own thigh
   // offset ±0.085 scaled by his 1.19 already puts his feet 0.2023 m apart, and moving a bone
@@ -514,6 +580,8 @@ export const createFigure: CreateFigure = (spec: FigureSpec, m: Mats): Figure =>
 
   const apply = () => {
     const ev = evalPose(rest, scheduled, T);
+    restPalmDeg = null;
+    restFlexDeg = null;
 
     rig.bones.root.position.set(rest.rootPos[0], rest.rootPos[1], rest.rootPos[2]);
     rig.bones.root.rotation.set(0, ev.rootYaw * DEG, 0);
@@ -540,8 +608,10 @@ export const createFigure: CreateFigure = (spec: FigureSpec, m: Mats): Figure =>
       const target = move.ik!.target(t);
       // The writing arm carries the paper plane; the mug arm (armL) does not — its target is
       // the wrist's own point, 22 cm above the desk, and it has no hand frame to swivel.
+      const floor: HandFloor | undefined = chain === 'armR' && handFloorY !== null
+        ? { y: handFloorY, points: handPointsR } : undefined;
       const res = solveArmToTip(rig, side, target, undefined,
-        chain === 'armR' ? writePlaneY ?? undefined : undefined);
+        chain === 'armR' ? writePlaneY ?? undefined : undefined, floor);
       if (chain === 'armR') { ikResidual = res.residual; wristSwivelDeg = res.swivelDeg; }
       // A later euler move on one of the chain's bones wins over the solve (the pen-to-rest).
       for (const b of ev.ikOverride) {
@@ -557,6 +627,11 @@ export const createFigure: CreateFigure = (spec: FigureSpec, m: Mats): Figure =>
       && !scheduled.some((mv) => T >= mv.t0 && mv.bones
         && (mv.bones.upperArmL || mv.bones.forearmL || mv.bones.handL))) {
       solveArmToWrist(rig, 'L', restHand.target, restHand.minElbowY);
+      // fig4: and lay the mitten palm-down on the desk instead of on its edge (`rollPalmDown`),
+      // its lowest point on the desk top rather than 19 mm over it (`flexToFloor`).
+      rollPalmDown(rig, 'L');
+      restFlexDeg = flexToFloor(rig, 'L', handPointsL, HANDL_DESK_Y);
+      restPalmDeg = palmFromDownDeg(rig, 'L');
       root.updateMatrixWorld(true);
     }
 
@@ -582,6 +657,11 @@ export const createFigure: CreateFigure = (spec: FigureSpec, m: Mats): Figure =>
     creaseRange() { return [creaseMin, creaseMax] as [number, number]; },
 
     setWritePlane(y) { writePlaneY = y; apply(); },
+    setHandFloor(y) { handFloorY = y; apply(); },
+    get handFloorY() { return handFloorY; },
+    get handPointsR() { return handPointsR; },
+    get restPalmDeg() { return restPalmDeg; },
+    get restFlexDeg() { return restFlexDeg; },
     setRestHand(target, minElbowY) {
       restHand = target ? { target: target.clone(), minElbowY } : null;
       apply();

@@ -190,14 +190,28 @@ export const PENCIL = { len: 0.14, acrossFlats: 0.009 } as const;
 
 /**
  * §1.3's P0 pen: "r 0.0045 × 0.14, in her right hand (socket handR.pen), violet barrel,
- * highlighter clip". The tip is the socket's origin; the barrel runs back through the mitten
- * along `PEN_AXIS`, which aims from a grip point in the paddle (hand-local (0, −0.04, 0)) to
- * the socket at (0, −0.02, +0.13) — the +Z/−Y pen axis `ik.ts` already solves the tip on.
- * The last 12 mm is a ballpoint cone. The clip is 0.030 × 0.004, 0.02 m from the back end.
+ * highlighter clip". The tip is the socket's origin, §2.6's (0, −0.02, +0.13) — the point
+ * `ik.ts` solves onto the pad — and the barrel runs back from it along `PEN_AXIS` into the heel
+ * of the fist. The last 12 mm is a ballpoint cone. The clip is 0.030 × 0.006, 0.02 m from the
+ * back end, on the ridge that faces K1 (see `penClipMesh`).
  */
-export const PEN = { r: 0.0045, len: 0.14, cone: 0.012, clipLen: 0.030, clipW: 0.004, clipFromBack: 0.02 } as const;
-/** Unit vector, hand-local, from the barrel's back end toward the tip. */
-export const PEN_AXIS = new THREE.Vector3(0, 0.02, 0.13).normalize();
+export const PEN = { r: 0.0045, len: 0.14, cone: 0.012, clipLen: 0.030, clipW: 0.006, clipFromBack: 0.02 } as const;
+/**
+ * Unit vector, hand-local, from the barrel's back end toward the tip.
+ *
+ * fig4, the round-2 art pass's BLOCKER: the old axis, (0, 0.02, 0.13) straight down the palm
+ * normal, put 0 pen px on screen at K1 T 9.0/9.5/11.8 — the barrel lay 9° off the pad,
+ * behind the mitten and forearm. §2.6 fixes only the TIP, 0.13 m off the palm, so a 0.14 m
+ * pen can reach at most 1 cm past the palm plane: it cannot come out of the back of the fist,
+ * only lean. This leans the back end 35° off the palm normal toward the wrist (+Y, 80° round
+ * from the little-finger edge +X): back end at hand-local (0.014, 0.059, 0.015), in the heel
+ * of the hand where the forearm meets it (the probe's closest gap to the arm surface is
+ * 0.4 mm, so it reads held, not floating). That stands the barrel 61.4° above the pad at
+ * T9.5 — the art director's ~62° — with penBack y 0.877 / 0.880 / 0.896 at T 9.0 / 9.5 / 11.8
+ * (ask ≥ 0.87), and it clears the mitten's silhouette from K1: measured on the red/green
+ * material probe in kitC K1 at 1440×900, see the fig4 hand-off.
+ */
+export const PEN_AXIS = new THREE.Vector3(-0.0996, -0.5649, 0.8192).normalize();
 
 export interface Accessory {
   mesh: THREE.Mesh;
@@ -357,9 +371,19 @@ export function bandPath(proud: number, fromY: number = CUP.y, sides = HEAD_SIDE
 /**
  * The band (ERRATA 20:25): a hex tube, §2.3's tube r 0.012, swept along `bandPath` at the
  * shell's radius + 1 mm, ends closed. Its two ends run down into the cups.
+ *
+ * fig4 (the round-2 art pass's POLISH: "the band end pokes past the cup as a spike about
+ * 3 CSS px long at K1"): the path's end points were the ridge + 1 mm at ear height, 2 mm
+ * OUTSIDE the cup's inner face, so the end ring's inner vertices (r 0.012 about it) sat in
+ * the 3 mm gap between the shell's hex faces and the sunk cup, outside both. The ends are now
+ * the cups' own centres (`cupCentreX`, `CUP.y`), on the cup's centre plane as the art pass
+ * asked, and every vertex of the end ring lies inside the cup cylinder (`figure.test.ts`).
+ * `bandPath` itself — the crest score's path too — is unchanged.
  */
 export function bandMesh(sides = HEAD_SIDES): THREE.Mesh {
   const path = bandPath(BAND.proud, CUP.y, sides);
+  path[0] = new THREE.Vector3(cupCentreX(), CUP.y, 0);
+  path[path.length - 1] = new THREE.Vector3(-cupCentreX(), CUP.y, 0);
   const pos: number[] = [];
   const idx: number[] = [];
   const Z = new THREE.Vector3(0, 0, 1);
@@ -551,14 +575,19 @@ export function penMesh(): THREE.Mesh {
   return mesh;
 }
 
-/** The pen's highlighter clip: 0.030 × 0.004, 1.5 mm proud, 0.02 m from the back end. */
+/**
+ * The pen's highlighter clip: 0.030 × 0.006, 1.5 mm proud, 0.02 m from the back end. fig4: at
+ * 0.004 wide its own 1.2 px outlines covered it at K1 and dpr 1.
+ */
 export function penClipMesh(): THREE.Mesh {
   const g = new THREE.BoxGeometry(PEN.clipW, PEN.clipLen, 0.0015);
-  // Centre 0.02 m + half the clip from the back end, on the barrel's −Z flat (the side
-  // facing away from the palm, so it is the face of the pen the camera sees).
+  // Centre 0.02 m + half the clip from the back end. A three hex cylinder has a VERTEX ridge
+  // on ±Z, so the clip sits r + half its thickness out on one of them. fig4: the +Z ridge.
+  // Under `penFrame` it is the one that faces K1 — the camera's direction, resolved across the
+  // barrel, is 176° from the −Z ridge the clip sat on before, which is why the old clip read
+  // 0 px even with the arm hidden.
   const fromTip = PEN.len - PEN.clipFromBack - PEN.clipLen / 2;
-  // A three hex cylinder has a VERTEX ridge on ±Z, so the clip sits r + half its thickness out.
-  g.translate(0, -fromTip, -(PEN.r + 0.00075));
+  g.translate(0, -fromTip, PEN.r + 0.00075);
   g.applyQuaternion(penFrame());
   g.deleteAttribute('uv');
   g.name = 'penClip';

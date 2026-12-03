@@ -390,9 +390,10 @@ export const AUDITOR_REST: Pose = {
   rootYaw: -90,
   bones: {
     pelvis: [0, 0, 2],
-    // ERRATA 20:27 — see `AUDITOR_ARMS_AS_WRITTEN` below for why these are not its numbers.
-    upperArmL: [-20, -40, -14], upperArmR: [-20, 40, 14],
-    forearmL: [-67.5, 0, 0], forearmR: [-82.5, 0, 0],
+    // ERRATA 20:27 — see `AUDITOR_ARMS_AS_WRITTEN` below for why these are not its numbers,
+    // and `AUDITOR_ARMS_FIG2` for the fig2 pose the round-2 art pass rejected as a tray.
+    upperArmL: [-20, -65, -14], upperArmR: [-20, 55, 22],
+    forearmL: [-80, 0, 0], forearmR: [-85, 0, 0],
     handL: [20, 25, -50], handR: [20, -25, 50],
   },
 };
@@ -403,8 +404,9 @@ export const AUDITOR_REST: Pose = {
  * body's midline, and no hand penetrates the torso hull". MEASURED on this rig (zz probe, K0/K2
  * from camera/keys.ts): those Eulers project the forearms 27.2° / 25.6° above horizontal at K0
  * and 27.3° / 29.9° at K2 (20° / 22° in 3-D — X −20 plus X −95 is still 115° of flexion), and
- * leave each wrist 0.065 m SHORT of the midline. They fail their own grade, so the rest above is
- * the least change from them that passes it, found by a grid over (upperArm X, Y, Z; forearm X)
+ * leave each wrist 0.065 m SHORT of the midline. They fail their own grade, so fig2's rest
+ * (`AUDITOR_ARMS_FIG2`; fig4 moved on from it, see there) was the least change from them that
+ * passes it, found by a grid over (upperArm X, Y, Z; forearm X)
  * with hand Y ±25 and upperArm X −20 kept exactly: upperArm Y ∓40 (+5°), Z ∓14 (so the elbows
  * clear the torso), forearm X −67.5 (L) / −82.5 (R). The forearms differ by 15° so the right
  * one lies OVER the left (axis gap 0.060 m against the two forearm radii's 0.057) instead of
@@ -422,6 +424,28 @@ export const AUDITOR_ARMS_AS_WRITTEN: Pose['bones'] = {
   upperArmL: [-20, -35, 0], upperArmR: [-20, 35, 0],
   forearmL: [-95, 0, 0], forearmR: [-95, 0, 0],
   handL: [0, 25, 0], handR: [0, -25, 0],
+};
+
+/**
+ * fig2's crossed arms (upperArm Y ∓40, Z ∓14; forearm X −67.5 / −82.5), which passed 20:27's
+ * grade but which the round-2 art pass (MAJOR, K0 T2) read as "carrying a tray, not folded":
+ * both wrists 0.262 m in front of the chest axis, the forearms a forward shelf. fig4 adds the
+ * upper-arm INTERNAL rotation the art pass asked for (Y, the roll about the upper arm's own
+ * length after X −20 — it swings the bent forearm in against the chest without moving the
+ * elbow), found by a grid over (Y, Z, forearm X) per side with upperArm X −20 and hand Y ±25
+ * still exact: L Y −65 / Z −14 / forearm X −80, R Y +55 / Z +22 / forearm X −85. Measured
+ * (zz probe, K0 T0 and K2 T19.2 from camera/keys.ts): wrists 0.165 / 0.173 m from the chest
+ * axis (ask ≤ 0.18), 0.060 / 0.078 m past the midline; forearms 6.9° / 11.7° off horizontal
+ * at K0 and 8.1° / 4.3° at K2; no hand sample in the torso. THE COST, stated: with the elbows
+ * where X −20 hangs them (beside the chest, chest-local z 0.01–0.04) a straight forearm can only
+ * reach ≤ 0.18 m by cutting the chest's front corner — the forearm tubes run up to 29 mm (L)
+ * and 58 mm (R) into the chest hull, and their axes pass 0.031 m apart against two radii of
+ * 0.057, so the crossing overlaps. Both are inside the torso's own silhouette at K0, K2 and K5
+ * (viewed crops in the fig4 hand-off). Kept as the test's positive control for the shelf.
+ */
+export const AUDITOR_ARMS_FIG2: Pose['bones'] = {
+  upperArmL: [-20, -40, -14], upperArmR: [-20, 40, 14],
+  forearmL: [-67.5, 0, 0], forearmR: [-82.5, 0, 0],
 };
 
 /** DESIGN §2.2: "feet 0.22 apart" standing — §2.7's "Stance" row for the Auditor. */
