@@ -286,15 +286,16 @@ function anchorAt(name: string, x: number, y: number, z: number): THREE.Object3D
 export interface PrintBlocksKit extends PrintBlocksProp {
   /**
    * The print front, in metres along the tape path. The SAME object the tape and every
-   * front-driven decal material hold, so one write moves all of them.
+   * front-driven decal material hold, so one write through either prop moves all of them —
+   * `tape.uPrintFront === blocks.uPrintFront` is `true`, and the line in `createPrintBlocksKit`
+   * that re-points the tape's property is what makes that so.
    *
    * IT CLAMPS ON WRITE, to `[6.0, 24.5]`. DESIGN §1.4's clamp is an invariant of the
    * mechanism, not a convention for consumers to keep, and the five past-clamp blocks have
-   * `setReveal`. One consequence worth stating plainly: BUILD-PLAN §5 kitA's
-   * `uPrintFront.value` "never exceeds 24.5 at any T" is therefore true BY CONSTRUCTION and
-   * cannot fail — it is not evidence about this build. The half of that check which can fail
-   * is the other half: that `setReveal('entry', k)` moves its own block while the front reads
-   * 24.5 at both T values.
+   * `setReveal`. So READING this back after a tween cannot fail — the setter has already
+   * clamped — and BUILD-PLAN §5's accept was re-pointed on 12-03 to WRITE PAST IT instead:
+   * assign 99 and read 24.5. The other half that can fail is `setReveal('entry', k)` moving
+   * its own block while the front reads 24.5 at both T values.
    */
   readonly uPrintFront: { value: number };
   /** The current reveal of a past-clamp block, 0..1. `i` selects the tick. */
@@ -323,9 +324,23 @@ export function createPrintBlocksKit(
   /**
    * §1.4's clamp, enforced where it cannot be bypassed.
    *
-   * The tape's own `uPrintFront` object is replaced here on purpose: `tape.ts` publishes a
-   * plain `{ value }` so the tape module has no opinion about §1.4, and the block set — which
-   * owns §1.4 — wraps it. Both props then report the same number through the same accessor.
+   * `tape.ts` publishes a plain `{ value }` so the tape module has no opinion about §1.4, and
+   * the block set — which owns §1.4 — wraps it in an accessor that clamps on write.
+   *
+   * THE TAPE'S PROPERTY IS THEN RE-POINTED AT THAT ACCESSOR, with `defineProperty` rather than
+   * by writing through it. This matters and it was wrong until 12-03: `types.ts:311` declares
+   * `uPrintFront` on **TapeProp** and not on `PrintBlocksProp`, so a §4-conforming consumer
+   * reaches it as `tape.uPrintFront` — and `tape.uPrintFront.value = x` assigns into the plain
+   * object `tape.ts` published, which nothing reads, while the live accessor is a local only
+   * `blocks` receives. The road printed nothing. There is now exactly ONE object:
+   * `tape.uPrintFront === blocks.uPrintFront` is `true`, and a write through either reaches
+   * every print decal and takes the clamp.
+   *
+   * The descriptor keeps the attributes the object literal in `tape.ts` gave the property
+   * (writable, enumerable, configurable), so this replaces the property's VALUE and changes
+   * nothing else about the prop's shape. Nothing in `tape.ts` captures the old object — the
+   * tape's own mesh material has no decal — so the plain `{ value }` is unreachable after this
+   * line and the two props cannot drift apart.
    */
   const frontCell = { v: PRINT_FRONT_START };
   const uPrintFront = {
@@ -336,7 +351,12 @@ export function createPrintBlocksKit(
         : PRINT_FRONT_START;
     },
   };
-  tape.uPrintFront.value = PRINT_FRONT_START;
+  Object.defineProperty(tape, 'uPrintFront', {
+    value: uPrintFront,
+    writable: true,
+    enumerable: true,
+    configurable: true,
+  });
 
   const reveals: Record<RevealBlock, number> = { imprint: 0, entry: 0, ticks: 0, result: 0 };
   const tickReveals = new Array<number>(TICK_COUNT).fill(0);
@@ -575,13 +595,32 @@ export function createPrintBlocksKit(
       bite: BITE.paper,
       grain: GRAIN.paper,
       decal: { map: sh.tex, printFront: own ?? uPrintFront, s0, s1 },
-      // A decal quad is a patch of the SAME sheet, 0.01 m proud, so it has to answer the light
-      // the same way the sheet does. §1.3 gives `tape.glow` to the hanging face only, and the
-      // header is the one block that lives there. Without this the header quad was a dark
-      // rectangle punched through a glowing tape at K0: measured L* 37.11 against the tape's
-      // own 99.22, a 1.68:1 read where §4's hero calls for 11.82:1. The glow line is gated on
-      // `back`, so on the road blocks (+Y, lit at every T in §1.6's table) it is inert anyway;
-      // asking for it only here keeps §1.3's "one surface" literal.
+      /*
+       * A decal quad is a patch of the SAME sheet, 0.01 m proud, so it has to answer the light
+       * the same way the sheet does. §1.3 gives `tape.glow` to the hanging face only, and the
+       * header is the one block that lives there. Without this the header quad is a dark
+       * rectangle punched through a glowing tape at K0: measured L* 37.11 against the tape's
+       * own 99.22, a 1.68:1 read where §4's hero calls for 11.82:1. On the road blocks (+Y,
+       * lit at every T in §1.6's table) `back` is 0 and the request is inert.
+       *
+       * AND ON THE HEADER IT ERASES THE INK. Do not read the paragraph above as saying this
+       * is settled; it is the lesser of two defects. `inkpaper.glsl.ts` computes the decal as
+       * `lit_lin = mix(lit_lin, printInk, a * fed)` and then, forty lines later,
+       * `color = mix(color, uGlowColor, uGlow * back)` — a REPLACEMENT, not a tint. The
+       * hanging face faces +Z and the sun is behind-left from the loader to T 34, so `back`
+       * is 1 across the whole hero and the header's ink is overwritten by flat #FDFBF4.
+       * §1.4 prints the header "During the loader, by the open" and it is not there.
+       *
+       * MEASURED, not argued: `?world=kitA&key=K0&glow=0` (the knob in `_worlds/kitA.ts`)
+       * renders the same still with `uGlow` zeroed and `RECEIPTS` / the dashed rule /
+       * `TRADE CALL` are legible; with it at 1 the face is blank. This is the mechanism
+       * behind the 12-03 blind-read failure, which was attributed to `uPrintFront` being 6.0
+       * at T 0 — that part is §1.4 working correctly, and the header is fed at every T.
+       *
+       * The repair is one line and it is in `mat`'s file, so it is filed in REQUESTS and not
+       * done here: on the PRINT_DECAL variant the glow must be gated by the ink it sits
+       * under, `uGlow * back * (1.0 - a * fed)`, which is also what a backlit sheet does.
+       */
       glow: id === 'header',
     });
     const mesh = count > 0

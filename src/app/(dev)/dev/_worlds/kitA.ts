@@ -139,10 +139,11 @@ interface KitQuery {
   key: KeyId;
   T: number | null;
   pin: boolean;
+  glow: boolean;
 }
 
 function readKitQuery(): KitQuery {
-  if (typeof window === 'undefined') return { key: 'K0', T: null, pin: true };
+  if (typeof window === 'undefined') return { key: 'K0', T: null, pin: true, glow: true };
   const q = new URLSearchParams(window.location.search);
   const raw = q.get('T');
   const T = raw === null || raw === '' || !Number.isFinite(Number(raw)) ? null : Number(raw);
@@ -151,7 +152,36 @@ function readKitQuery(): KitQuery {
     key: k && k in KEYS ? (k as KeyId) : 'K0',
     T,
     pin: q.get('pin') !== '0',
+    glow: q.get('glow') !== '0',
   };
+}
+
+/**
+ * `&glow=0` — zero `uGlow` on every material in this world, for ONE measurement.
+ *
+ * DESIGN §1.8's `tape.glow` is `color = mix(color, uGlowColor, uGlow * back)` in
+ * `inkpaper.glsl.ts`: where it fires it REPLACES the colour outright. The hanging face at
+ * z 0.900 faces +Z and the sun is behind-left from the loader to T 34, so `back` is 1 there
+ * for the whole hero — and the header decal's ink is computed BEFORE that line and is wiped
+ * by it. §1.4 prints the header "During the loader, by the open" and it is invisible.
+ *
+ * This knob exists so the claim is a measurement and not an argument: the same still with
+ * and without it differs by exactly the header's ink. It changes nothing in any shipped path
+ * — no production route reads `?glow=`, and `createWorld` only applies it when the flag is
+ * present. The repair is one line in `mat`'s shader (gate the glow by `1 - a * fed` on the
+ * PRINT_DECAL variant) and is filed in REQUESTS, not worked around here: dropping
+ * `glow: true` from the header quad instead puts a dark rectangle through a glowing sheet,
+ * which is the defect the quad's own docblock records at L* 37.11 against 99.22.
+ */
+function killGlow(scene: THREE.Object3D): void {
+  scene.traverse((o) => {
+    const mats = (o as THREE.Mesh).material;
+    if (!mats) return;
+    for (const mm of Array.isArray(mats) ? mats : [mats]) {
+      const u = (mm as THREE.ShaderMaterial).uniforms;
+      if (u && u.uGlow) u.uGlow.value = 0;
+    }
+  });
 }
 
 /**
@@ -328,6 +358,7 @@ export default async function createWorld(opts: WorldOpts): Promise<World> {
       }
       desk.setStory(ctx.story.tp, ctx.story.sl, ctx.data.solMark);
       registerAliases();
+      if (!q.glow) killGlow(scene);
       ctx.registry.add('PRINTER', Promise.resolve('printer'));
       apply(currentT);
     },
