@@ -269,7 +269,7 @@ describe('horizon: the front ring shift (art direction POLISH "RIDGE_FRONT_SHIFT
       return [((v.x + 1) / 2) * w, ((1 - v.y) / 2) * h, v.z];
     });
   /** The printer's CSS-x span at this frame (DESIGN §2: 14.5 wide, 19 deep, 12.5 tall). */
-  const printerSpan = (cam: THREE.PerspectiveCamera, w: number, h: number): [number, number] => {
+  const printerSpan = (cam: THREE.PerspectiveCamera, w: number): [number, number] => {
     const xs: number[] = [];
     for (const x of [-7.25, 7.25]) for (const z of [-19, 0]) for (const y of [0, 12.5]) {
       xs.push(((new THREE.Vector3(x, y, z).project(cam).x + 1) / 2) * w);
@@ -282,7 +282,7 @@ describe('horizon: the front ring shift (art direction POLISH "RIDGE_FRONT_SHIFT
     for (const [w, h] of ARTS) for (const d of [1, 0.97]) {
       const cam = k0(w, h, d);
       const P = screen(cam, w, h, RIDGE.front.R, ringH(RIDGE.front, shift));
-      const [p0, p1] = printerSpan(cam, w, h);
+      const [p0, p1] = printerSpan(cam, w);
       for (let i = 0; i < RIDGE_SAMPLES - 1; i += 1) {
         const a = P[i]; const b = P[i + 1];
         if (Math.abs(a[2]) > 1 || Math.abs(b[2]) > 1) continue;
