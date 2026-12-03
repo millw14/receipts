@@ -16,10 +16,13 @@
  */
 
 :root {
+  /* The hole's side gutter: DESIGN §3.1's 4 cells, the side inset of every desktop state but a
+     text side. The nav card's edges sit on it (ERRATA 2026-12-03 19:15). */
+  --r-hole-gutter: calc(4 * var(--r-hole-cell));
   --r-win-t: calc(26 * var(--r-hole-cell));
-  --r-win-r: calc(4 * var(--r-hole-cell));
+  --r-win-r: var(--r-hole-gutter);
   --r-win-b: calc(2 * var(--r-hole-cell));
-  --r-win-l: calc(4 * var(--r-hole-cell));
+  --r-win-l: var(--r-hole-gutter);
 
   /* Stacking, bottom to top. The world canvas is 0. */
   --r-z-window: 10;
@@ -406,8 +409,11 @@ html[data-r-win="covered"] .r-hud { opacity: 0; }
   position: fixed;
   z-index: var(--r-z-nav);
   top: calc(24 * var(--u));
-  left: max(calc(32 * var(--u)), calc((100vw - 1440px) / 2));
-  right: max(calc(32 * var(--u)), calc((100vw - 1440px) / 2));
+  /* ERRATA 2026-12-03 19:15: the card spans the hole's gutters at every desktop width and
+     NAV.maxW no longer caps it, so its edges and the hole's are one axis (64u at ≤ 1920, the
+     /150 cell's 4 cells above). Capped at 1440 the 1920 card ended 176 px inside the hole. */
+  left: var(--r-hole-gutter);
+  right: var(--r-hole-gutter);
   height: 64px;
   filter: drop-shadow(4px 4px 0 rgb(34 29 43 / 0.1));
   transform-origin: 50% 0;
@@ -1066,6 +1072,8 @@ button.r-link[aria-expanded="true"] .r-navcard-chev { transform: rotate(180deg);
 .r-loader-v[data-ok="0"] { color: var(--r-ink-2); }
 /* DotoNum carries its tone inline, so the fallback ink reaches the figure through its variable. */
 .r-loader-v[data-ok="0"] .r-num { --r-num-tone: var(--r-ink-2) !important; }
+/* A held (cache) mark is tagged, never passed off as the live one (ERRATA 19:10). */
+.r-loader-stale { margin-left: 0.6em; color: var(--r-ink-3); letter-spacing: 0.08em; }
 .r-loader .r-num { --r-fs: var(--r-fs-label) !important; }
 .r-loader-head-row { margin-bottom: calc(6 * var(--u)); }
 .r-loader-title { font-size: var(--r-fs-caption); line-height: var(--r-bl-doto); display: inline-block; padding-top: 0.25em; }

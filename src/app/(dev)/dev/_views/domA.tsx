@@ -13,7 +13,7 @@
  *   ?section=index           the nav card with the chapter index open
  *   ?ladder=1                scroll-driven: the real ladder drives the window, HUD and hero
  *   ?v=<V>                   pin the ladder at V without scrolling (e.g. v=8.4 → T 25.2, LOCKED)
- *   ?data=live|cache|fallback|loading|error|shot   force the feed
+ *   ?data=live|cache|cache0|fallback|loading|error|shot   force the feed
  *   ?panel=1                 controls: blink, cut, replay
  *
  * NO WEBGL. The world behind the hole is a flat two-ink stand-in, drawn in artboard u, whose
@@ -89,6 +89,7 @@ const CHAPTERS: readonly NavChapter[] = COPY.nav.index.map(({ label, V }) => ({ 
 const SLOT_ABSENT = 'Solana slot unavailable'; // DESIGN §7.13's own example, not §4
 const MARK_ABSENT = `${COPY.hud.market} mark unavailable`; // PROPOSED (not in DESIGN §4)
 const FALLBACK = 'FALLBACK'; // types.ts: "makes the LIVE chip read FALLBACK"; not in DESIGN §4
+const STALE = 'STALE'; // ERRATA 2026-12-03 19:10: "the last LIVE mark with a STALE tag"
 
 const HUD: HudTapeCopy = {
   slot: COPY.hud.slot,
@@ -98,7 +99,7 @@ const HUD: HudTapeCopy = {
   chip: {
     live: COPY.hud.live,
     loading: 'SYNC', // PROPOSED (not in DESIGN §4)
-    cache: 'CACHED', // PROPOSED (not in DESIGN §4)
+    cache: STALE,
     fallback: FALLBACK,
     error: 'OFFLINE', // PROPOSED (not in DESIGN §4)
   },
@@ -120,6 +121,7 @@ const LOADER: LoaderCopy = {
   status: 'Printing the receipt', // PROPOSED (not in DESIGN §4)
   markAbsent: MARK_ABSENT,
   slotAbsent: SLOT_ABSENT,
+  stale: STALE,
 };
 
 // ---------------------------------------------------------------------------
@@ -156,15 +158,22 @@ function readQuery(search: string): Query {
   };
 }
 
+/**
+ * The forced feeds. A forced `live` feed's mark is INTRO_SHOT's 142.31 standing in for a live read;
+ * `cache` holds that same figure as the page's last live mark (STALE), and `cache0` is a cache
+ * answer on a page that never saw a live one (a dash). Every other phase carries no live mark.
+ */
 function forcedFeed(kind: string | null): IntroFeed | null {
   const now = typeof performance !== 'undefined' ? performance.now() : 0;
+  const held = INTRO_SHOT.solMark;
   switch (kind) {
-    case 'live': return { data: { ...INTRO_SHOT, source: 'live' }, phase: 'live', okAt: now, failures: 0, polls: 1 };
-    case 'cache': return { data: { ...INTRO_SHOT, source: 'cache' }, phase: 'cache', okAt: now, failures: 1, polls: 2 };
-    case 'fallback': return { data: INTRO_FALLBACK, phase: 'fallback', okAt: now, failures: 2, polls: 3 };
+    case 'live': return { data: { ...INTRO_SHOT, source: 'live' }, phase: 'live', okAt: now, failures: 0, polls: 1, liveMark: held };
+    case 'cache': return { data: { ...INTRO_SHOT, source: 'cache' }, phase: 'cache', okAt: now, failures: 1, polls: 2, liveMark: held };
+    case 'cache0': return { data: { ...INTRO_SHOT, source: 'cache' }, phase: 'cache', okAt: now, failures: 0, polls: 1, liveMark: null };
+    case 'fallback': return { data: INTRO_FALLBACK, phase: 'fallback', okAt: now, failures: 2, polls: 3, liveMark: null };
     case 'loading': return INITIAL_FEED;
-    case 'error': return { data: INTRO_FALLBACK, phase: 'error', okAt: null, failures: 2, polls: 2 };
-    case 'shot': return { data: INTRO_SHOT, phase: 'fallback', okAt: null, failures: 0, polls: 0 };
+    case 'error': return { data: INTRO_FALLBACK, phase: 'error', okAt: null, failures: 2, polls: 2, liveMark: null };
+    case 'shot': return { data: INTRO_SHOT, phase: 'fallback', okAt: null, failures: 0, polls: 0, liveMark: null };
     default: return null;
   }
 }
@@ -580,11 +589,13 @@ function DataMatrix() {
   const rows: { name: string; feed: IntroFeed; locked?: boolean }[] = [
     { name: 'loading — before the first poll (SSR)', feed: INITIAL_FEED },
     { name: 'live', feed: forcedFeed('live')! },
-    { name: 'cache — one missed poll, last good values', feed: forcedFeed('cache')! },
-    { name: 'fallback — server upstreams down / two misses', feed: forcedFeed('fallback')! },
+    { name: 'cache — the last live mark, STALE', feed: forcedFeed('cache')! },
+    { name: 'cache — no live mark yet: a dash', feed: forcedFeed('cache0')! },
+    { name: 'fallback — no live read / two misses: a dash', feed: forcedFeed('fallback')! },
     { name: 'error — never reached /api/intro', feed: forcedFeed('error')! },
     { name: 'shot — pinned INTRO_SHOT', feed: forcedFeed('shot')! },
     { name: 'locked — T 24.6 → 37.2', feed: forcedFeed('live')!, locked: true },
+    { name: 'locked — no live mark (?shot at T 25)', feed: forcedFeed('shot')!, locked: true },
   ];
   return (
     <div style={{ minHeight: '100vh', padding: '40px 48px', background: 'var(--r-paper)', backgroundImage: 'radial-gradient(circle, var(--r-dot) 0.9px, transparent 1.1px)', backgroundSize: '12px 12px' }}>

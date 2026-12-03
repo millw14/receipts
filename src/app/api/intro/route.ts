@@ -44,6 +44,14 @@ const FEATURED_WINDOW = 50;
 /** §5.8: the loader's documented mark fallback, and the value `?shot=1` pins. */
 const FALLBACK_MARK = 142.31;
 
+/**
+ * How long this instance may answer `cache` with its last live mark after Phoenix stops answering.
+ * Five minutes is sixty 5 s polls: it bridges a timed-out read (the 2 s cap, which a cold socket
+ * or a 429 back-off can blow) without ever letting a price older than a few minutes stand in as
+ * "the last live mark". Past it the answer is `fallback`, and the intro prints a dash.
+ */
+const CACHE_MAX_AGE_MS = 5 * 60_000;
+
 /*
  * The response shape is the FROZEN contract's, imported, not a second copy.
  *
@@ -92,6 +100,31 @@ function withTimeout<T>(work: Promise<T>, label: string, ms = SOURCE_TIMEOUT_MS)
 }
 
 const value = <T>(r: PromiseSettledResult<T>): T | null => (r.status === "fulfilled" ? r.value : null);
+
+const realPrice = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n) && n > 0;
+
+/**
+ * The last mark this instance read live from Phoenix, and when (ERRATA 2026-12-03 19:10).
+ *
+ * `source` describes the SOL MARK, the one number on the page a reader could act on:
+ *
+ *   live      Phoenix answered on THIS request; `solMark` is that read.
+ *   cache     Phoenix did not answer, but this instance read it live within CACHE_MAX_AGE_MS;
+ *             `solMark` is that earlier live read, never the constant.
+ *   fallback  no live read to stand on; `solMark` is §5.8's documented constant, which every
+ *             intro consumer prints as a dash. The constant is NEVER labelled `cache`.
+ *
+ * It used to describe the two primaries together — `live` only if both answered, `cache` if one
+ * did — so a dead Phoenix with a live RPC answered `cache` with 142.31 against a market near 68
+ * (the art director polled it; this file's forced-fallback control reproduced it), and a cold RPC
+ * with a live Phoenix answered `cache` with a fresh mark. The first printed a price no one read;
+ * the second hid one that was read. The slot needs no label of its own: a non-zero slot is always
+ * a real chain slot (the RPC's, or the one the mark was observed at), and `0` prints dashes.
+ *
+ * Module scope is per server instance, which is the honest scope: an instance only vouches for a
+ * read it made itself.
+ */
+let lastLive: { price: number; readAt: number } | null = null;
 
 /** Settled calls, newest first, by the same key `callerStats` sorts on. */
 function settledNewestFirst(calls: CallView[]): CallView[] {
@@ -204,25 +237,28 @@ export async function GET(req: Request) {
       withTimeout(ridgeSeries(), "ridge"),
     ]);
 
-    const mark = value(markR);
+    const read = value(markR);
+    const mark = read && realPrice(read.price) ? read : null;
     const chainSlot = value(slotR);
     const b = value(boardR);
+    const now = Date.now();
 
     // The mark price carries the Solana slot it was observed at, so when the
     // RPC is down but Phoenix is up the HUD still prints a real slot instead of
     // nine em dashes. Both are "a Solana slot"; neither is invented.
-    const slot = chainSlot ?? mark?.slot ?? 0;
+    const slot = chainSlot ?? (mark && mark.slot > 0 ? mark.slot : 0);
 
-    // `live` only when BOTH 5 s primaries answered. §5.8 rule 2 exists so that
-    // a stale mark is never shown as live, and a response that fell back on one
-    // of the two is exactly that case — it is not live, and the LIVE chip must
-    // not claim it is.
-    const source: IntroData["source"] =
-      chainSlot != null && mark != null ? "live" : chainSlot == null && mark == null ? "fallback" : "cache";
+    // `source` is the mark's provenance (see `lastLive`): a fresh read, this
+    // instance's last fresh read, or nothing — and only "nothing" carries the
+    // constant.
+    if (mark) lastLive = { price: mark.price, readAt: now };
+    const held = !mark && lastLive && now - lastLive.readAt <= CACHE_MAX_AGE_MS ? lastLive : null;
+    const source: IntroData["source"] = mark ? "live" : held ? "cache" : "fallback";
+    const solMark = mark ? mark.price : held ? held.price : FALLBACK_MARK;
 
     const body: IntroData = {
       slot,
-      solMark: mark?.price ?? FALLBACK_MARK,
+      solMark,
       at,
       source,
       featuredId: b?.featuredId ?? null,
