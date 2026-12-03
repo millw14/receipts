@@ -38,8 +38,33 @@ export const TOP_T = 0.04;
 export const TOP_Y = 0.75;
 /** Trestle legs 0.04 square. */
 export const LEG = 0.04;
-/** §1.3: "Bevel 0.006" on the desk top. */
+/** §1.3: "Bevel 0.006" on the desk top — a true 45° chamfer, 0.006 in and 0.006 down. */
 export const BEVEL = 0.006;
+
+/**
+ * The trestles: an A-frame at each end, 0.09 in from the top's ends. Each frame is two legs
+ * that start 0.06 either side of the desk's centre line under the top and land 0.05 inside
+ * its long edges, so each leg leans 16.85° out of vertical.
+ */
+export const LEG_XS = [DESK_C.x - TOP_W / 2 + 0.09, DESK_C.x + TOP_W / 2 - 0.09] as const;
+/** The underside of the top, where every leg starts. */
+export const LEG_TOP_Y = TOP_Y - TOP_T;
+export const LEG_TOP_DZ = 0.06;
+export const LEG_FOOT_DZ = TOP_D / 2 - 0.05;
+/** The three stretchers, 0.04 square, at this height: one along Z per frame, one along X. */
+export const STRETCHER_Y = 0.12;
+
+export type Vec3 = readonly [number, number, number];
+/** One trestle leg as its centre line: `top` under the desk top, `foot` on the ground. */
+export interface TrestleLeg {
+  readonly top: Vec3;
+  readonly foot: Vec3;
+}
+/** ERRATA 12-03 20:33: each of the four legs is ONE straight member from `top` to `foot`. */
+export const TRESTLE_LEGS: readonly TrestleLeg[] = LEG_XS.flatMap((x) => [-1, 1].map((sz) => ({
+  top: [x, LEG_TOP_Y, DESK_C.z + sz * LEG_TOP_DZ] as Vec3,
+  foot: [x, 0, DESK_C.z + sz * LEG_FOOT_DZ] as Vec3,
+})));
 
 /** Chair: seat 0.44 × 0.42 at y 0.46, back 0.40 tall, at (−8.40, 0, 8.32). */
 export const CHAIR_C = { x: -8.4, z: 8.32 } as const;
@@ -133,6 +158,31 @@ class Mesher {
     this.quad(V(x0, y0, z0), V(x1, y0, z0), V(x1, y0, z1), V(x0, y0, z1));
   }
 
+  /**
+   * A closed solid lofted through `rings` of four corners each, bottom ring first. Every ring
+   * runs (−X,+Z) → (+X,+Z) → (+X,−Z) → (−X,−Z) seen from above, the corner order `box` uses,
+   * so each side quad winds outward and the end caps face −Y and +Y.
+   *
+   * Every edge is shared by exactly two quads with the same two endpoints, one in each
+   * direction. That is the whole contract `EdgesGeometry` needs to pair an edge: a face laid
+   * coincident over another one breaks it, because the second copy's triangulation diagonal
+   * finds its partner already consumed and is drawn as a lone boundary edge.
+   */
+  loft(rings: readonly (readonly THREE.Vector3[])[]): void {
+    for (let k = 0; k + 1 < rings.length; k += 1) {
+      const b = rings[k];
+      const t = rings[k + 1];
+      for (let i = 0; i < 4; i += 1) {
+        const j = (i + 1) % 4;
+        this.quad(b[i], b[j], t[j], t[i]);
+      }
+    }
+    const lo = rings[0];
+    const hi = rings[rings.length - 1];
+    this.quad(hi[0], hi[1], hi[2], hi[3]);
+    this.quad(lo[3], lo[2], lo[1], lo[0]);
+  }
+
   /** Merge an existing geometry, transformed. Used for the lathed and bent parts. */
   merge(geo: THREE.BufferGeometry, mx: THREE.Matrix4): void {
     const g = geo.index ? geo.toNonIndexed() : geo;
@@ -208,6 +258,114 @@ function drawRuns(ctx: CanvasRenderingContext2D, runs: readonly DotoRun[], x0: n
 }
 
 // ---------------------------------------------------------------------------
+// buildDeskFurniture — the desk, the chair and the mug body, merged. No DOM.
+// ---------------------------------------------------------------------------
+
+export interface DeskFurniture {
+  readonly geometry: THREE.BufferGeometry;
+  /** Triangles per §1.3 row: the desk (top, legs, stretchers), the chair, the mug's body. */
+  readonly tris: { readonly desk: number; readonly chair: number; readonly mug: number };
+}
+
+/**
+ * The one merged furniture mesh's geometry. Split out of `createDeskKit` because it touches no
+ * canvas, so `desk.test.ts` can grade the shipped geometry under vitest's `node` environment.
+ */
+export function buildDeskFurniture(): DeskFurniture {
+  const f = new Mesher();
+  const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
+
+  // ---- the desk: a 1.30 × 0.65 × 0.04 top at y 0.75 on two trestles -------------------------
+  // The top is ONE closed solid: the full 1.30 × 0.65 footprint up to 0.006 below the surface,
+  // then a 45° chamfer to the 1.288 × 0.638 upper face. Under §1.7's 35° prop threshold both
+  // chamfer creases ink, so the edge reads as a bevel, not as a hard box corner. (Until
+  // 12-03 the box itself was inset and a second quad lay coincident on its top face; that
+  // quad's diagonal had no partner left to pair with and inked right across the desk.)
+  const slabRing = (hw: number, hd: number, y: number) => [
+    V(DESK_C.x - hw, y, DESK_C.z + hd),
+    V(DESK_C.x + hw, y, DESK_C.z + hd),
+    V(DESK_C.x + hw, y, DESK_C.z - hd),
+    V(DESK_C.x - hw, y, DESK_C.z - hd),
+  ];
+  f.loft([
+    slabRing(TOP_W / 2, TOP_D / 2, TOP_Y - TOP_T),
+    slabRing(TOP_W / 2, TOP_D / 2, TOP_Y - BEVEL),
+    slabRing(TOP_W / 2 - BEVEL, TOP_D / 2 - BEVEL, TOP_Y),
+  ]);
+
+  // The four legs. Each is one straight 0.04-square member from the underside of the top to
+  // the ground, with both ends cut level: so the foot sits flat on the floor and the top sits
+  // flat under the desk, and the level cut is 0.04 / cos θ deep in Z where θ is the lean.
+  const h = LEG / 2;
+  for (const { top, foot } of TRESTLE_LEGS) {
+    const rise = top[1] - foot[1];
+    const dz = (h * Math.hypot(rise, top[2] - foot[2])) / rise;
+    const legRing = (y: number, z: number) => [
+      V(top[0] - h, y, z + dz),
+      V(top[0] + h, y, z + dz),
+      V(top[0] + h, y, z - dz),
+      V(top[0] - h, y, z - dz),
+    ];
+    f.loft([legRing(foot[1], foot[2]), legRing(top[1], top[2])]);
+  }
+  // The stretchers: one along Z through each A-frame, its ends buried in the two legs, and
+  // one along X between the frames.
+  for (const lx of LEG_XS) f.box(lx, STRETCHER_Y, DESK_C.z, LEG, LEG, TOP_D - 0.16);
+  f.box(DESK_C.x, STRETCHER_Y, DESK_C.z, LEG_XS[1] - LEG_XS[0], LEG, LEG);
+  const deskTris = f.triangles;
+
+  // ---- the chair: lathe legs and a bentwood loop back --------------------------------------
+  f.box(CHAIR_C.x, SEAT_Y - SEAT_T / 2, CHAIR_C.z, SEAT_W, SEAT_T, SEAT_D);
+  const legGeo = new THREE.CylinderGeometry(0.014, 0.019, SEAT_Y - SEAT_T, 7, 1, false);
+  const mx = new THREE.Matrix4();
+  for (const sx of [-1, 1]) {
+    for (const sz of [-1, 1]) {
+      f.merge(legGeo, mx.makeTranslation(
+        CHAIR_C.x + sx * (SEAT_W / 2 - 0.035),
+        (SEAT_Y - SEAT_T) / 2,
+        CHAIR_C.z + sz * (SEAT_D / 2 - 0.035),
+      ));
+    }
+  }
+  // The loop: a half torus standing in the X-Y plane at the seat's rear edge, with two
+  // uprights carrying it. Bentwood is one continuous member, so the loop and the uprights are
+  // the same radius.
+  const loopR = SEAT_W / 2 - 0.02;
+  const loopGeo = new THREE.TorusGeometry(loopR, 0.013, 5, 14, Math.PI);
+  f.merge(loopGeo, new THREE.Matrix4()
+    .makeTranslation(CHAIR_C.x, SEAT_Y + BACK_H - loopR, CHAIR_C.z - SEAT_D / 2 + 0.02));
+  const postGeo = new THREE.CylinderGeometry(0.013, 0.013, BACK_H - loopR, 6, 1, false);
+  for (const sx of [-1, 1]) {
+    f.merge(postGeo, mx.makeTranslation(
+      CHAIR_C.x + sx * loopR,
+      SEAT_Y + (BACK_H - loopR) / 2,
+      CHAIR_C.z - SEAT_D / 2 + 0.02,
+    ));
+  }
+  const chairTris = f.triangles - deskTris;
+
+  // ---- the mug: a lathe with a handle -----------------------------------------------------
+  const mugGeo = new THREE.CylinderGeometry(MUG_R, MUG_R * 0.92, MUG_H, 12, 1, false);
+  f.merge(mugGeo, mx.makeTranslation(MUG_C.x, MUG_C.y + MUG_H / 2, MUG_C.z));
+  const handleGeo = new THREE.TorusGeometry(0.028, 0.006, 5, 10, Math.PI * 1.25);
+  f.merge(handleGeo, new THREE.Matrix4()
+    .makeRotationY(Math.PI / 2)
+    .setPosition(MUG_C.x + MUG_R - 0.004, MUG_C.y + MUG_H * 0.55, MUG_C.z));
+  const mugTris = f.triangles - deskTris - chairTris;
+
+  legGeo.dispose();
+  loopGeo.dispose();
+  postGeo.dispose();
+  mugGeo.dispose();
+  handleGeo.dispose();
+
+  return {
+    geometry: f.geometry('desk.furniture'),
+    tris: { desk: deskTris, chair: chairTris, mug: mugTris },
+  };
+}
+
+// ---------------------------------------------------------------------------
 // createDeskSet
 // ---------------------------------------------------------------------------
 
@@ -235,80 +393,8 @@ export function createDeskKit(m: Mats): DeskKit {
   const root = new THREE.Object3D();
   root.name = 'desk';
 
-  const furniture = new Mesher();
+  const furniture = buildDeskFurniture();
   const paper = new Mesher();
-
-  // ---- the desk: a 1.30 × 0.65 top at y 0.75 on trestle legs ------------------------------
-  // The bevel is modelled as a slightly inset upper face, which is what makes the top edge
-  // read as a chamfer under a 1.1 px outline rather than as a hard corner.
-  const topMidY = TOP_Y - TOP_T / 2;
-  furniture.box(DESK_C.x, topMidY, DESK_C.z, TOP_W - 2 * BEVEL, TOP_T, TOP_D - 2 * BEVEL);
-  furniture.quad(
-    new THREE.Vector3(DESK_C.x - TOP_W / 2 + BEVEL, TOP_Y, DESK_C.z + TOP_D / 2 - BEVEL),
-    new THREE.Vector3(DESK_C.x + TOP_W / 2 - BEVEL, TOP_Y, DESK_C.z + TOP_D / 2 - BEVEL),
-    new THREE.Vector3(DESK_C.x + TOP_W / 2 - BEVEL, TOP_Y, DESK_C.z - TOP_D / 2 + BEVEL),
-    new THREE.Vector3(DESK_C.x - TOP_W / 2 + BEVEL, TOP_Y, DESK_C.z - TOP_D / 2 + BEVEL),
-  );
-  // Trestle legs: a pair of splayed A-frames, one at each end, braced by a stretcher. 0.04
-  // square throughout (§1.3's "trestle legs 0.04").
-  const legTopY = TOP_Y - TOP_T;
-  const legXs = [DESK_C.x - TOP_W / 2 + 0.09, DESK_C.x + TOP_W / 2 - 0.09];
-  for (const lx of legXs) {
-    for (const sz of [-1, 1]) {
-      const zTop = DESK_C.z + sz * 0.06;
-      const zBot = DESK_C.z + sz * (TOP_D / 2 - 0.05);
-      const steps = 3;
-      for (let i = 0; i < steps; i += 1) {
-        const t0 = i / steps;
-        const t1 = (i + 1) / steps;
-        const y0 = legTopY * (1 - t0);
-        const y1 = legTopY * (1 - t1);
-        const z0 = zTop + (zBot - zTop) * t0;
-        const z1 = zTop + (zBot - zTop) * t1;
-        furniture.box(lx, (y0 + y1) / 2, (z0 + z1) / 2, LEG, Math.abs(y0 - y1) + LEG * 0.6, Math.abs(z0 - z1) + LEG * 0.6);
-      }
-    }
-    furniture.box(lx, 0.12, DESK_C.z, LEG, LEG, TOP_D - 0.16);
-  }
-  furniture.box(DESK_C.x, 0.12, DESK_C.z, legXs[1] - legXs[0], LEG, LEG);
-
-  // ---- the chair: lathe legs and a bentwood loop back --------------------------------------
-  furniture.box(CHAIR_C.x, SEAT_Y - SEAT_T / 2, CHAIR_C.z, SEAT_W, SEAT_T, SEAT_D);
-  const legGeo = new THREE.CylinderGeometry(0.014, 0.019, SEAT_Y - SEAT_T, 7, 1, false);
-  const mx = new THREE.Matrix4();
-  for (const sx of [-1, 1]) {
-    for (const sz of [-1, 1]) {
-      furniture.merge(legGeo, mx.makeTranslation(
-        CHAIR_C.x + sx * (SEAT_W / 2 - 0.035),
-        (SEAT_Y - SEAT_T) / 2,
-        CHAIR_C.z + sz * (SEAT_D / 2 - 0.035),
-      ));
-    }
-  }
-  // The loop: a half torus standing in the X-Y plane at the seat's rear edge, with two
-  // uprights carrying it. Bentwood is one continuous member, so the loop and the uprights are
-  // the same radius.
-  const loopR = SEAT_W / 2 - 0.02;
-  const loopGeo = new THREE.TorusGeometry(loopR, 0.013, 5, 14, Math.PI);
-  furniture.merge(loopGeo, new THREE.Matrix4()
-    .makeTranslation(CHAIR_C.x, SEAT_Y + BACK_H - loopR, CHAIR_C.z - SEAT_D / 2 + 0.02));
-  const postGeo = new THREE.CylinderGeometry(0.013, 0.013, BACK_H - loopR, 6, 1, false);
-  for (const sx of [-1, 1]) {
-    furniture.merge(postGeo, mx.makeTranslation(
-      CHAIR_C.x + sx * loopR,
-      SEAT_Y + (BACK_H - loopR) / 2,
-      CHAIR_C.z - SEAT_D / 2 + 0.02,
-    ));
-  }
-
-  // ---- the mug: a lathe with a handle -----------------------------------------------------
-  const mugGeo = new THREE.CylinderGeometry(MUG_R, MUG_R * 0.92, MUG_H, 12, 1, false);
-  furniture.merge(mugGeo, mx.makeTranslation(MUG_C.x, MUG_C.y + MUG_H / 2, MUG_C.z));
-  const handleGeo = new THREE.TorusGeometry(0.028, 0.006, 5, 10, Math.PI * 1.25);
-  furniture.merge(handleGeo, new THREE.Matrix4()
-    .makeRotationY(Math.PI / 2)
-    .premultiply(new THREE.Matrix4().makeTranslation(0, 0, 0))
-    .setPosition(MUG_C.x + MUG_R - 0.004, MUG_C.y + MUG_H * 0.55, MUG_C.z));
 
   // ---- the paper props: the pad's body and the phone's body --------------------------------
   const padBody = new Mesher();
@@ -328,7 +414,7 @@ export function createDeskKit(m: Mats): DeskKit {
     .setPosition(PHONE_C.x, PHONE_C.y, PHONE_C.z));
 
   const furnitureMat = m.make({ lit: FURNITURE_LIT, bite: BITE.paper, grain: GRAIN.paper });
-  const furnitureMesh = new THREE.Mesh(furniture.geometry('desk.furniture'), furnitureMat);
+  const furnitureMesh = new THREE.Mesh(furniture.geometry, furnitureMat);
   furnitureMesh.name = 'desk.furniture';
   furnitureMesh.castShadow = true;
   furnitureMesh.receiveShadow = true;
@@ -508,8 +594,8 @@ export function createDeskKit(m: Mats): DeskKit {
   // ---- anchors -----------------------------------------------------------------------------
   const anchors = {
     desk: anchorAt('desk', DESK_C.x, TOP_Y, DESK_C.z),
-    deskFL: anchorAt('deskFL', legXs[0], 0, DESK_C.z + TOP_D / 2 - 0.05),
-    deskFR: anchorAt('deskFR', legXs[1], 0, DESK_C.z + TOP_D / 2 - 0.05),
+    deskFL: anchorAt('deskFL', LEG_XS[0], 0, DESK_C.z + LEG_FOOT_DZ),
+    deskFR: anchorAt('deskFR', LEG_XS[1], 0, DESK_C.z + LEG_FOOT_DZ),
     pad: anchorAt('pad', PAD_C.x, PAD_TOP_Y, PAD_C.z),
     phone: anchorAt('phone', PHONE_C.x, PHONE_C.y, PHONE_C.z),
     mug: anchorAt('mug', MUG_C.x, MUG_C.y + MUG_H, MUG_C.z),
@@ -523,12 +609,6 @@ export function createDeskKit(m: Mats): DeskKit {
   root.updateWorldMatrix(false, true);
   outlines.add(edgeLinesFor([furnitureMesh, paperMesh, band], { widthPx: WIDTH.prop }));
 
-  legGeo.dispose();
-  loopGeo.dispose();
-  postGeo.dispose();
-  mugGeo.dispose();
-  handleGeo.dispose();
-
   const mugReach = Math.hypot(
     MUG_C.x - HANDL_REST[0], MUG_C.y - HANDL_REST[1], MUG_C.z - HANDL_REST[2],
   );
@@ -537,7 +617,8 @@ export function createDeskKit(m: Mats): DeskKit {
     root,
     anchors,
     outlines,
-    triangles: furniture.triangles + paper.triangles + 2 + 2
+    triangles: furniture.tris.desk + furniture.tris.chair + furniture.tris.mug
+      + paper.triangles + 2 + 2
       + (bandGeo.index ? bandGeo.index.count / 3 : bandGeo.getAttribute('position').count / 3),
     mugReach,
     pad: {
