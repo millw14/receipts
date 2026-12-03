@@ -1,0 +1,184 @@
+/**
+ * src/intro/gate.ts — which path the intro takes: the WebGL world, or the stills.
+ * Owner `mobile`. DESIGN §9.2.
+ *
+ * TRIGGER (§9.2). `prefers-reduced-motion: reduce`, OR the low-end gate: no WebGL2, OR
+ * `deviceMemory ≤ 2`, OR a median frame over 33 ms across the first 90 frames after one DPR
+ * step-down. The first three are known before anything boots, so `readGate()` answers them
+ * synchronously and WebGL never boots. The fourth is only knowable with the world running,
+ * so `watchFrameGate()` watches the bus and calls `onLow` — and the caller tears WebGL down.
+ *
+ * NOTHING IS DUPLICATED. The two static tests and the query flags are `core`'s, in
+ * `src/stage/quality.ts` (`prefersReducedMotion`, `lowEndGate`, `readFlags`, `GATE`,
+ * `ARTBOARD_BREAKPOINT`); this file composes them and adds only what quality.ts has no
+ * reason to own: the verdict's REASON, the runtime frame gate, and the K→M still mapping.
+ */
+import { useSyncExternalStore } from 'react';
+import {
+  ARTBOARD_BREAKPOINT, GATE, lowEndGate, prefersReducedMotion, readFlags,
+} from '@/stage/quality';
+import type { Bus, KeyId } from '@/stage/types';
+
+/** Why the stills path was taken. `null` on the WebGL path. */
+export type GateReason =
+  | 'reduced-motion'   // the OS setting
+  | 'reduced-flag'     // ?reduced=1 (shotkit's --reduced also sets the media feature)
+  | 'gate-flag'        // ?gate=low
+  | 'low-end'          // no WebGL2, or deviceMemory ≤ 2 (quality.ts lowEndGate)
+  | 'frame-median';    // the runtime gate below fired
+
+/** `StillsFallbackProps['mode']`: 'reduced' fades (0.15 s opacity); 'low' keeps motion. */
+export type StillsMode = 'reduced' | 'low';
+
+export interface GateVerdict {
+  path: 'webgl' | 'stills';
+  /** null on the WebGL path. */
+  mode: StillsMode | null;
+  reason: GateReason | null;
+}
+
+const WEBGL: GateVerdict = { path: 'webgl', mode: null, reason: null };
+
+/**
+ * The static verdict. Reduced motion wins over the low-end gate because it changes MORE:
+ * a reduced-motion reader also loses every time-based reveal (§9.2 "Content"), where a
+ * low-end device keeps them and only loses the world.
+ */
+export function readGate(search?: string): GateVerdict {
+  if (typeof window === 'undefined') return WEBGL;
+  const f = readFlags(search);
+  if (prefersReducedMotion()) return { path: 'stills', mode: 'reduced', reason: 'reduced-motion' };
+  if (f.reduced) return { path: 'stills', mode: 'reduced', reason: 'reduced-flag' };
+  if (f.gateLow) return { path: 'stills', mode: 'low', reason: 'gate-flag' };
+  if (lowEndGate()) return { path: 'stills', mode: 'low', reason: 'low-end' };
+  return WEBGL;
+}
+
+// ---------------------------------------------------------------------------
+// reduced motion as a React value (no commits unless the OS setting flips)
+// ---------------------------------------------------------------------------
+
+const RM_QUERY = '(prefers-reduced-motion: reduce)';
+
+function subscribeRM(cb: () => void): () => void {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return () => {};
+  const mq = window.matchMedia(RM_QUERY);
+  mq.addEventListener('change', cb);
+  return () => mq.removeEventListener('change', cb);
+}
+
+/** true when the reader asked for reduced motion (OS setting, or `?reduced=1`). */
+export function useReducedMotion(): boolean {
+  return useSyncExternalStore(
+    subscribeRM,
+    () => prefersReducedMotion() || readFlags().reduced,
+    () => false,
+  );
+}
+
+// ---------------------------------------------------------------------------
+// the runtime frame gate
+// ---------------------------------------------------------------------------
+
+/** Median of a sample, in the sample's own unit. Empty → NaN. */
+export function median(xs: readonly number[]): number {
+  if (xs.length === 0) return Number.NaN;
+  const s = [...xs].sort((a, b) => a - b);
+  const m = s.length >> 1;
+  return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
+}
+
+export type FramePhase = 'probe' | 'after-step' | 'passed' | 'low';
+
+export interface FrameGateState {
+  phase: FramePhase;
+  /** Medians in ms, as measured: [first window, window after the step-down]. */
+  medians: number[];
+}
+
+/**
+ * The pure half of the gate, so it can be driven by a fixture. Feed it raw frame deltas in
+ * ms; it returns the action the caller must take, once, at the moment it is due.
+ *
+ *   probe       90 frames. Median ≤ 33 ms → 'passed'. Over → ask for ONE DPR step-down.
+ *   after-step  90 more frames at the lower DPR. Median ≤ 33 → 'passed'. Over → 'low'.
+ *
+ * "A median frame over 33 ms across the first 90 frames AFTER one DPR step-down" (§9.2) is
+ * read literally: the world is never torn down on its first impression, only after the one
+ * cheap remedy has been tried and measured.
+ */
+export function createFrameGateMachine(frames: number = GATE.frames, limitMs: number = GATE.medianMs) {
+  const st: FrameGateState = { phase: 'probe', medians: [] };
+  let buf: number[] = [];
+  return {
+    state: st as Readonly<FrameGateState>,
+    /** Returns 'step-down' | 'low' when that action is due, else null. */
+    push(deltaMs: number): 'step-down' | 'low' | null {
+      if (st.phase === 'passed' || st.phase === 'low') return null;
+      if (!(deltaMs > 0) || !Number.isFinite(deltaMs)) return null;
+      buf.push(deltaMs);
+      if (buf.length < frames) return null;
+      const m = median(buf);
+      buf = [];
+      st.medians.push(m);
+      if (m <= limitMs) { st.phase = 'passed'; return null; }
+      if (st.phase === 'probe') { st.phase = 'after-step'; return 'step-down'; }
+      st.phase = 'low';
+      return 'low';
+    },
+  };
+}
+
+export interface FrameGateWiring {
+  bus: Bus;
+  /** Lower the DPR one step. `core`'s Stage owns the renderer; see REQUESTS [to-core]. */
+  stepDown: () => void;
+  /** The world is too slow even after the step-down: tear WebGL down, show the stills. */
+  onLow: () => void;
+  frames?: number;
+  limitMs?: number;
+}
+
+/**
+ * Watch the loop's `raf` events and run the machine. It reads the RAW `t` difference,
+ * never `dt`: the bus clamps `dt` to 1/60 s (types.ts BusMap), so a 50 ms frame reports
+ * 16.7 ms there and the gate could never fire. Frames while the tab is hidden are dropped
+ * (a backgrounded tab is throttled to ~1 fps and is not a slow device).
+ */
+export function watchFrameGate(w: FrameGateWiring): () => void {
+  const machine = createFrameGateMachine(w.frames, w.limitMs);
+  let last = Number.NaN;
+  const off = w.bus.on('raf', ({ t }) => {
+    const prev = last;
+    last = t;
+    if (Number.isNaN(prev) || document.hidden) return;
+    const act = machine.push((t - prev) * 1000);
+    if (act === 'step-down') w.stepDown();
+    else if (act === 'low') { off(); w.onLow(); }
+  }, 2);
+  return () => { off(); };
+}
+
+// ---------------------------------------------------------------------------
+// stills
+// ---------------------------------------------------------------------------
+
+export type Artboard = 'desktop' | 'mobile';
+
+export function artboardOf(width: number): Artboard {
+  return width >= ARTBOARD_BREAKPOINT ? 'desktop' : 'mobile';
+}
+
+/**
+ * The reduced ladder names DESKTOP keys (§9.2's table, "K0 / M0"); the mobile artboard shows
+ * the M twin of the same beat. K6 → M6 and K7 → M7 included.
+ */
+export function stillKeyFor(key: KeyId, artboard: Artboard): KeyId {
+  const n = key.slice(1);
+  return (artboard === 'mobile' ? `M${n}` : `K${n}`) as KeyId;
+}
+
+/** Public URL of one still. `density` 'd' is 1920 × 1080, 'm' is 780 × 1688 (§9.2). */
+export function stillUrl(key: KeyId, density: 'd' | 'm'): string {
+  return `/intro/stills/${key}-${density}.webp`;
+}
