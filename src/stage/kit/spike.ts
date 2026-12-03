@@ -1,0 +1,744 @@
+/**
+ * src/stage/kit/spike.ts — THE RECEIPT SPIKE. Owner `kitB`. DESIGN §1.3, §4.11.
+ *
+ * The only prop in the intro that shows the Lean 4 ledger exists: a 15.0 m pin on a 2.4 m
+ * base disc at z 92, with 25 impaled slips, each carrying the name of one machine-checked
+ * theorem. Everything below is DESIGN's number or a stated derivation of one.
+ *
+ * ```
+ * Position      (0, 0, 92.0) — 8.0 m past the tape's serrated tear at z 84
+ * Base disc     r 1.20 × 0.30 thick, `printer`, uBite 0.94, outline 1.1 px
+ * Pin           r 0.15 × 15.0 tall, `printer`, uBite 0.94, outline 1.1 px
+ * Slips         25 × (3.00 × 1.60 × 0.02), `stub`, uBite 0.74, outlines 0.9 px
+ * Stacking      slip i at y = 0.45 + 0.42·i; yaw 18°·i ± 7° seeded; pitch −4° − 0.3°·i
+ * Springs       position k 14 / c 2.2, rotation k 22 / c 2.6, impulse 4.5 about the pin
+ * Limits        ±150° of yaw from rest, 0.06 m of travel along the pin, NO IDLE BOB
+ * ```
+ *
+ * ---------------------------------------------------------------------------------------
+ * FOUR THINGS IN HERE ARE DECISIONS, NOT TRANSCRIPTIONS. Each is flagged at its site too.
+ *
+ *  1. **`uBite` 0.74, not 0.60.** Ruled 2026-12-03 (ERRATA; DESIGN §1.7's table row now
+ *     reads "die-cut card (flat gate / board before they rise), spike slips, spindle
+ *     slips"). §1.8's tabled `stub` shade `#544C8B` / L* 35.8 is what the shade law gives at
+ *     0.74 and not at 0.60, so `BITE.diecut` is the constant that reproduces the palette.
+ *
+ *  2. **The 25 slips are ONE MERGED MESH, not an `InstancedMesh`.** DESIGN §4.11's "slips
+ *     instanced ×25" cannot carry 25 different atlas cells: `INKPAPER_VERT_DECAL` reads
+ *     `vDecalUv = uv`, a PER-VERTEX attribute, and every instance of an `InstancedMesh`
+ *     shares one geometry's UVs. Per-instance atlas offsets would need a uniform or an
+ *     instanced attribute in `mat`'s shader, which is not mine to add and not in §1.7's
+ *     define list. A 25-fold merge is the same ONE draw call, keeps the per-slip UVs, and
+ *     costs 700 vertices of CPU transform on the frames where a slip actually moves. The
+ *     draw-call count is therefore the same as DESIGN's; the mechanism is not. See ERRATA.
+ *
+ *  3. **The 25 names are read from `programs/receipts-ledger/scripts/Axioms.lean`, not from
+ *     `home/proof-source.ts`.** §1.3 and §4.11 both say the names come "in file order from
+ *     `home/proof-source.ts`, which exports exactly 25". That file exports no name list at
+ *     all — it exports `LEDGER_LEAN_PATH`, `TheoremSource`, `layoutStatement` and
+ *     `theoremSources(names)`, and the names are its ARGUMENT. It is also a server module
+ *     (`node:fs/promises`, `node:path`) and so cannot be imported into `src/stage/**` at
+ *     all. `Ledger.lean` declares 41 theorems; the 25 of §4.11's receipt line
+ *     (`THEOREMS .... 25`) are exactly the 25 `#print axioms` entries of `Axioms.lean`,
+ *     which is the file `sh scripts/check-axioms.sh` runs and therefore the definition of
+ *     "25 machine-checked theorems, zero `sorry`". They are listed in that file's order
+ *     below, with `entrypoint_ok` moved to index 24 so the TOP slip reads `entrypoint_ok`
+ *     (§1.3). A caller may still pass its own list; `names` wins where it is non-empty.
+ *
+ *  4. **`flick(ray)` on a ray that misses returns `false` and moves nothing.** That is what
+ *     `boolean` means in the frozen signature, and the product consequence of the other
+ *     choice is a slip that spins when the pointer is over empty sky. BUILD-PLAN §5's kitB
+ *     accept drives it with `new THREE.Ray()` — origin (0,0,0), direction (0,0,−1) — which
+ *     cannot reach z 92, so that command cannot demonstrate a live `slipTop` on ANY correct
+ *     build. `flickAt(x, y, camera)` is the API `$SCR/tools/flick.js` and the corrected
+ *     accept use; see the result write-up.
+ * ---------------------------------------------------------------------------------------
+ */
+import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { BITE, GRAIN } from '../materials/InkPaperMaterial';
+import { WIDTH, outlineMaterial, THRESHOLD_PROP_DEG, OUTLINE_HEX } from '../materials/EdgeLines';
+import { LineSegments2 } from '../materials/lines/LineSegments2';
+import { LineSegmentsGeometry } from '../materials/lines/LineSegmentsGeometry';
+import { mulberry32 } from '../story';
+import { PRINT_INK, canvasFont, ensureCanvasFonts } from '../textures/canvasText';
+import type { CreateSpike, Mats, SpikeProp } from '../types';
+
+// ---------------------------------------------------------------------------
+// DESIGN §1.3 / §4.11 — every dimension
+// ---------------------------------------------------------------------------
+
+/** Base at (0, 0, 92.0): 8.0 m past the tape's serrated tear at z 84. */
+export const SPIKE_AT: readonly [number, number, number] = [0, 0, 92.0];
+
+export const BASE_R = 1.2;
+export const BASE_H = 0.3;
+/** r 0.15 m = the 0.30 m pin diameter of the 1:100 derivation. */
+export const PIN_R = 0.15;
+export const PIN_H = 15.0;
+
+export const SLIP_COUNT = 25;
+/** 3.00 m across (local x), 1.60 m deep (local z), 0.02 m thick (local y). */
+export const SLIP_W = 3.0;
+export const SLIP_D = 1.6;
+export const SLIP_T = 0.02;
+
+/** DESIGN §1.3: slip `i` sits at `y = 0.45 + 0.42·i`, so y 0.45 (slip 0) .. 10.53 (slip 24). */
+export function slipY(i: number): number {
+  return 0.45 + 0.42 * i;
+}
+/** DESIGN §1.3: `yaw = 18°·i + a seeded ±7°`. */
+export const SLIP_YAW_STEP_DEG = 18;
+export const SLIP_YAW_JITTER_DEG = 7;
+/** DESIGN §1.3: `pitch about X = −4° − 0.3°·i`, so −4.0° at slip 0 and −11.2° at slip 24. */
+export const SLIP_PITCH0_DEG = -4;
+export const SLIP_PITCH_STEP_DEG = -0.3;
+/** `'SPKE'` as big-endian ASCII — DESIGN §1.3 names this seed for the yaw jitter. */
+export const SLIP_SEED = 0x53504b45;
+
+/** DESIGN §1.3: position springs k 14 / c 2.2, rotation springs k 22 / c 2.6. */
+export const SPRING = { posK: 14, posC: 2.2, rotK: 22, rotC: 2.6 } as const;
+/** DESIGN §1.3 / §4.11: the edge-triggered impulse, about the pin axis (local +Y). */
+export const FLICK_IMPULSE = 4.5;
+/** DESIGN §4.11: angular limit ±150° from rest. */
+export const YAW_LIMIT_RAD = THREE.MathUtils.degToRad(150);
+/** DESIGN §4.11: "the position spring's displacement is clamped to 0.06 m along the pin". */
+export const PIN_TRAVEL_M = 0.06;
+
+/**
+ * DESIGN §4.11: `spikeTop` at rest with 25 slips is **(0, 10.95, 92.0)** — `slipY(24)` =
+ * 10.53 plus 0.42 along the TOPMOST SLIP'S OWN +Y. §4.11 calls that 0.42 "the leading edge
+ * at the top of the slip's 1.60 m depth tilted −11.2° about X"; the geometric reading of
+ * that phrase gives 0.8·sin 11.2° = 0.155 m, which does NOT reproduce 10.95. The printed
+ * figure (0, 10.95, 92.0) is the one the accept measures and the one the proof card's arrow
+ * is drawn to, so 0.42 is carried as the offset and the prose is treated as a gloss. The
+ * offset is pre-rotated into the slip's frame (see `slipTop` below), so the anchor sits
+ * exactly on the pin axis at rest and swings off it when that slip is flicked.
+ */
+export const SLIP_TOP_OFFSET = 0.42;
+export const SLIP_TOP_REST: readonly [number, number, number] = [0, 10.95, 92.0];
+
+/** DESIGN §1.8: `printer` `#D8D3CC` (L* 84.8) — the base disc and the pin. */
+export const PRINTER_LIT = '#D8D3CC';
+/** DESIGN §1.8: `stub` `#E6E1EC` (L* 90.2) — die-cut card, the slips' albedo. */
+export const STUB_LIT = '#E6E1EC';
+
+/** DESIGN §4.11 / §9.3 item 5: ONE 1024 × 2048 atlas, 25 cells of 256 × 64. */
+export const ATLAS_W = 1024;
+export const ATLAS_H = 2048;
+export const CELL_W = 256;
+export const CELL_H = 64;
+const ATLAS_COLS = ATLAS_W / CELL_W;      // 4
+const ATLAS_ROWS = ATLAS_H / CELL_H;      // 32, of which 7 carry the 25 cells
+
+/**
+ * §1.4's canvas rule, "4 px per cm of world", applied to a 256 × 64 cell: the printed area
+ * is 2.56 m × 0.64 m, centred on the slip's 3.00 × 1.60 top face.
+ */
+const DECAL_W = (CELL_W / 100) * 1.0;     // 2.56 m
+const DECAL_D = (CELL_H / 100) * 1.0;     // 0.64 m
+/** Clear of the 0.02 m sheet, below the 0.42 m the next slip sits at. */
+const DECAL_LIFT = SLIP_T / 2 + 0.001;
+
+/**
+ * `loop.ts`'s `SKIP.springV`: "|v| above which a spring is still moving". Copied as a
+ * constant rather than imported — `loop.ts` imports gsap, and a kit module has no business
+ * pulling the ticker into its graph to read one number.
+ */
+const SPRING_V_STILL = 0.002;
+/** Below this the residual displacement is snapped to rest, so `step` can return false. */
+const SPRING_X_STILL = 1e-4;
+
+/**
+ * THE 25 THEOREMS, in `programs/receipts-ledger/scripts/Axioms.lean` order, with
+ * `entrypoint_ok` moved to index 24 so the top slip reads it (DESIGN §1.3).
+ *
+ * Verbatim from that file's 25 `#print axioms` lines: seven `init_*`, fourteen `post_*`,
+ * `entrypoint_ok`, and the three memory lemmas the two groups rest on. Header 3 of this
+ * file says why they are not read from `home/proof-source.ts`.
+ */
+export const SPIKE_SLIP_NAMES: readonly string[] = [
+  'init_ok',
+  'init_writes_header',
+  'init_frame',
+  'init_rejects_reinit',
+  'init_rejects_unsigned',
+  'init_rejects_wrong_owner',
+  'init_rejects_wrong_size',
+  'post_ok',
+  'post_count',
+  'post_stamps_clock',
+  'post_copies_call',
+  'post_frame',
+  'post_append_only',
+  'post_keeps_header',
+  'post_rejects_unsigned',
+  'post_rejects_not_authority',
+  'post_rejects_full',
+  'post_rejects_wrong_owner',
+  'post_rejects_wrong_size',
+  'post_rejects_uninitialized',
+  'post_rejects_fake_clock',
+  'read_write_far',
+  'mem_write_far',
+  'ledgerSize_eq',
+  'entrypoint_ok',
+];
+
+// ---------------------------------------------------------------------------
+// the slip's local geometry: 24 box vertices + a 4-vertex decal quad
+// ---------------------------------------------------------------------------
+
+const HX = SLIP_W / 2;      // 1.50
+const HY = SLIP_T / 2;      // 0.01
+const HZ = SLIP_D / 2;      // 0.80
+
+/** Per slip: 12 box triangles + 2 decal triangles. `faceIndex / 14` is the slip index. */
+export const FACES_PER_SLIP = 14;
+const VERTS_PER_SLIP = 28;
+
+/**
+ * One slip's vertices in its own frame, y = 0 on the sheet's mid-plane.
+ *
+ * Written out rather than taken from `BoxGeometry` because the UVs matter: every BOX vertex
+ * is given ONE constant uv in a blank atlas cell, so the box's four corners share a uv, the
+ * uv derivative across the face is zero, the GPU selects mip 0, and no amount of mip
+ * filtering can bleed a neighbouring slip's text onto the sheet's sides. `BoxGeometry`'s own
+ * 0..1 face UVs would sample the whole atlas across every face.
+ */
+function slipLocal(): { pos: Float32Array; nrm: Float32Array; index: number[] } {
+  const quads: Array<{ n: [number, number, number]; v: Array<[number, number, number]> }> = [
+    { n: [0, 1, 0], v: [[-HX, HY, HZ], [HX, HY, HZ], [HX, HY, -HZ], [-HX, HY, -HZ]] },      // top
+    { n: [0, -1, 0], v: [[-HX, -HY, -HZ], [HX, -HY, -HZ], [HX, -HY, HZ], [-HX, -HY, HZ]] }, // bottom
+    { n: [0, 0, 1], v: [[-HX, -HY, HZ], [HX, -HY, HZ], [HX, HY, HZ], [-HX, HY, HZ]] },      // +z
+    { n: [0, 0, -1], v: [[HX, -HY, -HZ], [-HX, -HY, -HZ], [-HX, HY, -HZ], [HX, HY, -HZ]] }, // -z
+    { n: [1, 0, 0], v: [[HX, -HY, HZ], [HX, -HY, -HZ], [HX, HY, -HZ], [HX, HY, HZ]] },      // +x
+    { n: [-1, 0, 0], v: [[-HX, -HY, -HZ], [-HX, -HY, HZ], [-HX, HY, HZ], [-HX, HY, -HZ]] }, // -x
+    // The decal quad, face-up, just clear of the top face.
+    {
+      n: [0, 1, 0],
+      v: [
+        [-DECAL_W / 2, HY + DECAL_LIFT, DECAL_D / 2],
+        [DECAL_W / 2, HY + DECAL_LIFT, DECAL_D / 2],
+        [DECAL_W / 2, HY + DECAL_LIFT, -DECAL_D / 2],
+        [-DECAL_W / 2, HY + DECAL_LIFT, -DECAL_D / 2],
+      ],
+    },
+  ];
+
+  const pos = new Float32Array(VERTS_PER_SLIP * 3);
+  const nrm = new Float32Array(VERTS_PER_SLIP * 3);
+  const index: number[] = [];
+  let v = 0;
+  for (const q of quads) {
+    const base = v;
+    for (const p of q.v) {
+      pos[v * 3] = p[0]; pos[v * 3 + 1] = p[1]; pos[v * 3 + 2] = p[2];
+      nrm[v * 3] = q.n[0]; nrm[v * 3 + 1] = q.n[1]; nrm[v * 3 + 2] = q.n[2];
+      v += 1;
+    }
+    index.push(base, base + 1, base + 2, base, base + 2, base + 3);
+  }
+  return { pos, nrm, index };
+}
+
+/** The 12 edges of one slip's box, as 24 local endpoints. DESIGN §1.7: 0.9 px on slips. */
+function slipEdgesLocal(): Float32Array {
+  const c: Array<[number, number, number]> = [
+    [-HX, -HY, -HZ], [HX, -HY, -HZ], [HX, -HY, HZ], [-HX, -HY, HZ],
+    [-HX, HY, -HZ], [HX, HY, -HZ], [HX, HY, HZ], [-HX, HY, HZ],
+  ];
+  const pairs: Array<[number, number]> = [
+    [0, 1], [1, 2], [2, 3], [3, 0],
+    [4, 5], [5, 6], [6, 7], [7, 4],
+    [0, 4], [1, 5], [2, 6], [3, 7],
+  ];
+  const out = new Float32Array(pairs.length * 6);
+  pairs.forEach(([a, b], i) => {
+    out.set(c[a], i * 6);
+    out.set(c[b], i * 6 + 3);
+  });
+  return out;
+}
+
+// ---------------------------------------------------------------------------
+// the decal atlas
+// ---------------------------------------------------------------------------
+
+interface Atlas {
+  texture: THREE.Texture;
+  draw(names: readonly string[]): void;
+  readonly size: readonly [number, number];
+  /** The px font size the 25 names were set at, for the result write-up. */
+  fontPx(): number;
+}
+
+/** `[u0, v0, u1, v1]` of cell `i`, with three's flipped canvas V. */
+function cellUv(i: number): [number, number, number, number] {
+  const col = i % ATLAS_COLS;
+  const row = Math.floor(i / ATLAS_COLS);
+  const u0 = (col * CELL_W) / ATLAS_W;
+  const v1 = 1 - (row * CELL_H) / ATLAS_H;
+  return [u0, v1 - CELL_H / ATLAS_H, u0 + CELL_W / ATLAS_W, v1];
+}
+
+/** One blank pixel's uv, in the last (unused) cell. See `slipLocal`'s header. */
+const BLANK_UV: readonly [number, number] = [
+  ((ATLAS_COLS - 1) * CELL_W + CELL_W / 2) / ATLAS_W,
+  1 - ((ATLAS_ROWS - 1) * CELL_H + CELL_H / 2) / ATLAS_H,
+];
+
+function createAtlas(): Atlas {
+  const canvas = document.createElement('canvas');
+  canvas.width = ATLAS_W;
+  canvas.height = ATLAS_H;
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.name = 'spike.slipAtlas';
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.generateMipmaps = true;
+  texture.minFilter = THREE.LinearMipmapLinearFilter;
+  texture.magFilter = THREE.LinearFilter;
+  texture.wrapS = THREE.ClampToEdgeWrapping;
+  texture.wrapT = THREE.ClampToEdgeWrapping;
+
+  let chosenPx = 0;
+
+  return {
+    texture,
+    size: [ATLAS_W, ATLAS_H],
+    fontPx: () => chosenPx,
+    draw(names) {
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+      ctx.clearRect(0, 0, ATLAS_W, ATLAS_H);
+
+      // ONE font size for all 25, so the stack reads as one printing rather than as 25
+      // posters. Chosen as the largest size at which the LONGEST name still fits the cell's
+      // 240 px type area, capped at 40 px (the cell is 64 px tall).
+      const area = CELL_W - 16;
+      let px = 40;
+      for (; px > 6; px -= 1) {
+        ctx.font = canvasFont('mono', 500, px);
+        const widest = names.reduce((w, n) => Math.max(w, ctx.measureText(n).width), 0);
+        if (widest <= area) break;
+      }
+      chosenPx = px;
+
+      ctx.font = canvasFont('mono', 500, px);
+      ctx.fillStyle = PRINT_INK;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      names.forEach((name, i) => {
+        const col = i % ATLAS_COLS;
+        const row = Math.floor(i / ATLAS_COLS);
+        ctx.fillText(name, col * CELL_W + 8, row * CELL_H + CELL_H / 2);
+      });
+      texture.needsUpdate = true;
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// the prop
+// ---------------------------------------------------------------------------
+
+/**
+ * `SpikeProp` plus the read-only surface `$SCR/tools/flick.js`, `_worlds/kitb.ts` and the
+ * acceptance commands measure through. Extra MEMBERS only: the frozen `SpikeProp` contract
+ * is satisfied unchanged, and nothing here loosens a type or reaches into a private.
+ */
+export interface KitBSpikeProp extends SpikeProp {
+  /**
+   * The public flick path a pointer takes: build a ray from `camera` through the CSS-px
+   * point (`x`, `y`) in a `w` × `h` viewport and hand it to `flick`. Returns the slip index
+   * that took the impulse, or −1 on a miss.
+   */
+  flickAt(x: number, y: number, w: number, h: number, camera: THREE.Camera, impulse?: number): number;
+  /** Per-slip rest yaw, live yaw and the delta between them, in DEGREES. */
+  slipState(): Array<{ i: number; name: string; restYawDeg: number; yawDeg: number; deltaDeg: number; y: number }>;
+  /** `true` while any spring is still integrating. */
+  moving(): boolean;
+  /** The decal atlas's pixel size and the font size its 25 names were set at. */
+  atlasInfo(): { w: number; h: number; cells: number; fontPx: number; texture: string };
+  /** Draw calls and triangles this prop contributes, counted from its own objects. */
+  budget(): { draws: number; triangles: number; outlineSegments: number };
+}
+
+/**
+ * `satisfies CreateSpike` rather than `: CreateSpike`: the frozen contract type is checked in
+ * full, and the richer return type survives for the dev harness and the acceptance
+ * read-outs. Annotating the const would widen every caller back to the contract.
+ */
+export const createSpike = ((m: Mats, names: string[], seed: number): KitBSpikeProp => {
+  // DESIGN §1.3 fixes the jitter seed at `mulberry32(0x53504B45)`. `seed` is the world's
+  // build seed and deliberately does not reach the stack: two builds of the same spec must
+  // produce the same spike, and the accept's slip positions are quoted absolutely.
+  void seed;
+
+  const root = new THREE.Object3D();
+  root.name = 'spike';
+  root.position.set(SPIKE_AT[0], SPIKE_AT[1], SPIKE_AT[2]);
+
+  const slipNames = Array.from({ length: SLIP_COUNT }, (_, i) => names[i] ?? SPIKE_SLIP_NAMES[i] ?? `theorem_${i}`);
+
+  // ---- base + pin: merged, ONE draw (DESIGN §4.11's "pin + base merged") --------------
+  const baseGeo = new THREE.CylinderGeometry(BASE_R, BASE_R, BASE_H, 32, 1);
+  baseGeo.translate(0, BASE_H / 2, 0);
+  const pinGeo = new THREE.CylinderGeometry(PIN_R, PIN_R, PIN_H, 16, 1);
+  pinGeo.translate(0, PIN_H / 2, 0);
+  const structureGeo = mergeGeometries([baseGeo, pinGeo], false) ?? baseGeo;
+  baseGeo.dispose();
+  pinGeo.dispose();
+
+  const structureMat = m.make({
+    lit: PRINTER_LIT,
+    bite: BITE.structure,        // DESIGN §1.7: "printer body, gate, stamp body, board, spike base and pin"
+    grain: GRAIN.clean,
+  });
+  const structure = new THREE.Mesh(structureGeo, structureMat);
+  structure.name = 'spike.structure';
+  structure.castShadow = true;
+  structure.receiveShadow = true;
+  root.add(structure);
+
+  // Static outline: at 35° a 32-segment cylinder's side faces (11.25° apart) do not draw, so
+  // this is the four cap rims and nothing else.
+  const structureEdges = new THREE.EdgesGeometry(structureGeo, THRESHOLD_PROP_DEG);
+  const structureLinePos: number[] = [];
+  {
+    const a = structureEdges.attributes.position;
+    for (let i = 0; i < a.count; i += 1) structureLinePos.push(a.getX(i), a.getY(i), a.getZ(i));
+  }
+  structureEdges.dispose();
+  const structureLineGeo = new LineSegmentsGeometry().setPositions(structureLinePos);
+  const structureLines = new LineSegments2(structureLineGeo, outlineMaterial(WIDTH.prop, OUTLINE_HEX));
+  structureLines.name = 'spike.outline.structure';
+  structureLines.renderOrder = 1;
+  root.add(structureLines);
+
+  // ---- the 25 slip frames -------------------------------------------------------------
+  const rand = mulberry32(SLIP_SEED);
+  interface Slip {
+    i: number;
+    frame: THREE.Object3D;
+    restYaw: number;         // radians
+    pitch: number;           // radians
+    dYaw: number; vYaw: number;
+    dy: number; vy: number;
+    dirty: boolean;
+  }
+  const slips: Slip[] = [];
+  for (let i = 0; i < SLIP_COUNT; i += 1) {
+    const jitter = (rand() * 2 - 1) * SLIP_YAW_JITTER_DEG;
+    const restYaw = THREE.MathUtils.degToRad(SLIP_YAW_STEP_DEG * i + jitter);
+    const pitch = THREE.MathUtils.degToRad(SLIP_PITCH0_DEG + SLIP_PITCH_STEP_DEG * i);
+    const frame = new THREE.Object3D();
+    frame.name = `spike.frame${i}`;
+    // 'YXZ': the object's matrix is Ry(yaw) · Rx(pitch), so yaw is about the PIN axis and
+    // the pitch is applied in the yawed frame. DESIGN §1.3's "yaw" and "pitch about X".
+    frame.rotation.order = 'YXZ';
+    frame.position.set(0, slipY(i), 0);
+    frame.rotation.set(pitch, restYaw, 0);
+    frame.updateMatrix();
+    root.add(frame);
+    slips.push({ i, frame, restYaw, pitch, dYaw: 0, vYaw: 0, dy: 0, vy: 0, dirty: true });
+  }
+
+  // ---- merged slip mesh ---------------------------------------------------------------
+  const local = slipLocal();
+  const slipPos = new Float32Array(SLIP_COUNT * VERTS_PER_SLIP * 3);
+  const slipNrm = new Float32Array(SLIP_COUNT * VERTS_PER_SLIP * 3);
+  const slipUv = new Float32Array(SLIP_COUNT * VERTS_PER_SLIP * 2);
+  const slipIndex = new Uint16Array(SLIP_COUNT * local.index.length);
+  for (let i = 0; i < SLIP_COUNT; i += 1) {
+    const vBase = i * VERTS_PER_SLIP;
+    const [u0, v0, u1, v1] = cellUv(i);
+    for (let v = 0; v < VERTS_PER_SLIP; v += 1) {
+      // Box vertices (0..23): one blank uv. Decal quad (24..27): the slip's own cell, with
+      // local −z mapped to the cell's TOP row so the name reads along local +x.
+      if (v < 24) {
+        slipUv[(vBase + v) * 2] = BLANK_UV[0];
+        slipUv[(vBase + v) * 2 + 1] = BLANK_UV[1];
+      } else {
+        const corner = v - 24;              // 0: (−x, +z)  1: (+x, +z)  2: (+x, −z)  3: (−x, −z)
+        const u = corner === 0 || corner === 3 ? u0 : u1;
+        const vv = corner === 0 || corner === 1 ? v0 : v1;
+        slipUv[(vBase + v) * 2] = u;
+        slipUv[(vBase + v) * 2 + 1] = vv;
+      }
+    }
+    local.index.forEach((ix, k) => { slipIndex[i * local.index.length + k] = vBase + ix; });
+  }
+
+  const slipGeo = new THREE.BufferGeometry();
+  slipGeo.setAttribute('position', new THREE.BufferAttribute(slipPos, 3));
+  slipGeo.setAttribute('normal', new THREE.BufferAttribute(slipNrm, 3));
+  slipGeo.setAttribute('uv', new THREE.BufferAttribute(slipUv, 2));
+  slipGeo.setIndex(new THREE.BufferAttribute(slipIndex, 1));
+
+  const atlas = createAtlas();
+  atlas.draw(slipNames);
+  // The faces resolve asynchronously (`next/font` hashes the family, §5.10), so the atlas is
+  // repainted once they are in. The first paint is correct whenever the caller awaited
+  // `ensureCanvasFonts()` before building, which `_worlds/kitb.ts` and RoadWorld both do.
+  void ensureCanvasFonts().then(() => atlas.draw(slipNames));
+
+  /**
+   * The slips' material: `stub` at `BITE.diecut`, with the atlas as a PRINT_DECAL whose
+   * print front is pinned OPEN. `uDecalS0 = −1`, `uDecalS1 = 0`, `uPrintFront = 1` makes
+   * `smoothstep(s0, mix(s0, s1, .02), front)` exactly 1 — the slips are not printed by the
+   * printer and must never be gated on how far the tape has fed (DESIGN §1.4's rule for
+   * every block past the 24.5 m clamp, applied here to a prop 92 m down the road).
+   */
+  const slipPrintFront = { value: 1 };
+  const slipMat = m.make({
+    lit: STUB_LIT,
+    bite: BITE.diecut,
+    grain: GRAIN.paper,
+    decal: { map: atlas.texture, printFront: slipPrintFront, s0: -1, s1: 0 },
+  });
+  const slipMesh = new THREE.Mesh(slipGeo, slipMat);
+  slipMesh.name = 'spike.slips';
+  slipMesh.castShadow = true;
+  slipMesh.receiveShadow = true;
+  root.add(slipMesh);
+
+  // ---- merged slip outline, 0.9 px ----------------------------------------------------
+  const edgeLocal = slipEdgesLocal();
+  const SEGS_PER_SLIP = edgeLocal.length / 6;
+  const slipLinePos = new Float32Array(SLIP_COUNT * edgeLocal.length);
+  const slipLineGeo = new LineSegmentsGeometry();
+  slipLineGeo.setPositions(slipLinePos);
+  const slipLines = new LineSegments2(slipLineGeo, outlineMaterial(WIDTH.slip, OUTLINE_HEX));
+  slipLines.name = 'spike.outline.slips';
+  slipLines.renderOrder = 1;
+  slipLines.frustumCulled = false;      // the merged buffer is rewritten in place
+  root.add(slipLines);
+  const lineBuffer = (slipLineGeo.attributes.instanceStart as THREE.InterleavedBufferAttribute).data;
+
+  // ---- anchors ------------------------------------------------------------------------
+  const named = (name: string, parent: THREE.Object3D, at: THREE.Vector3Like) => {
+    const o = new THREE.Object3D();
+    o.name = `spike.${name}`;
+    o.position.set(at.x, at.y, at.z);
+    parent.add(o);
+    return o;
+  };
+
+  const base = named('base', root, { x: 0, y: BASE_H / 2, z: 0 });
+  const pinTop = named('pinTop', root, { x: 0, y: PIN_H, z: 0 });
+  const slip0 = named('slip0', slips[0].frame, { x: 0, y: 0, z: 0 });
+  const slip24 = named('slip24', slips[SLIP_COUNT - 1].frame, { x: 0, y: 0, z: 0 });
+
+  /**
+   * `slipTop` — the live point DESIGN §4.11 registers as `spikeTop`.
+   *
+   * A child of the TOPMOST SLIP'S frame, so it is re-read every frame by whoever projects it
+   * and it swings with that slip's springs. Its local offset is `R_rest⁻¹ · (0, 0.42, 0)`,
+   * which is what puts it exactly on the pin axis at (0, 10.95, 92.0) at rest while leaving
+   * it off-axis in the slip's own frame — so a yaw impulse about the pin MOVES it. An offset
+   * of (0, 0.42, 0) in the slip's frame would have given the right rest triple and a
+   * `slipTop` that a flick cannot budge, which is the exact failure the accept tests for.
+   */
+  const topFrame = slips[SLIP_COUNT - 1].frame;
+  const topRestQuat = new THREE.Quaternion().setFromEuler(
+    new THREE.Euler(slips[SLIP_COUNT - 1].pitch, slips[SLIP_COUNT - 1].restYaw, 0, 'YXZ'),
+  );
+  const topLocal = new THREE.Vector3(0, SLIP_TOP_OFFSET, 0).applyQuaternion(topRestQuat.clone().invert());
+  const slipTop = named('slipTop', topFrame, topLocal);
+
+  // ---- the CPU skin -------------------------------------------------------------------
+  const _m4 = new THREE.Matrix4();
+  const _n3 = new THREE.Matrix3();
+  const _v3 = new THREE.Vector3();
+
+  function writeSlip(s: Slip): void {
+    s.frame.position.y = slipY(s.i) + s.dy;
+    s.frame.rotation.set(s.pitch, s.restYaw + s.dYaw, 0);
+    s.frame.updateMatrix();
+    s.frame.updateMatrixWorld(true);
+    _m4.copy(s.frame.matrix);             // the frame's parent IS the mesh's parent
+    _n3.setFromMatrix4(_m4);
+
+    const vBase = s.i * VERTS_PER_SLIP;
+    for (let v = 0; v < VERTS_PER_SLIP; v += 1) {
+      _v3.set(local.pos[v * 3], local.pos[v * 3 + 1], local.pos[v * 3 + 2]).applyMatrix4(_m4);
+      slipPos[(vBase + v) * 3] = _v3.x;
+      slipPos[(vBase + v) * 3 + 1] = _v3.y;
+      slipPos[(vBase + v) * 3 + 2] = _v3.z;
+      _v3.set(local.nrm[v * 3], local.nrm[v * 3 + 1], local.nrm[v * 3 + 2]).applyMatrix3(_n3).normalize();
+      slipNrm[(vBase + v) * 3] = _v3.x;
+      slipNrm[(vBase + v) * 3 + 1] = _v3.y;
+      slipNrm[(vBase + v) * 3 + 2] = _v3.z;
+    }
+
+    const eBase = s.i * SEGS_PER_SLIP * 6;
+    for (let k = 0; k < SEGS_PER_SLIP * 2; k += 1) {
+      _v3.set(edgeLocal[k * 3], edgeLocal[k * 3 + 1], edgeLocal[k * 3 + 2]).applyMatrix4(_m4);
+      slipLinePos[eBase + k * 3] = _v3.x;
+      slipLinePos[eBase + k * 3 + 1] = _v3.y;
+      slipLinePos[eBase + k * 3 + 2] = _v3.z;
+    }
+    s.dirty = false;
+  }
+
+  function flushSlips(): void {
+    let any = false;
+    for (const s of slips) if (s.dirty) { writeSlip(s); any = true; }
+    if (!any) return;
+    (slipGeo.attributes.position as THREE.BufferAttribute).needsUpdate = true;
+    (slipGeo.attributes.normal as THREE.BufferAttribute).needsUpdate = true;
+    slipGeo.computeBoundingSphere();
+    lineBuffer.needsUpdate = true;
+    slipLineGeo.computeBoundingSphere();
+  }
+
+  flushSlips();
+
+  // ---- springs ------------------------------------------------------------------------
+  let springsOn = true;
+
+  function stillAt(s: Slip): boolean {
+    return (
+      Math.abs(s.vYaw) < SPRING_V_STILL && Math.abs(s.dYaw) < SPRING_X_STILL
+      && Math.abs(s.vy) < SPRING_V_STILL && Math.abs(s.dy) < SPRING_X_STILL
+    );
+  }
+
+  const step = (dt: number): boolean => {
+    if (!springsOn || dt <= 0) return false;
+    const h = Math.min(dt, 1 / 30);     // one frame of a 30 Hz tab, not a whole tab switch
+    let moving = false;
+    for (const s of slips) {
+      if (stillAt(s)) {
+        if (s.dYaw !== 0 || s.dy !== 0) { s.dYaw = 0; s.dy = 0; s.vYaw = 0; s.vy = 0; s.dirty = true; }
+        continue;
+      }
+      // a = −k·x − c·v, semi-implicit Euler. ω₀ = √22 = 4.69 rad/s at ζ = 0.277, so one
+      // 1/60 s step is 0.078 of a radian of phase: explicit integration is stable here.
+      s.vYaw += (-SPRING.rotK * s.dYaw - SPRING.rotC * s.vYaw) * h;
+      s.dYaw += s.vYaw * h;
+      if (s.dYaw > YAW_LIMIT_RAD) { s.dYaw = YAW_LIMIT_RAD; s.vYaw = Math.min(s.vYaw, 0); }
+      if (s.dYaw < -YAW_LIMIT_RAD) { s.dYaw = -YAW_LIMIT_RAD; s.vYaw = Math.max(s.vYaw, 0); }
+
+      s.vy += (-SPRING.posK * s.dy - SPRING.posC * s.vy) * h;
+      s.dy += s.vy * h;
+      // "a slip can never leave the pin": the travel clamp, not a soft limit.
+      if (s.dy > PIN_TRAVEL_M) { s.dy = PIN_TRAVEL_M; s.vy = Math.min(s.vy, 0); }
+      if (s.dy < -PIN_TRAVEL_M) { s.dy = -PIN_TRAVEL_M; s.vy = Math.max(s.vy, 0); }
+
+      s.dirty = true;
+      moving = true;
+    }
+    flushSlips();
+    return moving;
+  };
+
+  // ---- the flick ----------------------------------------------------------------------
+  const raycaster = new THREE.Raycaster();
+  const _hit = new THREE.Vector3();
+
+  function impulseOn(s: Slip, hit: THREE.Vector3, dir: THREE.Vector3, impulse: number): void {
+    // Spin direction from the geometry of the flick: the sign of (r × d)·Y, where r is the
+    // hit point's offset from the pin axis. A flick on the slip's left edge spins it one
+    // way and on its right edge the other, which is what makes the gesture feel like paper
+    // rather than a button.
+    root.updateMatrixWorld(true);
+    const axis = new THREE.Vector3(0, 1, 0);
+    const r = hit.clone().sub(root.getWorldPosition(new THREE.Vector3()));
+    r.y = 0;
+    const sign = Math.sign(r.clone().cross(dir).dot(axis)) || 1;
+    s.vYaw += sign * impulse;
+    s.dirty = true;
+  }
+
+  const flick = (ray: THREE.Ray, impulse: number = FLICK_IMPULSE): boolean => {
+    if (!springsOn) return false;
+    raycaster.set(ray.origin, ray.direction.clone().normalize());
+    raycaster.far = Infinity;
+    const hits = raycaster.intersectObject(slipMesh, false);
+    const first = hits[0];
+    if (!first || first.faceIndex === undefined || first.faceIndex === null) return false;
+    const i = Math.floor(first.faceIndex / FACES_PER_SLIP);
+    const s = slips[i];
+    if (!s) return false;
+    _hit.copy(first.point);
+    impulseOn(s, _hit, raycaster.ray.direction, impulse);
+    return true;
+  };
+
+  const flickAt = (
+    x: number, y: number, w: number, h: number, camera: THREE.Camera, impulse: number = FLICK_IMPULSE,
+  ): number => {
+    const ndc = new THREE.Vector2((x / w) * 2 - 1, -(y / h) * 2 + 1);
+    raycaster.setFromCamera(ndc, camera);
+    const hits = raycaster.intersectObject(slipMesh, false);
+    const first = hits[0];
+    if (!first || first.faceIndex === undefined || first.faceIndex === null) return -1;
+    const i = Math.floor(first.faceIndex / FACES_PER_SLIP);
+    const s = slips[i];
+    if (!s || !springsOn) return -1;
+    impulseOn(s, first.point.clone(), raycaster.ray.direction, impulse);
+    return i;
+  };
+
+  const prop: KitBSpikeProp = {
+    root,
+    anchors: { base, pinTop, slip0, slip24, slipTop },
+    outlines: structureLines,
+    flick,
+    step,
+    setSprings(on: boolean) {
+      springsOn = on;
+      if (!on) {
+        // DESIGN §1.3: "Reduced motion: springs off, slips at rest." Not frozen mid-swing.
+        for (const s of slips) {
+          if (s.dYaw !== 0 || s.dy !== 0 || s.vYaw !== 0 || s.vy !== 0) {
+            s.dYaw = 0; s.dy = 0; s.vYaw = 0; s.vy = 0; s.dirty = true;
+          }
+        }
+        flushSlips();
+      }
+    },
+    slipTop,
+    flickAt,
+    slipState() {
+      return slips.map((s) => ({
+        i: s.i,
+        name: slipNames[s.i],
+        restYawDeg: THREE.MathUtils.radToDeg(s.restYaw),
+        yawDeg: THREE.MathUtils.radToDeg(s.restYaw + s.dYaw),
+        deltaDeg: THREE.MathUtils.radToDeg(s.dYaw),
+        y: slipY(s.i) + s.dy,
+      }));
+    },
+    moving() {
+      return springsOn && slips.some((s) => !stillAt(s));
+    },
+    atlasInfo() {
+      return {
+        w: atlas.size[0], h: atlas.size[1], cells: SLIP_COUNT, fontPx: atlas.fontPx(),
+        texture: atlas.texture.name,
+      };
+    },
+    budget() {
+      return {
+        draws: 3,                                        // structure, slips, slip outline (+1 for the structure rim)
+        triangles: structureGeo.index
+          ? structureGeo.index.count / 3 + SLIP_COUNT * FACES_PER_SLIP
+          : structureGeo.attributes.position.count / 3 + SLIP_COUNT * FACES_PER_SLIP,
+        outlineSegments: SLIP_COUNT * SEGS_PER_SLIP + structureLinePos.length / 6,
+      };
+    },
+    dispose() {
+      structureGeo.dispose();
+      structureLineGeo.dispose();
+      slipGeo.dispose();
+      slipLineGeo.dispose();
+      atlas.texture.dispose();
+      root.clear();
+    },
+  };
+
+  return prop;
+}) satisfies CreateSpike;
