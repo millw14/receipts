@@ -40,15 +40,15 @@ import {
   AUDITOR_RING_SCALE, CALLER_RINGS, SLOT_BITE, SLOT_SHADE, type Slot, radiusAt, restFor,
 } from './cast';
 import { CHAIN_NAMES, DEG, type ChainName, type Rig, createRig } from './rig';
-import { chainGeometry, thumbGeometry } from './skin';
+import { HEAD_SIDES, chainGeometry, thumbGeometry } from './skin';
 import {
   FIGURE_EDGE_DEG, SkinnedLines, edgePointsFor, hardEdges, polylinePoints, ringPoints, runPoints,
   type SkinPoint,
 } from './lines';
 import {
-  CUP, FRINGE_Y, FRINGE_Z, GARTER, HAIR_CHAMFER, HAIR_PROFILE, HAIR_THICK, HEAD_CENTRE_Y, VISOR,
-  bandMesh, brimWidth, cropMesh, cupMesh, garterMesh, hairMesh, noseMesh, penClipMesh, penMesh,
-  pencilMesh, visorMesh,
+  BAND, CUP, FRINGE_T, GARTER, HEAD_CENTRE_Y, VISOR, bandMesh, bandPath, brimWidth, cropMesh,
+  cupMesh, garterMesh, hairMesh, noseMesh, penClipMesh, penMesh, pencilMesh, shellPoint, shellRings,
+  visorMesh,
 } from './accessories';
 import { evalPose } from './pose';
 import { axisOverlaps } from './moves';
@@ -121,22 +121,33 @@ const slotMaterial = (m: Mats, spec: FigureSpec, slot: Slot): THREE.ShaderMateri
 });
 
 /**
+ * The Caller's head score lines' segment counts: §2.3's fringe 16 and band 12, and ERRATA
+ * 20:25's new hem line on the bob's back cut, 16 — the fringe's own count.
+ */
+export const SCORE = { fringe: 16, hem: 16, band: 12 } as const;
+
+/**
  * Score rings sit this far proud of the ring they decorate, as a FACTOR of its radius (the art
  * pass's rule: "the hem ring = the pelvis ring radius at 30 % × 1.02, never a free constant").
  */
 export const SCORE_PROUD = 1.02;
 
-/** The y of a closed (z, y) profile's top or bottom at z = `z`, by the edge that crosses it. */
-function profileYAt(pts: ReadonlyArray<readonly [number, number]>, z: number, top: boolean): number {
-  let best = top ? -Infinity : Infinity;
-  for (let i = 0; i < pts.length; i += 1) {
-    const [z0, y0] = pts[i];
-    const [z1, y1] = pts[(i + 1) % pts.length];
-    if ((z0 - z) * (z1 - z) > 0 || z0 === z1) continue;
-    const y = y0 + ((z - z0) / (z1 - z0)) * (y1 - y0);
-    best = top ? Math.max(best, y) : Math.min(best, y);
+/**
+ * A polyline resampled to exactly `n` segments, every corner kept: each edge gets segments in
+ * proportion to its length (at least one), so a line on a hex edge never cuts a corner.
+ */
+export function resampleCorners(pts: THREE.Vector3[], n: number): THREE.Vector3[] {
+  const lens = pts.slice(1).map((p, i) => p.distanceTo(pts[i]));
+  const total = lens.reduce((a, b) => a + b, 0);
+  const counts = lens.map((l) => Math.max(1, Math.floor((l / total) * n)));
+  // Hand the remainder to the edges with the largest leftover share.
+  const order = lens.map((l, i) => ({ i, rem: (l / total) * n - counts[i] })).sort((a, b) => b.rem - a.rem);
+  for (let r = n - counts.reduce((a, b) => a + b, 0), q = 0; r > 0; r -= 1, q += 1) counts[order[q % order.length].i] += 1;
+  const out: THREE.Vector3[] = [pts[0].clone()];
+  for (let e = 0; e < lens.length; e += 1) {
+    for (let s2 = 1; s2 <= counts[e]; s2 += 1) out.push(pts[e].clone().lerp(pts[e + 1], s2 / counts[e]));
   }
-  return best;
+  return out;
 }
 
 /**
@@ -154,29 +165,23 @@ function scorePoints(rig: Rig, spec: FigureSpec, headCentre: THREE.Object3D): Sk
     // "cuff rings at forearm 92 %, both arms" — 24 each.
     pts.push(...ringPoints(rig, 'forearmL', 0.92, r('forearmL', 0.92) * SCORE_PROUD, 24));
     pts.push(...ringPoints(rig, 'forearmR', 0.92, r('forearmR', 0.92) * SCORE_PROUD, 24));
-    // "fringe arc across the head front at head-local y +0.052, x −0.082 → +0.082" — 16. ON the
-    // bob's fringe edge, 1 mm proud: the bob is a straight extrusion in X (caller.svg note 13),
-    // so the fringe edge is a straight line, and the arc is that line.
+    // ERRATA 20:25: "Both cut edges carry the score lines (the fringe and the hem)." The fringe
+    // is §2.3's 16 segments, ON the shell's front cut (ring at +0.052, vertices +X → front →
+    // −X), 1 mm proud; the hem is the same 16 on the back cut at chin level (−X → back → +X).
     {
-      const run: THREE.Vector3[] = [];
-      for (let i = 0; i <= 16; i += 1) run.push(V(-0.082 + (0.164 * i) / 16, FRINGE_Y, FRINGE_Z + 0.001));
-      pts.push(...polylinePoints(rig, 'head', headCentre, run));
+      const rings = shellRings(HEAD_SIDES);
+      const fi = rings.findIndex((x) => x.t === FRINGE_T);
+      const half = HEAD_SIDES / 2;
+      const fr = Array.from({ length: half + 1 }, (_, k) => shellPoint(rings[fi], k, HEAD_SIDES, 0.001));
+      pts.push(...polylinePoints(rig, 'head', headCentre, resampleCorners(fr, SCORE.fringe)));
+      const hem = Array.from({ length: half + 1 }, (_, k) => shellPoint(rings[0], half + k, HEAD_SIDES, 0.001));
+      pts.push(...polylinePoints(rig, 'head', headCentre, resampleCorners(hem, SCORE.hem)));
     }
-    // "headphone band arc" — 12. The band's own mesh (major r 0.098) runs INSIDE the bob, whose
-    // crown is +0.142, so the band is drawn where it would lie: over the bob's shell at z 0,
-    // 1 mm proud — up each side face from the cup's top, over the 6 mm chamfer, across the top.
+    // "headphone band arc" — 12. On the band's crest (the band's path + its tube + 1 mm), from
+    // one cup's top over the crown apex to the other's, every corner of the path kept.
     {
-      const xs = HAIR_THICK / 2 + 0.001;
-      const xi = HAIR_THICK / 2 - HAIR_CHAMFER;
-      const yTop = profileYAt(HAIR_PROFILE, 0, true) + 0.001;
-      const yIn = yTop - 0.001 - HAIR_CHAMFER;
-      const y0 = CUP.y + CUP.r;
-      const run = [
-        V(-xs, y0, 0), V(-xs, (y0 + yIn) / 2, 0), V(-xs, yIn, 0), V(-xi, yTop, 0),
-        ...[1, 2, 3, 4, 5].map((i) => V(-xi + (2 * xi * i) / 6, yTop, 0)),
-        V(xi, yTop, 0), V(xs, yIn, 0), V(xs, (y0 + yIn) / 2, 0), V(xs, y0, 0),
-      ];
-      pts.push(...polylinePoints(rig, 'head', headCentre, run));
+      const crest = bandPath(BAND.proud + BAND.tube + 0.001, CUP.y + CUP.r, HEAD_SIDES);
+      pts.push(...polylinePoints(rig, 'head', headCentre, resampleCorners(crest, SCORE.band)));
     }
     // "sweater hem ring at pelvis 30 %" — 48.
     pts.push(...ringPoints(rig, 'pelvis', 0.30, r('pelvis', 0.30) * SCORE_PROUD, 48));

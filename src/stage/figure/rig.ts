@@ -18,7 +18,7 @@
  */
 import * as THREE from 'three';
 import type { BoneName, FigureSpec, SocketName, Vec3 } from '../types';
-import { PELVIS_SEATED_Y, REST_OFFSET, SEGMENT, radiusAt } from './cast';
+import { PELVIS_SEATED_Y, REST_OFFSET, SEGMENT, boneRadiusAt } from './cast';
 
 export const DEG = Math.PI / 180;
 
@@ -175,7 +175,7 @@ export function createRig(spec: FigureSpec): Rig {
     ringRadius(bone, t) {
       const r = spec.rings[bone];
       if (!r) throw new Error(`figure(${spec.id}): spec.rings has no row for '${bone}'`);
-      return radiusAt(r, t);
+      return boneRadiusAt(bone, r, t);
     },
   };
 }

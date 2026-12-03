@@ -11,29 +11,36 @@
  */
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
-import { BITE, createMats, shadeOf } from '../materials/InkPaperMaterial';
+import { BITE, GRAIN, createMats, shadeOf } from '../materials/InkPaperMaterial';
 import { PAD_C, PAD_L, PAD_TOP_Y, PAD_W, PAD_YAW, PAD_LINES_V as DESK_LINES_V } from '../kit/desk';
 import {
-  createFigure, HANDL_ELBOW_FLOOR, HANDL_REST_TARGET, seatedRest,
+  createFigure, HANDL_ELBOW_FLOOR, HANDL_REST_TARGET, SCORE, SKIN_GRAIN_K, seatedRest,
 } from './buildPaper';
 import type { PaperFigure } from './buildPaper';
 import {
-  AUDITOR, CALLER, SEATED_LEAN_FIX_DEG, SLOTS, SLOT_BITE, SLOT_SHADE,
+  AUDITOR, AUDITOR_ARMS_AS_WRITTEN, AUDITOR_REST, CALLER, SEATED_LEAN_FIX_DEG, SLOTS, SLOT_BITE,
+  SLOT_SHADE,
 } from './cast';
 import {
   createDoll, dollProfile, minTripleCross, DOLL_A_HAT, DOLL_B_PHONE, DOLL_CROTCH, DOLL_HEIGHT,
   DOLL_POINTS, DOLL_TRIS,
 } from './dolls';
-import { HEAD_CENTRE_Y, PEN, PEN_AXIS, VISOR } from './accessories';
+import {
+  BAND, CUP, CUP_SINK, FRINGE_T, FRINGE_Y, HEAD_CENTRE_Y, PEN, PEN_AXIS, SHELL, VISOR, bandPath,
+  hairMesh, headSurfaceR, shellApex, shellPoint, shellRidgeX, shellRings,
+} from './accessories';
 import { solveArmToWrist } from './ik';
 import { radiusAt } from './cast';
 import {
-  auditorMoves, axisOverlaps, callerMoves, CASCADE_CAP, retargets, sameBoneOverlaps, travelTime,
+  auditorMoves, axisOverlaps, callerMoves, CASCADE_CAP, HIPS_ABS, PHONE_ABS, retargets,
+  sameBoneOverlaps, travelTime,
 } from './moves';
+import { evalPose } from './pose';
+import { KEYS, FILM_GAUGE } from '../camera/keys';
 import { PAD_LINES_V, padLines, penSchedule, penTrack, padToWorld } from './pen';
 import { FIGURE_EDGE_DEG, hardEdges } from './lines';
 import { CHAIN_NAMES, createRig, type ChainName } from './rig';
-import { chainGeometry, thumbGeometry } from './skin';
+import { HEAD_SIDES, chainGeometry, planRings, thumbGeometry } from './skin';
 import type { Slot } from './cast';
 
 const mats = createMats();
@@ -660,10 +667,10 @@ describe('triangles', () => {
 });
 
 describe('outlines', () => {
-  it('scores §2.3\'s own segment counts: Caller 148, Auditor 206', () => {
+  it('scores §2.3\'s own segment counts: Caller 148 + ERRATA 20:25\'s 16-segment hem, Auditor 206', () => {
     const c = createFigure(CALLER, mats) as PaperFigure;
     const a = createFigure(AUDITOR, mats) as PaperFigure;
-    expect(c.scoreSegments).toBe(148);
+    expect(c.scoreSegments).toBe(164);
     expect(a.scoreSegments).toBe(206);
     c.dispose();
     a.dispose();
@@ -700,15 +707,27 @@ describe('outlines', () => {
     // 158, +14 in the band → 330), so the crown no longer outlines as a hex bolt. The new pelvis
     // section is an untapered prism (radius held at r@0), so its six creases sit EXACTLY at
     // 60° (within 3e-7°): 6 inside 0.01° of 60, 302 inside 1°.
-    expect(dihedrals).toHaveLength(1296);
+    //
+    // fig round 2 RE-MEASURED (was 1296 / 330 / 158 / 65.4239 / 6 / 302, re-run on d28ecd0 to
+    // the figure before the change), every change accounted for, per mesh:
+    //   torso 306 → 342 (+36): ERRATA 20:26's head is 7 rings, not 5 — two more 6-quad
+    //     sections, 18 edges each; drawn 34 → 38.
+    //   legs 204 → 210 each (+6): the ankle wedge's two collapsed quads (the shin's last ring and
+    //     the foot's first share their ±X vertices) had been SKIPPED for a zero edge-normal,
+    //     leaving a slit each side of the heel; they are emitted now; drawn 15 → 18.
+    //   thumbs 39 → 54 each (+15): ERRATA 20:26 closes the thumb's root (a 6-triangle fan) and
+    //     makes its tip the chains' 6-triangle fan; drawn 6 → 12 (the root rim, inside the mitten).
+    // Total +78 → 1374; in the hex-crease band +12 → 342 (max 64.58°, still undrawn); drawn +22 →
+    // 180, the lowest now 65.087°; 6 inside 0.01° of 60 (the pelvis prism), 306 inside 1°.
+    expect(dihedrals).toHaveLength(1374);
     const band = dihedrals.filter((d) => d > 55 && d < 65);
-    expect(band).toHaveLength(330);
+    expect(band).toHaveLength(342);
     expect(Math.max(...band)).toBeLessThan(FIGURE_EDGE_DEG);
     const drawn = dihedrals.filter((d) => d > FIGURE_EDGE_DEG);
-    expect(drawn).toHaveLength(158);
-    expect(Math.min(...drawn)).toBeCloseTo(65.42392552406797, 10);
+    expect(drawn).toHaveLength(180);
+    expect(Math.min(...drawn)).toBeCloseTo(65.08731023627102, 10);
     expect(dihedrals.filter((d) => Math.abs(d - 60) < 0.01)).toHaveLength(6);
-    expect(dihedrals.filter((d) => Math.abs(d - 60) < 1).length).toBe(302);
+    expect(dihedrals.filter((d) => Math.abs(d - 60) < 1).length).toBe(306);
 
     const c = createFigure(CALLER, mats) as PaperFigure;
     expect(c.edgeSegments).toBeGreaterThan(0);
@@ -731,4 +750,445 @@ function selfCrossings(p: ReadonlyArray<readonly [number, number]>): number {
     }
   }
   return n;
+}
+
+// ---- ERRATA 20:25 – 20:35, fig round 2: one block per ruling ----------------------------------
+
+/** Weld by position (µm) and count the edges only one triangle uses — the holes in a surface. */
+function openEdges(g: THREE.BufferGeometry, keep?: (p: THREE.Vector3) => boolean): THREE.Vector3[][] {
+  const pos = g.getAttribute('position');
+  const idx = g.getIndex();
+  const n = idx ? idx.count : pos.count;
+  const at = (k: number) => (idx ? idx.getX(k) : k);
+  const key = (i: number) => `${Math.round(pos.getX(i) * 1e6)},${Math.round(pos.getY(i) * 1e6)},${Math.round(pos.getZ(i) * 1e6)}`;
+  const count = new Map<string, { c: number; a: number; b: number }>();
+  for (let t = 0; t < n; t += 3) {
+    const v = [at(t), at(t + 1), at(t + 2)];
+    for (let e = 0; e < 3; e += 1) {
+      const a = v[e]; const b = v[(e + 1) % 3];
+      const ka = key(a); const kb = key(b);
+      if (ka === kb) continue;
+      const k = ka < kb ? `${ka}|${kb}` : `${kb}|${ka}`;
+      const prev = count.get(k);
+      count.set(k, { c: (prev?.c ?? 0) + 1, a, b });
+    }
+  }
+  const out: THREE.Vector3[][] = [];
+  const P = (i: number) => new THREE.Vector3(pos.getX(i), pos.getY(i), pos.getZ(i));
+  for (const { c, a, b } of count.values()) {
+    if (c !== 1) continue;
+    if (keep && keep(P(a)) && keep(P(b))) continue;
+    out.push([P(a), P(b)]);
+  }
+  return out;
+}
+
+/** Coincident vertices whose skin weights differ: the cracks any pose would open. */
+function weightSeams(g: THREE.BufferGeometry): number {
+  const pos = g.getAttribute('position');
+  const si = g.getAttribute('skinIndex');
+  const sw = g.getAttribute('skinWeight');
+  const sig = new Map<string, Set<string>>();
+  for (let i = 0; i < pos.count; i += 1) {
+    const k = `${Math.round(pos.getX(i) * 1e6)},${Math.round(pos.getY(i) * 1e6)},${Math.round(pos.getZ(i) * 1e6)}`;
+    const w: Record<number, number> = {};
+    for (let j = 0; j < 4; j += 1) {
+      const wt = sw.getComponent(i, j);
+      if (wt > 0) w[si.getComponent(i, j)] = (w[si.getComponent(i, j)] ?? 0) + wt;
+    }
+    const s = Object.keys(w).sort().map((b) => `${b}:${w[+b].toFixed(6)}`).join(',');
+    const set = sig.get(k) ?? new Set<string>();
+    set.add(s);
+    sig.set(k, set);
+  }
+  let n = 0;
+  for (const s of sig.values()) if (s.size > 1) n += 1;
+  return n;
+}
+
+describe('ERRATA 20:26 — a 7-ring sine head, and every chain end closed', () => {
+  it('lays the head on r = r50·sin(πt)^0.6, floored at the chin and crown radii', () => {
+    const rig = createRig(CALLER);
+    const head = planRings(rig, CALLER, 'torso').filter((r) => r.bone === 'head');
+    expect(head.map((r) => r.t)).toEqual([0, 1 / 6, 2 / 6, 3 / 6, 4 / 6, 5 / 6, 1]);
+    const [r0, r50, r100] = CALLER.rings.head!;
+    const law = (t: number) => Math.max(r50 * Math.sin(Math.PI * t) ** 0.6, t <= 0.5 ? r0 : r100);
+    for (const r of head) expect(r.r, `t ${r.t}`).toBeCloseTo(law(r.t), 12);
+    // Measured: 0.050, 0.057069, 0.079348, 0.0865, 0.079348, 0.057069, 0.044.
+    expect(head.map((r) => +r.r.toFixed(6))).toEqual([0.05, 0.057069, 0.079348, 0.0865, 0.079348, 0.057069, 0.044]);
+    // POSITIVE CONTROL: §2.3's linear law gives a different head at the same t (the double cone).
+    expect(radiusAt(CALLER.rings.head!, 2 / 6)).toBeCloseTo(0.074333, 6);
+    expect(Math.abs(radiusAt(CALLER.rings.head!, 2 / 6) - head[2].r)).toBeGreaterThan(0.003);
+    expect(HEAD_SIDES).toBe(6);       // the hex was kept: see the commit's hex-vs-octagon frames
+  });
+
+  it('closes every chain end, so each tube is watertight and no pose can open a seam', () => {
+    for (const spec of [CALLER, AUDITOR]) {
+      const rig = createRig(spec);
+      for (const chain of CHAIN_NAMES) {
+        const g = chainGeometry(rig, spec, chain as ChainName).geometry;
+        expect(openEdges(g), `${spec.id}.${chain}`).toHaveLength(0);
+        expect(weightSeams(g), `${spec.id}.${chain} seams`).toBe(0);
+        // POSITIVE CONTROL: the same tube without its two end fans is open by two hex rims.
+        expect(openEdges(chainGeometry(rig, spec, chain as ChainName, { caps: false }).geometry)).toHaveLength(12);
+      }
+      for (const side of ['L', 'R'] as const) {
+        expect(openEdges(thumbGeometry(rig, side).geometry), `${spec.id}.thumb${side}`).toHaveLength(0);
+        // fig2's thumb left its root open inside the mitten: 6 edges; with no caps, 12.
+        expect(openEdges(thumbGeometry(rig, side, { caps: false }).geometry)).toHaveLength(12);
+      }
+    }
+  });
+
+  it('weights each end fan\'s centre 1.0 to the end bone', () => {
+    const rig = createRig(CALLER);
+    const head = rig.boneIndex.head;
+    const g = chainGeometry(rig, CALLER, 'torso').geometry;
+    const pos = g.getAttribute('position');
+    const si = g.getAttribute('skinIndex');
+    const sw = g.getAttribute('skinWeight');
+    const top = planRings(rig, CALLER, 'torso').at(-1)!;
+    let n = 0;
+    for (let i = 0; i < pos.count; i += 1) {
+      if (pos.getY(i) <= top.center.y + 1e-6) continue;     // above the crown ring: the apex
+      n += 1;
+      expect(si.getComponent(i, 0)).toBe(head);
+      expect(sw.getComponent(i, 0)).toBe(1);
+      expect(sw.getComponent(i, 1)).toBe(0);
+    }
+    expect(n).toBe(6);                                        // one apex vertex per fan facet
+    // The clavicle's ROOT fan: its rim keeps the ring's 50/50 with the chest (watertight, above)
+    // and its centre is 1.0 to the clavicle.
+    const arm = chainGeometry(rig, CALLER, 'armL').geometry;
+    const root = planRings(rig, CALLER, 'armL')[0];
+    expect(root.w1).toBe(0.5);
+    const ap = arm.getAttribute('position');
+    const ai = arm.getAttribute('skinIndex');
+    const aw = arm.getAttribute('skinWeight');
+    let apex = 0;
+    for (let i = 0; i < ap.count; i += 1) {
+      const p = new THREE.Vector3(ap.getX(i), ap.getY(i), ap.getZ(i));
+      const d = p.clone().sub(root.center);
+      // on the ring's axis and within its radius: the fan's centre (the shoulder ring's ±X
+      // vertices also lie on this axis line, a clavicle's length away)
+      if (d.length() < 1e-9 || d.length() > root.r || Math.abs(d.dot(root.a1)) > 1e-6 || Math.abs(d.dot(root.a2)) > 1e-6) continue;
+      apex += 1;
+      expect(ai.getComponent(i, 0)).toBe(rig.boneIndex.clavL);
+      expect(aw.getComponent(i, 0)).toBe(1);
+    }
+    expect(apex).toBe(6);
+  });
+
+  it('keeps fig2\'s raised fan: a flat fan to the ring centre draws the crown and mitten rims', () => {
+    const rig = createRig(CALLER);
+    const drawn = (apex?: { start: number; end: number }) => {
+      let n = 0;
+      for (const chain of CHAIN_NAMES) {
+        n += hardEdges(chainGeometry(rig, CALLER, chain as ChainName, { apex }).geometry, FIGURE_EDGE_DEG)
+          .stats.dihedrals.filter((d) => d > FIGURE_EDGE_DEG).length;
+      }
+      return n;
+    };
+    const raised = drawn();
+    const flat = drawn({ start: 0, end: 0 });
+    // Measured: the flat fans add 18 drawn rim edges (6 at the crown, 6 at each mitten tip).
+    expect(flat - raised).toBe(18);
+  });
+});
+
+describe('ERRATA 20:25 — the Caller\'s bob is a shell on the head\'s own ladder', () => {
+  const meshOf = (f: PaperFigure, n: string) => f.root.getObjectByName(`${f.spec.id}.${n}`) as THREE.Mesh;
+
+  it('offsets every head ring 12 mm, widens X by 8 %, and cuts at the chin and the fringe', () => {
+    const rings = shellRings();
+    expect(rings).toHaveLength(8);
+    expect(rings[0].y).toBeCloseTo(SHELL.hemY, 12);                    // the hem: chin level
+    expect(rings.find((r) => r.t === FRINGE_T)!.y).toBeCloseTo(FRINGE_Y, 12);
+    expect(FRINGE_T).toBeCloseTo(0.675, 12);
+    const crownY = 0.24 - HEAD_CENTRE_Y;
+    expect(rings.at(-1)!.y).toBeCloseTo(crownY + 0.012, 12);           // lifted clear of the crown
+    const cos30 = Math.cos(Math.PI / 6);
+    for (const r of rings) {
+      expect(r.rx).toBeCloseTo(1.08 * (r.r + 0.012), 12);
+      expect(r.rz * cos30 - 0.86 * r.r * cos30).toBeCloseTo(0.012, 12);  // 12 mm on the flats
+      expect(r.r).toBeCloseTo(headSurfaceR(r.y - (r.t === 1 ? 0.012 : 0)), 12);
+    }
+  });
+
+  it('shows the face below the fringe and closes every cut back onto the head', () => {
+    const g = hairMesh().geometry;
+    const pos = g.getAttribute('position');
+    let front = 0;
+    let hem = 0;
+    let minY = Infinity;
+    for (let i = 0; i < pos.count; i += 1) {
+      const y = pos.getY(i); const z = pos.getZ(i);
+      minY = Math.min(minY, y);
+      if (y < FRINGE_Y - 1e-6 && z > 1e-6) front += 1;
+      if (Math.abs(y - SHELL.hemY) < 1e-6 && z < -0.04) hem += 1;
+    }
+    expect(front).toBe(0);                                  // nothing in front, below the fringe
+    expect(minY).toBeCloseTo(SHELL.hemY, 6);
+    expect(hem).toBeGreaterThan(0);                         // the back runs down to chin level
+    // Every open edge of the bob lies ON the head surface (2 mm inside it), so card meets skin
+    // with no gap to see through.
+    const onHead = (p: THREE.Vector3) =>
+      Math.abs(Math.hypot(p.x, p.z / 0.86) - (headSurfaceR(p.y) - SHELL.inset)) < 1e-6;
+    expect(openEdges(g).length).toBeGreaterThan(0);
+    expect(openEdges(g, onHead)).toHaveLength(0);
+    // POSITIVE CONTROL for `onHead`: the shell's own ridge is NOT on the head.
+    expect(onHead(shellPoint(shellRings()[3], 0))).toBe(false);
+  });
+
+  it('seats the cups on the shell at ear height and runs the band at the shell + 1 mm', () => {
+    const c = createFigure(CALLER, mats) as PaperFigure;
+    for (const [n, s] of [['cupL', 1], ['cupR', -1]] as const) {
+      const g = meshOf(c, n).geometry;
+      g.computeBoundingBox();
+      const b = g.boundingBox!;
+      const inner = s > 0 ? b.min.x : -b.max.x;
+      expect(inner, n).toBeCloseTo(shellRidgeX(CUP.y) - CUP_SINK, 4);          // float32
+      expect(b.getCenter(new THREE.Vector3()).y).toBeCloseTo(CUP.y, 6);
+    }
+    expect(shellRidgeX(CUP.y)).toBeCloseTo(0.10524, 4);      // measured: 0.10524
+    const path = bandPath(BAND.proud);
+    expect(path[0].distanceTo(new THREE.Vector3(shellRidgeX(CUP.y), CUP.y, 0))).toBeCloseTo(BAND.proud, 9);
+    const g = meshOf(c, 'band').geometry;
+    g.computeBoundingBox();
+    // Over the crown fan's apex: apex + 1 mm (mitred) + the 12 mm tube.
+    expect(g.boundingBox!.max.y).toBeGreaterThan(shellApex().y + BAND.proud + BAND.tube - 1e-6);
+    expect(g.boundingBox!.max.y).toBeLessThan(shellApex().y + 1.1 * BAND.proud + BAND.tube + 1e-6);
+    // The band is closed too.
+    expect(openEdges(g)).toHaveLength(0);
+    c.dispose();
+  });
+
+  it('scores both cut edges: the fringe (16) and the new hem (16), so the Caller is 164', () => {
+    const c = createFigure(CALLER, mats) as PaperFigure;
+    expect(SCORE).toEqual({ fringe: 16, hem: 16, band: 12 });
+    expect(c.scoreSegments).toBe(148 + SCORE.hem);
+    c.dispose();
+  });
+});
+
+describe('ERRATA 20:27 — the Auditor\'s crossed arms', () => {
+  const cam = (id: 'K0' | 'K2') => {
+    const k = KEYS[id];
+    const cm = new THREE.PerspectiveCamera(50, 1440 / 900, 0.05, 1000);
+    cm.filmGauge = FILM_GAUGE;
+    cm.position.set(...k.pos);
+    cm.setFocalLength(k.f);
+    cm.lookAt(...k.look);
+    cm.updateMatrixWorld(true);
+    return cm;
+  };
+  /** Inside the torso's hex tubes (pelvis, spine, chest) as posed. */
+  const insideTorso = (f: PaperFigure, p: THREE.Vector3): boolean => {
+    for (const b of ['pelvis', 'spine', 'chest'] as const) {
+      const q = p.clone().applyMatrix4(new THREE.Matrix4().copy(f.rig.bones[b].matrixWorld).invert());
+      const t = q.y / f.rig.segment[b].len;
+      if (t < (b === 'pelvis' ? -0.5 : 0) || t > 1) continue;
+      const ap = f.rig.ringRadius(b, Math.min(Math.max(t, 0), 1)) * Math.cos(Math.PI / 6);
+      let inside = true;
+      for (let k = 0; k < 6; k += 1) {
+        const a = (k + 0.5) * Math.PI / 3;
+        if (q.x * Math.cos(a) + q.z * Math.sin(a) > ap) { inside = false; break; }
+      }
+      if (inside) return true;
+    }
+    return false;
+  };
+  const handSamples = (f: PaperFigure, s: 'L' | 'R'): THREE.Vector3[] => {
+    const bone = s === 'L' ? 'handL' : 'handR';
+    const out: THREE.Vector3[] = [];
+    for (const t of [0, 0.25, 0.5, 0.75, 1]) {
+      const r = f.rig.ringRadius(bone, t);
+      for (let k = 0; k < 6; k += 1) {
+        const a = (k * Math.PI) / 3;
+        out.push(new THREE.Vector3(Math.cos(a) * r, -t * f.rig.segment[bone].len, Math.sin(a) * r * 0.45)
+          .applyMatrix4(f.rig.bones[bone].matrixWorld));
+      }
+    }
+    return out;
+  };
+  const grade = (f: PaperFigure, T: number, id: 'K0' | 'K2') => {
+    f.setTime(T);
+    f.root.updateMatrixWorld(true);
+    const c = cam(id);
+    const W = (b: 'forearmL' | 'forearmR' | 'handL' | 'handR') => new THREE.Vector3().setFromMatrixPosition(f.rig.bones[b].matrixWorld);
+    const ang = (s: 'L' | 'R') => {
+      const a = W(`forearm${s}`).project(c); const b = W(`hand${s}`).project(c);
+      return THREE.MathUtils.radToDeg(Math.atan2(Math.abs((b.y - a.y) * 450), Math.abs((b.x - a.x) * 720)));
+    };
+    const inv = new THREE.Matrix4().copy(f.rig.bones.chest.matrixWorld).invert();
+    return {
+      L: ang('L'), R: ang('R'),
+      wxL: W('handL').applyMatrix4(inv).x, wxR: W('handR').applyMatrix4(inv).x,
+      handIn: [...handSamples(f, 'L'), ...handSamples(f, 'R')].filter((p) => insideTorso(f, p)).length,
+    };
+  };
+
+  it('projects both forearms within ±15° of horizontal at K0 and K2, wrists past the midline', () => {
+    const f = auditor();
+    for (const [T, id] of [[0, 'K0'], [19.2, 'K2']] as const) {
+      const g = grade(f, T, id);
+      expect(g.L, `${id} L`).toBeLessThanOrEqual(15);
+      expect(g.R, `${id} R`).toBeLessThanOrEqual(15);
+      expect(g.wxL, `${id} wristL`).toBeLessThan(0);          // his left wrist on his right
+      expect(g.wxR, `${id} wristR`).toBeGreaterThan(0);
+      expect(g.handIn, `${id} hands in torso`).toBe(0);
+    }
+    // Measured: K0 11.2° / 10.5°, K2 1.4° / 7.8° (L / R); each wrist 0.022 m past the midline.
+    // POSITIVE CONTROL — the ruling's own numbers on this rig fail its own grade: 27.2° / 25.6°
+    // at K0 (27.3° / 29.9° at K2), and each wrist stops 0.065 m short of the midline.
+    f.setRest({ ...AUDITOR_REST, bones: { ...AUDITOR_REST.bones, ...AUDITOR_ARMS_AS_WRITTEN } });
+    const bad = grade(f, 0, 'K0');
+    expect(bad.L).toBeGreaterThan(15);
+    expect(bad.R).toBeGreaterThan(15);
+    expect(bad.wxL).toBeGreaterThan(0.05);
+    expect(bad.wxR).toBeLessThan(-0.05);
+    f.dispose();
+  });
+
+  it('keeps upperArm X −20 and hand Y ±25 exactly, and starts the hips move from them', () => {
+    expect(AUDITOR_REST.bones.upperArmL![0]).toBe(-20);
+    expect(AUDITOR_REST.bones.upperArmR![0]).toBe(-20);
+    expect(AUDITOR_REST.bones.handL![1]).toBe(25);
+    expect(AUDITOR_REST.bones.handR![1]).toBe(-25);
+    const moves = auditorMoves();
+    const at = (T: number) => evalPose(AUDITOR_REST, moves, T).bones;
+    for (const b of ['upperArmL', 'upperArmR', 'forearmL', 'forearmR'] as const) {
+      expect(at(19.3).get(b), `${b} @19.3`).toEqual(AUDITOR_REST.bones[b]);
+      const end = at(22.85).get(b)!;
+      for (let i = 0; i < 3; i += 1) expect(end[i], `${b}[${i}] @22.85`).toBeCloseTo(HIPS_ABS[b][i], 9);
+    }
+    // the cascade is unchanged: forearm first, upper arm +0.54
+    const fore = moves.find((m) => m.id === 'auditor.hips.fore')!;
+    const upper = moves.find((m) => m.id === 'auditor.hips.upper')!;
+    expect([fore.t0, fore.t1, upper.t0, upper.t1]).toEqual([19.3, 22.85 - 0.54, 19.3 + 0.54, 22.85]);
+  });
+});
+
+describe('ERRATA 20:28 — the visor push is cut', () => {
+  it('runs no move on the right arm between the hips (22.85) and the phone reach (31.4)', () => {
+    const moves = auditorMoves();
+    expect(moves.map((m) => m.id)).not.toContain('auditor.visor');
+    const arm = ['upperArmR', 'forearmR', 'handR'] as const;
+    for (const m of moves) {
+      if (m.t0 >= 22.85 && m.t0 < 31.4) for (const b of arm) expect(m.bones?.[b], `${m.id}.${b}`).toBeUndefined();
+    }
+    const a = evalPose(AUDITOR_REST, moves, 22.85).bones;
+    const b = evalPose(AUDITOR_REST, moves, 31.4).bones;
+    for (const bone of arm) expect(b.get(bone), bone).toEqual(a.get(bone));
+    // and the phone reach starts from exactly there
+    const phone = moves.find((m) => m.id === 'auditor.phone')!;
+    expect(phone.t0).toBe(31.4);
+    for (const bone of ['upperArmR', 'forearmR'] as const) {
+      const from = phone.bones![bone]!.from;
+      const rest = AUDITOR_REST.bones[bone]!;
+      expect(from.map((v, i) => v + rest[i])).toEqual(a.get(bone));
+    }
+  });
+});
+
+describe('ERRATA 20:34 — the skin slot\'s grain', () => {
+  it('runs the skin at 0.8 × GRAIN.figure and every other figure slot at 1.0 ×', () => {
+    expect(SKIN_GRAIN_K).toBe(0.8);
+    for (const spec of [CALLER, AUDITOR]) {
+      const f = createFigure(spec, mats) as PaperFigure;
+      const byInk = new Map<string, Set<number>>();
+      f.root.traverse((o) => {
+        const held = (o as unknown as { material?: unknown }).material;
+        if (!held) return;
+        for (const m of Array.isArray(held) ? held : [held]) {
+          const u = (m as { uniforms?: Record<string, { value: unknown }> }).uniforms;
+          if (!u?.uGrainK || !u.uLit) continue;
+          const hex = `#${(u.uLit.value as THREE.Color).getHexString().toUpperCase()}`;
+          const set = byInk.get(hex) ?? new Set<number>();
+          set.add(u.uGrainK.value as number);
+          byInk.set(hex, set);
+        }
+      });
+      expect([...byInk.get(spec.palette.skin.toUpperCase())!]).toEqual([GRAIN.figure * 0.8]);
+      for (const [hex, set] of byInk) if (hex !== spec.palette.skin.toUpperCase()) expect([...set], hex).toEqual([GRAIN.figure]);
+      f.dispose();
+    }
+  });
+});
+
+describe('ERRATA 20:35 — the phone reach ends at the pectoral line', () => {
+  const measure = (f: PaperFigure) => {
+    f.root.updateMatrixWorld(true);
+    const facing = new THREE.Vector3(0, 0, 1).transformDirection(f.rig.bones.root.matrixWorld);
+    facing.y = 0;
+    facing.normalize();
+    const w = new THREE.Vector3().setFromMatrixPosition(f.rig.bones.handR.matrixWorld);
+    const c = new THREE.Vector3().setFromMatrixPosition(f.rig.bones.chest.matrixWorld);
+    return { y: w.y, fwd: w.clone().sub(c).dot(facing) };
+  };
+
+  it('puts the wrist at y 1.33–1.37 and 0.25 m in front of the chest, through the tap', () => {
+    const f = auditor();
+    f.setTime(31.4 + travelTime(28));
+    const end = measure(f);
+    expect(end.y).toBeGreaterThanOrEqual(1.33);
+    expect(end.y).toBeLessThanOrEqual(1.37);
+    expect(end.fwd).toBeCloseTo(0.25, 2);
+    for (let T = 35.4; T <= 35.4 + travelTime(2) + 1e-9; T += 0.04) {
+      f.setTime(T);
+      const m = measure(f);
+      expect(m.y, `T ${T.toFixed(2)}`).toBeGreaterThanOrEqual(1.33);
+      expect(m.y, `T ${T.toFixed(2)}`).toBeLessThanOrEqual(1.37);
+    }
+    // POSITIVE CONTROL for the metric: d28ecd0's end pose on this figure reproduces the art
+    // director's "wrist at y 1.253 m and 0.36 m in front of the chest" at T 35.6.
+    f.setTime(35.6);
+    const D = THREE.MathUtils.degToRad;
+    f.rig.bones.upperArmR.rotation.set(D(-34), D(16), D(22));
+    f.rig.bones.forearmR.rotation.set(D(-82 + 2 * smoothstepAt(35.6)), 0, 0);
+    f.rig.bones.handR.rotation.set(D(-2), 0, 0);
+    const old = measure(f);
+    expect(old.y).toBeCloseTo(1.253, 2);
+    expect(old.fwd).toBeCloseTo(0.36, 2);
+    f.dispose();
+  });
+
+  it('still taps at 35.4: X −2 → +2 → 0 about the re-solved end', () => {
+    const f = auditor();
+    expect(f.activeAt(35.4)).toContain('auditor.tap');
+    const moves = auditorMoves();
+    const x = (T: number) => evalPose(AUDITOR_REST, moves, T).bones.get('forearmR')![0];
+    expect(x(35.34)).toBeCloseTo(PHONE_ABS.forearmR[0], 9);
+    expect(x(35.4)).toBeCloseTo(PHONE_ABS.forearmR[0] - 2, 9);
+    expect(x(35.4 + travelTime(2) / 2)).toBeCloseTo(PHONE_ABS.forearmR[0] + 2, 9);
+    expect(x(35.4 + travelTime(2))).toBeCloseTo(PHONE_ABS.forearmR[0], 9);
+    f.dispose();
+  });
+
+  it('never puts the right mitten inside the torso on the way from hip to phone', () => {
+    const f = auditor();
+    for (let T = 31.4; T <= 35.96; T += 0.1) {
+      f.setTime(T);
+      f.root.updateMatrixWorld(true);
+      const inv = (b: 'pelvis' | 'spine' | 'chest') => new THREE.Matrix4().copy(f.rig.bones[b].matrixWorld).invert();
+      const tip = new THREE.Vector3(0, -f.rig.segment.handR.len, 0).applyMatrix4(f.rig.bones.handR.matrixWorld);
+      const wrist = new THREE.Vector3().setFromMatrixPosition(f.rig.bones.handR.matrixWorld);
+      for (const p of [tip, wrist, wrist.clone().lerp(tip, 0.5)]) {
+        for (const b of ['spine', 'chest'] as const) {
+          const q = p.clone().applyMatrix4(inv(b));
+          const t = q.y / f.rig.segment[b].len;
+          if (t < 0 || t > 1) continue;
+          expect(Math.hypot(q.x, q.z), `T ${T.toFixed(1)} ${b}`).toBeGreaterThan(f.rig.ringRadius(b, t) * Math.cos(Math.PI / 6));
+        }
+      }
+    }
+    f.dispose();
+  });
+});
+
+/** The tap's own smoothstep share at T (for the positive control's d28ecd0 forearm). */
+function smoothstepAt(T: number): number {
+  const t0 = 35.4; const t1 = 35.4 + travelTime(2) / 2;
+  const x = Math.min(Math.max((T - t0) / (t1 - t0), 0), 1);
+  return x * x * (3 - 2 * x);
 }

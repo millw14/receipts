@@ -13,18 +13,21 @@
  * `buildPaper` parents them to one `headCentre` Object3D at bone-local (0, 0.11, 0) instead of
  * to the bone. `HEAD_CENTRE_Y` is that 0.11.
  *
- * THE CALLER'S HAIR is caller.svg's "HAIR — bob + fringe": a SIDE profile (z, y) extruded
- * 0.200 along X — not, as first built, a front profile extruded along Z, which from any angle
- * but dead front is a 0.21 × 0.29 × 0.20 crate. A straight side extrusion is a slab that
- * covers the face as well as the cheeks, so the slab is cut in three along X: two CHEEK PANELS
- * (|x| ≥ `FACE_WINDOW`) carry the whole profile down to the jaw, and a CAP between them carries
- * only the part above the fringe edge and behind the face, so the face plane shows below the
- * fringe. The panels' two side faces are chamfered 6 mm, so the slab edges catch the light as
- * cut card; the cap is 6 mm wider than the window so it fills the panels' inner chamfers and
- * no two surfaces are coplanar.
+ * THE CALLER'S HAIR is ERRATA 20:25's SHELL on the head's own ring ladder — not §2.1's extruded
+ * side profile, which (built exactly, in fig2) rendered as a drum lying on its side from every
+ * view but dead front and dead side: "a robot with a can for a head". Every head ring from the
+ * chin to the crown is offset 12 mm out (on the flats front and back; the crown ring is lifted
+ * 12 mm too) and the shell is widened 8 % across X, so the bob is fuller at the cheeks than it
+ * is deep. Behind the ear plane (z 0, the hex's ±X vertices) it runs down to chin level and is
+ * cut straight there — the hem; in front it stops at the fringe line, a ring of its own at
+ * centre +0.052 — so the face shows below the fringe. The three cuts (hem, fringe, and the two
+ * vertical cuts in the ear plane between them) are closed back to the head surface by rim
+ * strips, so the bob reads as card with thickness, never as a hollow can. Same section as the
+ * head (`HEAD_SIDES`), and the crown closes with the head's own raised fan.
  *
- * THE AUDITOR'S HAIR is auditor.svg's "HAIR — crop (derived)": the same construction, one
- * piece, no face window (the crop's own lower edge runs from the temple back to the nape).
+ * THE AUDITOR'S HAIR is auditor.svg's "HAIR — crop (derived)": a side profile extruded along X
+ * with chamfered side faces, one piece (the crop's own lower edge runs from the temple back to
+ * the nape; ERRATA 20:25 re-ruled only the Caller's bob, and his crop sits inside the visor).
  * Extruded 0.162 along X, NOT the sheet's 0.195 — measured, not chosen: the crop sits inside
  * the visor ring, whose outer wall is r 0.104, and a 0.195 slab's back corners at the ring's
  * height (|z| 0.069) reach r 0.111 even after the chamfer, so four dark tabs stuck out through
@@ -34,47 +37,115 @@
  */
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import type { Slot } from './cast';
+import { CALLER_RINGS, HEAD_Z_SCALE, RING_T, SEGMENT, headRadiusAt, type Slot } from './cast';
 import { DEG, type Rig } from './rig';
+import { CAP_APEX, HEAD_SIDES } from './skin';
 
 /** §2.2: "head 0.24 (centre +0.11)". Every head accessory below is authored about it. */
 export const HEAD_CENTRE_Y = 0.11;
 
-/** §2.3: the bob is 0.20 m thick — the LATERAL extrusion (caller.svg note 13). */
-export const HAIR_THICK = 0.20;
-/** §2.3: "fringe edge at head-local y +0.052" — centre-relative. */
+/** §2.3: "fringe edge at head-local y +0.052" — centre-relative. ERRATA 20:25's fringe cut. */
 export const FRINGE_Y = 0.052;
-/** The fringe edge's forward reach, caller.svg's profile point 0. */
-export const FRINGE_Z = 0.072;
-/** Half-width of the face window between the two cheek panels. The face's front flat is
- *  ±0.042 at mid-face; 0.058 frames it with the hex's two oblique faces. */
-export const FACE_WINDOW = 0.058;
-/** The 6 mm chamfer on the hair slab's side faces. */
+/** The 6 mm chamfer on the crop slab's side faces. */
 export const HAIR_CHAMFER = 0.006;
 
 /**
- * caller.svg "HAIR — bob + fringe", side profile, (z, y) metres about the head centre, z
- * forward. 16 points, read off the sheet's 1:2 path (1 unit = 2 mm, centre at (119.5, 531)).
- * Point 0 is the fringe edge; the crown is +0.142 (crown +0.130 + the 0.012 shell); the bob
- * ends at chin level, −0.110, behind the jaw.
+ * ERRATA 20:25's shell: 12 mm off the head, 8 % wider across X, hem at chin level (centre
+ * −0.110), cut at the ear plane (z 0). `inset` is how far inside the head surface the rim
+ * strips end, so no sliver of background shows where card meets skin.
  */
-export const HAIR_PROFILE: ReadonlyArray<readonly [number, number]> = [
-  [0.072, 0.052], [0.070, 0.090], [0.056, 0.122], [0.026, 0.140],
-  [-0.010, 0.142], [-0.044, 0.132], [-0.070, 0.108], [-0.082, 0.070],
-  [-0.086, 0.010], [-0.085, -0.050], [-0.083, -0.110], [-0.030, -0.114],
-  [0.012, -0.112], [0.034, -0.070], [0.052, -0.010], [0.065, 0.028],
-];
+export const SHELL = { offset: 0.012, widenX: 1.08, hemY: -0.110, earZ: 0, inset: 0.002 } as const;
+
+/** The Caller's head segment (§2.2: 0.24) — the shell is authored on her ladder. */
+const HEAD_LEN = SEGMENT.head.len;
+const HEAD_RINGS = CALLER_RINGS.head;
+
+/** Centre-relative y of a head ring at fraction `t` of the head bone. */
+export const headRingY = (t: number): number => t * HEAD_LEN - HEAD_CENTRE_Y;
+
+/** The fringe line's fraction of the head bone: (0.11 + 0.052) / 0.24 = 0.675. */
+export const FRINGE_T = (HEAD_CENTRE_Y + FRINGE_Y) / HEAD_LEN;
 
 /**
- * The CAP between the cheek panels: the profile's crown and back (points 0–11), closed through
- * the inside of the head to the underside of the fringe. Its two interior edges run inside the
- * head ovoid (checked against the ring radii at y −0.114, −0.05 and +0.052), so only the
- * fringe's 2 cm lip and the bob's hem at the nape are seen from below.
+ * The head SURFACE's ring radius (circumradius, before the Z squash) at centre-relative `y`:
+ * piecewise-linear between the 7 head rings, because the faces between rings are planar.
  */
-export const HAIR_CAP_PROFILE: ReadonlyArray<readonly [number, number]> = [
-  ...HAIR_PROFILE.slice(0, 12),
-  [-0.012, FRINGE_Y],
-];
+export function headSurfaceR(y: number): number {
+  const ts = RING_T[7];
+  const ys = ts.map(headRingY);
+  if (y <= ys[0]) return headRadiusAt(HEAD_RINGS, 0);
+  for (let i = 0; i + 1 < ts.length; i += 1) {
+    if (y <= ys[i + 1]) {
+      const k = (y - ys[i]) / (ys[i + 1] - ys[i]);
+      return headRadiusAt(HEAD_RINGS, ts[i]) + k * (headRadiusAt(HEAD_RINGS, ts[i + 1]) - headRadiusAt(HEAD_RINGS, ts[i]));
+    }
+  }
+  return headRadiusAt(HEAD_RINGS, 1);
+}
+
+export interface ShellRing {
+  t: number;
+  /** Centre-relative y. */
+  y: number;
+  /** The head's own ring radius here. */
+  r: number;
+  /** The shell's half-width along X (its ±X vertex) and its radius along Z before cos(π/n). */
+  rx: number;
+  rz: number;
+}
+
+/**
+ * The shell's rings, chin to crown: the 7 head rings plus one at the fringe line. The crown
+ * ring is lifted by the offset so the shell clears the head's own crown fan.
+ */
+export function shellRings(sides = HEAD_SIDES): ShellRing[] {
+  const ts = [...RING_T[7].filter((t) => t < FRINGE_T), FRINGE_T, ...RING_T[7].filter((t) => t > FRINGE_T)];
+  return ts.map((t) => {
+    const y0 = headRingY(t);
+    const r = headSurfaceR(y0);
+    return {
+      t,
+      y: y0 + (t === 1 ? SHELL.offset : 0),
+      r,
+      rx: SHELL.widenX * (r + SHELL.offset),
+      // On the flats (front and back) the offset is exactly `SHELL.offset`.
+      rz: HEAD_Z_SCALE * r + SHELL.offset / Math.cos(Math.PI / sides),
+    };
+  });
+}
+
+/** Vertex `k` of a shell ring (k 0 at +X, rising through +Z — the front — like the head). */
+export function shellPoint(ring: ShellRing, k: number, sides = HEAD_SIDES, proud = 0): THREE.Vector3 {
+  const a = (k / sides) * Math.PI * 2;
+  return new THREE.Vector3(Math.cos(a) * (ring.rx + proud), ring.y, Math.sin(a) * (ring.rz + proud));
+}
+
+/** A point on the head SURFACE at centre-relative y, bearing k, `SHELL.inset` inside it. */
+function headInner(y: number, k: number, sides: number): THREE.Vector3 {
+  const a = (k / sides) * Math.PI * 2;
+  const r = headSurfaceR(y) - SHELL.inset;
+  return new THREE.Vector3(Math.cos(a) * r, y, Math.sin(a) * r * HEAD_Z_SCALE);
+}
+
+/** The shell's crown apex: the head's own raised fan (`CAP_APEX.end` of the crown radius). */
+export function shellApex(sides = HEAD_SIDES): THREE.Vector3 {
+  const rings = shellRings(sides);
+  const c = rings[rings.length - 1];
+  return new THREE.Vector3(0, c.y + CAP_APEX.end * c.rx, 0);
+}
+
+/** The shell's ridge half-width (its ±X vertex) at centre-relative y — where cups and band sit. */
+export function shellRidgeX(y: number, sides = HEAD_SIDES): number {
+  const rings = shellRings(sides);
+  if (y <= rings[0].y) return rings[0].rx;
+  for (let i = 0; i + 1 < rings.length; i += 1) {
+    if (y <= rings[i + 1].y) {
+      const k = (y - rings[i].y) / (rings[i + 1].y - rings[i].y);
+      return rings[i].rx + k * (rings[i + 1].rx - rings[i].rx);
+    }
+  }
+  return rings[rings.length - 1].rx;
+}
 
 /** auditor.svg "HAIR — crop (derived)", side profile, (z, y) about the centre. 14 points. */
 export const CROP_PROFILE: ReadonlyArray<readonly [number, number]> = [
@@ -86,10 +157,14 @@ export const CROP_PROFILE: ReadonlyArray<readonly [number, number]> = [
 /** The crop's X extrusion — see the header for why it is not the sheet's 0.195. */
 export const CROP_THICK = 0.162;
 
-/** §2.3's headphone row: cylinders r 0.050 × 0.030 at head-local (±0.093, +0.004, 0). */
-export const CUP = { r: 0.050, h: 0.030, x: 0.093, y: 0.004 } as const;
-/** §2.3: "a half-torus band, tube r 0.012, major r 0.098". */
-export const BAND = { tube: 0.012, major: 0.098 } as const;
+/** §2.3's headphone row: cylinders r 0.050 × 0.030 at head-local y +0.004 (ear height). */
+export const CUP = { r: 0.050, h: 0.030, y: 0.004 } as const;
+/** How far a cup's inner face sinks into the shell's ridge, so no hairline shows between. */
+export const CUP_SINK = 0.002;
+/** ERRATA 20:25: "the headphone cups sit at ear height on the shell's surface". Centre |x|. */
+export const cupCentreX = (): number => shellRidgeX(CUP.y) - CUP_SINK + CUP.h / 2;
+/** §2.3's band tube r 0.012; ERRATA 20:25: its path is the shell's radius + 1 mm. */
+export const BAND = { tube: 0.012, proud: 0.001 } as const;
 
 /**
  * §2.3's visor row, plus auditor.svg's derived vertical placement (§2.3 gives none): the ring's
@@ -161,16 +236,65 @@ function sideExtrude(
   return g;
 }
 
-/** The Caller's bob: two chamfered cheek panels and the cap between them, one geometry. */
-export function hairMesh(): THREE.Mesh {
-  const half = HAIR_THICK / 2;
-  const parts = [
-    sideExtrude(HAIR_PROFILE, FACE_WINDOW, half, HAIR_CHAMFER),
-    sideExtrude(HAIR_PROFILE, -half, -FACE_WINDOW, HAIR_CHAMFER),
-    sideExtrude(HAIR_CAP_PROFILE, -(FACE_WINDOW + HAIR_CHAMFER), FACE_WINDOW + HAIR_CHAMFER, 0),
-  ];
-  const g = mergeGeometries(parts, false)!;
-  for (const p of parts) p.dispose();
+/** Push a triangle with its winding turned so its normal faces `ref`. */
+function triOut(pos: number[], idx: number[], p0: THREE.Vector3, p1: THREE.Vector3, p2: THREE.Vector3, ref: THREE.Vector3) {
+  const n = p1.clone().sub(p0).cross(p2.clone().sub(p0));
+  if (n.lengthSq() < 1e-16) return;
+  const base = pos.length / 3;
+  const pts = n.dot(ref) >= 0 ? [p0, p1, p2] : [p0, p2, p1];
+  for (const p of pts) pos.push(p.x, p.y, p.z);
+  idx.push(base, base + 1, base + 2);
+}
+
+/**
+ * The Caller's bob (ERRATA 20:25): the shell, its crown fan, and the rim strips that close the
+ * hem, the fringe and the two ear-plane cuts back to the head. One flat-shaded geometry.
+ */
+export function hairMesh(sides = HEAD_SIDES): THREE.Mesh {
+  const rings = shellRings(sides);
+  const fi = rings.findIndex((r) => r.t === FRINGE_T);
+  const half = sides / 2;
+  const pos: number[] = [];
+  const idx: number[] = [];
+  const P = (j: number, k: number) => shellPoint(rings[j], k, sides);
+  const I = (j: number, k: number) => headInner(rings[j].y, k, sides);
+  const radial = (a: THREE.Vector3, b: THREE.Vector3, c: THREE.Vector3) => {
+    const m = a.clone().add(b).add(c).multiplyScalar(1 / 3);
+    return new THREE.Vector3(m.x, 0, m.z);
+  };
+  // The shell: the back half (faces k ≥ n/2) from the hem up, the front half from the fringe.
+  for (let j = 0; j + 1 < rings.length; j += 1) {
+    for (let k = 0; k < sides; k += 1) {
+      const front = k < half;
+      if (front && j < fi) continue;
+      const a = P(j, k); const b = P(j, k + 1); const c = P(j + 1, k); const d = P(j + 1, k + 1);
+      triOut(pos, idx, a, c, b, radial(a, b, c));
+      triOut(pos, idx, b, c, d, radial(b, c, d));
+    }
+  }
+  // The crown: the head's raised fan.
+  const top = rings.length - 1;
+  const apex = shellApex(sides);
+  for (let k = 0; k < sides; k += 1) triOut(pos, idx, P(top, k), P(top, k + 1), apex, new THREE.Vector3(0, 1, 0));
+  // Rims. The hem (back half of ring 0) and the fringe (front half of the fringe ring) face down.
+  const down = new THREE.Vector3(0, -1, 0);
+  for (let k = half; k < sides; k += 1) {
+    triOut(pos, idx, P(0, k), P(0, k + 1), I(0, k + 1), down);
+    triOut(pos, idx, P(0, k), I(0, k + 1), I(0, k), down);
+  }
+  for (let k = 0; k < half; k += 1) {
+    triOut(pos, idx, P(fi, k), P(fi, k + 1), I(fi, k + 1), down);
+    triOut(pos, idx, P(fi, k), I(fi, k + 1), I(fi, k), down);
+  }
+  // The ear-plane cuts, hem to fringe, at k 0 (+X) and k n/2 (−X): the back half's front face.
+  const fwd = new THREE.Vector3(0, 0, 1);
+  for (const k of [0, half]) {
+    for (let j = 0; j < fi; j += 1) {
+      triOut(pos, idx, P(j, k), P(j + 1, k), I(j + 1, k), fwd);
+      triOut(pos, idx, P(j, k), I(j + 1, k), I(j, k), fwd);
+    }
+  }
+  const g = flatIndexed(pos, idx.map((_, i) => i));
   g.name = 'hair';
   const mesh = new THREE.Mesh(g);
   mesh.name = 'hair';
@@ -190,21 +314,81 @@ export function cropMesh(): THREE.Mesh {
 export function cupMesh(side: 1 | -1): THREE.Mesh {
   const g = new THREE.CylinderGeometry(CUP.r, CUP.r, CUP.h, 10, 1);
   g.rotateZ(Math.PI / 2);                 // the cylinder's axis is +Y by default
-  g.translate(CUP.x * side, CUP.y, 0);
+  g.translate(cupCentreX() * side, CUP.y, 0);
   const mesh = new THREE.Mesh(g);
   mesh.name = `cup${side > 0 ? 'L' : 'R'}`;
   return mesh;
 }
 
 /**
- * The band: a half torus over the crown, ear to ear in the head's own XY plane — the torus's
- * own arc already runs x +R → −R over y ≥ 0. (The first build turned it 90° about Y, which
- * ran it front to back.) At major r 0.098 its top is at +0.114, inside the bob's +0.142 crown,
- * so the band is a SCORE line on the hair (`buildPaper`'s band arc) more than a mesh.
+ * ERRATA 20:25's band path, in the head's z 0 plane: up the shell's +X ridge from ear height,
+ * over the crown fan's apex, down the −X ridge — every point `proud` metres out along the
+ * ridge's own outward normal (mitred at the corners). The fringe ring is skipped (it sits 2 mm
+ * above the 4/6 ring and would only add a kink).
  */
-export function bandMesh(): THREE.Mesh {
-  const g = new THREE.TorusGeometry(BAND.major, BAND.tube, 6, 12, Math.PI);
-  g.translate(0, CUP.y, 0);
+export function bandPath(proud: number, fromY: number = CUP.y, sides = HEAD_SIDES): THREE.Vector3[] {
+  const rings = shellRings(sides).filter((r) => r.y > fromY + 0.02 && r.t !== FRINGE_T);
+  const halfPts = [
+    new THREE.Vector3(shellRidgeX(fromY, sides), fromY, 0),
+    ...rings.map((r) => new THREE.Vector3(r.rx, r.y, 0)),
+    shellApex(sides),
+  ];
+  const pts = [...halfPts, ...halfPts.slice(0, -1).reverse().map((p) => new THREE.Vector3(-p.x, p.y, 0))];
+  const out: THREE.Vector3[] = [];
+  const nrm = (a: THREE.Vector3, b: THREE.Vector3) => {
+    const d = b.clone().sub(a).normalize();
+    const n = new THREE.Vector3(d.y, -d.x, 0);
+    const mid = a.clone().add(b).multiplyScalar(0.5);
+    return n.dot(mid) < 0 ? n.negate() : n;
+  };
+  for (let i = 0; i < pts.length; i += 1) {
+    const nA = i > 0 ? nrm(pts[i - 1], pts[i]) : null;
+    const nB = i + 1 < pts.length ? nrm(pts[i], pts[i + 1]) : null;
+    let n: THREE.Vector3;
+    if (nA && nB) {
+      const bis = nA.clone().add(nB).normalize();
+      n = bis.multiplyScalar(1 / Math.max(bis.dot(nA), 0.2));      // mitre
+    } else n = (nA ?? nB)!.clone();
+    out.push(pts[i].clone().addScaledVector(n, proud));
+  }
+  return out;
+}
+
+/**
+ * The band (ERRATA 20:25): a hex tube, §2.3's tube r 0.012, swept along `bandPath` at the
+ * shell's radius + 1 mm, ends closed. Its two ends run down into the cups.
+ */
+export function bandMesh(sides = HEAD_SIDES): THREE.Mesh {
+  const path = bandPath(BAND.proud, CUP.y, sides);
+  const pos: number[] = [];
+  const idx: number[] = [];
+  const Z = new THREE.Vector3(0, 0, 1);
+  const ringAt = (i: number): THREE.Vector3[] => {
+    const a = path[Math.max(i - 1, 0)];
+    const b = path[Math.min(i + 1, path.length - 1)];
+    const t = b.clone().sub(a).normalize();
+    const n = new THREE.Vector3(t.y, -t.x, 0);
+    if (n.dot(path[i]) < 0) n.negate();
+    return Array.from({ length: 6 }, (_, k) => {
+      const ang = (k / 6) * Math.PI * 2;
+      return path[i].clone().addScaledVector(n, Math.cos(ang) * BAND.tube).addScaledVector(Z, Math.sin(ang) * BAND.tube);
+    });
+  };
+  const rs = path.map((_, i) => ringAt(i));
+  for (let i = 0; i + 1 < rs.length; i += 1) {
+    const mid = path[i].clone().add(path[i + 1]).multiplyScalar(0.5);
+    for (let k = 0; k < 6; k += 1) {
+      const a = rs[i][k]; const b = rs[i][(k + 1) % 6]; const c = rs[i + 1][k]; const d = rs[i + 1][(k + 1) % 6];
+      triOut(pos, idx, a, c, b, a.clone().add(b).add(c).multiplyScalar(1 / 3).sub(mid));
+      triOut(pos, idx, b, c, d, b.clone().add(c).add(d).multiplyScalar(1 / 3).sub(mid));
+    }
+  }
+  for (const [i, j] of [[0, 1], [path.length - 1, path.length - 2]] as const) {
+    const out = path[i].clone().sub(path[j]);
+    for (let k = 0; k < 6; k += 1) triOut(pos, idx, rs[i][k], rs[i][(k + 1) % 6], path[i], out);
+  }
+  const g = flatIndexed(pos, idx.map((_, i) => i));
+  g.name = 'band';
   const mesh = new THREE.Mesh(g);
   mesh.name = 'band';
   return mesh;
