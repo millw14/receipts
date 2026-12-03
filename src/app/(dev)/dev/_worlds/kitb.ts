@@ -79,6 +79,92 @@ interface KitBHandle {
   poseAt(T: number): Record<string, number>;
   /** DESIGN §1.3's no-idle-bob claim, measured IN PAGE rather than from four stills. */
   bobProbe(ms: number): Promise<{ samples: number; maxDeltaM: number; maxYawDeltaDeg: number; moved: boolean }>;
+  /** ERRATA 21:21's "no half crosses the candle band in projection", sampled over T. */
+  crossing(o?: { t0?: number; t1?: number; dt?: number; from?: number }): CrossingReport;
+}
+
+interface CrossingReport {
+  station: string;
+  samples: number;
+  /** Samples at T ≥ `from` where some target half's projection overlaps a popped candle's. */
+  crossSamples: number;
+  /** Overlaps at T ≥ `from` with a candle element the UNBROKEN ribbon did not already touch. */
+  newCrossings: number;
+  /** The last T with any overlap at all, or null if there was none from `from` on. */
+  lastCrossT: number | null;
+  /** Every overlapping (T, half, candle element) triple at T ≥ `from`, first 40. */
+  crossings: Array<{ T: number; half: string; el: string }>;
+  /** The smallest screen gap, CSS px, between any half and any candle element at T ≥ `from`. */
+  minGapPx: number;
+  minGapAt: { T: number; half: string; el: string } | null;
+  /** The same overlap count on the UNBROKEN ribbon at `t0` (the rest pose), for reference. */
+  restOverlaps: Array<{ half: string; el: string }>;
+}
+
+// ---- 2-D convex geometry for `crossing()`: hull, separating axis, polygon gap ----------
+type P2 = [number, number];
+function hull(pts: P2[]): P2[] {
+  const p = [...pts].sort((a, b) => (a[0] - b[0]) || (a[1] - b[1]));
+  if (p.length < 3) return p;
+  const cross = (o: P2, a: P2, b: P2) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+  const lo: P2[] = [];
+  for (const q of p) {
+    while (lo.length >= 2 && cross(lo[lo.length - 2], lo[lo.length - 1], q) <= 0) lo.pop();
+    lo.push(q);
+  }
+  const up: P2[] = [];
+  for (let i = p.length - 1; i >= 0; i -= 1) {
+    const q = p[i];
+    while (up.length >= 2 && cross(up[up.length - 2], up[up.length - 1], q) <= 0) up.pop();
+    up.push(q);
+  }
+  return lo.slice(0, -1).concat(up.slice(0, -1));
+}
+/** A segment thickened to a quad of half-width `hw` (a drawn line, in CSS px). */
+function fatSegment(a: P2, b: P2, hw: number): P2[] {
+  const dx = b[0] - a[0];
+  const dy = b[1] - a[1];
+  const l = Math.hypot(dx, dy) || 1;
+  const nx = (-dy / l) * hw;
+  const ny = (dx / l) * hw;
+  const tx = (dx / l) * hw;
+  const ty = (dy / l) * hw;
+  return [
+    [a[0] - tx + nx, a[1] - ty + ny], [b[0] + tx + nx, b[1] + ty + ny],
+    [b[0] + tx - nx, b[1] + ty - ny], [a[0] - tx - nx, a[1] - ty - ny],
+  ];
+}
+function overlaps(A: P2[], B: P2[]): boolean {
+  for (const poly of [A, B]) {
+    for (let i = 0; i < poly.length; i += 1) {
+      const a = poly[i];
+      const b = poly[(i + 1) % poly.length];
+      const ax = -(b[1] - a[1]);
+      const ay = b[0] - a[0];
+      let minA = Infinity; let maxA = -Infinity; let minB = Infinity; let maxB = -Infinity;
+      for (const v of A) { const d = v[0] * ax + v[1] * ay; minA = Math.min(minA, d); maxA = Math.max(maxA, d); }
+      for (const v of B) { const d = v[0] * ax + v[1] * ay; minB = Math.min(minB, d); maxB = Math.max(maxB, d); }
+      if (maxA < minB || maxB < minA) return false;
+    }
+  }
+  return true;
+}
+function segGap(p: P2, a: P2, b: P2): number {
+  const dx = b[0] - a[0];
+  const dy = b[1] - a[1];
+  const l2 = dx * dx + dy * dy;
+  const t = l2 > 0 ? Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l2)) : 0;
+  return Math.hypot(p[0] - (a[0] + t * dx), p[1] - (a[1] + t * dy));
+}
+function polyGap(A: P2[], B: P2[]): number {
+  if (overlaps(A, B)) return 0;
+  let g = Infinity;
+  for (const [P, Q] of [[A, B], [B, A]] as const) {
+    for (const v of P) {
+      for (let i = 0; i < Q.length; i += 1) g = Math.min(g, segGap(v, Q[i], Q[(i + 1) % Q.length]));
+    }
+  }
+  return g;
 }
 
 declare global {
@@ -122,6 +208,31 @@ export default function createWorld(opts: WorldOpts): World {
     const v = Number(raw);
     return Number.isFinite(v) ? v : null;
   })();
+
+  /**
+   * `?station=px,py,pz,lx,ly,lz` — a camera position and lookAt laid over the parked key, its
+   * lens and hole untouched (kitB3). `cam3` is re-solving K4 to a raised station (pos.y ≈ 40,
+   * pitch ≈ −10°) while kitB3 lands the ribbon break, and ERRATA 21:21's "no half crosses the
+   * candle band in projection" has to hold from BOTH stations, so this harness can stand at
+   * either without waiting on `keys.ts`.
+   */
+  const station = ((): { pos: THREE.Vector3; look: THREE.Vector3 } | null => {
+    const raw = q.get('station');
+    if (!raw) return null;
+    const v = raw.split(',').map(Number);
+    if (v.length !== 6 || v.some((n) => !Number.isFinite(n))) return null;
+    return { pos: new THREE.Vector3(v[0], v[1], v[2]), look: new THREE.Vector3(v[3], v[4], v[5]) };
+  })();
+  function park(): void {
+    if (!parked) return;
+    rig.setKey(parked);
+    if (station) {
+      camera.position.copy(station.pos);
+      camera.up.set(0, 1, 0);
+      camera.lookAt(station.look);
+      camera.updateMatrixWorld(true);
+    }
+  }
 
   const m = createMats();
   attachInkTextures();
@@ -358,7 +469,7 @@ export default function createWorld(opts: WorldOpts): World {
       ctx.registry.add('PRINTER', Promise.resolve('kitb.props'));
 
       fitShadow();
-      if (parked) rig.setKey(parked);
+      park();
       applyPose(pinnedT ?? poseT);
 
       if (typeof window !== 'undefined') {
@@ -371,7 +482,7 @@ export default function createWorld(opts: WorldOpts): World {
     setTime(T: number) {
       const t = pinnedT ?? T;
       applyPose(t);
-      if (parked) rig.setKey(parked);
+      if (parked) park();
       else rig.setTime(t, mode);
       fitShadow();
     },
@@ -382,6 +493,12 @@ export default function createWorld(opts: WorldOpts): World {
     },
 
     render(r: THREE.WebGLRenderer) {
+      // ERRATA 2026-12-03 21:23: the sky dome follows the camera in x and z. At K4 (camera
+      // x −175) the origin-centred r 1900 dome falls past this pass's far plane of 2000, so
+      // the sky drew NOTHING here: the canvas stayed transparent, the page's paper showed
+      // through, and `patch()` read those pixels back as (0, 0, 0, 0) — L* 0, "ink".
+      sky.mesh.position.set(camera.position.x, 0, camera.position.z);
+      sky.mesh.updateMatrixWorld();
       const near = camera.near;
       const far = camera.far;
       camera.near = 10;
@@ -500,6 +617,127 @@ export default function createWorld(opts: WorldOpts): World {
     },
     projectWorld,
     poseAt: (T: number) => pose(T),
+    /**
+     * ERRATA 21:21, measured: re-pose the world at every `dt` from `t0` to `t1`, project the
+     * eight corners of each target half's ribbon box and of every popped candle's body and
+     * wick box (read back from the instance matrices the GPU draws, not recomputed), plus each
+     * drop line as a 1.1 device-px quad, and test every half against every candle element
+     * with a separating-axis test in CSS px. A crossing is any overlap at T ≥ `from` (the end
+     * of the flash by default, when the halves first move). The rest pose at `t0` is reported
+     * beside it, because from a raised station the UNBROKEN ribbon can already sit on a wick
+     * tip in projection, and that is the chart's design, not the snap's motion.
+     *
+     * Read-only on the page: the world is re-posed at the pinned T before it returns.
+     */
+    crossing(o = {}) {
+      const t0 = o.t0 ?? 31.3;
+      const t1 = o.t1 ?? 32.4;
+      const dt = o.dt ?? 1 / 240;
+      const from = o.from ?? 31.4;
+      const restoreT = poseT;
+      const dpr = typeof window === 'undefined' ? 1 : window.devicePixelRatio || 1;
+      const lineHw = (1.1 / dpr) / 2;
+      const proj = (v: THREE.Vector3): P2 => {
+        _v.copy(v).project(camera);
+        return [(_v.x * 0.5 + 0.5) * cssW, (-_v.y * 0.5 + 0.5) * cssH];
+      };
+      const corners = (m: THREE.Matrix4, x0: number, x1: number, y0: number, y1: number, z0: number, z1: number): P2[] => {
+        const pts: P2[] = [];
+        for (const x of [x0, x1]) for (const y of [y0, y1]) for (const z of [z0, z1]) {
+          pts.push(proj(new THREE.Vector3(x, y, z).applyMatrix4(m)));
+        }
+        return hull(pts);
+      };
+      const tapes = parts.finishTapes as { root: THREE.Object3D };
+      const halfMeshes: THREE.Mesh[] = [];
+      tapes.root.traverse((ob) => {
+        // Ribbon boxes only: the caps are `LineSegments2`, which is a Mesh too.
+        const isLine = (ob as { isLineSegments2?: boolean }).isLineSegments2 === true;
+        if ((ob as THREE.Mesh).isMesh && !isLine && ob.name.startsWith('finishTapes.target.')) halfMeshes.push(ob as THREE.Mesh);
+      });
+
+      function frame(T: number): { halves: Array<[string, P2[]]>; els: Array<[string, P2[]]> } {
+        applyPose(T);
+        scene.updateMatrixWorld(true);
+        camera.updateMatrixWorld(true);
+        const halves: Array<[string, P2[]]> = halfMeshes.map((h) => [
+          h.name.replace('finishTapes.target.', ''),
+          corners(h.matrixWorld, -0.01, 0.01, -0.06, 0.06, 0, 1),
+        ]);
+        const els: Array<[string, P2[]]> = [];
+        const c = candles;
+        if (!c) return { halves, els };
+        const im = new THREE.Matrix4();
+        const wm = new THREE.Matrix4();
+        c.root.traverse((ob) => {
+          const mesh = ob as THREE.InstancedMesh;
+          if (!mesh.isInstancedMesh) return;
+          for (let i = 0; i < mesh.count; i += 1) {
+            mesh.getMatrixAt(i, im);
+            wm.multiplyMatrices(mesh.matrixWorld, im);
+            const base = new THREE.Vector3().setFromMatrixPosition(wm);
+            if (base.y < -0.5) continue;                       // parked: not yet popped
+            els.push([`${mesh.name}#${i}`, corners(wm, -0.5, 0.5, 0, 1, -0.5, 0.5)]);
+          }
+        });
+        const drops = c.root.getObjectByName('candles.drops') as THREE.Mesh | undefined;
+        if (drops) {
+          const s = drops.geometry.attributes.instanceStart as THREE.InterleavedBufferAttribute;
+          const e = drops.geometry.attributes.instanceEnd as THREE.InterleavedBufferAttribute;
+          for (let i = 0; i < s.count; i += 1) {
+            const a = new THREE.Vector3(s.getX(i), s.getY(i), s.getZ(i)).applyMatrix4(drops.matrixWorld);
+            const b = new THREE.Vector3(e.getX(i), e.getY(i), e.getZ(i)).applyMatrix4(drops.matrixWorld);
+            if (a.y < -0.5 || a.distanceTo(b) < 1e-4) continue;
+            els.push([`drop#${i}`, fatSegment(proj(a), proj(b), lineHw)]);
+          }
+        }
+        return { halves, els };
+      }
+
+      const report: CrossingReport = {
+        station: station ? q.get('station') ?? '' : (parked ?? 'ladder'),
+        samples: 0, crossSamples: 0, newCrossings: 0, lastCrossT: null,
+        crossings: [], minGapPx: Infinity, minGapAt: null, restOverlaps: [],
+      };
+      const rest = frame(t0);
+      const restSet = new Set<string>();
+      for (const [hn, hp] of rest.halves) {
+        for (const [en, ep] of rest.els) {
+          if (!overlaps(hp, ep)) continue;
+          report.restOverlaps.push({ half: hn, el: en });
+          restSet.add(`${hn}|${en}`);
+        }
+      }
+      let lastHitT = -Infinity;
+      const n = Math.round((t1 - t0) / dt);
+      for (let k = 0; k <= n; k += 1) {
+        const T = t0 + k * dt;
+        if (T < from - 1e-9) continue;
+        const f = frame(T);
+        report.samples += 1;
+        let hit = false;
+        for (const [hn, hp] of f.halves) {
+          for (const [en, ep] of f.els) {
+            const g = polyGap(hp, ep);
+            if (g < report.minGapPx) {
+              report.minGapPx = g;
+              report.minGapAt = { T: +T.toFixed(4), half: hn, el: en };
+            }
+            if (g === 0) {
+              hit = true;
+              lastHitT = T;
+              if (!restSet.has(`${hn}|${en}`)) report.newCrossings += 1;
+              if (report.crossings.length < 40) report.crossings.push({ T: +T.toFixed(4), half: hn, el: en });
+            }
+          }
+        }
+        if (hit) report.crossSamples += 1;
+      }
+      report.lastCrossT = Number.isFinite(lastHitT) ? +lastHitT.toFixed(4) : null;
+      applyPose(pinnedT ?? restoreT);
+      scene.updateMatrixWorld(true);
+      return report;
+    },
     /**
      * The no-idle-bob measurement, IN PAGE.
      *
