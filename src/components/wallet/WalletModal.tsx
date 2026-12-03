@@ -1,10 +1,22 @@
 "use client";
 
+/**
+ * wallet/WalletModal.tsx (DESIGN §8.2, §8.5). Owner `app1`.
+ *
+ * The wallet picker is `design/Sheet.tsx` (owner `dsys`) — the one modal — not a
+ * modal of its own: it feeds up from the slot, traps focus, closes on Esc and
+ * tears off on the way out. Inside it: "Connect a wallet", rows with 32 px icon
+ * squares, and the footnote. `useWalletModal()` keeps its `{ open, close,
+ * isOpen }` API, so every caller is unchanged.
+ */
+
 import { WalletReadyState, type WalletName } from "@solana/wallet-adapter-base";
 import { useWallet } from "@solana/wallet-adapter-react";
-import { AnimatePresence, motion } from "motion/react";
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { Glyph } from "@/design/glyphs/Glyph";
+import { Sheet } from "@/design/Sheet";
 import { phantomBrowse, solflareBrowse } from "@/lib/client/links";
+import "./wallet.css";
 
 const Ctx = createContext<{ open: () => void; close: () => void; isOpen: boolean } | null>(null);
 
@@ -14,10 +26,11 @@ export function useWalletModal() {
   return c;
 }
 
+/** The three wallets we point people at, with the 2-letter mark for their square. */
 const INSTALL = [
-  { name: "Phantom", href: "https://phantom.com/download" },
-  { name: "Solflare", href: "https://solflare.com/download" },
-  { name: "Backpack", href: "https://backpack.app/download" },
+  { name: "Phantom", code: "PH", href: "https://phantom.com/download" },
+  { name: "Solflare", code: "SF", href: "https://solflare.com/download" },
+  { name: "Backpack", code: "BP", href: "https://backpack.app/download" },
 ];
 
 function isMobile() {
@@ -33,137 +46,150 @@ export function WalletModalProvider({ children }: { children: ReactNode }) {
   return (
     <Ctx.Provider value={value}>
       {children}
-      <WalletModal isOpen={isOpen} onClose={close} />
+      <Sheet open={isOpen} onClose={close} title="Connect a wallet" hideTitle size="sm" className="r-wallet-sheet">
+        <WalletPicker onDone={close} />
+      </Sheet>
     </Ctx.Provider>
   );
 }
 
-function WalletModal({ isOpen, onClose }: { isOpen: boolean; onClose: () => void }) {
+function Square({ children }: { children: ReactNode }) {
+  return (
+    <span className="r-wallet-sq" aria-hidden="true">
+      {children}
+    </span>
+  );
+}
+
+/** Rendered only while the sheet is open (Sheet returns null when closed). */
+function WalletPicker({ onDone }: { onDone: () => void }) {
   const { wallets, select, connected, connecting, wallet } = useWallet();
-  const [mobile, setMobile] = useState(false);
-  const [here, setHere] = useState("");
+  const [env, setEnv] = useState<{ mobile: boolean; here: string } | null>(null);
 
   useEffect(() => {
-    const t = setTimeout(() => {
-      setMobile(isMobile());
-      setHere(window.location.href);
-    }, 0);
+    // Read the environment after mount: the URL and the user agent are client facts.
+    const t = setTimeout(() => setEnv({ mobile: isMobile(), here: window.location.href }), 0);
     return () => clearTimeout(t);
-  }, [isOpen]);
+  }, []);
 
   useEffect(() => {
-    if (connected && isOpen) onClose();
-  }, [connected, isOpen, onClose]);
-
-  useEffect(() => {
-    if (!isOpen) return;
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [isOpen, onClose]);
+    if (connected) onDone();
+  }, [connected, onDone]);
 
   const detected = wallets.filter(
     (w) => w.readyState === WalletReadyState.Installed || w.readyState === WalletReadyState.Loadable,
   );
-  const origin = here ? new URL(here).origin : "";
+  const detectedNames = new Set(detected.map((w) => w.adapter.name as string));
+  const origin = env?.here ? new URL(env.here).origin : "";
 
   return (
-    <AnimatePresence>
-      {isOpen && (
-        <motion.div
-          className="fixed inset-0 z-[70] flex items-end justify-center bg-black/70 backdrop-blur-[2px] sm:items-center"
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
-          onMouseDown={(e) => e.target === e.currentTarget && onClose()}
-        >
-          <motion.div
-            role="dialog"
-            aria-modal="true"
-            aria-label="Connect a wallet"
-            initial={{ y: 24, opacity: 0 }}
-            animate={{ y: 0, opacity: 1 }}
-            exit={{ y: 16, opacity: 0 }}
-            transition={{ type: "spring", stiffness: 380, damping: 34 }}
-            className="xframe relative w-full max-w-[420px] border border-hair-2 bg-ink-2 sm:mx-4"
-          >
-            <span className="xm xm-tl" />
-            <span className="xm xm-tr" />
-            <span className="xm xm-bl" />
-            <span className="xm xm-br" />
-            <div className="flex items-center justify-between border-b border-hair px-5 py-4">
-              <span className="label">
-                <span className="label-idx">{"{ }"}</span>&nbsp;&nbsp;Connect a wallet
-              </span>
-              <button onClick={onClose} className="label hover:text-bone" aria-label="Close">
-                Esc ✕
-              </button>
-            </div>
+    <div className="r-wallet">
+      <h2 className="r-wallet-title">Connect a wallet</h2>
+      <p className="r-wallet-sub">Sign in with the wallet you trade from.</p>
 
-            <div className="p-5">
-              <h2 className="text-[22px] font-light leading-tight tracking-[-0.02em] text-bone">
-                Sign in with the wallet
-                <br />
-                you trade from.
-              </h2>
-
-              {detected.length > 0 ? (
-                <ul className="mt-5 divide-y divide-hair border-y border-hair">
-                  {detected.map((w) => {
-                    const busy = connecting && wallet?.adapter.name === w.adapter.name;
-                    return (
-                      <li key={w.adapter.name}>
-                        <button
-                          onClick={() => select(w.adapter.name as WalletName)}
-                          disabled={connecting}
-                          className="group flex w-full items-center gap-3 px-1 py-3.5 text-left transition-colors hover:bg-ink-3"
-                        >
-                          {/* eslint-disable-next-line @next/next/no-img-element */}
-                          <img src={w.adapter.icon} alt="" width={28} height={28} className="h-7 w-7" />
-                          <span className="flex-1 text-[15px] text-bone">{w.adapter.name}</span>
-                          <span className="label group-hover:text-bone-2">
-                            {busy ? "Connecting…" : "Detected →"}
-                          </span>
-                        </button>
-                      </li>
-                    );
-                  })}
-                </ul>
-              ) : mobile && origin ? (
-                <div className="mt-5 grid gap-2">
-                  <p className="text-[13.5px] leading-relaxed text-bone-3">
-                    On a phone, open Receipts inside your wallet&apos;s browser:
-                  </p>
-                  <a className="btn btn-hi w-full" href={phantomBrowse(here, origin)}>
-                    Open in Phantom →
-                  </a>
-                  <a className="btn w-full" href={solflareBrowse(here, origin)}>
-                    Open in Solflare →
-                  </a>
-                </div>
-              ) : (
-                <div className="mt-5">
-                  <p className="text-[13.5px] leading-relaxed text-bone-3">
-                    No Solana wallet found in this browser. Install one, then refresh:
-                  </p>
-                  <div className="mt-3 grid grid-cols-3 gap-2">
-                    {INSTALL.map((w) => (
-                      <a key={w.name} className="btn btn-sm" href={w.href} target="_blank" rel="noreferrer">
-                        {w.name} ↗
-                      </a>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              <p className="mt-5 text-[12px] leading-relaxed text-bone-4">
-                Receipts never holds your funds. Every call and every copy-trade is a transaction you
-                approve in your own wallet.
-              </p>
-            </div>
-          </motion.div>
-        </motion.div>
+      {detected.length > 0 ? (
+        <ul className="r-wallet-rows">
+          {detected.map((w) => {
+            const busy = connecting && wallet?.adapter.name === w.adapter.name;
+            return (
+              <li key={w.adapter.name}>
+                <button
+                  type="button"
+                  className="r-wallet-row"
+                  onClick={() => select(w.adapter.name as WalletName)}
+                  disabled={connecting}
+                  data-busy={busy ? "1" : undefined}
+                >
+                  <Square>
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src={w.adapter.icon} alt="" width={20} height={20} />
+                  </Square>
+                  <span className="r-wallet-name">{w.adapter.name}</span>
+                  <span className="r-wallet-state">
+                    {busy ? (
+                      <>
+                        <span className="live-dot" aria-hidden="true" />
+                        Connecting
+                      </>
+                    ) : (
+                      "Detected"
+                    )}
+                  </span>
+                </button>
+              </li>
+            );
+          })}
+          {INSTALL.filter((w) => !detectedNames.has(w.name)).map((w) => (
+            <li key={w.name}>
+              <a className="r-wallet-row" href={w.href} target="_blank" rel="noreferrer">
+                <Square>{w.code}</Square>
+                <span className="r-wallet-name">{w.name}</span>
+                <span className="r-wallet-state">
+                  Install
+                  <span className="ico" aria-hidden="true">
+                    <Glyph name="external" />
+                  </span>
+                </span>
+              </a>
+            </li>
+          ))}
+        </ul>
+      ) : env?.mobile && origin ? (
+        <>
+          <p className="r-wallet-note">On a phone, open Receipts inside your wallet&apos;s browser:</p>
+          <ul className="r-wallet-rows">
+            <li>
+              <a className="r-wallet-row" href={phantomBrowse(env.here, origin)}>
+                <Square>PH</Square>
+                <span className="r-wallet-name">Open in Phantom</span>
+                <span className="r-wallet-state">
+                  Open
+                  <span className="ico" aria-hidden="true">
+                    <Glyph name="chevron-r" />
+                  </span>
+                </span>
+              </a>
+            </li>
+            <li>
+              <a className="r-wallet-row" href={solflareBrowse(env.here, origin)}>
+                <Square>SF</Square>
+                <span className="r-wallet-name">Open in Solflare</span>
+                <span className="r-wallet-state">
+                  Open
+                  <span className="ico" aria-hidden="true">
+                    <Glyph name="chevron-r" />
+                  </span>
+                </span>
+              </a>
+            </li>
+          </ul>
+        </>
+      ) : (
+        <>
+          <p className="r-wallet-note">No Solana wallet found in this browser. Install one, then refresh:</p>
+          <ul className="r-wallet-rows">
+            {INSTALL.map((w) => (
+              <li key={w.name}>
+                <a className="r-wallet-row" href={w.href} target="_blank" rel="noreferrer">
+                  <Square>{w.code}</Square>
+                  <span className="r-wallet-name">{w.name}</span>
+                  <span className="r-wallet-state">
+                    Install
+                    <span className="ico" aria-hidden="true">
+                      <Glyph name="external" />
+                    </span>
+                  </span>
+                </a>
+              </li>
+            ))}
+          </ul>
+        </>
       )}
-    </AnimatePresence>
+
+      <p className="r-wallet-foot">
+        Receipts never holds funds. Every call and every copy-trade is a transaction you approve in your own
+        wallet.
+      </p>
+    </div>
   );
 }

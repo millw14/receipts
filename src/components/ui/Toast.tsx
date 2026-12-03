@@ -1,7 +1,22 @@
 "use client";
 
-import { AnimatePresence, motion } from "motion/react";
-import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from "react";
+/**
+ * ui/Toast.tsx — the receipt toast (DESIGN §7.11). Owner `app1`.
+ *
+ * A 320 px receipt fed UP out of a fixed bottom-right `--r-violet-deep` slot
+ * bar on `feed(6)` in 0.45 s. Body in Martian 12, held to 62 % of the width so
+ * the stamp has its own corner. ok → `DONE` (or `COPIED`) in `--r-long`,
+ * err → `VOID` in `--r-short`, info → `NOTE` in `--r-violet`. Auto-dismiss at
+ * 4.5 s with a tear-off; the clock holds while the pointer or focus is on the
+ * toast, so a link can always be reached. `aria-live="polite"`.
+ *
+ * The `useToast()` API is unchanged: `push({ tone, title, body?, href?, hrefLabel? })`.
+ */
+
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { Glyph } from "@/design/glyphs/Glyph";
+import { StampMark, type StampTone } from "@/design/StampMark";
+import "./ui.css";
 
 type Tone = "info" | "ok" | "err";
 interface Toast {
@@ -21,58 +36,109 @@ export function useToast() {
   return c.push;
 }
 
+/** §7.11 */
+export const TOAST_MS = 4_500;
+const MAX = 3;
+
 let seq = 0;
 
+function stampFor(t: Pick<Toast, "tone" | "title">): { label: string; tone: StampTone } {
+  if (t.tone === "err") return { label: "VOID", tone: "short" };
+  if (t.tone === "info") return { label: "NOTE", tone: "violet" };
+  return { label: /\bcop(y|ied)\b/i.test(t.title) ? "COPIED" : "DONE", tone: "long" };
+}
+
+const HEAD: Record<Tone, string> = { ok: "Receipt", err: "Receipt · error", info: "Receipt · note" };
+
 export function ToastProvider({ children }: { children: ReactNode }) {
-  const [items, setItems] = useState<Toast[]>([]);
+  const [items, setItems] = useState<Array<Toast & { out?: boolean }>>([]);
+
   const push = useCallback((t: Omit<Toast, "id">) => {
     const id = ++seq;
-    setItems((xs) => [...xs.slice(-2), { ...t, id }]);
-    setTimeout(() => setItems((xs) => xs.filter((x) => x.id !== id)), t.tone === "err" ? 8000 : 5500);
+    setItems((xs) => [...xs.filter((x) => !x.out).slice(-(MAX - 1)), { ...t, id }]);
   }, []);
+  /** Begin the tear-off; the node leaves when its animation ends. */
+  const tear = useCallback((id: number) => {
+    setItems((xs) => xs.map((x) => (x.id === id ? { ...x, out: true } : x)));
+  }, []);
+  const drop = useCallback((id: number) => {
+    setItems((xs) => xs.filter((x) => x.id !== id));
+  }, []);
+
   const value = useMemo(() => ({ push }), [push]);
 
   return (
     <Ctx.Provider value={value}>
       {children}
-      <div className="pointer-events-none fixed bottom-4 right-4 z-[80] flex w-[min(380px,calc(100vw-32px))] flex-col gap-2">
-        <AnimatePresence initial={false}>
+      <div className="r-toasts" aria-live="polite" aria-relevant="additions">
+        <div className="r-toast-stack">
           {items.map((t) => (
-            <motion.div
-              key={t.id}
-              layout
-              initial={{ opacity: 0, y: 16, scale: 0.98 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, x: 24 }}
-              transition={{ type: "spring", stiffness: 420, damping: 34 }}
-              className="pointer-events-auto border border-hair-2 bg-ink-2/95 backdrop-blur-md"
-              role={t.tone === "err" ? "alert" : "status"}
-            >
-              <div className="flex gap-3 p-3.5">
-                <span
-                  className={`mt-1 h-2 w-2 shrink-0 ${
-                    t.tone === "ok" ? "bg-long" : t.tone === "err" ? "bg-short" : "bg-hi"
-                  }`}
-                />
-                <div className="min-w-0 flex-1">
-                  <p className="text-[13.5px] leading-snug text-bone">{t.title}</p>
-                  {t.body && <p className="mt-1 text-[12.5px] leading-snug text-bone-3">{t.body}</p>}
-                  {t.href && (
-                    <a
-                      href={t.href}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="label mt-2 inline-block text-bone-2 underline-offset-4 hover:text-bone hover:underline"
-                    >
-                      {t.hrefLabel ?? "View"} ↗
-                    </a>
-                  )}
-                </div>
-              </div>
-            </motion.div>
+            <ToastSlip key={t.id} t={t} out={!!t.out} onTear={tear} onGone={drop} />
           ))}
-        </AnimatePresence>
+        </div>
+        <div className="r-toast-slot" data-empty={items.length === 0 ? "1" : undefined} aria-hidden="true" />
       </div>
     </Ctx.Provider>
+  );
+}
+
+function ToastSlip({
+  t,
+  out,
+  onTear,
+  onGone,
+}: {
+  t: Toast;
+  out: boolean;
+  onTear: (id: number) => void;
+  onGone: (id: number) => void;
+}) {
+  const [held, setHeld] = useState(false);
+  // Printed once, at the moment the slip is fed.
+  const [at] = useState(() => new Date().toISOString().slice(11, 19));
+
+  // The clock: 4.5 s from mount, paused while hovered or focused.
+  useEffect(() => {
+    if (out || held) return;
+    const timer = window.setTimeout(() => onTear(t.id), TOAST_MS);
+    return () => window.clearTimeout(timer);
+  }, [out, held, onTear, t.id]);
+
+  const stamp = stampFor(t);
+  return (
+    <div className="r-toast-clip" data-phase={out ? "out" : "in"}>
+      <div
+        className="r-toast"
+        data-tone={t.tone}
+        data-phase={out ? "out" : "in"}
+        role="status"
+        onMouseEnter={() => setHeld(true)}
+        onMouseLeave={() => setHeld(false)}
+        onFocus={() => setHeld(true)}
+        onBlur={() => setHeld(false)}
+        onAnimationEnd={(e) => {
+          if (out && e.target === e.currentTarget) onGone(t.id);
+        }}
+      >
+        <div className="r-toast-hd" aria-hidden="true">
+          <span>{HEAD[t.tone]}</span>
+          <span className="tnum">{at} UTC</span>
+        </div>
+        <p className="r-toast-title">{t.title}</p>
+        {t.body ? <p className="r-toast-body">{t.body}</p> : null}
+        {t.href ? (
+          <a href={t.href} target="_blank" rel="noreferrer" className="r-toast-link">
+            {t.hrefLabel ?? "View"}
+            <Glyph name="external" size={12} />
+          </a>
+        ) : null}
+        <span className="r-toast-stamp">
+          <StampMark label={stamp.label} tone={stamp.tone} size="sm" seed={String(t.id)} />
+        </span>
+        <button type="button" className="r-toast-x" aria-label="Dismiss" onClick={() => onTear(t.id)}>
+          <Glyph name="close" size={14} />
+        </button>
+      </div>
+    </div>
   );
 }

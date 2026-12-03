@@ -129,28 +129,6 @@
   --r-ease-drift: cubic-bezier(.17, 0, .95, 1);
 }
 
-/*
- * TRANSITIONAL — three lines, deleted by `app1` in Wave 3 (see REQUESTS).
- *
- * `src/app/globals.css` resolves its `@theme inline` font stacks through the
- * app's legacy `--ff-doto`, `--ff-martian` and `--ff-stencil`, which the root
- * layout used to declare and, as of Wave 0, no longer does: the families now
- * carry their `--r-ff-*` names (§5.3, §5.8, §5.10). Without these three the
- * app's mono, dot-matrix and stencil rules fall through to their generic
- * fallbacks for the three waves between this commit and the alias flip.
- *
- * These are references, not declarations, so they do not re-introduce the race
- * the file's header warns about: next/font declares each `--r-ff-*` on <html>,
- * which IS :root, so a `var()` here resolves against the same element whatever
- * the cascade order. `app1` re-points globals.css at `--r-ff-*` in the Wave 3
- * alias-flip commit and removes this block in the same diff.
- */
-:root {
-  --ff-doto: var(--r-ff-doto);
-  --ff-martian: var(--r-ff-mono);
-  --ff-stencil: var(--r-ff-stencil);
-}
-
 /* The hole cell widens rather than the paper frame on an ultrawide (§5.8). */
 @media (min-width: 1920px) {
   :root {

@@ -1,24 +1,35 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useSyncExternalStore } from "react";
+import { PaperButton } from "@/design/PaperButton";
 import { demoOn, exitDemo } from "@/lib/client/demo";
+import "./chrome.css";
 
-/** Says, on every page, that seeded demo rows are being shown. Never on unless asked for. */
+/** Demo mode is fixed for the life of the document: `?demo=` and the session flag. */
+const subscribe = () => () => {};
+const serverSnapshot = () => false;
+
+/**
+ * chrome/DemoPill.tsx (DESIGN §8.2). Owner `app1`.
+ *
+ * Says, on every page, that seeded demo rows are being shown — never on unless
+ * asked for. A `--r-canary` sticky note, rot −2°, bottom-left, `--r-sh-1`,
+ * taped on; it keeps the working `Exit demo` button (as a ghost PaperButton)
+ * and the line "Seeded rows, overprinted DEMO. Not real calls."
+ *
+ * Read through `useSyncExternalStore` rather than set in an effect: the old
+ * `useEffect(() => setOn(demoOn()))` was the `react-hooks/set-state-in-effect`
+ * error in the lint baseline. The server snapshot is `false`, so the note never
+ * renders into static HTML and hydrates in on the client.
+ */
 export function DemoPill() {
-  const [on, setOn] = useState(false);
-  useEffect(() => setOn(demoOn()), []);
+  const on = useSyncExternalStore(subscribe, demoOn, serverSnapshot);
   if (!on) return null;
   return (
-    <div className="pointer-events-none fixed inset-x-0 bottom-5 z-[80] flex justify-center px-4">
-      <div className="pointer-events-auto flex items-center gap-4 border border-stamp-red/60 bg-ink/95 py-2 pl-4 pr-2 shadow-[0_10px_40px_rgba(0,0,0,.5)] backdrop-blur">
-        <span className="font-stencil text-[18px] leading-none tracking-[0.08em] text-short">DEMO DATA</span>
-        <span className="hidden font-mono text-[11px] text-bone-3 sm:inline">
-          Seeded rows, overprinted DEMO. Not real calls.
-        </span>
-        <button type="button" onClick={exitDemo} className="btn btn-sm">
-          Exit demo
-        </button>
-      </div>
-    </div>
+    <aside className="r-demo" aria-label="Demo mode">
+      <p className="r-demo-title">DEMO DATA</p>
+      <p className="r-demo-line">Seeded rows, overprinted DEMO. Not real calls.</p>
+      <PaperButton label="Exit demo" icon="close" variant="ghost" scale="app" onClick={exitDemo} />
+    </aside>
   );
 }
