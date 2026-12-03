@@ -185,21 +185,28 @@
 /* Burn-in digits (§5.6 item 3): --r-preheat at wght 120 to the size's target
    over 0.4s. Live ticks re-burn only the changed digits. */
 .r-num-g {
+  display: inline-block;
   transition:
     font-weight 0.4s var(--r-ease-pen),
-    color 0.4s var(--r-ease-pen);
+    color 0.4s var(--r-ease-pen),
+    transform 0.3s var(--r-ease-pen);
 }
-.r-num-g[data-burn="pre"] {
+.r-num[data-burn="pre"] .r-num-g {
   font-weight: 120;
   color: var(--r-preheat);
 }
 /* Below 24px the burn is too subtle, so changed digits roll as an odometer
-   (y -100%, 0.3s `pen`) — §5.6 item 3. The roll is run by WAAPI in `Burn.tsx`;
-   this is only the clip it rolls inside. */
+   instead: y -100% -> 0, 0.3s `pen` (§5.6 item 3). The clip is the roll's
+   window; the pre-state below is what it rolls in from. */
 .r-num-roll {
   display: inline-block;
   overflow: hidden;
   vertical-align: baseline;
+}
+.r-num[data-burn="pre"] .r-num-roll > .r-num-g {
+  transform: translateY(-100%);
+  font-weight: inherit;
+  color: inherit;
 }
 
 /* The one readable string for assistive technology. `.sr-only` itself is
@@ -744,11 +751,12 @@
   line-height: var(--r-bl-doto);
 }
 .r-burn-g {
+  display: inline-block;
   transition:
     font-weight 0.4s var(--r-ease-pen),
     color 0.4s var(--r-ease-pen);
 }
-.r-burn-g[data-burn="pre"] {
+.r-burn[data-burn="pre"] .r-burn-g {
   font-weight: 120;
   color: var(--r-preheat);
 }
