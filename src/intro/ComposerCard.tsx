@@ -7,7 +7,10 @@
  *
  *   p 0.00 – 0.045   the slip prints up into the hole (stepped clip, feed(6))
  *   p 0.05 – 0.85    `LONG SOL · TP {tp} · SL {sl} · 24H` types, one glyph per step
- *   p 0.88           Sign takes `--r-sh-press`; `SIGNED` slams (stencil, −8°, speckle)
+ *   p 0.88           Sign takes `--r-sh-press`; `SIGNED` slams (stencil, −8°, speckle) on
+ *                    the signature block, the slip's lower-left corner: the signer label and
+ *                    the wallet line give way as it lands (§8's "the stamp replaces the
+ *                    status text"), so its box clears every glyph left (ERRATA 19:00)
  *   p 0.94 – 1.00    the card tears out: rot 7° about the top-left, y +40u, on toss
  *
  * The three numbers are §4.5's derived ordering — write, THEN sign, THEN tear: the pen stops
@@ -42,7 +45,7 @@ import { StampMark } from '@/design/StampMark';
 import type { ChapterId } from '@/stage/types';
 import { COMPOSER } from './copy';
 import { feedEase } from './eases';
-import { HoleLayer, RING_REACH, clamp, ringOf, useCard, useChapterTrack, useDock, useLayoutKey } from './Marginalia';
+import { HoleLayer, RING_REACH, clamp, ringOf, seatStamp, useCard, useChapterTrack, useDock, useLayoutKey } from './Marginalia';
 
 /** BUILD-PLAN's `ComposerCardProps`, verbatim (absent from the frozen `src/stage/types.ts`). */
 export interface ComposerCardProps {
@@ -114,11 +117,14 @@ const CSS = `
   border-bottom:max(var(--r-u),1px) dashed var(--r-rule);
   --r-k:max(calc(0.75 * var(--r-u)), calc(28px / 48))}
 .r-cc-sign .btn{flex:none}
-.r-cc-foot > div{height:var(--r-cc-lh);line-height:var(--r-cc-lh)}
-/* SIGNED takes the signer label's place (the label goes as it lands): seated on the sign
-   row's centre line at the content's left edge, clear of the typed call and the button. */
-.r-cc-stamp.r-stamp{position:absolute;left:calc(20 * var(--r-u));top:calc(var(--r-cc-hh) + var(--r-cc-fh) + var(--r-cc-sh) / 2);
-  translate:0 -50%;rotate:-8deg;opacity:0;pointer-events:none}
+/* The footer is set flush right under the Sign button, at Martian's wdth 87.5 (DESIGN §5's
+   machine-label range), so the slip's lower-left corner is paper: that is where SIGNED lands. */
+.r-cc-foot > div{height:var(--r-cc-lh);line-height:var(--r-cc-lh);text-align:right;font-variation-settings:"wdth" 87.5}
+/* SIGNED lands on the signature block — the signer label and the wallet line give way as it
+   does — and is seated by seatStamp() so its border box clears every glyph (ERRATA 19:00).
+   left/top are written by the solver; these are only its pre-measure defaults. */
+.r-cc-stamp.r-stamp{position:absolute;left:calc(20 * var(--r-u));top:calc(var(--r-cc-hh) + var(--r-cc-fh));
+  rotate:-8deg;opacity:0;pointer-events:none}
 /* speckle-sm, not the full .55 cut: at 28-40 px the full mask eats the letterforms (style
    tile note 12). The size, ink and rotation stay §4.5's. */
 .r-cc-stamp .stamp{-webkit-mask-image:var(--r-speckle-sm);mask-image:var(--r-speckle-sm)}
@@ -162,12 +168,38 @@ export function ComposerCard({ text, typeP, signP, tearP, anchor }: ComposerCard
     const u = window.innerWidth / 1920;
     const chars = Array.from(el.querySelectorAll<HTMLElement>('.r-cc-c'));
     const caret = el.querySelector<HTMLElement>('.r-cc-caret');
-    const signer = el.querySelector<HTMLElement>('.r-cc-signer');
+    // The signature block: the signer label and the wallet line. Both give way as SIGNED lands
+    // on them — the wallet line says how to sign, and the stamp is the signing.
+    const yields = Array.from(el.querySelectorAll<HTMLElement>('.r-cc-signer, .r-cc-wallet'));
     const btn = el.querySelector<HTMLElement>('.r-cc-sign .btn');
     const stamp = el.querySelector<HTMLElement>('.r-cc-stamp');
     const sch = composerSchedule({ typeP, signP, tearP }, chars.length);
     const tl = gsap.timeline({ paused: true, defaults: { immediateRender: false } });
     gsap.set(el, { visibility: 'hidden', clipPath: 'inset(-20% -12% 100% -12%)', rotate: 0, y: 0, opacity: 1, transformOrigin: '0% 0%' });
+    // Seat SIGNED against the slip as it stands at signP — every glyph of the call typed — in
+    // the lower-left corner the flush-right footer leaves as paper (ERRATA 19:00).
+    const sheet = el.querySelector<HTMLElement>('.r-cc-sheet');
+    const field = el.querySelector<HTMLElement>('.r-cc-field');
+    if (stamp && sheet && field) {
+      chars.forEach((c) => { c.style.display = 'inline'; });
+      const o = el.getBoundingClientRect();
+      const sr = sheet.getBoundingClientRect();
+      const fb = field.getBoundingClientRect().bottom - o.top;
+      const box = { l: sr.left - o.left, t: sr.top - o.top, r: sr.right - o.left, b: sr.bottom - o.top };
+      const sw = stamp.offsetWidth;
+      seatStamp({
+        root: el,
+        host: stamp,
+        rot: -8,
+        // below the serrated top edge (teeth 4u deep)
+        paper: [{ ...box, t: box.t + 4 * u }],
+        avoid: [sheet],
+        yields,
+        area: { l: box.l, t: fb - 20 * u, r: box.l + (box.r - box.l) * 0.6, b: box.b },
+        prefer: { x: box.l + 20 * u + sw / 2, y: (fb + box.b) / 2 },
+        want: 4,
+      });
+    }
     tl.fromTo(el, { visibility: 'hidden' }, { visibility: 'visible', duration: 0.0005, ease: 'none' }, 0);
     tl.fromTo(el, { clipPath: 'inset(-20% -12% 100% -12%)' }, { clipPath: 'inset(-20% -12% -20% -12%)', duration: 0.045, ease: feedEase(6) }, 0);
     // One whole glyph per step at its real advance: the span leaves `display: none`.
@@ -178,9 +210,9 @@ export function ComposerCard({ text, typeP, signP, tearP, anchor }: ComposerCard
       tl.fromTo(caret, { visibility: 'visible' }, { visibility: 'hidden', duration: 0.0005, ease: 'none' }, sch.sign);
     }
     if (btn) tl.set(btn, { attr: { 'data-force': 'press' } }, sch.sign);
-    if (signer) {
-      gsap.set(signer, { opacity: 1 });
-      tl.fromTo(signer, { opacity: 1 }, { opacity: 0, duration: sch.slamS * 0.5, ease: 'none' }, sch.sign);
+    if (yields.length) {
+      gsap.set(yields, { opacity: 1 });
+      tl.fromTo(yields, { opacity: 1 }, { opacity: 0, duration: sch.slamS * 0.5, ease: 'none' }, sch.sign);
     }
     if (stamp) {
       gsap.set(stamp, { opacity: 0, scale: 1.45 });
@@ -215,7 +247,7 @@ export function ComposerCard({ text, typeP, signP, tearP, anchor }: ComposerCard
                 <PaperButton label={COMPOSER.button} variant="primary" />
               </div>
               <div className="r-cc-foot r-cc-lab">
-                <div>{COMPOSER.footer[0]}</div>
+                <div className="r-cc-wallet">{COMPOSER.footer[0]}</div>
                 <div>{COMPOSER.footer[1]}</div>
               </div>
             </div>

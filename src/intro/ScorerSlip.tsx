@@ -3,13 +3,20 @@
  * src/intro/ScorerSlip.tsx — beat 4's scorer's slip and caption (DESIGN §4.8). Owner `domB`.
  *
  * 496u × 124u of `--r-paper-hi`, serrated top and bottom (8u period, 4u depth), `--r-sh-2`,
- * docked in the hole at y 960u with its left edge at `project('c31top').x − 248u` — centred
- * under candle 31 — clamped to the hole by 24u (`useDock('c31top')`, §3.6 rule 3).
+ * docked in the hole at y 960u, centred under candle 31 (`project('c31top').x` − half its
+ * width), clamped to the hole by 24u (`useDock('c31top')`, §3.6 rule 3).
+ *
+ * The slip's geometry is set in `--r-cu` = max(u, 0.75 px): exactly u at ≥ 1440 (so the
+ * 496u × 124u accept stands there), held at its 1440 size below. Its type is floored (the
+ * receipt line at 12 px, the stamp at 24 px) and stops shrinking at 1440, so a slip that kept
+ * shrinking in u put `TARGET HIT` on line 2's figures at 1280 (ERRATA 19:00).
  *
  *   hold p 0.79 (T 31.52)  the slip prints: a stepped clip feeds it down, the three
  *                          lines type on (Martian `--r-fs-receipt`, values via DotoNum)
  *   hold p 0.86 (T 31.81)  `TARGET HIT` slams (stencil `--r-fs-stamp-sm`, `--r-stamp-long`,
- *                          −6°), seated at right 22u, top 40u
+ *                          −6°), seated at right 22u, top 40u — or, where that seat would
+ *                          touch a glyph, at the nearest one that clears them all
+ *                          (`seatStamp`, ERRATA 19:00)
  *   next chapter (5c)      it tears off with the beat card over the cut's close
  *
  * `T = 28.2 + 4.2 p` on this hold, so p 0.79 sits after candle 31's snap at T 31.3 and inside
@@ -23,7 +30,7 @@ import { StampMark } from '@/design/StampMark';
 import type { ChapterId } from '@/stage/types';
 import { SCORER, fill } from './copy';
 import { feedEase } from './eases';
-import { HoleLayer, clamp, nextChapter, outRangeOf, useCard, useChapterTrack, useDock, useLayoutKey } from './Marginalia';
+import { HoleLayer, clamp, nextChapter, outRangeOf, seatStamp, useCard, useChapterTrack, useDock, useLayoutKey } from './Marginalia';
 
 /** BUILD-PLAN's `ScorerSlipProps`, plus the filled caption (§4.8 prints it with the slip). */
 export interface ScorerSlipProps {
@@ -36,13 +43,13 @@ export interface ScorerSlipProps {
 }
 
 const CSS = `
-.r-ss-dock{position:absolute;left:0;top:0;width:calc(496 * var(--r-u));will-change:translate}
+.r-ss-dock{position:absolute;left:0;top:0;--r-cu:max(var(--r-u),.75px);width:calc(496 * var(--r-cu));will-change:translate}
 .r-ss{position:relative;transform-origin:0 0;visibility:hidden}
 .r-ss-shadow{filter:drop-shadow(4px 4px 0 rgb(34 29 43 / .10))}
-.r-ss-sheet{position:relative;box-sizing:border-box;width:100%;height:calc(124 * var(--r-u));
-  background:var(--r-paper-hi);padding:0 calc(20 * var(--r-u));
+.r-ss-sheet{position:relative;box-sizing:border-box;width:100%;height:calc(124 * var(--r-cu));
+  background:var(--r-paper-hi);padding:0 calc(20 * var(--r-cu));
   display:flex;flex-direction:column;justify-content:center;
-  --r-tooth:calc(8 * var(--r-u));
+  --r-tooth:calc(8 * var(--r-cu));
   -webkit-mask:conic-gradient(from 135deg at top,#0000,#000 1deg 89deg,#0000 90deg) top/var(--r-tooth) calc(var(--r-tooth) / 2) repeat-x,
     linear-gradient(#000,#000) center/100% calc(100% - var(--r-tooth) + 2px) no-repeat,
     conic-gradient(from -45deg at bottom,#0000,#000 1deg 89deg,#0000 90deg) bottom/var(--r-tooth) calc(var(--r-tooth) / 2) repeat-x;
@@ -56,7 +63,8 @@ const CSS = `
 /* Line 3 is the result in the long ink, numerals included: DotoNum's tone follows the line. */
 .r-ss-line[data-k="2"]{color:var(--r-stamp-long);--r-num-tone:currentColor}
 .r-ss-line[data-k="2"] .r-num{color:inherit}
-.r-ss-stamp.r-stamp{position:absolute;right:calc(22 * var(--r-u));top:calc(40 * var(--r-u));rotate:-6deg;opacity:0;pointer-events:none}
+/* §4.8's seat; seatStamp() keeps it wherever it clears every glyph and moves it otherwise. */
+.r-ss-stamp.r-stamp{position:absolute;right:calc(22 * var(--r-cu));top:calc(40 * var(--r-cu));rotate:-6deg;opacity:0;pointer-events:none}
 .r-ss-cap{position:fixed;left:0;top:0;z-index:6;font-family:var(--r-ff-mono),ui-monospace,monospace;font-size:var(--r-fs-label);
   letter-spacing:.06em;color:var(--r-ink-3);white-space:nowrap;visibility:hidden;will-change:translate}
 `;
@@ -98,7 +106,7 @@ export function ScorerSlip({ t31, h31, tp, printP, stampP, caption }: ScorerSlip
     const m = 24 * u;
     const cx = a && a.visible ? a.x : hole.left + hole.width / 2;
     return {
-      x: clamp(cx - 248 * u, hole.left + m, hole.right - m - w),
+      x: clamp(cx - w / 2, hole.left + m, hole.right - m - w),
       y: clamp(960 * u, hole.top + m, hole.bottom - m - h),
     };
   });
@@ -115,6 +123,29 @@ export function ScorerSlip({ t31, h31, tp, printP, stampP, caption }: ScorerSlip
     const cap = capRef.current;
     const tl = gsap.timeline({ paused: true, defaults: { immediateRender: false } });
     gsap.set(el, { visibility: 'hidden', clipPath: 'inset(-10% -10% 100% -10%)' });
+    // Seat TARGET HIT against the printed lines, measured with the tear wrapper's transform
+    // set aside (a resize can rebuild this mid-tear) and restored as GSAP left it.
+    const sheet = el.querySelector<HTMLElement>('.r-ss-sheet');
+    if (stamp && sheet) {
+      const wrap = el.parentElement;
+      const prevT = wrap?.style.transform ?? '';
+      if (wrap) wrap.style.transform = 'none';
+      const cu = Math.max(window.innerWidth / 1920, 0.75);
+      const W = sheet.offsetWidth;
+      const H = sheet.offsetHeight;
+      seatStamp({
+        root: el,
+        host: stamp,
+        rot: -6,
+        // inside the serrations (4u deep, top and bottom)
+        paper: [{ l: 0, t: 4 * cu, r: W, b: H - 4 * cu }],
+        avoid: [sheet],
+        area: { l: W * 0.4, t: 0, r: W, b: H },
+        prefer: { x: W - 22 * cu - stamp.offsetWidth / 2, y: 40 * cu + stamp.offsetHeight / 2 },
+        want: 4,
+      });
+      if (wrap) wrap.style.transform = prevT;
+    }
     tl.fromTo(el, { visibility: 'hidden' }, { visibility: 'visible', duration: 0.0005, ease: 'none' }, printP);
     tl.fromTo(el, { clipPath: 'inset(-10% -10% 100% -10%)' }, { clipPath: 'inset(-10% -10% -10% -10%)', duration: 0.03, ease: feedEase(6) }, printP);
     rows.forEach((r, i) => {

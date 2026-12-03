@@ -24,7 +24,10 @@
  * transform, whichever order the Director parks them in.
  *
  * HEADROOM. `.r-bc-group` is the measured card group of §4.0 (eyebrow → marginalia); the
- * tape's blank lead above it is paper, not content, and is not part of that height.
+ * tape's blank lead above it is paper, not content, and is not part of that height. That lead
+ * is two hole cells — a finger's width of receipt lead, inside ERRATA 18:59's 3-cell cap
+ * (36 px at 1440) — not the 288u eyebrow line §4.4 authored, which left ~10 cells of blank
+ * paper under the slot bar at every width.
  *
  * Nothing here is React state after mount: the panel clip is written in `useFrame`, every
  * transform by a tracked timeline, the leader by `anchor()`. A 3 V scroll inside one chapter
@@ -70,7 +73,7 @@ const CSS = `
 .r-bc[data-side="L"] .r-bc-tear{transform-origin:0 0}
 .r-bc[data-side="R"] .r-bc-tear{transform-origin:100% 0}
 .r-bc-tape{position:relative;pointer-events:auto;
-  padding:calc(288 * var(--r-u) - var(--r-slot-y) - var(--r-slot-h)) calc(24 * var(--r-pu)) calc(44 * var(--r-u));
+  padding:calc(2 * var(--r-hole-cell)) calc(24 * var(--r-pu)) calc(44 * var(--r-u));
   --r-tooth:calc(8 * var(--r-u))}
 .r-bc-paperwrap{position:absolute;left:0;right:0;top:0;bottom:calc(var(--r-tooth) / -2);filter:drop-shadow(4px 4px 0 rgb(34 29 43 / .10));pointer-events:none}
 .r-bc-paper{position:absolute;inset:0;background:var(--r-paper-hi);

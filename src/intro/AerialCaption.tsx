@@ -15,7 +15,9 @@
  * tears out at V 15.0, the start of feed cut `7c` (rot +4°, y −118 %, toss), over the cut's
  * close. Docked through `useDock('printerSlot')`, falling back to the hole's bottom-left +
  * (48u, −196u). On the mobile artboard 1u becomes u_m and the card spans the hole less a
- * mobile cell each side, one cell above the hole's bottom. No per-frame React state.
+ * mobile cell each side, one cell below the hole's TOP — in the sky band under the nav pill,
+ * so the road the aerial exists to show stays clear (ERRATA 19:04; it sat one cell above the
+ * hole's bottom, over the road). No per-frame React state.
  */
 import { useMemo, type CSSProperties, type ReactNode } from 'react';
 import { gsap } from 'gsap';
@@ -76,8 +78,9 @@ export function AerialCaption({ roadsCut = false }: AerialCaptionProps): ReactNo
   const outRange = useMemo(() => outRangeOf('7c'), []);
 
   const dockRef = useDock<HTMLDivElement>('printerSlot', ({ hole, a, w, h, u, mobile }) => {
-    // Mobile: centred in the hole, one mobile cell above its bottom (the band's top edge).
-    if (mobile) return { x: hole.left + (hole.width - w) / 2, y: hole.bottom - h - 16 * u };
+    // Mobile: centred in the hole, one mobile cell below its top — the sky band under the nav
+    // pill, off the road (ERRATA 19:04).
+    if (mobile) return { x: hole.left + (hole.width - w) / 2, y: hole.top + 16 * u };
     const fx = hole.left + 48 * u;
     const fy = hole.bottom - 196 * u;
     if (!a || !a.visible) return { x: fx, y: fy };

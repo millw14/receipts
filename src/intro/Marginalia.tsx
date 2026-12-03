@@ -316,6 +316,176 @@ export function HoleLayer({ children, z = 5 }: { children: ReactNode; z?: number
 }
 
 // ===========================================================================
+// Stamp seats (ERRATA 2026-12-03 19:00)
+// ===========================================================================
+
+/** A rect in the card root's own (untransformed) px. */
+export interface CardBox { l: number; t: number; r: number; b: number }
+
+/**
+ * Every rendered glyph cell under `scope`, root-local: one Range per character, so a cell is
+ * the glyph's advance × the font's content area — taller than the ink, never smaller.
+ * Buttons are skipped here (their hidden roll label is clipped, not absent) and cleared as
+ * whole boxes instead. Visibility and opacity are NOT read: a card measures itself while it
+ * is still unprinted (hidden) and must clear the type it is about to print, so only
+ * `display: none` and the caller's `skip` remove a glyph.
+ */
+function glyphCells(scope: Element, origin: DOMRect, skip: (el: Element) => boolean): CardBox[] {
+  const out: CardBox[] = [];
+  const shown = new Map<Element, boolean>();
+  const visible = (el: Element): boolean => {
+    const hit = shown.get(el);
+    if (hit !== undefined) return hit;
+    const parent = el.parentElement;
+    const v = getComputedStyle(el).display !== 'none' && !skip(el) && (el === scope || !parent || visible(parent));
+    shown.set(el, v);
+    return v;
+  };
+  const walker = document.createTreeWalker(scope, NodeFilter.SHOW_TEXT);
+  const rg = document.createRange();
+  for (let n = walker.nextNode() as Text | null; n; n = walker.nextNode() as Text | null) {
+    const el = n.parentElement;
+    if (!el || !/\S/.test(n.data) || !visible(el)) continue;
+    for (let i = 0; i < n.length; i += 1) {
+      if (/\s/.test(n.data[i])) continue;
+      rg.setStart(n, i);
+      rg.setEnd(n, i + 1);
+      const r = rg.getBoundingClientRect();
+      if (r.width < 0.5 || r.height < 0.5) continue;
+      out.push({ l: r.left - origin.left, t: r.top - origin.top, r: r.right - origin.left, b: r.bottom - origin.top });
+    }
+  }
+  return out;
+}
+
+/** Largest gap between a convex quad and a box along the separating axes (≤ 0: they touch). */
+function quadGap(q: readonly (readonly [number, number])[], b: CardBox, axes: readonly (readonly [number, number])[]): number {
+  let best = -Infinity;
+  for (const [ax, ay] of axes) {
+    let q0 = Infinity; let q1 = -Infinity;
+    for (const [x, y] of q) { const p = x * ax + y * ay; if (p < q0) q0 = p; if (p > q1) q1 = p; }
+    const c = [b.l * ax + b.t * ay, b.r * ax + b.t * ay, b.r * ax + b.b * ay, b.l * ax + b.b * ay];
+    const b0 = Math.min(...c);
+    const b1 = Math.max(...c);
+    best = Math.max(best, b0 - q1, q0 - b1);
+  }
+  return best;
+}
+
+export interface StampSeatOpts {
+  /** The card root the host is absolutely positioned in (its offsetParent). */
+  root: HTMLElement;
+  /** The `.r-stamp` host. Its CSS rotation is `rot`; the solver writes `left` / `top`. */
+  host: HTMLElement;
+  rot: number;
+  /** The paper the stamp may land on (sheet and plies), root-local; its quad stays inside. */
+  paper: readonly CardBox[];
+  /** Subtrees whose glyphs and buttons it must clear. */
+  avoid: readonly Element[];
+  /** Subtrees that give way as the stamp lands (they fade at the slam), so do not count. */
+  yields?: readonly Element[];
+  /** Further marks cleared as whole boxes (a hand tick: ink the stamp should not sit on). */
+  boxes?: readonly Element[];
+  /** Where the centre may go, root-local. */
+  area: CardBox;
+  /** The authored seat (centre, root-local): kept whenever it already clears by `want`. */
+  prefer: { x: number; y: number };
+  /** Wanted clearance to every glyph cell and button, px (the paper edge is held at PAPER_EDGE). */
+  want: number;
+}
+
+export interface StampSeat { x: number; y: number; clear: number }
+
+/** A stamp keeps this much paper round its border box, px: it lands on the sheet, not its edge. */
+const PAPER_EDGE = 2;
+
+/**
+ * ERRATA 19:00: "a stamp's ink AND its border box clear live type at every artboard" — it may
+ * overlap paper, rules and plies, never a glyph. The rotated border box is tested against
+ * every glyph cell and button of the card (exact separating-axis test, so the −6° to −8° tilt
+ * is the real one, not an axis-aligned stand-in), and the seat is the candidate nearest the
+ * authored one that clears by `want`; if none does, the one that clears by the most. Run
+ * once per layout (inside a card's build, which `useLayoutKey` re-runs on a resize and once
+ * the webfonts settle), never per frame. The result is written to `left` / `top` and
+ * `data-seat-clear` (px, for the harness).
+ */
+export function seatStamp(o: StampSeatOpts): StampSeat | null {
+  const { root, host, rot, paper, avoid, yields = [], boxes = [], area, prefer, want } = o;
+  const t0 = performance.now();
+  const origin = root.getBoundingClientRect();
+  const w = host.offsetWidth;
+  const h = host.offsetHeight;
+  if (!w || !h || !paper.length) return null;
+  const skip = (el: Element) => host.contains(el) || el.classList.contains('btn') || yields.includes(el);
+  const glyphs = avoid.flatMap((s) => glyphCells(s, origin, skip));
+  const buttons = [...avoid.flatMap((s) => Array.from(s.querySelectorAll('.btn'))), ...boxes].map((b) => {
+    const r = b.getBoundingClientRect();
+    return { l: r.left - origin.left, t: r.top - origin.top, r: r.right - origin.left, b: r.bottom - origin.top };
+  });
+  const obstacles = [...glyphs, ...buttons];
+  // CSS rotate(θ), y down: (x, y) → (x cos θ − y sin θ, x sin θ + y cos θ), about the centre.
+  const th = (rot * Math.PI) / 180;
+  const c = Math.cos(th);
+  const s = Math.sin(th);
+  const corner = ([x, y]: [number, number]): [number, number] => [x * c - y * s, x * s + y * c];
+  const off = ([[-w / 2, -h / 2], [w / 2, -h / 2], [w / 2, h / 2], [-w / 2, h / 2]] as [number, number][]).map(corner);
+  const axes: [number, number][] = [[1, 0], [0, 1], [c, s], [-s, c]];
+  const reach = Math.max(...off.map(([x, y]) => Math.hypot(x, y)));
+  // How far a point sits inside the paper: the best of the rects that hold it (a lower bound
+  // on its distance to the union's edge). The stamp keeps PAPER_EDGE px of paper round it.
+  const inset = (x: number, y: number) => Math.max(...paper.map((p) => Math.min(x - p.l, p.r - x, y - p.t, p.b - y)));
+  const score = (cx: number, cy: number): number => {
+    const q = off.map(([x, y]) => [cx + x, cy + y] as [number, number]);
+    for (let i = 0; i < 4; i += 1) {
+      const a = q[i];
+      const b = q[(i + 1) % 4];
+      if (inset(a[0], a[1]) < PAPER_EDGE || inset((a[0] + b[0]) / 2, (a[1] + b[1]) / 2) < PAPER_EDGE) return -Infinity;
+    }
+    let gap = Infinity;
+    for (const b of obstacles) {
+      if (b.r < cx - reach - want || b.l > cx + reach + want || b.b < cy - reach - want || b.t > cy + reach + want) continue;
+      gap = Math.min(gap, quadGap(q, b, axes));
+      if (gap <= -want) return gap;
+    }
+    return gap;
+  };
+  let best: StampSeat = { x: prefer.x, y: prefer.y, clear: score(prefer.x, prefer.y) };
+  let bestD = 0;
+  // A candidate wins if it clears by `want` and sits nearer the authored seat; while nothing
+  // clears by `want`, the one that clears by the most (ties: nearer).
+  const offer = (x: number, y: number) => {
+    const g = score(x, y);
+    if (g === -Infinity) return;
+    const d = Math.hypot(x - prefer.x, y - prefer.y);
+    const ok = g >= want;
+    const bestOk = best.clear >= want;
+    if ((ok && (!bestOk || d < bestD)) || (!ok && !bestOk && (g > best.clear + 0.05 || (Math.abs(g - best.clear) <= 0.05 && d < bestD)))) {
+      best = { x, y, clear: g };
+      bestD = d;
+    }
+  };
+  if (best.clear < want) {
+    best = { x: prefer.x, y: prefer.y, clear: -Infinity };
+    bestD = Infinity;
+    // A 2 px sweep of the area, then a 0.5 px one round the winner (5-13 ms per build,
+    // measured at 1280-2560 through `data-seat-ms`).
+    for (let y = area.t; y <= area.b; y += 2) for (let x = area.l; x <= area.r; x += 2) offer(x, y);
+    if (best.clear > -Infinity) {
+      const { x: bx, y: by } = best;
+      for (let y = by - 2; y <= by + 2; y += 0.5) for (let x = bx - 2; x <= bx + 2; x += 0.5) offer(x, y);
+    }
+  }
+  if (best.clear === -Infinity) return null;
+  host.style.left = `${(best.x - w / 2).toFixed(2)}px`;
+  host.style.top = `${(best.y - h / 2).toFixed(2)}px`;
+  host.style.right = 'auto';
+  host.style.bottom = 'auto';
+  host.dataset.seatClear = best.clear.toFixed(2);
+  host.dataset.seatMs = (performance.now() - t0).toFixed(1);
+  return best;
+}
+
+// ===========================================================================
 // Target geometry
 // ===========================================================================
 
