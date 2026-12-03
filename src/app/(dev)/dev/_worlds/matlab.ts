@@ -80,7 +80,9 @@ import {
   outlineSegments,
   setLineResolution,
 } from '@/stage/materials/EdgeLines';
-import { STIPPLE_BAND_M, TERMINATOR_WIDTH } from '@/stage/materials/inkpaper.glsl';
+import {
+  STIPPLE_BAND_M, TAPE_GLOW_HEX, TERMINATOR_WIDTH, WORLD_INK_LINEAR,
+} from '@/stage/materials/inkpaper.glsl';
 import { SILHOUETTE_WIDTH_PX, silhouetteFor } from '@/stage/materials/Silhouette';
 import { SKY, createSkyDome } from '@/stage/materials/SkyDome';
 import {
@@ -2238,6 +2240,140 @@ export default async function createWorld(opts: WorldOpts): Promise<World> {
     return { d8: r8.pct, d32: r32.pct, meanAbs: r8.meanAbs, metres };
   }
 
+  /**
+   * THE GLOW/INK COMPOSITE, read off the real shader at two uniform settings.
+   *
+   * What it has to prove, and why a frame of this lab cannot:
+   *   (a) `inkCov = 0, uGlow = 1, back = 1` is EXACTLY `uGlowColor`, bit-identical to the
+   *       build before the 2026-12-03 repair — every §1.8 glow swatch is this case;
+   *   (b) `inkCov = 1, uGlow = 1, back = 1` is the INK and not the glow.
+   * The lab has no `PRINT_DECAL` material (it is five primitives), so `inkCov` is 0 in every
+   * pixel of every frame it renders and the second case is unreachable from a still. This
+   * builds the case directly instead: one decal quad, a 2 × 1 alpha texture with one bare
+   * texel and one solid texel, a sun pointing INTO the face so `back` is exactly 1, grain and
+   * stipple off so nothing perturbs the value afterwards.
+   *
+   * THE CONTROL IS THE OLD SHADER ITSELF, in the same context and the same frame. `before` is
+   * this same material with the one line textually restored to `uGlow * back`; if the two
+   * agree on the bare texel and disagree on the inked one, the instrument has detected an
+   * induced effect of exactly the size being claimed, and the "bit-identical" half is not a
+   * dead read. A mismatch in `patchedLine` means the string substitution missed and every
+   * number below is void — it is reported rather than assumed.
+   *
+   * It carries its OWN renderer, so `renderer.info.programs` (accept 3) never sees these two
+   * programs. `inkPaperShaderStats()` does see the decal variant, so call `programs()` in a
+   * page load that has not called this.
+   */
+  function glowInk(): Record<string, unknown> {
+    const NEW_LINE = 'uGlow * back * (1.0 - inkCov)';
+    const OLD_LINE = 'uGlow * back';
+    const canvas = document.createElement('canvas');
+    canvas.width = 64;
+    canvas.height = 16;
+    const r = new THREE.WebGLRenderer({ canvas, antialias: false, alpha: false, preserveDrawingBuffer: true });
+    r.setPixelRatio(1);
+    r.setSize(64, 16, false);
+    r.setClearColor(0x000000, 1);
+
+    // Two texels: alpha 0 (bare paper) and alpha 255 (solid print). NEAREST, no mips, so the
+    // left half of the quad is exactly inkCov 0 and the right half exactly inkCov 1.
+    const data = new Uint8Array([255, 255, 255, 0, 255, 255, 255, 255]);
+    const tex = new THREE.DataTexture(data, 2, 1, THREE.RGBAFormat);
+    tex.magFilter = THREE.NearestFilter;
+    tex.minFilter = THREE.NearestFilter;
+    tex.generateMipmaps = false;
+    tex.needsUpdate = true;
+
+    const printFront = { value: 1 };
+    const mat = mats.make({
+      lit: LAB_COLOURS.tape,
+      bite: BITE.paper,
+      grain: 0,
+      stipple: false,
+      receiveShadow: false,
+      glow: true,
+      decal: { map: tex, printFront, s0: 0, s1: 1 },
+    });
+    // `Material.clone()` is typed as `Material` in three's d.ts although it returns `this`'s
+    // constructor; the cast is the type only, not a behaviour change.
+    const before = mat.clone() as THREE.ShaderMaterial;
+    before.fragmentShader = mat.fragmentShader.replace(NEW_LINE, OLD_LINE);
+    const patchedLine = mat.fragmentShader.includes(NEW_LINE) && before.fragmentShader.includes(OLD_LINE)
+      && !before.fragmentShader.includes(NEW_LINE)
+      && mat.fragmentShader.length - before.fragmentShader.length === NEW_LINE.length - OLD_LINE.length;
+
+    const scene2 = new THREE.Scene();
+    const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), mat);
+    scene2.add(quad);
+    // A light is required by `lights: true`; it casts nothing, so USE_SHADOWMAP is undefined
+    // and the whole stipple branch compiles out — `shadow` is the literal 1.0.
+    const l2 = new THREE.DirectionalLight(0xffffff, 1);
+    l2.castShadow = false;
+    scene2.add(l2);
+    const cam2 = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 10);
+    cam2.position.set(0, 0, 2);
+    cam2.lookAt(0, 0, 0);
+
+    // The plane's normal is +Z and the camera is at +Z. Pointing uSunDir at −Z puts the sun
+    // squarely BEHIND the sheet: ndl = −1, so `back` = 1 − step(0, −1) = 1 and f = 0. This is
+    // the hanging face's own geometry, reduced to its essentials.
+    const keep = inkUniforms.uSunDir.value.clone();
+    inkUniforms.uSunDir.value.set(0, 0, -1);
+
+    const read = (m: THREE.ShaderMaterial): { bare: number[]; ink: number[] } => {
+      quad.material = m;
+      r.render(scene2, cam2);
+      const gl = r.getContext();
+      const px = new Uint8Array(4 * 64 * 16);
+      gl.readPixels(0, 0, 64, 16, gl.RGBA, gl.UNSIGNED_BYTE, px);
+      const at = (x: number, y: number) => {
+        const i = (y * 64 + x) * 4;
+        return [px[i], px[i + 1], px[i + 2], px[i + 3]];
+      };
+      return { bare: at(16, 8), ink: at(48, 8) };
+    };
+
+    const now = read(mat);
+    const old = read(before);
+    inkUniforms.uSunDir.value.copy(keep);
+
+    // What §1.8 says the bare texel must be: uGlowColor, which is TAPE_GLOW_HEX, encoded.
+    const glowHex = new THREE.Color(TAPE_GLOW_HEX);
+    const want = [glowHex.r, glowHex.g, glowHex.b].map((v) => Math.round(255 * (
+      v <= 0.0031308 ? v * 12.92 : 1.055 * Math.pow(v, 1 / 2.4) - 0.055
+    )));
+    // What the shade law gives the INKED texel: lit_lin is printInk, f is 0 on a back face,
+    // so the survivor is `mix(printInk * 0.26, INK, 0.60) * (1 − 0.38)`.
+    const PRINT_INK_LIN = [0.0144, 0.0116, 0.0252];
+    const wantInk = PRINT_INK_LIN.map((v, i) => {
+      const lin = (v * 0.26 + (WORLD_INK_LINEAR[i] - v * 0.26) * BITE.paper) * (1 - 0.38);
+      return Math.round(255 * (lin <= 0.0031308 ? lin * 12.92 : 1.055 * Math.pow(lin, 1 / 2.4) - 0.055));
+    });
+
+    const same = (a: number[], b: number[]) => a.every((v, i) => v === b[i]);
+    const out = {
+      patchedLine,
+      bare: { now: now.bare, before: old.bare, wantGlowColor: want },
+      ink: { now: now.ink, before: old.ink, wantShadeLawInk: wantInk },
+      // (a) — the half that must NOT move.
+      bareUnchanged: same(now.bare, old.bare),
+      bareIsGlowColor: same(now.bare.slice(0, 3), want),
+      // (b) — the half that must.
+      inkChanged: !same(now.ink, old.ink),
+      inkWasGlowBefore: same(old.ink.slice(0, 3), want),
+      inkIsNotGlowNow: !same(now.ink.slice(0, 3), want),
+      inkMatchesShadeLaw: same(now.ink.slice(0, 3), wantInk),
+      inkDeltaBytes: now.ink.slice(0, 3).map((v, i) => v - old.ink[i]),
+    };
+
+    quad.geometry.dispose();
+    tex.dispose();
+    before.dispose();
+    mat.dispose();
+    r.dispose();
+    return out;
+  }
+
   function programs(): {
     inkPaper: number; total: number; stats: ReturnType<typeof inkPaperShaderStats>; names: string[];
   } {
@@ -2330,6 +2466,7 @@ export default async function createWorld(opts: WorldOpts): Promise<World> {
       if (typeof window !== 'undefined') {
         labWindow().__matlab = {
           pairs, census, terminator, lineWidth, stippleBand, dollyDiff, programs, fonts, layout,
+          glowInk,
           skySweep,
           anchors: () => [...anchors.keys()],
         };

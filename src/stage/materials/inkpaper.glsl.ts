@@ -349,12 +349,19 @@ void main() {
 
   vec3 lit_lin = uLit;
 
+  // INK COVERAGE, 0 on bare paper and 1 under solid print. It exists so the backlit glow
+  // below can be composited onto the PAPER and not over the print; see that line. Declared
+  // here and not inside PRINT_DECAL because the glow line is shared by all 30 materials, and
+  // on a material with no decal there is no ink to spare, so the term must read exactly 0.0.
+  float inkCov = 0.0;
+
 #ifdef PRINT_DECAL
   // The print front: a decal is visible only once the printer has fed past it. s0..s1 are the
   // decal's own metres along the tape path, so the mask is one step with a half-texel ramp.
   float a = texture2D(uDecalMap, vDecalUv).a;
   float fed = smoothstep(uDecalS0, mix(uDecalS0, uDecalS1, 0.02), uPrintFront);
-  lit_lin = mix(lit_lin, vec3(0.0144, 0.0116, 0.0252), a * fed);   // printInk #201C2C, linear
+  inkCov = a * fed;
+  lit_lin = mix(lit_lin, vec3(0.0144, 0.0116, 0.0252), inkCov);   // printInk #201C2C, linear
 #endif
 
 #ifdef OUTCOME_INK
@@ -450,7 +457,33 @@ void main() {
 
   // DESIGN §1.8: tape.glow is emissive-flat on a backlit sheet face — N.L < 0 and the sun
   // behind the sheet, which for a camera-facing front face is exactly back.
-  color = mix(color, uGlowColor, uGlow * back);
+  //
+  // THE GLOW COMPOSITES ONTO THE PAPER, NOT OVER THE PRINT (fixed 2026-12-03, kitA's
+  // finding). §1.8's phrase is "emissive-flat on a backlit sheet face", and a backlit sheet
+  // glows WHERE THE PAPER IS BARE: paper transmits, ink does not. Ink is absorptive, so the
+  // light coming through the sheet is blocked by it and backlit print reads DARK — it is how
+  // a till receipt held to a window reads, and it is the only account under which §1.4's
+  // header can be "there during the loader" at all. Shipped as uGlow * back the line was a
+  // REPLACEMENT over the whole face: the hanging face at z 0.9 faces +Z while §1.6's sun is
+  // behind-left from the loader to T 34, so back is 1 across the entire hero and the
+  // header's ink — correctly computed 100 lines up, and correctly fed, uPrintFront 6.0 at
+  // T 0 over an s span of −7.665 .. 0.215 — was overwritten by flat #FDFBF4 and RECEIPTS /
+  // the dashed rule / TRADE CALL read blank. kitA proved it with a &glow=0 knob in its own
+  // dev world rather than by argument.
+  //
+  // WHY THIS FORM AND NOT A RE-APPLY. Sparing the ink leaves the ink texel at the value the
+  // shade law already gave it — the print as the front of the sheet reflects it — so one law
+  // still owns every ink pixel in the frame and the fix adds no second ink constant to keep
+  // in step with :357's. Re-applying printInk OVER the glow would instead paint raw
+  // #201C2C on a backlit face, which is flatter than the law's own answer and would make the
+  // decal the one surface in the world that ignores §1.7.
+  //
+  // IT MOVES NO TABULATED VALUE, by construction and not by luck. On bare paper inkCov is
+  // exactly 0.0, uGlow * back * (1.0 - 0.0) is the same float as uGlow * back (a
+  // multiply by exactly 1.0 is exact in IEEE-754), and mix(x, y, 1.0) is y exactly, so
+  // every §1.8 glow swatch is bit-identical to the previous build. Only texels the decal
+  // actually inks can change, and they change from the glow to the ink.
+  color = mix(color, uGlowColor, uGlow * back * (1.0 - inkCov));
 
   // Horizon objects and sky-facing flats: flat two-tone, no law at all.
   color = mix(color, lit_lin, uUnlit);
