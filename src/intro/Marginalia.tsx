@@ -13,20 +13,27 @@
  * of ≤ 1.1° and every glyph a seeded rise of ≤ 0.035 em; the ink is a graphite grain filter
  * (fractal-noise alpha, ≥ 0.55) so the stroke reads as pencil on thermal paper, not as type.
  *
- * THE LEADER. One continuous graphite stroke, 2u wide, drawn tip-last by `stroke-dashoffset`
- * (§6 marks). It leaves the note's side, runs ≤ 220u (the §4.4 cap, measured as arc length
- * and exposed on `data-tail-u`) and ends in a ballpoint ring around the target — an ellipse
- * of rx 0.6 × the target's projected width, 1.15 turns, never an arrowhead. The geometry is
- * re-solved inside the Director's `anchor()` callback, so it only runs when the target moves
- * by more than 0.5 px, and it hides (`opacity: 0`) whenever the anchor is off-hole.
+ * THE TWO MARKS (§4.4 row "Marginalia": the note "plus our arrow glyph at 2u in
+ * --r-graphite"; §4.4 "The marginalia arrow": ≤ 220u, ending in a ballpoint ring).
+ *   1. On the paper, the note carries our `arrow-straight` hand glyph, 2u graphite, after its
+ *      last word (textL) or before its first (textR), AIMED at the ring: its rotation is
+ *      re-solved with the leader, clamped to ±40° so it always reads as a margin arrow.
+ *   2. In the hole, the pencil circles the target — an ellipse of rx 0.6 × the target's
+ *      projected width, 1.15 turns — entered by a short lead-in stroke that arrives from the
+ *      note's side (≤ LEAD_MAX_U, far inside the 220u cap; measured as arc length and exposed
+ *      on `data-tail-u`). Never an arrowhead arcing across the frame.
+ * The pen order is the hand's: words, then the margin arrow, then the circle.
  *
- * WHY THE LEADER DOES NOT ALWAYS REACH THE NOTE. §4.4 fixes the note at x 360u in the
- * 40-cell panel AND caps the leader at 220u. At 1440 × 900 the pad (K1), the Auditor (K2),
- * candle 31 (K4) and the phone (K5) all project 270–720 px from the panel edge, so no 220u
- * stroke can join note and target there. The cap is kept (it is the accept), the ring is
- * kept on the target (it is the point), and the leader runs from the ring TOWARD the note.
- * Only `audHead` at K3 (fx .82 of a `textR` hole) is within reach, and there it nearly
- * touches. Reported as a dispute, with the measured distances, in the domB report.
+ * WHY NOT ONE LINE FROM NOTE TO RING. §4.4 fixes the note at x 360u of the 40-cell panel AND
+ * caps the arrow at 220u. At 1440 × 900 the pad (K1), the Auditor (K2), candle 31 (K4) and
+ * the phone (K5) sit 290–1060u from the note, so a 220u tail aimed at the note stopped in
+ * mid-air (measured gaps 226 / 435 / 695 / 99 px) and read as a stray mark pointing at
+ * nothing. The arrow at the note and the circle at the target each finish on something; the
+ * cap-versus-position contradiction itself is filed to the orchestrator.
+ *
+ * The geometry is re-solved inside the Director's `anchor()` callback (only when the target
+ * moves by > 0.5 px) and on every chapter change; both marks hide whenever the anchor is
+ * off-hole.
  *
  * `audHead` IS THE SKULL BASE. The ring goes around the head (centred between `auditor.head`
  * and `auditor.head.top`), and the leader lands on the ring point nearest the anchor — the
@@ -54,6 +61,7 @@ import { mulberry32 } from '@/stage/story';
 import { CUT_CHAPTERS, CUT_CLOSE_P, CUT_OPEN_P, createLadder } from '@/stage/timeline/ladder';
 import { ANCHOR_ALIASES } from '@/stage/types';
 import type { AnchorPoint, ChapterId, Mode } from '@/stage/types';
+import { GLYPH_PATHS } from '@/design/glyphs/paths';
 import { inlineRuns } from './copy';
 import { registerEases } from './eases';
 
@@ -384,24 +392,39 @@ type Pt = [number, number];
 export const TAIL_CAP_U = 220;
 /** Leave 4u of the cap as margin so float noise can never round a pass into a miss. */
 const TAIL_MAX_U = 216;
+/** The lead-in: a pen entry into the circle, ~0.8 × the ring's rx, between these (u). */
+const LEAD_MIN_U = 26;
+const LEAD_MAX_U = 64;
+/** The margin arrow never tilts past this, whatever the target's bearing (deg). */
+const AIM_MAX_DEG = 40;
 /** A head's leader must meet the ring within this many px of the projected anchor (accept: 12). */
 const HEAD_ENTRY_PX = 10;
 
 /**
- * Solve the leader for one target point. `toward` is the note's nearest corner in viewport
- * px. Pure: geometry in, path out, so a harness can call it with numbers.
+ * The ring every leader draws around `name`: centre and radii in viewport px, before the
+ * 1.15-turn overshoot (which opens it by ≤ 9.5 %). Exported so a card docked under a target
+ * (the composer under the pad) clears the ring that is actually drawn, not a constant.
+ */
+export function ringOf(name: string, a: AnchorPoint): { cx: number; cy: number; rx: number; ry: number } {
+  const u = uPx();
+  const box = projectTarget(name);
+  // rx 0.6 × the projected width (§4.4), a legible minimum, never wider than 120u.
+  const rx = Math.min(Math.max(0.6 * (box?.w ?? 0), 20 * u), 120 * u);
+  const ry = Math.min(Math.max(0.6 * (box?.h ?? 0), 13 * u, rx * 0.55), 140 * u);
+  return { cx: box ? box.cx : a.x, cy: box ? box.cy : a.y, rx, ry };
+}
+
+/** How far the drawn ring reaches past `ringOf`'s radii: the 7 % opening plus the 2.5 % wobble. */
+export const RING_REACH = 1.095;
+
+/**
+ * Solve the leader for one target point. `toward` is where the note's margin arrow sits, in
+ * viewport px. Pure: geometry in, path out, so a harness can call it with numbers.
  */
 export function solveLeader(name: string, a: AnchorPoint, toward: Pt, seed: string): LeaderGeom {
   const u = uPx();
   const rnd = wobble(seed);
-  const box = projectTarget(name);
-  const minRx = 20 * u;
-  const minRy = 13 * u;
-  // Ring: rx 0.6 × the projected width (§4.4), legible minimum, never wider than 120u.
-  const cx = box ? box.cx : a.x;
-  const cy = box ? box.cy : a.y;
-  const rx = Math.min(Math.max(0.6 * (box?.w ?? 0), minRx), 120 * u);
-  const ry = Math.min(Math.max(0.6 * (box?.h ?? 0), minRy, rx * 0.55), 140 * u);
+  const { cx, cy, rx, ry } = ringOf(name, a);
   const tilt = (-7 + 2 * rnd()) * (Math.PI / 180);
   const ell = (t: number, k = 1): Pt => {
     const ex = rx * k * Math.cos(t);
@@ -433,14 +456,16 @@ export function solveLeader(name: string, a: AnchorPoint, toward: Pt, seed: stri
   }
   if (isHead && best === Infinity) tE = tNear;
   const E = ell(tE);
-  // Tail: from S (toward the note) to E, a pencil flick bowed to one side.
+  // Tail: the pen's lead-in from S (on the note's side) into E, bowed to one side. It is a
+  // stroke INTO the circle, scaled to the ring, never a line reaching for the note.
   const dx = toward[0] - E[0];
   const dy = toward[1] - E[1];
   const dist = Math.hypot(dx, dy);
   const ux = dist > 0 ? dx / dist : -1;
   const uy = dist > 0 ? dy / dist : 0;
   const bowSign = ux >= 0 ? -1 : 1;
-  let L = Math.min(Math.max(dist - 10 * u, 40 * u), TAIL_MAX_U * u);
+  const lead = Math.min(Math.max(0.8 * rx, LEAD_MIN_U * u), LEAD_MAX_U * u);
+  let L = Math.min(Math.max(Math.min(dist - 10 * u, lead), LEAD_MIN_U * u), TAIL_MAX_U * u);
   const tailPts = (len: number): Pt[] => {
     const S: Pt = [E[0] + ux * len, E[1] + uy * len];
     const C: Pt = [(S[0] + E[0]) / 2 - uy * len * 0.2 * bowSign, (S[1] + E[1]) / 2 + ux * len * 0.2 * bowSign];
@@ -487,13 +512,17 @@ export function solveLeader(name: string, a: AnchorPoint, toward: Pt, seed: stri
 // ===========================================================================
 
 const CSS = `
+/* The hand role scales with the paper it is written on: a beat card sets --r-pu (the 40-cell
+   panel's unit), which stops growing at 1920 while --r-u does not, so at 2560 a u-sized note
+   outgrew its 216pu column and wrote off the paper. Elsewhere --r-pu falls back to --r-u. */
 .r-mg{position:relative;display:block;margin:0;padding:0;
+  --r-mg-fs:min(var(--r-fs-hand),max(calc(46 * var(--r-pu, var(--r-u))),30px));
   font-family:var(--r-ff-hand),cursive;font-weight:400;
-  font-size:calc(0.92 * var(--r-fs-hand));line-height:1.10;
+  font-size:calc(0.92 * var(--r-mg-fs));line-height:1.10;
   color:var(--r-graphite);-webkit-text-stroke:0;
   rotate:2deg;transform-origin:0 50%;
   text-wrap:pretty;}
-.r-mg[data-voice="caller"]{color:var(--r-violet);font-size:var(--r-fs-hand);rotate:-3deg;-webkit-text-stroke:0.012em currentColor}
+.r-mg[data-voice="caller"]{color:var(--r-violet);font-size:var(--r-mg-fs);rotate:-3deg;-webkit-text-stroke:0.012em currentColor}
 .r-mg-ink{display:inline}
 .r-mg-w{display:inline-block;white-space:nowrap;clip-path:inset(-20% 100% -30% -4%);will-change:clip-path}
 .r-mg-w[data-em]{font-style:normal;skew:-11deg;padding-right:.04em}
@@ -505,6 +534,14 @@ const CSS = `
 .r-mg-arrow path{fill:none;stroke:var(--r-graphite);stroke-width:max(calc(2 * var(--r-u)),1.5px);
   stroke-linecap:round;stroke-linejoin:round}
 .r-mg-arrow[data-voice="caller"] path{stroke:var(--r-violet)}
+.r-mg-keep{white-space:nowrap}
+/* .82em: it rides the last line, and at 1280-1440 a one-line note ("…copying it.") plus the
+   arrow must still end on the paper (it may hang into the 24pu gutter, never past it). */
+.r-mg-glyph{display:inline-block;width:.82em;height:.5em;vertical-align:.02em;overflow:visible;
+  margin:0 0 0 .1em;transform-origin:50% 50%;rotate:var(--r-mg-aim,0deg)}
+.r-mg[data-side="R"] .r-mg-glyph{margin:0 .1em 0 0;scale:-1 1}
+.r-mg-glyph path{fill:none;stroke:currentColor;stroke-width:max(calc(2 * var(--r-u)),1.5px);
+  vector-effect:non-scaling-stroke;stroke-linecap:round;stroke-linejoin:round}
 @media (prefers-reduced-motion: reduce){.r-mg-w{clip-path:none}}
 `;
 
@@ -547,6 +584,7 @@ function shapeWords(words: Array<{ s: string; em: boolean }>, seed: string) {
 const GLYPH_S = 0.06;
 const WORD_GAP_S = 0.05;
 const MARK_S = 0.55;
+const AIM_S = 0.3;
 
 export function Marginalia({ text, anchor, side, writeP, voice }: MarginaliaOwnProps): ReactNode {
   const card = useCard();
@@ -555,7 +593,10 @@ export function Marginalia({ text, anchor, side, writeP, voice }: MarginaliaOwnP
   const arrowRef = useRef<SVGSVGElement | null>(null);
   const pathRef = useRef<SVGPathElement | null>(null);
   const tipRef = useRef<HTMLSpanElement | null>(null);
+  const glyphRef = useRef<SVGSVGElement | null>(null);
+  const glyphPathRef = useRef<SVGPathElement | null>(null);
   const noteRect = useRef<DOMRect | null>(null);
+  const glyphAt = useRef<DOMRect | null>(null);
   const client = useIsClient();
   const host = card?.overlay ?? (client ? document.body : null);
 
@@ -583,6 +624,12 @@ export function Marginalia({ text, anchor, side, writeP, voice }: MarginaliaOwnP
       t += dur + WORD_GAP_S;
     }
     if (tip) tl.fromTo(tip, { opacity: 1 }, { opacity: 0, duration: 0.2, ease: 'none' }, t);
+    // The margin arrow, then the circle: the hand's order (§6 marks draw tip-last).
+    const gp = glyphPathRef.current;
+    if (gp) {
+      tl.fromTo(gp, { strokeDashoffset: 1 }, { strokeDashoffset: 0, duration: AIM_S, ease: 'pen' }, t);
+      t += AIM_S;
+    }
     if (path) {
       tl.fromTo(path, { strokeDashoffset: 1 }, { strokeDashoffset: 0, duration: MARK_S, ease: 'pen' }, t);
       t += MARK_S;
@@ -614,19 +661,43 @@ export function Marginalia({ text, anchor, side, writeP, voice }: MarginaliaOwnP
     const solve = () => {
       const a = last;
       if (!a) return;
+      const glyph = glyphRef.current;
       if (!a.visible) {
         svg.style.opacity = '0';
         svg.dataset.visible = '0';
+        if (glyph) glyph.style.opacity = '0';
         return;
       }
       const note = noteRef.current;
-      if (!noteRect.current && note) noteRect.current = note.getBoundingClientRect();
+      if (!noteRect.current && note) {
+        noteRect.current = note.getBoundingClientRect();
+        glyphAt.current = glyph ? glyph.getBoundingClientRect() : null;
+      }
       const r = noteRect.current;
-      const toward: Pt = r
-        ? [side === 'L' ? r.right : r.left, r.top + r.height * 0.5]
-        : [side === 'L' ? 0 : window.innerWidth, a.y];
+      const gr = glyphAt.current;
+      // The leader leaves from the margin arrow (it is where the pen was), else the note's edge.
+      const toward: Pt = gr && gr.width > 0
+        ? [gr.left + gr.width / 2, gr.top + gr.height / 2]
+        : r
+          ? [side === 'L' ? r.right : r.left, r.top + r.height * 0.5]
+          : [side === 'L' ? 0 : window.innerWidth, a.y];
       const g = solveLeader(anchor, a, toward, `${anchor}:${text}`);
       path.setAttribute('d', g.d);
+      if (glyph && note) {
+        // Aim the margin arrow at the ring: bearing from the arrow, less the note's own tilt,
+        // mirrored for a textR note (its arrow points left), clamped so it stays a margin mark.
+        const bearing = (Math.atan2(g.ring.cy - toward[1], g.ring.cx - toward[0]) * 180) / Math.PI;
+        const noteTilt = parseFloat(getComputedStyle(note).rotate) || 0;
+        // CSS applies `scale` before `rotate`, so a mirrored arrow (pointing at 180°) turned by θ
+        // points at 180° + θ: θ is the bearing's offset from 180°.
+        const rel = (side === 'L' ? bearing : bearing - 180) - noteTilt;
+        const aim = clamp(((rel + 540) % 360) - 180, -AIM_MAX_DEG, AIM_MAX_DEG);
+        glyph.style.setProperty('--r-mg-aim', `${aim.toFixed(1)}deg`);
+        glyph.style.opacity = '1';
+        svg.dataset.aim = aim.toFixed(1);
+      }
+      svg.dataset.tailN = '25';
+      svg.dataset.mode = 'lead-in';
       svg.dataset.tailU = g.tailU.toFixed(2);
       svg.dataset.ringU = g.ringU.toFixed(2);
       svg.dataset.tipX = g.tip.x.toFixed(2);
@@ -650,7 +721,7 @@ export function Marginalia({ text, anchor, side, writeP, voice }: MarginaliaOwnP
       <defs>
         <filter id={`${fid}-l`} x="-2%" y="-2%" width="104%" height="104%">
           <feTurbulence type="fractalNoise" baseFrequency="1.1" numOctaves="1" seed="4" result="n" />
-          <feColorMatrix in="n" type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 -1.5 1.45" result="a" />
+          <feColorMatrix in="n" type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 -0.9 1.42" result="a" />
           <feComposite in="SourceGraphic" in2="a" operator="in" />
         </filter>
       </defs>
@@ -666,32 +737,60 @@ export function Marginalia({ text, anchor, side, writeP, voice }: MarginaliaOwnP
         <svg width="0" height="0" aria-hidden="true" style={{ position: 'absolute' }}>
           <filter id={`${fid}-g`} x="-4%" y="-12%" width="108%" height="124%">
             <feTurbulence type="fractalNoise" baseFrequency="0.95" numOctaves="2" seed="11" result="n" />
-            <feColorMatrix in="n" type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 -1.35 1.3" result="a" />
+            <feColorMatrix in="n" type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 -0.8 1.4" result="a" />
             <feComposite in="SourceGraphic" in2="a" operator="in" result="g" />
             <feDisplacementMap in="g" in2="n" scale="0.7" xChannelSelector="R" yChannelSelector="G" />
           </filter>
         </svg>
         <span className="r-mg-ink" aria-hidden="true" style={{ filter: `url(#${fid}-g)` }}>
-          {shapes.map((w, i) => (
-            <span key={i}>
-              <span
-                className="r-mg-w"
-                data-em={w.em ? '' : undefined}
-                style={{ translate: `0 ${w.drift.toFixed(3)}em`, rotate: `${w.tilt.toFixed(2)}deg` }}
-              >
-                {[...w.s].map((c, j) => (
-                  <span
-                    key={j}
-                    className="r-mg-g"
-                    style={{ translate: `0 ${w.glyphs[j].y.toFixed(3)}em`, rotate: `${w.glyphs[j].rot.toFixed(2)}deg` }}
-                  >
-                    {c}
-                  </span>
-                ))}
+          {(() => {
+            const word = (w: (typeof shapes)[number], i: number) => (
+              <span key={i}>
+                <span
+                  className="r-mg-w"
+                  data-em={w.em ? '' : undefined}
+                  style={{ translate: `0 ${w.drift.toFixed(3)}em`, rotate: `${w.tilt.toFixed(2)}deg` }}
+                >
+                  {[...w.s].map((c, j) => (
+                    <span
+                      key={j}
+                      className="r-mg-g"
+                      style={{ translate: `0 ${w.glyphs[j].y.toFixed(3)}em`, rotate: `${w.glyphs[j].rot.toFixed(2)}deg` }}
+                    >
+                      {c}
+                    </span>
+                  ))}
+                </span>
+                {i < shapes.length - 1 ? ' ' : null}
               </span>
-              {i < shapes.length - 1 ? ' ' : null}
-            </span>
-          ))}
+            );
+            const aim = (
+              <svg ref={glyphRef} className="r-mg-glyph" viewBox="2 8 20 8" preserveAspectRatio="xMidYMid meet" aria-hidden="true">
+                <path ref={glyphPathRef} d={GLYPH_PATHS['arrow-straight']} pathLength={1} strokeDasharray="1 1" strokeDashoffset={1} />
+              </svg>
+            );
+            // The last two words never part (no one-word orphan, e.g. "not you."), and the
+            // margin arrow rides with the word it follows (textL) or precedes (textR).
+            const k = Math.max(0, shapes.length - 2);
+            const head = shapes.slice(0, k).map((w, i) => word(w, i));
+            const tail = shapes.slice(k).map((w, i) => word(w, k + i));
+            if (side === 'R') {
+              const first = head.length ? head.slice(0, 1) : tail.slice(0, 1);
+              return (
+                <>
+                  <span className="r-mg-keep">{aim}{first}</span>
+                  {head.length ? head.slice(1) : null}
+                  {head.length ? <span className="r-mg-keep">{tail}</span> : <span className="r-mg-keep">{tail.slice(1)}</span>}
+                </>
+              );
+            }
+            return (
+              <>
+                {head}
+                <span className="r-mg-keep">{tail}{aim}</span>
+              </>
+            );
+          })()}
         </span>
         <span ref={tipRef} className="r-mg-tip" aria-hidden="true" />
       </p>

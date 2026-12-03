@@ -74,11 +74,14 @@ const CSS = `
 /* hangs off the 100 stub's top-right corner, clear of the header line above it */
 .r-ct-tick{position:absolute;left:74%;top:-30%;width:calc(24 * var(--r-u));height:calc(21 * var(--r-u));overflow:visible;pointer-events:none}
 .r-ct-tick path{fill:none;stroke:var(--r-violet);stroke-width:max(calc(2.4 * var(--r-u)),1.6px);stroke-linecap:round;stroke-linejoin:round}
-.r-ct-ruler{position:relative;height:calc(30 * var(--r-u));min-height:21px;margin:calc(2 * var(--r-u)) calc(10 * var(--r-u)) 0}
+/* §4.9's 30u, grown only where the 11 px label floor binds, so the tick labels (top 16u, 1.2
+   leading) always clear the first row's dashed rule by ≥ 3u (dash + 2u) instead of sitting on
+   it below 1920. At ≥ 1920 the max() is the 30u and the 460u × 220u frame is unchanged. */
+.r-ct-ruler{position:relative;height:max(calc(30 * var(--r-u)),calc(14 * var(--r-u) + 1.2 * var(--r-fs-label)));margin:calc(2 * var(--r-u)) calc(10 * var(--r-u)) 0}
 .r-ct-rail{position:absolute;left:0;right:0;top:calc(8 * var(--r-u));height:max(var(--r-u),1px);background:var(--r-ink-2)}
 .r-ct-mk{position:absolute;top:calc(4 * var(--r-u));width:0;height:calc(9 * var(--r-u));border-left:max(var(--r-u),1px) solid var(--r-ink-2)}
 .r-ct-mk span{position:absolute;top:calc(12 * var(--r-u));left:0;translate:-50% 0;font-family:var(--r-ff-mono),ui-monospace,monospace;
-  font-size:var(--r-fs-label);color:var(--r-ink-3);white-space:nowrap}
+  font-size:var(--r-fs-label);line-height:1.2;color:var(--r-ink-3);white-space:nowrap}
 .r-ct-mk[data-on] span{color:var(--r-ink)}
 .r-ct-thumb{position:absolute;top:calc(8 * var(--r-u));width:calc(14 * var(--r-u));height:calc(14 * var(--r-u));min-width:10px;min-height:10px;
   translate:-50% -50%;border-radius:50%;background:var(--r-ink);box-shadow:0 0 0 max(calc(2 * var(--r-u)),1.5px) var(--r-paper-hi)}
@@ -88,7 +91,9 @@ const CSS = `
 .r-ct-row:last-child{border-bottom:max(var(--r-u),1px) dashed var(--r-rule)}
 .r-ct-row .r-num,.r-ct-row .r-num-mono{font-size:inherit;font-family:inherit;line-height:inherit}
 .r-ct-act{display:flex;justify-content:flex-end;--r-k:max(calc(0.75 * var(--r-u)), calc(28px / 48))}
-.r-ct-stamp.r-stamp{position:absolute;left:calc(40 * var(--r-u));bottom:calc(10 * var(--r-u));rotate:-7deg;opacity:0;pointer-events:none}
+/* COPIED lands in the action row's empty left half, below the fee table and left of the
+   button: its rotated foot stays on the canary under-ply (6u) and its head under the rule. */
+.r-ct-stamp.r-stamp{position:absolute;left:calc(20 * var(--r-u));bottom:calc(3 * var(--r-u));rotate:-7deg;opacity:0;pointer-events:none}
 .r-ct-stamp .stamp{-webkit-mask-image:var(--r-speckle-sm);mask-image:var(--r-speckle-sm)}
 `;
 

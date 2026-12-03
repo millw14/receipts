@@ -49,10 +49,13 @@ const CSS = `
   mask:conic-gradient(from 135deg at top,#0000,#000 1deg 89deg,#0000 90deg) top/var(--r-tooth) calc(var(--r-tooth) / 2) repeat-x,
     linear-gradient(#000,#000) center/100% calc(100% - var(--r-tooth) + 2px) no-repeat,
     conic-gradient(from -45deg at bottom,#0000,#000 1deg 89deg,#0000 90deg) bottom/var(--r-tooth) calc(var(--r-tooth) / 2) repeat-x}
+/* letter-spacing 0 (was .02em): line 3 then ends clear of the stamp §4.8 seats at right 22u. */
 .r-ss-line{font-family:var(--r-ff-mono),ui-monospace,monospace;font-size:var(--r-fs-receipt);line-height:1.71;
-  letter-spacing:.02em;color:var(--r-ink);white-space:nowrap;font-variant-numeric:tabular-nums}
+  letter-spacing:0;color:var(--r-ink);white-space:nowrap;font-variant-numeric:tabular-nums}
 .r-ss-line .r-num,.r-ss-line .r-num-mono{font-size:inherit;font-family:inherit;line-height:inherit}
-.r-ss-line[data-k="2"]{color:var(--r-stamp-long)}
+/* Line 3 is the result in the long ink, numerals included: DotoNum's tone follows the line. */
+.r-ss-line[data-k="2"]{color:var(--r-stamp-long);--r-num-tone:currentColor}
+.r-ss-line[data-k="2"] .r-num{color:inherit}
 .r-ss-stamp.r-stamp{position:absolute;right:calc(22 * var(--r-u));top:calc(40 * var(--r-u));rotate:-6deg;opacity:0;pointer-events:none}
 .r-ss-cap{position:fixed;left:0;top:0;z-index:6;font-family:var(--r-ff-mono),ui-monospace,monospace;font-size:var(--r-fs-label);
   letter-spacing:.06em;color:var(--r-ink-3);white-space:nowrap;visibility:hidden;will-change:translate}
@@ -99,10 +102,11 @@ export function ScorerSlip({ t31, h31, tp, printP, stampP, caption }: ScorerSlip
       y: clamp(960 * u, hole.top + m, hole.bottom - m - h),
     };
   });
-  // "Under the hole's bottom-right": on the paper below the hole, right-aligned to it.
+  // "Under the hole's bottom-right": on the paper below the hole, right-aligned to it, set
+  // 1.5u higher than the strip's arithmetic middle so the caps, not the descender room, centre.
   const capRef = useDock<HTMLDivElement>(null, ({ hole, w, u }) => ({
     x: hole.right - w - 8 * u,
-    y: hole.bottom + 6 * u,
+    y: hole.bottom + 4.5 * u,
   }));
 
   const ref = useChapterTrack<HTMLDivElement>(hold, range, (el) => {

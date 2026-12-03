@@ -9,8 +9,8 @@
  * DESIGN.md is not in the repo; this file pins what that script verified.
  */
 import { describe, expect, it } from 'vitest';
-import { COMPOSER_TIMING } from './ComposerCard';
-import { AERIAL, B1, B2, B3, B4, B5, COMPOSER, COPY, HERO, TICKET, fill, inlineRuns } from './copy';
+import { COMPOSER_TIMING, composerSchedule } from './ComposerCard';
+import { AERIAL, B1, B2, B3, B4, B5, BOARD, COMPOSER, COPY, HERO, IMPRINT, SCORER, TICKET, fill, inlineRuns } from './copy';
 
 /** True when `s` contains the code point `cp` (written as a number, so no editor can retype it). */
 const hasCp = (s: string, cp: number): boolean => [...s].some((c) => c.codePointAt(0) === cp);
@@ -81,6 +81,158 @@ describe('copy.ts — DESIGN §4 verbatim', () => {
   });
 });
 
+/**
+ * DESIGN §4, TRANSCRIBED BY SCRIPT and pasted here as literals (the script parsed DESIGN.md's
+ * §4.5–§4.10 bullet lines and backtick spans; it is outside the repo because DESIGN.md is).
+ * Unlike the snapshot above, `vitest -u` cannot rewrite these: a drifted string in copy.ts
+ * fails here until a human edits BOTH files, which is the check the snapshot alone never was.
+ */
+const DESIGN_S4 = {
+  "beats": [
+    {
+      "eyebrow": "① say it once",
+      "title": [
+        "Call it."
+      ],
+      "body": "Pick any Phoenix perp: long or short, a target, a stop, a horizon and one line of thesis. Then sign one Solana transaction. That's the whole ritual.",
+      "raw": [
+        "MEMO ........ RCPT1 · SOL · LONG",
+        "COST ........ ONE SIGNATURE"
+      ],
+      "cta": "Write a call",
+      "marginalia": "anyone can *say* that."
+    },
+    {
+      "eyebrow": "② no take-backs",
+      "title": [
+        "Stamped on",
+        "Solana."
+      ],
+      "body": "Your call lands in a block, with a slot and a timestamp from Solana's own clock. Nobody can backdate it, edit it or quietly delete it. Not us, not you.",
+      "raw": [
+        "SLOT ........ {slot}",
+        "CLOCK ....... SOLANA SYSVAR"
+      ],
+      "cta": "See a live receipt",
+      "marginalia": "…that's Solana's clock. not theirs."
+    },
+    {
+      "eyebrow": "③ no cherry-picked fills",
+      "title": [
+        "Priced at",
+        "the mark."
+      ],
+      "body": "Your entry is Phoenix's mark price at the first moment after your slot. Not your fill, and not the wick you wish you'd caught. Confirm late and you get that minute's close.",
+      "raw": [
+        "ENTRY ....... {mark}",
+        "SOURCE ...... PHOENIX MARK"
+      ],
+      "cta": "Open the app",
+      "marginalia": "says who? — oh. Phoenix."
+    },
+    {
+      "eyebrow": "④ the market grades it",
+      "title": [
+        "Scored by",
+        "candles."
+      ],
+      "body": "Phoenix's one-minute candles settle every call. The first touch of target or stop decides it, and a candle that hits both counts as the stop. Returns are unlevered, so anyone can rerun the score.",
+      "raw": [
+        "BAR ......... {t31} · HIGH {h31}",
+        "RESULT ...... TARGET HIT +8.00%"
+      ],
+      "cta": "See the leaderboard",
+      "marginalia": "fine. it hit."
+    },
+    {
+      "eyebrow": "⑤ copy that",
+      "title": [
+        "Copy in",
+        "one tap."
+      ],
+      "body": "Copy any call on Phoenix perps: an isolated-margin market order with the caller's target and stop attached. Callers registered as Phoenix Flight builders earn a builder fee, 5 bps by default, on every copy.",
+      "raw": [
+        "ORDER ....... ISOLATED · TP/SL ATTACHED",
+        "BUILDER FEE . 5 BPS → CALLER"
+      ],
+      "cta": "Open the app",
+      "marginalia": "…copying it."
+    }
+  ],
+  "composer": {
+    "header": "DRAFT · RCPT1",
+    "field": "LONG SOL · TP {tp} · SL {sl} · 24H",
+    "signer": "SIGNER 8xQm…3fRa · 1 SIGNATURE",
+    "footer": [
+      "SIGN IN SOLFLARE · PHANTOM · BACKPACK",
+      "ILLUSTRATIVE CALL · LIVE SLOT & MARK"
+    ],
+    "button": "Sign"
+  },
+  "imprint": "ON RECORD · SLOT {slot}",
+  "board": [
+    "SOL-PERP {mark}",
+    "PHOENIX MARK · SLOT {slot}"
+  ],
+  "scorer": {
+    "caption": "ILLUSTRATIVE CANDLES · LIVE ENTRY {mark}",
+    "lines": [
+      "BAR {t31} · HIGH {h31}",
+      "≥ TARGET {tp}",
+      "→ +8.00% · FIRST TOUCH"
+    ]
+  },
+  "ticket": {
+    "header": "COPY ORDER · TICKET 7Q2X",
+    "amounts": "10 · 25 · 50 · 100 USDC",
+    "ruler": "1× · 2× · 3× · 5× · 10×",
+    "rows": [
+      "LONG SOL-PERP · TP {tp} · SL {sl}",
+      "BUILDER FEE · 5 BPS → CALLER"
+    ],
+    "button": "Copy on Phoenix"
+  },
+  "aerial": {
+    "line1": "EVERY CALL STAYS ON THE LAND.",
+    "line1Cut": "EVERY CALL STAYS ON YOUR SCORECARD.",
+    "line2": "TARGET HIT · STOPPED OUT · EXPIRED · ON RECORD",
+    "line3": "illustrative plain · your scorecard keeps every call, losers included"
+  },
+  "strap": "PRICES FROM PHOENIX · SIGNED IN YOUR WALLET · SCORED FROM CHAIN"
+} as const;
+
+describe('copy.ts against the DESIGN §4 transcript (not a snapshot)', () => {
+  it('every beat card string', () => {
+    const beats = [B1, B2, B3, B4, B5];
+    DESIGN_S4.beats.forEach((d, i) => {
+      const b = beats[i];
+      expect([i + 1, b.eyebrow]).toEqual([i + 1, d.eyebrow]);
+      expect([i + 1, [...b.title]]).toEqual([i + 1, [...d.title]]);
+      expect([i + 1, b.body]).toEqual([i + 1, d.body]);
+      expect([i + 1, [...b.raw]]).toEqual([i + 1, [...d.raw]]);
+      expect([i + 1, b.cta.label]).toEqual([i + 1, d.cta]);
+      expect([i + 1, b.marginalia.text]).toEqual([i + 1, d.marginalia]);
+      // label/value are the raw line with its drawn leader removed
+      b.lines.forEach((l, k) => expect(d.raw[k].replace(/ \.+ /, ' ')).toBe(`${l.label} ${l.value}`));
+    });
+  });
+
+  it('composer, imprint, board, scorer, ticket, aerial and the hero strap', () => {
+    const c = DESIGN_S4.composer;
+    expect([COMPOSER.header, COMPOSER.field, COMPOSER.signer, [...COMPOSER.footer], COMPOSER.button]).toEqual([c.header, c.field, c.signer, [...c.footer], c.button]);
+    expect(IMPRINT.text).toBe(DESIGN_S4.imprint);
+    expect([...BOARD.rows]).toEqual([...DESIGN_S4.board]);
+    expect([SCORER.caption, ...SCORER.lines]).toEqual([DESIGN_S4.scorer.caption, ...DESIGN_S4.scorer.lines]);
+    const t = DESIGN_S4.ticket;
+    expect([TICKET.header, TICKET.amounts, TICKET.ruler, ...TICKET.rows, TICKET.button]).toEqual([t.header, t.amounts, t.ruler, ...t.rows, t.button]);
+    expect(TICKET.ticks.join(' · ')).toBe(t.ruler);
+    const a = DESIGN_S4.aerial;
+    expect([AERIAL.line1, AERIAL.line1Cut, AERIAL.line2, AERIAL.line3]).toEqual([a.line1, a.line1Cut, a.line2, a.line3]);
+    expect(AERIAL.outcomes.map((o) => o.label).join(' · ')).toBe(a.line2);
+    expect(HERO.strap).toBe(DESIGN_S4.strap);
+  });
+});
+
 describe('ComposerCardProps timing (DESIGN §4.5)', () => {
   it('carries exactly typeP [0.05, 0.85], signP 0.88, tearP [0.94, 1.0]', () => {
     expect(COMPOSER_TIMING).toMatchInlineSnapshot(`
@@ -107,5 +259,24 @@ describe('ComposerCardProps timing (DESIGN §4.5)', () => {
     // T = 9.0 + 3.6 p on the hold: the press lands at T 12.17, after the pen's T 12.03.
     expect(Number((9.0 + 3.6 * signP).toFixed(2))).toBe(12.17);
     expect(9.0 + 3.6 * signP).toBeGreaterThan(12.03);
+  });
+
+  // The schedule the composer's timeline is BUILT from (ComposerCard's build calls
+  // composerSchedule), so a change to the timeline's numbers fails here, not only a change to
+  // the props object above.
+  it('types every glyph of the filled field inside typeP, then signs, then tears', () => {
+    const field = fill(COMPOSER.field, { tp: '153.69', sl: '136.62' });
+    const n = [...field].length;
+    const sch = composerSchedule(COMPOSER_TIMING, n);
+    expect(sch.glyphAt).toHaveLength(n);
+    expect(sch.glyphAt[0]).toBeGreaterThan(COMPOSER_TIMING.typeP[0]);
+    expect(sch.glyphAt[n - 1]).toBeCloseTo(COMPOSER_TIMING.typeP[1], 12);
+    for (let i = 1; i < n; i += 1) expect(sch.glyphAt[i]).toBeGreaterThan(sch.glyphAt[i - 1]);
+    // ≈ 23 px of scroll per glyph at 1440 × 900 (1.2 V hold = 1080 px; DESIGN §4.5 quotes 37 glyphs).
+    expect(((sch.glyphAt[1] - sch.glyphAt[0]) * 1.2 * 900)).toBeGreaterThan(20);
+    expect(sch.sign).toBe(COMPOSER_TIMING.signP);
+    expect(sch.glyphAt[n - 1]).toBeLessThan(sch.sign);
+    expect(sch.sign + sch.slamS).toBeLessThan(sch.tear[0]);
+    expect(sch.tear).toEqual(COMPOSER_TIMING.tearP);
   });
 });

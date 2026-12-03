@@ -186,6 +186,12 @@ exports[`copy.ts — DESIGN §4 verbatim > pins the whole object 1`] = `
       ],
     },
   ],
+  "board": {
+    "rows": [
+      "SOL-PERP {mark}",
+      "PHOENIX MARK · SLOT {slot}",
+    ],
+  },
   "composer": {
     "button": "Sign",
     "field": "LONG SOL · TP {tp} · SL {sl} · 24H",

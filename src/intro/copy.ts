@@ -225,6 +225,13 @@ export const COMPOSER = {
 /** Beat 2's imprint, speckled onto the tape by the stamp's die (§4.6). */
 export const IMPRINT = { text: 'ON RECORD · SLOT {slot}' } as const;
 
+/**
+ * Beat 3's board (§4.7): its 5 × 7 dot table prints exactly these two rows and never a `%`.
+ * One space after `SOL-PERP`, as DESIGN prints it; the board (kitB) should read row 1 from
+ * here rather than hard-code it (it currently writes `SOL-PERP  ${mark}`, two spaces).
+ */
+export const BOARD = { rows: ['SOL-PERP {mark}', 'PHOENIX MARK · SLOT {slot}'] } as const;
+
 /** Beat 4's caption and scorer's slip (§4.8). */
 export const SCORER = {
   caption: 'ILLUSTRATIVE CANDLES · LIVE ENTRY {mark}',
@@ -386,6 +393,7 @@ export const COPY = {
   beats: BEATS,
   composer: COMPOSER,
   imprint: IMPRINT,
+  board: BOARD,
   scorer: SCORER,
   ticket: TICKET,
   aerial: AERIAL,

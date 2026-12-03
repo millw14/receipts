@@ -58,6 +58,11 @@ const CSS = `
   --r-slot-h:calc(10 * var(--r-u));}
 .r-bc-clip,.r-bc-overlay{position:absolute;inset:0;pointer-events:none}
 .r-bc-well{position:absolute;left:0;right:0;bottom:0;top:calc(var(--r-slot-y) + var(--r-slot-h) - 1px);overflow:hidden}
+/* TORN (the out track has begun): the paper is ripped off at the slot and tossed up and away,
+   so nothing clips it any more — not the closing panel edge (that read as a wipe), not the
+   slot line (that read as the printer swallowing it back) — and it passes OVER the slot bar
+   and the serrated stub it leaves behind. */
+.r-bc[data-torn] .r-bc-well{overflow:visible;z-index:2}
 .r-bc-feed{position:absolute;top:0;width:calc(560 * var(--r-pu));transform-origin:50% 0;will-change:transform}
 .r-bc[data-side="L"] .r-bc-feed{left:calc(40 * var(--r-pu))}
 .r-bc[data-side="R"] .r-bc-feed{right:calc(40 * var(--r-pu))}
@@ -92,10 +97,16 @@ const CSS = `
 .r-bc-g{display:inline}
 .r-bc-title .r-dp{background:currentColor}
 .r-bc-body{position:relative;margin:calc(28 * var(--r-u)) 0 0;max-width:var(--r-content-w);
-  font-family:var(--r-ff-news),Georgia,serif;font-optical-sizing:auto;font-size:var(--r-fs-body);
+  font-family:var(--r-ff-news),Georgia,serif;font-optical-sizing:auto;
+  /* = --r-fs-body up to 1920. Above it the hole cell is 100vw/150, so the 40-cell panel (and the
+     512u column with it) shrinks against u while the token keeps growing with u: at 2560 the
+     32 px token in a 546 px column set B5 in 6 lines. Following the panel's unit there keeps the
+     column's measure — and §4.4's ≤ 5 lines — exactly what it is at 1920. */
+  font-size:min(var(--r-fs-body),max(calc(24 * var(--r-pu)),16px));
   line-height:1.30;color:var(--r-ink-2);text-wrap:pretty}
 .r-bc-dup{position:absolute;inset:0;color:var(--r-violet);pointer-events:none}
 .r-bc-bw{display:inline}
+.r-bc-nw{white-space:nowrap}
 .r-bc-lines{margin:calc(24 * var(--r-u)) 0 0;width:var(--r-content-w);
   font-family:var(--r-ff-mono),ui-monospace,monospace;font-variation-settings:"wdth" 100;
   font-size:var(--r-fs-receipt);line-height:1.71;letter-spacing:0.04em;color:var(--r-ink);
@@ -107,9 +118,12 @@ const CSS = `
 .r-bc-val .r-num,.r-bc-val .r-num-mono{font-size:inherit;font-family:inherit;line-height:inherit}
 .r-bc-cta{margin:calc(32 * var(--r-u)) 0 0;--r-k:max(var(--r-u), calc(40px / 48));pointer-events:auto}
 .r-bc-cta .btn{white-space:nowrap}
-.r-bc-marg{margin:calc(50 * var(--r-u)) 0 0;width:calc(264 * var(--r-pu))}
+/* §4.4: the note starts at x 360u of the 40-cell panel and stays ON the receipt: 360u → 576u
+   for textL, mirrored to 64u → 280u for textR, so the graphite never runs off the tape's edge
+   (the tape is 40u → 600u). It wraps a line rather than overhang. */
+.r-bc-marg{margin:calc(50 * var(--r-u)) 0 0;width:calc(216 * var(--r-pu))}
 .r-bc[data-side="L"] .r-bc-marg{margin-left:calc(296 * var(--r-pu))}
-.r-bc[data-side="R"] .r-bc-marg{margin-left:calc(-48 * var(--r-pu))}
+.r-bc[data-side="R"] .r-bc-marg{margin-left:0}
 .r-bc-slot{position:absolute;top:var(--r-slot-y);height:calc(16 * var(--r-u));width:calc(584 * var(--r-pu));pointer-events:none}
 .r-bc[data-side="L"] .r-bc-slot{left:calc(28 * var(--r-pu))}
 .r-bc[data-side="R"] .r-bc-slot{right:calc(28 * var(--r-pu))}
@@ -150,6 +164,8 @@ export interface BeatCardProps {
 
 /** The in timeline's own clock, timeline-seconds; the Director maps the range onto it. */
 const IN_T = 2.4;
+/** Peak opacity of the body's violet register duplicate (§4.3's Newsreader register). */
+const DUP_PEAK = 0.35;
 
 const NUM_GLYPH: Record<string, 'num-1' | 'num-2' | 'num-3' | 'num-4' | 'num-5' | 'num-6'> = {
   '①': 'num-1', '②': 'num-2', '③': 'num-3', '④': 'num-4', '⑤': 'num-5', '⑥': 'num-6',
@@ -231,6 +247,7 @@ function recorder() {
 
 export function BeatCard(props: BeatCardProps) {
   const { n, side, chapterIn, chapterHold, eyebrow, title, body, lines, cta, marginalia, children } = props;
+  const rootRef = useRef<HTMLElement | null>(null);
   const out = nextChapter(chapterHold);
   const layoutKey = useLayoutKey();
   const [overlay, setOverlay] = useState<HTMLDivElement | null>(null);
@@ -244,18 +261,48 @@ export function BeatCard(props: BeatCardProps) {
   const titleLines = title.filter((x): x is string => typeof x === 'string' && x.length > 0);
   const nFit = Math.max(...titleLines.map((l) => [...l].length));
   const bodyWords = useMemo(() => body.split(/\s+/).filter(Boolean), [body]);
+  const words = (key: string) => {
+    // The last two words share a nowrap box, so the paragraph never ends on a lone word
+    // ("not you." stays together). Each word keeps its own span for the per-line register.
+    const k = bodyWords.length - 2;
+    const w = (i: number) => <span key={`${key}${i}`} className="r-bc-bw">{bodyWords[i]}</span>;
+    const head = bodyWords.slice(0, Math.max(0, k)).map((_, i) => <span key={`${key}h${i}`}>{w(i)}{' '}</span>);
+    const tail = k >= 0 ? <span key={`${key}t`} className="r-bc-nw">{w(k)}{' '}{w(k + 1)}</span> : bodyWords.map((_, i) => w(i));
+    return <>{head}{tail}</>;
+  };
 
-  // ---- the panel clip, written per frame (imperative; §3.6) ---------------------------
+  // ---- the panel clip and the torn state, written per frame (imperative; §3.6) ---------
+  // While the card feeds in and hangs, it is clipped to the live text panel. Once the out
+  // track starts it is TORN: the clip is lifted (CSS `[data-torn]` also lifts the slot-line
+  // clip and raises the paper over the slot bar), so the viewer watches the paper rip off and
+  // toss upward instead of being wiped by the closing panel edge. Fully torn (≥ 0.999) the
+  // card is `inert`, so Tab never lands on a CTA that is no longer on screen; scrubbing back
+  // restores all three. Every write is change-only.
   const clipRef = useRef<HTMLDivElement | null>(null);
+  const feedElRef = useRef<HTMLDivElement | null>(null);
+  const tearTl = useRef<gsap.core.Timeline | null>(null);
   const lastClip = useRef('');
+  const lastTorn = useRef(-1);
   useFrame((s) => {
     const el = clipRef.current;
-    if (!el) return;
-    const W = window.innerWidth;
-    const i = s.insets;
-    const left = side === 'L' ? 0 : Math.max(0, W - i.right);
-    const right = side === 'L' ? Math.max(0, W - i.left) : 0;
-    const v = `inset(0px ${right.toFixed(1)}px 0px ${left.toFixed(1)}px)`;
+    const root = rootRef.current;
+    if (!el || !root) return;
+    const t = tearTl.current?.progress() ?? 0;
+    const torn = t >= 0.999 ? 2 : t > 0 ? 1 : 0;
+    if (torn !== lastTorn.current) {
+      lastTorn.current = torn;
+      if (torn) root.dataset.torn = torn === 2 ? 'gone' : 'tearing'; else delete root.dataset.torn;
+      const feed = feedElRef.current;
+      if (feed) feed.inert = torn === 2;
+    }
+    let v = 'none';
+    if (!torn) {
+      const W = window.innerWidth;
+      const i = s.insets;
+      const left = side === 'L' ? 0 : Math.max(0, W - i.right);
+      const right = side === 'L' ? Math.max(0, W - i.left) : 0;
+      v = `inset(0px ${right.toFixed(1)}px 0px ${left.toFixed(1)}px)`;
+    }
     if (v !== lastClip.current) {
       lastClip.current = v;
       el.style.clipPath = v;
@@ -263,8 +310,8 @@ export function BeatCard(props: BeatCardProps) {
   });
 
   // ---- in: feed down, then print -----------------------------------------------------
-  const rootRef = useRef<HTMLElement | null>(null);
   const feedRef = useChapterTrack<HTMLDivElement>(chapterIn, inRange, (feed) => {
+    feedElRef.current = feed;
     const root = rootRef.current;
     if (!root) return null;
     const u = uPx();
@@ -308,8 +355,10 @@ export function BeatCard(props: BeatCardProps) {
       const at = 0.95 + li * 0.12;
       const d = dup.slice(k, k + row.length);
       k += row.length;
-      ft(d, { opacity: 0, x: 3 * u, y: -2 * u }, { opacity: 0.9, duration: 0.15, ease: 'none' }, at);
-      tl.fromTo(d, { opacity: 0.9, x: 3 * u, y: -2 * u }, { opacity: 0, x: 0, y: 0, duration: 0.4, ease: 'pen' }, at + 0.15);
+      // The violet duplicate is a registration ghost, capped at DUP_PEAK, so the mid-state
+      // reads as ink settling into place and never as a violet paragraph.
+      ft(d, { opacity: 0, x: 3 * u, y: -2 * u }, { opacity: DUP_PEAK, duration: 0.15, ease: 'none' }, at);
+      tl.fromTo(d, { opacity: DUP_PEAK, x: 3 * u, y: -2 * u }, { opacity: 0, x: 0, y: 0, duration: 0.4, ease: 'pen' }, at + 0.15);
       ft(row, { opacity: 0 }, { opacity: 1, duration: 0.25, ease: 'pen' }, at + 0.02);
     });
     // Receipt lines: typed, 0.03 per glyph — a clip stepped once per glyph.
@@ -348,6 +397,7 @@ export function BeatCard(props: BeatCardProps) {
     // on a descendant would escape the root's hidden state before the card is ever fed.
     if (clip) ft(clip, { opacity: 1 }, { opacity: 0, duration: 0.001, ease: 'none' }, 0.999);
     rec.apply();
+    tearTl.current = tl;
     return tl;
   }, layoutKey);
 
@@ -401,22 +451,8 @@ export function BeatCard(props: BeatCardProps) {
                       })}
                     </h2>
                     <p className="r-bc-body">
-                      <span className="r-bc-ink">
-                        {bodyWords.map((w, i) => (
-                          <span key={i}>
-                            <span className="r-bc-bw">{w}</span>
-                            {i < bodyWords.length - 1 ? ' ' : null}
-                          </span>
-                        ))}
-                      </span>
-                      <span className="r-bc-dup" aria-hidden="true">
-                        {bodyWords.map((w, i) => (
-                          <span key={i}>
-                            <span className="r-bc-bw">{w}</span>
-                            {i < bodyWords.length - 1 ? ' ' : null}
-                          </span>
-                        ))}
-                      </span>
+                      <span className="r-bc-ink">{words('i')}</span>
+                      <span className="r-bc-dup" aria-hidden="true">{words('d')}</span>
                     </p>
                     <div className="r-bc-lines">
                       <Row line={lines[0]} />

@@ -64,7 +64,9 @@ const CSS = `
 .r-ac-o{display:inline-flex;align-items:center;gap:calc(6 * var(--r-ac-u));white-space:nowrap}
 .r-ac-sw{flex:none;display:inline-block;width:calc(10 * var(--r-ac-u));height:calc(10 * var(--r-ac-u));min-width:8px;min-height:8px;background:var(--r-sw);
   border-radius:1px;rotate:-4deg}
-.r-ac-l3{margin-top:calc(8 * var(--r-ac-u));color:var(--r-ink-3);text-wrap:balance}
+/* pretty, not balance: balance evens a 3-line wrap into a narrow column. .03em tracking (the
+   label role's .05em less 2/100) lets the 69-glyph line set in two full lines at 420u. */
+.r-ac-l3{margin-top:calc(8 * var(--r-ac-u));color:var(--r-ink-3);letter-spacing:.03em;text-wrap:pretty}
 `;
 
 export function AerialCaption({ roadsCut = false }: AerialCaptionProps): ReactNode {
