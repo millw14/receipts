@@ -103,3 +103,9 @@ export { getDirector, disposeDirector } from './director';
 // ---- shared scaffolding, for a stub an owner writes themselves -----------
 export { createStubMats, lambert, stubProp, stubPropNoAnchors } from './prop';
 export type { Box } from './prop';
+
+// ---- canvas text (owner `mat`, src/stage/textures/canvasText.ts) ---------
+// NOT a placeholder: DESIGN §5.10 specifies `canvasFont` completely, and `debug.ts` has to
+// expose `__rcpt.canvasFont` in Wave 0. The integrator repoints debug.ts's import.
+export { FONTS, canvasFont, ensureCanvasFonts, CANVAS_FONT_TUPLES } from './textures';
+export type { CanvasFamily } from './textures';
