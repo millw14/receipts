@@ -285,14 +285,27 @@ export function createTapeKit(m: Mats): TapeKit {
    * Deriving the order from the data makes that class of bug unreachable: a later edit to the
    * ring order, to the tear, or to `nSign` cannot silently invert a face again.
    */
-  const emit = (a: number, b: number, c: number) => {
+  const emitInto = (into: number[], a: number, b: number, c: number) => {
     const P = (i: number) => new THREE.Vector3(pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]);
     const wind = new THREE.Vector3().subVectors(P(b), P(a)).cross(new THREE.Vector3().subVectors(P(c), P(a)));
     const want = new THREE.Vector3(nor[a * 3], nor[a * 3 + 1], nor[a * 3 + 2]);
-    if (wind.dot(want) < 0) idx.push(a, c, b);
-    else idx.push(a, b, c);
+    if (wind.dot(want) < 0) into.push(a, c, b);
+    else into.push(a, b, c);
   };
+  const emit = (a: number, b: number, c: number) => emitInto(idx, a, b, c);
   const quad = (a: number, b: number, c: number, d: number) => { emit(a, b, c); emit(a, c, d); };
+  /**
+   * The PRINTABLE FACE ALONE, as an index list over the same vertices, for the outline.
+   *
+   * kitA3. The outline was `edgeLinesFor([mesh])` over the whole 0.02 m sheet, and the edge
+   * rails meet both faces at 90°, so every edge carried TWO rules 2 cm apart — the printable
+   * face's and the back face's — and the tear's sixteen teeth carried two zigzags. Wherever a
+   * rail shows (the road at K1, the hanging face's right edge at K0) that read as a doubled
+   * line. One sheet of paper takes one rule: the outline is now the printable face's own
+   * boundary and creases, so the authored 48° rise → lip crease keeps its line and the back
+   * face contributes none. The 0.02 m thickness still renders; it is the outline that is single.
+   */
+  const top: number[] = [];
 
   const ss = stations();
   const total = ss[ss.length - 1] - ss[0];
@@ -333,6 +346,9 @@ export function createTapeKit(m: Mats): TapeKit {
     const a = rings[i];
     const b = rings[i + 1];
     quad(a.tl, a.tr, b.tr, b.tl);            // printable face
+    // The outline's copy of the printable face. The last segment is left to the tear block,
+    // which splits its far edge at the valleys (below).
+    if (i < rings.length - 2) { emitInto(top, a.tl, a.tr, b.tr); emitInto(top, a.tl, b.tr, b.tl); }
     quad(a.br, a.bl, b.bl, b.br);            // back face
     quad(a.xrT, a.xrB, b.xrB, b.xrT);        // +X edge rail
     quad(a.xlB, a.xlT, b.xlT, b.xlB);        // −X edge rail
@@ -345,6 +361,7 @@ export function createTapeKit(m: Mats): TapeKit {
     const pitch = TAPE_W / TEAR_TEETH;
     const up = new THREE.Vector3(0, 1, 0);
     const down = new THREE.Vector3(0, -1, 0);
+    const valley: number[] = [];
     for (let t = 0; t < TEAR_TEETH; t += 1) {
       const xl = -TAPE_HALF + pitch * t;
       const xr = xl + pitch;
@@ -353,6 +370,9 @@ export function createTapeKit(m: Mats): TapeKit {
       const tTR = push(new THREE.Vector3(xr, FLAT_Y, vz), up, 1, 1);
       const tTC = push(new THREE.Vector3(xc, FLAT_Y, FLAT_Z1), up, 0.5, 1);
       emit(tTL, tTR, tTC);
+      emitInto(top, tTL, tTR, tTC);
+      valley.push(tTL);
+      if (t === TEAR_TEETH - 1) valley.push(tTR);
       const yb = FLAT_Y - TAPE_T;
       const bTL = push(new THREE.Vector3(xl, yb, vz), down, 0, 1);
       const bTR = push(new THREE.Vector3(xr, yb, vz), down, 1, 1);
@@ -372,6 +392,13 @@ export function createTapeKit(m: Mats): TapeKit {
       const r3 = push(new THREE.Vector3(xc, yb, FLAT_Z1), er, 0, 0);
       quad(r0, r1, r2, r3);
     }
+    // The outline's last segment: a fan from the second-to-last ring to the 17 valley points,
+    // so its far edge is split exactly where the teeth's bases are and pairs with them edge
+    // for edge. Left whole, the ring's one 8 m edge pairs with none of the sixteen bases and
+    // EdgesGeometry draws a straight rule across the tape at the valleys, under the zigzag.
+    const a = rings[rings.length - 2];
+    for (let k = 0; k < valley.length - 1; k += 1) emitInto(top, a.tl, valley[k], valley[k + 1]);
+    emitInto(top, a.tl, valley[valley.length - 1], a.tr);
   }
 
   const geo = new THREE.BufferGeometry();
@@ -420,7 +447,15 @@ export function createTapeKit(m: Mats): TapeKit {
   outlines.name = 'tape.outlines';
   root.add(outlines);
   root.updateWorldMatrix(false, true);
-  outlines.add(edgeLinesFor([mesh], { widthPx: WIDTH.prop }));
+  {
+    // The printable face alone (see `top`), as a CPU-only helper that is never added to the
+    // scene: `edgeLinesFor` bakes it in its own frame, which is the tape root's, as `mesh`'s is.
+    const topGeo = new THREE.BufferGeometry();
+    topGeo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    topGeo.setIndex(top);
+    outlines.add(edgeLinesFor([new THREE.Mesh(topGeo)], { widthPx: WIDTH.prop }));
+    topGeo.dispose();
+  }
 
   /**
    * The print front, in metres along the path. §1.4's authored tween is `cam`'s to drive
