@@ -80,7 +80,7 @@ import {
   outlineSegments,
   setLineResolution,
 } from '@/stage/materials/EdgeLines';
-import { STIPPLE_BAND_M } from '@/stage/materials/inkpaper.glsl';
+import { STIPPLE_BAND_M, TERMINATOR_WIDTH } from '@/stage/materials/inkpaper.glsl';
 import { SILHOUETTE_WIDTH_PX, silhouetteFor } from '@/stage/materials/Silhouette';
 import { SKY, createSkyDome } from '@/stage/materials/SkyDome';
 import {
@@ -1384,6 +1384,10 @@ export default async function createWorld(opts: WorldOpts): Promise<World> {
   function terminator(): {
     lines: number; min: number; median: number; max: number; full: number;
     predicted: number; radiusPx: number; gammaDeg: number; rhoCross: number;
+    /** The band the material actually carries, so `predicted` is never a literal. */
+    bandDelta: number;
+    /** `median` minus the analytic 10–90 span: the sampler's own floor, in device px. */
+    excessPx: number;
   } {
     const toLens = camera.position.clone().sub(sphereAt).normalize();
     const cosG = THREE.MathUtils.clamp(toLens.dot(sun), -1, 1);
@@ -1408,8 +1412,12 @@ export default async function createWorld(opts: WorldOpts): Promise<World> {
     const mpp = (2 * dist * vSlopeWide) / cssH;              // metres per CSS px
     const rPx = (sphereR / mpp) * dpr;                       // device px
     const empty = {
-      lines: 0, min: NaN, median: NaN, max: NaN, full: NaN,
-      predicted: (0.02 / grad) * rPx, radiusPx: rPx, gammaDeg, rhoCross,
+      lines: 0, min: NaN, median: NaN, max: NaN, full: NaN, excessPx: NaN,
+      predicted: (TERMINATOR_WIDTH / grad) * rPx,
+      bandDelta: TERMINATOR_WIDTH,
+      radiusPx: rPx,
+      gammaDeg,
+      rhoCross,
     };
     if (!renderer || !(rPx > 12)) return empty;
 
@@ -1519,6 +1527,36 @@ export default async function createWorld(opts: WorldOpts): Promise<World> {
      * measured span into the width of the WHOLE 0.105 → 0.125 band, which is the number
      * `predicted` is in the same units as. Computed from the plateaux this frame actually
      * read, not from a table.
+     *
+     * `full` IS NOT THE FRAME'S TERMINATOR WIDTH, AND ACCEPT (3) IS NOT READ OFF IT.
+     * RESOLVED 2026-12-03, after `full` 2.2712 was logged as disagreeing with `predicted`
+     * 1.4053 by 1.616× and one of the two called broken. Neither is: the inversion above is
+     * arithmetically right (t90 − t10 = 0.6123 reproduces by hand from the two plateaux),
+     * and so is the closed form. What is wrong is the step from one to the other. `median`
+     * is the span of the profile AFTER the framebuffer's own per-pixel integration and
+     * after `sampleL`'s bilinear reconstruction; dividing it by an inversion derived from
+     * the UNFILTERED analytic profile charges the sampler's blur to the shader.
+     *
+     * Measured by sweeping `TERMINATOR_WIDTH` and leaving everything else alone — the one
+     * experiment that separates the two, because a shader whose band were really 62 % wide
+     * would be 62 % wide at every setting:
+     *
+     *     Δ(N·L)   true band    full      full / true   analytic 10–90   median    excess
+     *     0.06     4.21599 px   4.21433     0.99961       2.58128 px     2.58020   −0.0011
+     *     0.02     1.40533      2.27119     1.61613       0.86043        1.39053   +0.5301
+     *     0.01     0.70266      1.81417     2.58184       0.43021        1.11072   +0.6805
+     *
+     * At 0.06, where the band is 4.2 device px and properly resolved, `full` reproduces the
+     * closed form to 0.04 %. The ratio only appears as the band narrows toward one device
+     * pixel, and the EXCESS — not the ratio — is what holds steady, saturating near 0.68 px.
+     * That is a reconstruction floor fixed in device px, which is exactly what a pixel
+     * integration plus a bilinear tap is. §1.7 puts the band at 0.020, which at this radius
+     * is 1.4 device px, so the floor is most of what `full` is reporting.
+     *
+     * Accept (3) bounds the transition ON THE SPHERE in px, so the number it is read against
+     * is the directly measured `median` (and `max` across the 13 scans), not `full`.
+     * `excessPx` reports the floor itself so the bias stays visible rather than inferred,
+     * and `full` is kept because its agreement at wide Δ is the evidence above.
      */
     const [pLo, pHi] = spans[mid];
     const Yof = (L: number) => ((L + 16) / 116) ** 3;
@@ -1541,7 +1579,9 @@ export default async function createWorld(opts: WorldOpts): Promise<World> {
       median,
       max: widths[order[order.length - 1]],
       full: t90 - t10 > 0.02 ? median / (t90 - t10) : NaN,
-      predicted: (0.02 / grad) * rPx,
+      excessPx: median - ((TERMINATOR_WIDTH / grad) * rPx) * (t90 - t10),
+      predicted: (TERMINATOR_WIDTH / grad) * rPx,
+      bandDelta: TERMINATOR_WIDTH,
       radiusPx: rPx,
       gammaDeg,
       rhoCross,
