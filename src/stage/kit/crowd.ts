@@ -70,6 +70,11 @@ export const DOLL_THICK = 0.02;
 export const CROWD_X = 5.0;
 export const CROWD_Z = [40, 80] as const;
 export const CROWD_SEED = 0x5243524d;
+/** Art direction POLISH "crowd at K6": ±2.5 m of z, ±15° of yaw, and one pair 1.2 m apart. */
+export const CROWD_Z_JITTER = 2.5;
+export const CROWD_YAW_JITTER_DEG = 15;
+export const CROWD_PAIR: readonly [number, number] = [4, 5];
+export const CROWD_PAIR_GAP_M = 1.2;
 
 /**
  * One archetype's cut-out, as a closed polygon in metres with the origin between the feet.
@@ -184,35 +189,57 @@ export interface CrowdRow {
   up: number;
 }
 
+/** The ten placements. Pure in `seed`, so vitest grades the layout with no renderer. */
+export function crowdRows(seed: number): CrowdRow[] {
+  const rnd = lcg(CROWD_SEED ^ seed);
+  // Ten placements, the two archetypes mixed so they never form two ranks. `x ±5.0` is read as
+  // the two sides of the hero road (§1.3's "x ±5.0").
+  //
+  // A CROWD, NOT BOLLARDS (art direction POLISH "crowd at K6"): z jitter ±2.5 m (1b-b ±1.6),
+  // a seeded yaw jitter of ±15° on top of the facing, and the strict left/right alternation
+  // broken by a PAIR — doll CROWD_PAIR[1] stands beside doll CROWD_PAIR[0], same side,
+  // CROWD_PAIR_GAP_M centre to centre, the two standing up one after the other.
+  const rows: CrowdRow[] = [];
+  const order: Array<'A' | 'B'> = ['A', 'B', 'A', 'A', 'B', 'A', 'B', 'A', 'A', 'B'];
+  const slotOf: Record<'A' | 'B', number> = { A: 0, B: 0 };
+  let side = -1;
+  order.forEach((doll, i) => {
+    let x: number; let z: number;
+    if (i === CROWD_PAIR[1]) {
+      // The pair: beside its partner, on the same side, 1.2 m away at a seeded bearing.
+      const p = rows[CROWD_PAIR[0]];
+      const a = ((20 + rnd() * 40) * Math.PI) / 180;
+      x = p.x + Math.sign(p.x) * CROWD_PAIR_GAP_M * Math.cos(a);
+      z = p.z + CROWD_PAIR_GAP_M * Math.sin(a);
+    } else {
+      z = CROWD_Z[0] + (CROWD_Z[1] - CROWD_Z[0]) * ((i + 0.5) / order.length) + (rnd() - 0.5) * 2 * CROWD_Z_JITTER;
+      x = side * (CROWD_X + rnd() * 1.6);
+      side = -side;
+    }
+    const s = Math.sign(x);
+    rows.push({
+      i, doll, slot: slotOf[doll], x, z,
+      // Each doll faces roughly up the road, toward the printer, ±15° by hand.
+      yawDeg: (s < 0 ? 18 : -18) + (rnd() - 0.5) * 2 * CROWD_YAW_JITTER_DEG,
+      up: 0,
+    });
+    slotOf[doll] += 1;
+  });
+  return rows;
+}
+
 export interface KitCCrowdProp extends CrowdProp {
   rows(): CrowdRow[];
-  state(): { standing: number; draws: number; triangles: number; perDoll: { A: number; B: number } };
+  state(): { standing: number; visible: number; draws: number; triangles: number; perDoll: { A: number; B: number } };
 }
 
 export const createCrowd = ((m: Mats, seed: number): KitCCrowdProp => {
   const root = new THREE.Object3D();
   root.name = 'crowd';
 
-  const rnd = lcg(CROWD_SEED ^ seed);
   const specs = [DOLL_A, DOLL_B];
 
-  // Ten placements, interleaved A/B so the two archetypes mix on the plain rather than
-  // forming two ranks. `x ±5.0` is read as the two sides of the hero road (§1.3's "x ±5.0").
-  const rows: CrowdRow[] = [];
-  const order: Array<'A' | 'B'> = ['A', 'B', 'A', 'A', 'B', 'A', 'B', 'A', 'A', 'B'];
-  const slotOf: Record<'A' | 'B', number> = { A: 0, B: 0 };
-  order.forEach((doll, i) => {
-    const side = i % 2 === 0 ? -1 : 1;
-    const z = CROWD_Z[0] + (CROWD_Z[1] - CROWD_Z[0]) * ((i + 0.5) / order.length) + (rnd() - 0.5) * 3.2;
-    const x = side * (CROWD_X + rnd() * 1.6);
-    rows.push({
-      i, doll, slot: slotOf[doll], x, z,
-      // Each doll faces roughly up the road, toward the printer.
-      yawDeg: (side < 0 ? 18 : -18) + (rnd() - 0.5) * 22,
-      up: 0,
-    });
-    slotOf[doll] += 1;
-  });
+  const rows = crowdRows(seed);
 
   interface Group { spec: DollSpec; geo: THREE.ExtrudeGeometry; mesh: THREE.InstancedMesh; tris: number }
   const groups: Group[] = specs.map((spec) => {
@@ -239,6 +266,7 @@ export const createCrowd = ((m: Mats, seed: number): KitCCrowdProp => {
   const qy = new THREE.Quaternion();
   const qx = new THREE.Quaternion();
   const one = new THREE.Vector3(1, 1, 1);
+  const zero = new THREE.Vector3(0, 0, 0);
   const UP = new THREE.Vector3(0, 1, 0);
   const RIGHT = new THREE.Vector3(1, 0, 0);
 
@@ -250,7 +278,10 @@ export const createCrowd = ((m: Mats, seed: number): KitCCrowdProp => {
       // The hinge: −90° about the doll's own +X when flat, 0 when upright.
       qx.setFromAxisAngle(RIGHT, (-Math.PI / 2) * (1 - r.up));
       q.copy(qy).multiply(qx);
-      mx.compose(new THREE.Vector3(r.x, 0, r.z), q, one);
+      // NOT THERE UNTIL IT RISES (art direction MAJOR "crowd lying flat"): a doll whose own
+      // stand-up has not begun is a zero-scale instance — no pixel, no shadow — so the hero's
+      // grazing foreground carries no flat violet smudges. DESIGN never shows the flat state.
+      mx.compose(new THREE.Vector3(r.x, 0, r.z), q, r.up > 0 ? one : zero);
       g.mesh.setMatrixAt(r.slot, mx);
     }
     for (const g of groups) g.mesh.instanceMatrix.needsUpdate = true;
@@ -260,6 +291,7 @@ export const createCrowd = ((m: Mats, seed: number): KitCCrowdProp => {
   const setStanding = (n: number) => {
     standing = Math.max(0, Math.min(rows.length, n));
     rows.forEach((r, i) => { r.up = Math.max(0, Math.min(1, standing - i)); });
+    root.visible = standing > 0;
     apply();
   };
   setStanding(0);
@@ -272,6 +304,7 @@ export const createCrowd = ((m: Mats, seed: number): KitCCrowdProp => {
     rows: () => rows.map((r) => ({ ...r })),
     state: () => ({
       standing,
+      visible: rows.filter((r) => r.up > 0).length,
       draws: groups.length,
       triangles: groups.reduce((a, g) => a + g.tris * g.spec.count, 0),
       perDoll: {

@@ -9,17 +9,28 @@ import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import {
   CLOUD, CLOUD_DRIFT, CLOUD_SHADE, CLOUD_TEAR, CLOUD_WRAP, DAY_T0, DAY_T1, HORIZON_SEED, RIDGE,
-  RIDGE_DECKLE_M, RIDGE_DECKLE_MIN_M, RIDGE_DECKLE_STEP_M, RIDGE_HAZE_STRENGTH, RIDGE_HAZE_TARGET,
+  RIDGE_DECKLE_GAP_SEP_M, RIDGE_DECKLE_M, RIDGE_DECKLE_MIN_M, RIDGE_DECKLE_STEP_M, RIDGE_HAZE_STRENGTH,
+  RIDGE_HAZE_TARGET,
   RIDGE_SAMPLES, RIDGE_SEED,
   closeTheta, cloudOutline, cloudWrapT, cloudX, hazedRidgeColor, normaliseRidge, ridgeContrast,
   ridgeEdge, ridgeHaze, ridgeHazeLaw,
 } from './horizon';
 import { SKY } from '../materials/SkyDome';
 import {
-  CLEARANCE_MIN, OUTCOME_INKS, ROAD_COUNT, roadClearance, roadRows,
+  CLEARANCE_MIN, IMPRINT_DROPOUT, OUTCOME_INKS, ROAD_COUNT, ROAD_W, TEAR_DEPTH, TEAR_TEETH,
+  roadClearance, roadOutline2D, roadRows, roadToWorld, speckleAlpha,
 } from './oldRoads';
-import { DOLL_A, DOLL_B, dollOutline, dollTriangles } from './crowd';
-import { COIN_PATH, COIN_R, COIN_COUNT, pathLengths, poseAt } from './coins';
+import { FILM_GAUGE, KEYS } from '../camera/keys';
+import {
+  CROWD_PAIR, CROWD_PAIR_GAP_M, CROWD_YAW_JITTER_DEG, CROWD_Z, CROWD_Z_JITTER, DOLL_A, DOLL_B,
+  createCrowd, crowdRows, dollOutline, dollTriangles,
+} from './crowd';
+import type { Mats } from '../types';
+import {
+  COIN_COUNT, COIN_CORNER, COIN_MIN_GAP_M, COIN_R, COIN_REST_TILT_DEG, COIN_RING, COIN_ROW_X,
+  COIN_ROW_Z, COIN_SEGMENTS, COIN_START, COIN_T, COIN_TICKS, TAPE_PRINT_RECT, centreGap, coinPath,
+  coinPose, coinSlot, discClearance, pathLengths,
+} from './coins';
 
 describe('horizon: the P0 ridge profile', () => {
   it('ships 120 seeded closes and normalises them onto 0..1 with both ends reached', () => {
@@ -166,29 +177,65 @@ describe('horizon: the ridge edge is a LINE chart with a torn deckle (ERRATA 18:
     }
   });
 
-  it('deckles inside [0.24, 0.40] m, alternating up/down, with theta ascending', () => {
+  it('tips and bites sit 0.38–0.40 m off the line, shoulders ON it, theta ascending', () => {
     expect(RIDGE_DECKLE_M).toBeLessThanOrEqual(0.4);
+    expect(RIDGE_DECKLE_MIN_M).toBeGreaterThanOrEqual(0.37);
     const closes = new Set(edge.closeAt);
-    let last = 0;
-    let n = 0;
+    let extremes = 0;
+    let shoulders = 0;
     for (let j = 0; j < edge.y.length; j += 1) {
       if (j > 0) expect(edge.theta[j]).toBeGreaterThan(edge.theta[j - 1]);
       if (closes.has(j)) continue;
-      const off = edge.y[j] - edge.line[j];
-      expect(Math.abs(off)).toBeGreaterThanOrEqual(RIDGE_DECKLE_MIN_M - 1e-12);
-      expect(Math.abs(off)).toBeLessThanOrEqual(RIDGE_DECKLE_M + 1e-12);
-      if (last !== 0) expect(Math.sign(off)).toBe(-last);
-      last = Math.sign(off);
-      n += 1;
+      const off = Math.abs(edge.y[j] - edge.line[j]);
+      if (off < 1e-12) { shoulders += 1; continue; }
+      expect(off).toBeGreaterThanOrEqual(RIDGE_DECKLE_MIN_M - 1e-12);
+      expect(off).toBeLessThanOrEqual(RIDGE_DECKLE_M + 1e-12);
+      extremes += 1;
     }
-    expect(n).toBeGreaterThan(1000);
+    expect(extremes).toBeGreaterThan(1000);
+    expect(shoulders).toBeGreaterThan(500);
   });
 
-  it('spaces its vertices <= 1.175 m of arc, which is what bounds the flat run', () => {
-    const R = RIDGE.front.R;
-    let max = 0;
-    for (let j = 1; j < edge.theta.length; j += 1) max = Math.max(max, R * (edge.theta[j] - edge.theta[j - 1]));
-    expect(max).toBeLessThanOrEqual(RIDGE_DECKLE_STEP_M[1] + RIDGE_DECKLE_STEP_M[0] / 2 + 1e-9);
+  it('turns only through a FULL swing: extremes alternate, every swing >= 2·MIN', () => {
+    const ext = edge.y.map((v, j) => v - edge.line[j]).filter((o) => Math.abs(o) > 1e-12);
+    for (let k = 1; k < ext.length; k += 1) {
+      expect(Math.sign(ext[k])).toBe(-Math.sign(ext[k - 1]));
+      expect(Math.abs(ext[k] - ext[k - 1])).toBeGreaterThanOrEqual(2 * RIDGE_DECKLE_MIN_M - 1e-12);
+    }
+  });
+
+  it('spaces vertices over the full 0.35–1.0 m band, no two consecutive gaps within 0.1 m', () => {
+    for (const id of ['front', 'back'] as const) {
+      const h = unit.map((u) => RIDGE[id].lo + (RIDGE[id].hi - RIDGE[id].lo) * u);
+      const e = ridgeEdge(RIDGE[id].R, h, HORIZON_SEED ^ (id === 'front' ? 0x0f : 0xb0));
+      const gaps = e.theta.slice(1).map((t, j) => RIDGE[id].R * (t - e.theta[j]));
+      expect(Math.min(...gaps)).toBeGreaterThanOrEqual(RIDGE_DECKLE_STEP_M[0] - 1e-9);
+      expect(Math.max(...gaps)).toBeLessThanOrEqual(RIDGE_DECKLE_STEP_M[1] + 1e-9);
+      // The band is USED, not merely respected: both ends are reached within 2 cm.
+      expect(Math.min(...gaps)).toBeLessThan(RIDGE_DECKLE_STEP_M[0] + 0.02);
+      expect(Math.max(...gaps)).toBeGreaterThan(RIDGE_DECKLE_STEP_M[1] - 0.02);
+      for (let j = 1; j < gaps.length; j += 1) {
+        expect(Math.abs(gaps[j] - gaps[j - 1])).toBeGreaterThanOrEqual(RIDGE_DECKLE_GAP_SEP_M - 1e-9);
+      }
+    }
+  });
+
+  it('a tear removes paper: well over half of the edge\'s length lies under the line', () => {
+    let below = 0;
+    let all = 0;
+    for (let j = 1; j < edge.y.length; j += 1) {
+      const g = edge.theta[j] - edge.theta[j - 1];
+      const m = (edge.y[j] - edge.line[j] + edge.y[j - 1] - edge.line[j - 1]) / 2;
+      all += g;
+      if (m < -1e-12) below += g; else if (Math.abs(m) <= 1e-12) below += g / 2;
+    }
+    expect(below / all).toBeGreaterThan(0.58);
+  });
+
+  it('POSITIVE CONTROL: a constant-pitch zigzag fails the gap-separation row', () => {
+    const gaps = new Array<number>(50).fill(0.6);
+    const bad = gaps.slice(1).some((g, j) => Math.abs(g - gaps[j]) < RIDGE_DECKLE_GAP_SEP_M);
+    expect(bad).toBe(true);
   });
 
   it('is deterministic in its seed and differs across seeds', () => {
@@ -324,6 +371,138 @@ describe('oldRoads: the fixed seed table', () => {
   it('a yawed road has less clearance than the same road square to the axis', () => {
     expect(roadClearance(27, 62, 0)).toBeGreaterThan(roadClearance(27, 62, 7));
   });
+
+  it('keeps every yaw inside ±12.5°', () => {
+    for (const r of roadRows()) expect(Math.abs(r.yawDeg)).toBeLessThanOrEqual(12.5);
+  });
+
+  // The footprint rectangle (the serrated tear lies inside it, so its gaps are lower bounds).
+  type P = [number, number];
+  const rect = (r: { x: number; z: number; len: number; yawDeg: number }): P[] =>
+    ([[-ROAD_W / 2, -r.len / 2], [ROAD_W / 2, -r.len / 2], [ROAD_W / 2, r.len / 2], [-ROAD_W / 2, r.len / 2]] as P[])
+      .map(([dx, dz]) => roadToWorld(r, dx, dz));
+  const segDist = (p: P, a: P, b: P) => {
+    const dx = b[0] - a[0]; const dz = b[1] - a[1];
+    const t = Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dz) / (dx * dx + dz * dz)));
+    return Math.hypot(p[0] - a[0] - t * dx, p[1] - a[1] - t * dz);
+  };
+  /** Separating-axis overlap test, then the vertex-to-edge distance both ways. −1 = overlap. */
+  const polyGap = (A: P[], B: P[]): number => {
+    for (const poly of [A, B]) {
+      for (let i = 0; i < 4; i += 1) {
+        const e = [poly[(i + 1) % 4][0] - poly[i][0], poly[(i + 1) % 4][1] - poly[i][1]];
+        const n = [-e[1], e[0]];
+        const pa = A.map((p) => p[0] * n[0] + p[1] * n[1]); const pb = B.map((p) => p[0] * n[0] + p[1] * n[1]);
+        if (Math.max(...pa) < Math.min(...pb) || Math.max(...pb) < Math.min(...pa)) {
+          let g = Infinity;
+          for (const p of A) for (let j = 0; j < 4; j += 1) g = Math.min(g, segDist(p, B[j], B[(j + 1) % 4]));
+          for (const p of B) for (let j = 0; j < 4; j += 1) g = Math.min(g, segDist(p, A[j], A[(j + 1) % 4]));
+          return g;
+        }
+      }
+    }
+    return -1;
+  };
+
+  it('keeps every pair of roads >= 2 m apart — no two footprints merge', () => {
+    const rows = roadRows();
+    for (let i = 0; i < rows.length; i += 1) {
+      for (let j = i + 1; j < rows.length; j += 1) expect(polyGap(rect(rows[i]), rect(rows[j]))).toBeGreaterThanOrEqual(2);
+    }
+  });
+
+  it('POSITIVE CONTROL: the 1b-b rows 0 and 2 overlapped', () => {
+    expect(polyGap(rect({ x: -27, z: 38, len: 62, yawDeg: -7 }), rect({ x: -34, z: 71, len: 86, yawDeg: 11 }))).toBe(-1);
+  });
+
+  /** 'out' if every corner lies beyond ONE side plane turned `m` degrees outward. */
+  const k0Class = (r: { x: number; z: number; len: number; yawDeg: number }, w: number, h: number, dolly: number, m = 2): string => {
+    const k = KEYS.K0;
+    const cam = new THREE.PerspectiveCamera(50, w / h, 1, 5000);
+    cam.filmGauge = FILM_GAUGE;
+    cam.setFocalLength(k.f);
+    const look = new THREE.Vector3(...k.look);
+    cam.position.copy(new THREE.Vector3(...k.pos).sub(look).multiplyScalar(dolly).add(look));
+    cam.lookAt(look);
+    cam.updateMatrixWorld(true);
+    const hx = Math.atan(FILM_GAUGE / 2 / k.f) + (m * Math.PI) / 180;
+    const vx = Math.atan(FILM_GAUGE / 2 / k.f / (w / h)) + (m * Math.PI) / 180;
+    const pts = rect(r).map(([x, z]) => new THREE.Vector3(x, 0.015, z).applyMatrix4(cam.matrixWorldInverse));
+    const planes = [[Math.cos(hx), 0, -Math.sin(hx)], [-Math.cos(hx), 0, -Math.sin(hx)], [0, Math.cos(vx), -Math.sin(vx)], [0, -Math.cos(vx), -Math.sin(vx)]];
+    for (const n of planes) if (pts.every((p) => n[0] * p.x + n[1] * p.y + n[2] * p.z < 0)) return 'out';
+    return 'cut-or-in';
+  };
+  const ARTBOARDS: Array<[number, number]> = [[1280, 800], [1366, 768], [1440, 900], [1920, 1080]];
+
+  it('lies WHOLLY outside the K0 frustum with >= 2° to spare, at all four artboards and the hold dolly', () => {
+    for (const r of roadRows()) {
+      for (const [w, h] of ARTBOARDS) for (const d of [1, 0.97]) expect(k0Class(r, w, h, d)).toBe('out');
+    }
+  });
+
+  it('POSITIVE CONTROL: the 1b-b row 0 (the white streak at CSS x 0–80) is not out', () => {
+    expect(k0Class({ x: -27, z: 38, len: 62, yawDeg: -7 }, 1440, 900, 1)).toBe('cut-or-in');
+  });
+
+  it('ends each road in the hero tape\'s serrated tear: 16 teeth, 0.35 m deep, both ends', () => {
+    expect([TEAR_TEETH, TEAR_DEPTH]).toEqual([16, 0.35]);
+    const len = 50;
+    const ring = roadOutline2D(len);
+    const far = ring.filter(([, dz]) => dz > 0);
+    const near = ring.filter(([, dz]) => dz < 0);
+    expect(far.filter(([, dz]) => dz === len / 2)).toHaveLength(16);
+    expect(near.filter(([, dz]) => dz === -len / 2)).toHaveLength(16);
+    expect(Math.min(...far.map(([, dz]) => dz))).toBeCloseTo(len / 2 - 0.35, 12);
+    expect(Math.max(...near.map(([, dz]) => dz))).toBeCloseTo(-len / 2 + 0.35, 12);
+    expect(Math.max(...ring.map(([dx]) => Math.abs(dx)))).toBe(ROAD_W / 2);
+  });
+});
+
+describe('oldRoads: the imprint speckle (art direction MAJOR "imprints")', () => {
+  // A synthetic stencil: three 18 px strokes, the scale of the atlas's glyph strokes.
+  const W = 256; const H = 128;
+  const stencil = () => {
+    const px = new Uint8ClampedArray(W * H * 4);
+    for (let y = 30; y < 98; y += 1) {
+      for (let x = 0; x < W; x += 1) if ((x % 60) >= 20 && (x % 60) < 38) px[(y * W + x) * 4 + 3] = 255;
+    }
+    return px;
+  };
+  const inked = (px: Uint8ClampedArray) => { let n = 0; for (let i = 3; i < px.length; i += 4) if (px[i] > 127) n += 1; return n; };
+
+  it('drops ~15 % of the inked texels', () => {
+    const px = stencil();
+    const before = inked(px);
+    const share = speckleAlpha(px, W, H, 7, IMPRINT_DROPOUT);
+    expect(share).toBeGreaterThan(0.14);
+    expect(share).toBeLessThan(0.16);
+    expect(1 - inked(px) / before).toBeCloseTo(share, 9);
+  });
+
+  it('erodes the EDGES first: the outermost 2 px lose a larger share than the interior', () => {
+    const px = stencil();
+    const orig = stencil();
+    speckleAlpha(px, W, H, 7, IMPRINT_DROPOUT);
+    let edgeN = 0; let edgeD = 0; let inN = 0; let inD = 0;
+    for (let y = 30; y < 98; y += 1) {
+      for (let x = 0; x < W; x += 1) {
+        const i = (y * W + x) * 4 + 3;
+        if (orig[i] < 128) continue;
+        const u = x % 60;
+        const edge = u < 22 || u >= 36 || y < 32 || y >= 96;
+        if (edge) { edgeN += 1; if (px[i] < 128) edgeD += 1; } else { inN += 1; if (px[i] < 128) inD += 1; }
+      }
+    }
+    expect(edgeD / edgeN).toBeGreaterThan(2 * (inD / inN));
+    expect(inD).toBeGreaterThan(0);              // holes inside the stroke too, not only a trim
+  });
+
+  it('POSITIVE CONTROL: a zero fraction leaves the stencil whole', () => {
+    const px = stencil();
+    const before = inked(px);
+    expect(speckleAlpha(px, W, H, 7, 0)).toBe(0);
+    expect(inked(px)).toBe(before);
+  });
 });
 
 describe('crowd: the two archetypes', () => {
@@ -358,34 +537,165 @@ describe('crowd: the two archetypes', () => {
   });
 });
 
-describe('coins: the two-segment path', () => {
-  it('starts where §1.3 says and ends beside the desk', () => {
-    expect(COIN_PATH[0]).toEqual([4.8, COIN_R, 30.0]);
-    expect(COIN_PATH).toHaveLength(3);          // 3 points = 2 segments
+describe('crowd: placement and visibility (art direction MAJOR + POLISH)', () => {
+  const rows = crowdRows(1);
+
+  it('stands one PAIR 1.2 m apart on one side, which breaks the left/right alternation', () => {
+    const [a, b] = CROWD_PAIR.map((i) => rows[i]);
+    expect(Math.hypot(a.x - b.x, a.z - b.z)).toBeCloseTo(CROWD_PAIR_GAP_M, 9);
+    expect(Math.sign(a.x)).toBe(Math.sign(b.x));
+    const sides = rows.map((r) => Math.sign(r.x));
+    expect(sides.some((v, i) => i > 0 && v === sides[i - 1])).toBe(true);
   });
 
-  it('is monotonic in arc length and spins by s / r', () => {
-    const { total } = pathLengths();
-    let last = -1;
-    for (let u = 0; u <= 1.0001; u += 0.05) {
-      const p = poseAt(u);
-      expect(p.s).toBeGreaterThanOrEqual(last);
-      expect(p.spin).toBeCloseTo(p.s / COIN_R, 12);
-      last = p.s;
+  it('jitters z by up to ±2.5 m and yaw by up to ±15° about the facing', () => {
+    let zDev = 0;
+    let yDev = 0;
+    rows.forEach((r, i) => {
+      if (i === CROWD_PAIR[1]) return;
+      const zc = CROWD_Z[0] + (CROWD_Z[1] - CROWD_Z[0]) * ((i + 0.5) / rows.length);
+      const dz = Math.abs(r.z - zc);
+      expect(dz).toBeLessThanOrEqual(CROWD_Z_JITTER);
+      zDev = Math.max(zDev, dz);
+    });
+    for (const r of rows) {
+      const dy = Math.abs(r.yawDeg - (r.x < 0 ? 18 : -18));
+      expect(dy).toBeLessThanOrEqual(CROWD_YAW_JITTER_DEG);
+      yDev = Math.max(yDev, dy);
     }
-    expect(poseAt(1).s).toBeCloseTo(total, 9);
+    expect(zDev).toBeGreaterThan(1.6);           // wider than the 1b-b ±1.6 m, in fact
+    expect(yDev).toBeGreaterThan(11);            // wider than the 1b-b ±11°, in fact
   });
 
-  it('crosses from segment 0 to segment 1 exactly once', () => {
-    const segs: number[] = [];
-    for (let u = 0; u <= 1.0001; u += 0.01) segs.push(poseAt(u).segment);
-    const flips = segs.filter((v, i) => i > 0 && v !== segs[i - 1]).length;
-    expect(flips).toBe(1);
+  it('draws NO doll until its own stand-up has begun', () => {
+    const stub = { make: () => new THREE.MeshBasicMaterial() } as unknown as Mats;
+    const crowd = createCrowd(stub, 1);
+    const scaleOf = (mesh: THREE.InstancedMesh, i: number) => {
+      const mx = new THREE.Matrix4();
+      mesh.getMatrixAt(i, mx);
+      return Math.abs(mx.determinant());
+    };
+    const meshes = crowd.root.children.filter((c): c is THREE.InstancedMesh => (c as THREE.InstancedMesh).isInstancedMesh);
+    crowd.setStanding(0);
+    expect(crowd.root.visible).toBe(false);
+    for (const m of meshes) for (let i = 0; i < m.count; i += 1) expect(scaleOf(m, i)).toBe(0);
+    crowd.setStanding(3.5);
+    expect(crowd.root.visible).toBe(true);
+    expect(crowd.state().visible).toBe(4);
+    let drawn = 0;
+    for (const m of meshes) for (let i = 0; i < m.count; i += 1) if (scaleOf(m, i) > 0) drawn += 1;
+    expect(drawn).toBe(4);                        // POSITIVE CONTROL: the risen four ARE drawn
+    crowd.dispose();
+  });
+});
+
+describe('coins: the two-segment path (art direction BLOCKER "coins")', () => {
+  const K = Array.from({ length: 4001 }, (_, j) => j / 4000);
+
+  it('starts where §1.3 says and every coin keeps a 2-segment path through the same corner', () => {
+    expect(COIN_START).toEqual([4.8, COIN_R, 30.0]);
+    expect(COIN_CORNER).toEqual([3.2, COIN_R, 14.5]);
+    for (let i = 0; i < COIN_COUNT; i += 1) {
+      const p = coinPath(i);
+      expect(p).toHaveLength(3);                       // 3 points = 2 segments
+      expect(p[0]).toEqual([...COIN_START]);
+      expect(p[1]).toEqual([...COIN_CORNER]);
+      expect(p[2]).toEqual(coinSlot(i));
+    }
   });
 
-  it('staggers six coins so no two share a position at a mid-roll k', () => {
-    const xs = new Set<number>();
-    for (let i = 0; i < COIN_COUNT; i += 1) xs.add(poseAt(0.6 - i * 0.086).s);
-    expect(xs.size).toBe(COIN_COUNT);
+  it('is a coin: 48 sides, 24 milling ticks, a ring at 0.82 r', () => {
+    expect([COIN_SEGMENTS, COIN_TICKS, COIN_RING]).toEqual([48, 24, 0.82]);
+  });
+
+  it('rolls: s is monotonic per coin and the spin advances by exactly ds / r', () => {
+    for (let i = 0; i < COIN_COUNT; i += 1) {
+      let last = coinPose(i, 0);
+      for (const k of K) {
+        const p = coinPose(i, k);
+        expect(p.s).toBeGreaterThanOrEqual(last.s - 1e-12);
+        expect(p.spin - last.spin).toBeCloseTo((p.s - last.s) / COIN_R, 9);
+        last = p;
+      }
+      expect(coinPose(i, 1).s).toBeCloseTo(pathLengths(i).total, 9);
+    }
+  });
+
+  it('keeps every pair of rolling centres >= 2.3 m apart at EVERY k, the corner included', () => {
+    let min = Infinity;
+    let straddles = 0;
+    for (const k of K) {
+      const ps = Array.from({ length: COIN_COUNT }, (_, i) => coinPose(i, k)).filter((p) => p.scale > 0);
+      for (let a = 0; a < ps.length; a += 1) {
+        for (let b = a + 1; b < ps.length; b += 1) {
+          if (ps[a].berthing && ps[b].berthing) continue;          // graded by the next row
+          const g = centreGap(ps[a], ps[b]);
+          if (ps[a].segment !== ps[b].segment) { straddles += 1; expect(g).toBeGreaterThanOrEqual(COIN_MIN_GAP_M); }
+          min = Math.min(min, g);
+        }
+      }
+    }
+    expect(straddles).toBeGreaterThan(100);    // the corner really was sampled
+    expect(min).toBeGreaterThanOrEqual(COIN_MIN_GAP_M);
+  });
+
+  it('two discs arriving in the row can never touch (sufficient separating test)', () => {
+    let min = Infinity;
+    for (const k of K) {
+      const ps = Array.from({ length: COIN_COUNT }, (_, i) => coinPose(i, k)).filter((p) => p.scale > 0 && p.berthing);
+      for (let a = 0; a < ps.length; a += 1) {
+        for (let b = a + 1; b < ps.length; b += 1) min = Math.min(min, discClearance(ps[a], ps[b]));
+      }
+    }
+    expect(min).toBeGreaterThanOrEqual(0.2);
+  });
+
+  it('POSITIVE CONTROL: the 1b-b single path with a 0.086 stagger fails the 2.3 m row', () => {
+    const P = [[4.8, 30], [3.2, 14.5], [-7.0, 9.9]];
+    const l0 = Math.hypot(P[1][0] - P[0][0], P[1][1] - P[0][1]);
+    const l1 = Math.hypot(P[2][0] - P[1][0], P[2][1] - P[1][1]);
+    const at = (u: number) => {
+      const s = Math.min(Math.max(u, 0), 1) * (l0 + l1);
+      const [a, b, t] = s <= l0 ? [P[0], P[1], s / l0] : [P[1], P[2], (s - l0) / l1];
+      return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+    };
+    let min = Infinity;
+    for (const k of K) {
+      for (let i = 1; i < COIN_COUNT; i += 1) {
+        if (k - i * 0.086 <= 0) continue;
+        const p = at(k - (i - 1) * 0.086); const q = at(k - i * 0.086);
+        min = Math.min(min, Math.hypot(p[0] - q[0], p[1] - q[1]));
+      }
+    }
+    expect(min).toBeLessThan(COIN_MIN_GAP_M);
+  });
+
+  it('at k = 1 all six rest in the row beside the desk, wholly OFF the tape', () => {
+    for (let i = 0; i < COIN_COUNT; i += 1) {
+      const p = coinPose(i, 1);
+      expect(p.atRest).toBe(true);
+      expect(p.pos[0]).toBeCloseTo(COIN_ROW_X, 9);
+      expect(p.pos[2]).toBeGreaterThanOrEqual(COIN_ROW_Z[0] - 1e-9);
+      expect(p.pos[2]).toBeLessThanOrEqual(COIN_ROW_Z[1] + 1e-9);
+      // The disc's own reach in x: r along travel plus t/2 along the axle.
+      const reach = COIN_R * Math.abs(p.dir[0]) + (COIN_T / 2) * Math.abs(p.axle[0]);
+      expect(p.pos[0] + reach).toBeLessThan(-TAPE_PRINT_RECT.halfW);
+    }
+  });
+
+  it('lands every face upright, inside its own small tilt', () => {
+    for (let i = 0; i < COIN_COUNT; i += 1) {
+      const spin = coinPose(i, 1).spin;
+      const wrapped = Math.atan2(Math.sin(spin), Math.cos(spin));
+      expect(wrapped).toBeCloseTo((COIN_REST_TILT_DEG[i] * Math.PI) / 180, 9);
+      expect(Math.abs(COIN_REST_TILT_DEG[i])).toBeLessThanOrEqual(14);
+    }
+  });
+
+  it('deals no coin before its turn: nothing stands stacked at the start', () => {
+    for (const k of K) {
+      const at = Array.from({ length: COIN_COUNT }, (_, i) => coinPose(i, k)).filter((p) => p.s === 0);
+      for (const p of at) expect(p.scale).toBe(0);
+    }
   });
 });
