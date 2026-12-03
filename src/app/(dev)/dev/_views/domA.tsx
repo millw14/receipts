@@ -265,12 +265,13 @@ const SPEC_CELLS: Partial<Record<WindowState, readonly [number, number, number, 
 };
 
 /**
- * DESIGN §3.1's insets for a state, computed from the viewport and §9.6's RULE — 100vw / 120
- * below 1920 px and 100vw / 150 at and above it ("1920 itself takes the /150 branch") — not from
- * the token. A wrong token shows up as a delta here.
+ * DESIGN §3.1's insets for a state, computed from the viewport and the RULE — 100vw / 120 up to
+ * and including 1920 px, 100vw / 150 above it (ERRATA 2026-12-03 18:14: "at 1920 it is 16 px";
+ * §9.6's "1920 itself takes the /150 branch" is void) — not from the token. A wrong token shows
+ * up as a delta here.
  */
 function expectedInsets(s: WindowState, w: number, h: number): Insets | null {
-  const cell = w / (w >= 1920 ? 150 : 120);
+  const cell = w / (w > 1920 ? 150 : 120);
   const u = w / 1920;
   if (s === 'closed') {
     const side = w / 2 - CLOSED_HALF_U * u;
@@ -306,7 +307,7 @@ function measure(engine: PaperWindowEngine | null) {
     state,
     vw: w,
     vh: h,
-    specCell: r2(w / (w >= 1920 ? 150 : 120)),
+    specCell: r2(w / (w > 1920 ? 150 : 120)),
     tokenCell: r2(tokenCell),
     hole,
     expected: exp ? { top: r2(exp.top), right: r2(exp.right), bottom: r2(exp.bottom), left: r2(exp.left) } : null,

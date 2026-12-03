@@ -67,11 +67,18 @@
   /* Geometry units, deliberately unclamped: clamping one would break every
      position in the artboard. Type is floored per role instead (§5.9). */
   --r-u: calc(100vw / 1920);
-  --r-um: calc(100vw / 390);
+  /* The mobile unit is BOUNDED (ERRATA 2026-12-03 19:01): on a phone held upright
+     the two terms agree (390 x 844), and on a short or landscape window the height
+     term wins, so the band no longer scales to 95.6 % of a 1100 x 720 window or
+     125 % of a landscape phone. `lvh`, not `dvh`: the unit must not re-flow every
+     time a mobile toolbar slides. One declaration, so every mobile component
+     inherits the same bound. */
+  --r-um: min(100vw / 390, 100lvh / 844);
   --r-cell: calc(16 * var(--r-u));
   /* A media query, not a min(): the two branches cross at 1920 and the 1/150
      branch must win ABOVE the breakpoint, where it is the smaller of the two,
-     so min() would pick 1/150 at every width (§5.8). */
+     so min() would pick 1/150 at every width (§5.8). 1920 itself is on the
+     1/120 branch, 16 px (ERRATA 2026-12-03 18:14). */
   --r-hole-cell: calc(100vw / 120);
   /* Intro-scale control geometry. It resolves to --r-u everywhere; only the
      mobile nav strip overrides it, to 0.7px, so a 48u button resolves into a
@@ -129,8 +136,10 @@
   --r-ease-drift: cubic-bezier(.17, 0, .95, 1);
 }
 
-/* The hole cell widens rather than the paper frame on an ultrawide (§5.8). */
-@media (min-width: 1920px) {
+/* The hole cell widens rather than the paper frame on an ultrawide (§5.8).
+   1921, not 1920: at exactly 1920 the cell is 100vw / 120 = 16 px, as DESIGN
+   §3.1 and §9.1's reference table state (ERRATA 2026-12-03 18:14). */
+@media (min-width: 1921px) {
   :root {
     --r-hole-cell: calc(100vw / 150);
   }

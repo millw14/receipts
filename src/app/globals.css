@@ -135,8 +135,11 @@
 }
 
 @layer base {
+  /* The page UNDER the receipt is --r-paper-lo, never the retired #0a0a09
+     (ERRATA 2026-12-03 19:19): a slightly darker sheet, so the end-of-roll
+     tear reads against it. Both html and body carry it. */
   html {
-    background: var(--r-paper);
+    background: var(--r-paper-lo);
     color: var(--r-ink);
     /* Light, to match the root layout's `viewport.colorScheme` (§8.1): a dark
        declaration here overrides the meta and paints native controls and the
@@ -147,6 +150,7 @@
     -webkit-tap-highlight-color: transparent;
   }
   body {
+    background: var(--r-paper-lo);
     font-family: var(--font-sans);
     font-optical-sizing: auto;
     -webkit-font-smoothing: antialiased;
