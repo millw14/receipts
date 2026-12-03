@@ -40,7 +40,7 @@ import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
-import { MINUS, defaultFrac, joinDotoRuns, splitDotoNum } from "../DotoNum";
+import { MINUS, assertDotoText, defaultFrac, joinDotoRuns, splitDotoNum } from "../DotoNum";
 
 const ROOT = process.cwd();
 /**
@@ -402,5 +402,143 @@ describe("DESIGN §7.13 — the absent state (value={null})", () => {
   it("defaultFrac of null is 0 — there is no value to infer from", () => {
     expect(defaultFrac(null)).toBe(0);
     expect(defaultFrac(null, "%")).toBe(0);
+  });
+});
+
+/**
+ * RULED 2026-12-03 — the absent/present coercion. `absentWhole` and `frac` are
+ * coerced ONCE at the top of `splitDotoNum` and the result is used by BOTH
+ * branches, because the branches disagreeing is the §8.5 failure: a value that
+ * renders a tidy `———` while the data is absent and THROWS the moment the real
+ * number lands is worse than one that fails at once.
+ *
+ * Measured on the shipped v1.1 before this commit:
+ *   absentWhole: Infinity -> RangeError 'Invalid array length' inside render
+ *   frac: Infinity        -> RangeError 'Invalid array length' inside render
+ *   absentWhole: NaN      -> '' — no dashes, no throw, silently nothing
+ *   frac: -1              -> '———' absent, RangeError on toFixed when present
+ */
+describe("DESIGN §7.13 — absent and present agree on their options", () => {
+  it("survives a non-finite absentWhole or frac instead of throwing in render", () => {
+    // Infinity used to build an array of length Infinity.
+    expect(joinDotoRuns(splitDotoNum(null, { absentWhole: Infinity }))).toBe("———");
+    expect(joinDotoRuns(splitDotoNum(null, { frac: Infinity }))).toBe("———");
+    // NaN used to render the empty string: nothing at all where a number goes.
+    expect(joinDotoRuns(splitDotoNum(null, { absentWhole: NaN }))).toBe("———");
+    expect(joinDotoRuns(splitDotoNum(null, { frac: NaN }))).toBe("———");
+    // A non-finite option is NOT a value: it falls back to the documented
+    // default, exactly as an omitted option does.
+    expect(joinDotoRuns(splitDotoNum(142.31, { frac: Infinity }))).toBe("142.31");
+    expect(joinDotoRuns(splitDotoNum(142.31, { frac: NaN }))).toBe("142.31");
+  });
+
+  it("clamps absentWhole to [1, 64] and frac to [0, 20], on both branches", () => {
+    expect(joinDotoRuns(splitDotoNum(null, { absentWhole: 0 }))).toBe("—");
+    expect(joinDotoRuns(splitDotoNum(null, { absentWhole: -5 }))).toBe("—");
+    expect(splitDotoNum(null, { absentWhole: 1e9 }).filter((r) => r.t === "dash")).toHaveLength(64);
+    expect(joinDotoRuns(splitDotoNum(null, { absentWhole: 2.9 }))).toBe("——");
+    // The asymmetry that was the real defect: a negative `frac` was clamped on
+    // the absent path and not on the present one, so the SAME props rendered
+    // `———` while absent and threw on toFixed the moment the number landed —
+    // §8.5's null -> number burn, the transition the absent state exists for.
+    expect(joinDotoRuns(splitDotoNum(null, { frac: -1 }))).toBe("———");
+    expect(joinDotoRuns(splitDotoNum(142.31, { frac: -1 }))).toBe("142");
+    // 20 is `toFixed`'s practical ceiling here; the digits past the 2nd are the
+    // double's own, so the assertion is on the COUNT, not on the tail.
+    const wide = splitDotoNum(142.31, { frac: 1e9 });
+    expect(wide.filter((r) => r.t === "dp")).toHaveLength(1);
+    expect(wide[wide.length - 1].s).toHaveLength(20);
+  });
+
+  it("holds the §8.5 burn: the same props never render absent and throw present", () => {
+    // The property, stated as a property rather than as four examples. Every
+    // option a caller can author must either work on BOTH branches or fail on
+    // both, because a static prop list is shared by the null frame and the
+    // number frame.
+    const hostile = [
+      { absentWhole: Infinity },
+      { absentWhole: NaN },
+      { absentWhole: 0 },
+      { absentWhole: -5 },
+      { frac: Infinity },
+      { frac: NaN },
+      { frac: -1 },
+      { frac: 1e9 },
+      { frac: 2.7 },
+    ];
+    for (const o of hostile) {
+      const absent = () => joinDotoRuns(splitDotoNum(null, o));
+      const present = () => joinDotoRuns(splitDotoNum(142.31, o));
+      expect(absent, JSON.stringify(o)).not.toThrow();
+      expect(present, JSON.stringify(o)).not.toThrow();
+    }
+  });
+
+  it("rejects a digitless string instead of printing a silent 0", () => {
+    /*
+     * DECIDED (RULED 12-03 asked for a decision and for the case either way):
+     * a digitless string THROWS, it is not treated as absent.
+     *
+     * `''` returned `'0'` — `(\d*)` is happy to match nothing and the empty
+     * whole part was defaulted to `"0"`. So did `'-'`, `'+'`, `'−'` and `'.'`.
+     * That is the `value={0}` bug in a second costume: a real number printed
+     * where the data holds none, on a surface where `0` is a price.
+     *
+     * Why throw rather than treat it as absent: the absent state is MEANT, and
+     * it needs `absentWhole` / `frac` / `group` to be meant with it (§7.13's
+     * table). A caller who reaches `''` has not chosen the absent state, it has
+     * leaked a formatting accident, and silently drawing three dashes would hide
+     * the bug at the cost of a wrong-width row mid-burn. §5.8's documented
+     * idiom — `value={data.slot || null}` — already maps `''` to `null`,
+     * because `''` is falsy, so no conforming call site can reach this throw.
+     */
+    for (const s of ["", "-", "+", "−", ".", "-.", "+."]) {
+      expect(() => splitDotoNum(s, {}), JSON.stringify(s)).toThrow(/at least one digit/);
+      // And the message still names the fix, as the ruling requires.
+      expect(() => splitDotoNum(s, {})).toThrow(/value=\{null\}/);
+    }
+    // A leading-dot fraction is NOT digitless and keeps working.
+    expect(joinDotoRuns(splitDotoNum(".5", {}))).toBe("0.5");
+    expect(joinDotoRuns(splitDotoNum("-.5", {}))).toBe("−0.5");
+  });
+
+  it("keeps the pct guard above every early return", () => {
+    // It used to sit BELOW the absent early-return, so its reachability depended
+    // on the order of two unrelated blocks.
+    expect(() => splitDotoNum("0.62", { pct: true })).toThrow(/pct is for a FRACTION/);
+    expect(() => splitDotoNum("0.62", { pct: true, unit: "%" })).toThrow(/pct is for a FRACTION/);
+    /*
+     * `pct` with `value={null}` does NOT throw, and that is deliberate — see
+     * `splitDotoNum`'s own note. §4.12's leaderboard cell is
+     * `<DotoNum pct unit="%" frac={2} value={row.winRate ?? null} />`: `pct` is
+     * a STATIC prop and the value is what goes absent, so throwing here would
+     * crash the leaderboard on exactly the data state the absent state was added
+     * to render. §7.13's absent-state table says `sign` is ignored and the unit
+     * still prints; `pct` is in the same class, since an absent value has no
+     * magnitude to multiply.
+     */
+    expect(joinDotoRuns(splitDotoNum(null, { pct: true, unit: "%", frac: 2 }))).toBe("———.——%");
+  });
+});
+
+/**
+ * `assertDotoText` — the one guard both Doto renderers use (RULED 12-03).
+ */
+describe("DESIGN §7.13 — assertDotoText guards Doto TEXT as well as numerals", () => {
+  it("throws on '.' and on '%', and names the substitution", () => {
+    expect(() => assertDotoText("Call it.", "Burn")).toThrow(/Doto may never render/);
+    expect(() => assertDotoText("up 8%", "Burn")).toThrow(/Doto may never render/);
+    // The message has to say what to write instead, or it is just a refusal.
+    expect(() => assertDotoText("Call it.", "Burn")).toThrow(/r-dp/);
+    expect(() => assertDotoText("Call it.", "Burn")).toThrow(/Martian Mono/);
+    // It names its caller, so a title's throw is not read as a numeral's.
+    expect(() => assertDotoText("Call it.", "Burn")).toThrow(/^Burn:/);
+  });
+
+  it("passes the glyphs §7.13's table lists as clean", () => {
+    // §4.3's hero title and the separators a number is allowed to carry.
+    for (const s of ["Receipts,", "Call it", "312,447,901", "−4", "+8", "SLOT MARK UTC", ""]) {
+      expect(() => assertDotoText(s, "Burn"), JSON.stringify(s)).not.toThrow();
+    }
   });
 });
