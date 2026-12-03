@@ -28,7 +28,7 @@
  * `.log` (every band open/close and every threshold-sentinel crossing, with V and chapter),
  * `.gate`, `.machine` (the pure frame-gate machine, for a fixture run).
  */
-import { Profiler, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { Profiler, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { PaperButton } from '@/design/PaperButton';
 import { configureDirector, disposeDirector, getDirector } from '@/intro/director';
 import {
@@ -50,7 +50,7 @@ import { createStubRoadWorld } from '@/stage/stub';
 import { auditLadder, createLadder, keyAt } from '@/stage/timeline/ladder';
 import { BUS_PRIORITY, INTRO_SHOT } from '@/stage/types';
 import type {
-  Insets, KeyId, Ladder, Mode, PaperWindowApi, WindowState,
+  ChapterId, Insets, KeyId, Ladder, Mode, PaperWindowApi, WindowState,
 } from '@/stage/types';
 import { useSearch } from '../../_lib/useLocation';
 
@@ -502,6 +502,10 @@ const STILL_KEYS: KeyId[] = REDUCED.chapters.map((c) => (c.to ?? c.from ?? 'K0')
 
 function StillsPath({ gate, artboard }: { gate: GateVerdict; artboard: 'desktop' | 'mobile' }) {
   const search = useSearch();
+  // The window follows the chapter whose still is ON SCREEN, not the scroll: StillsFallback
+  // reports the swap at the blink's paper point, so window and still change in one cut.
+  const shownCh = useRef<ChapterId>(REDUCED.chapters[0]?.id ?? 'H');
+  const onSwap = useCallback((ch: ChapterId) => { shownCh.current = ch; }, []);
   useEffect(() => {
     const bus = createBus();
     const win = artboard === 'mobile' ? new MobileWindow(true) : null;
@@ -510,7 +514,10 @@ function StillsPath({ gate, artboard }: { gate: GateVerdict; artboard: 'desktop'
     const dir = getDirector();
     const off = bus.on('raf', () => {
       const V = window.scrollY / Math.max(window.innerHeight, 1);
-      win?.follow(REDUCED, V);
+      // Each reduced chapter holds ONE window state (ladder.ts REDUCED rows), so its midpoint
+      // stands for all of it.
+      const shown = REDUCED.chapters.find((c) => c.id === shownCh.current);
+      win?.follow(REDUCED, shown ? (shown.v0 + shown.v1) / 2 : V);
       bus.emit('progress', REDUCED.at(V));
     }, BUS_PRIORITY.ladder);
     startLoop(bus);
@@ -542,7 +549,7 @@ function StillsPath({ gate, artboard }: { gate: GateVerdict; artboard: 'desktop'
 
   return (
     <>
-      <StillsFallback mode={gate.mode ?? 'reduced'} keys={STILL_KEYS} />
+      <StillsFallback mode={gate.mode ?? 'reduced'} keys={STILL_KEYS} onSwap={onSwap} />
       {artboard === 'mobile' ? <WindowPanels /> : null}
       <div data-r-ladder-runway="" style={{ position: 'relative', height: `${(REDUCED.totalV + 1) * 100}vh`, pointerEvents: 'none' }} />
     </>

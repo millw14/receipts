@@ -23,8 +23,13 @@
  * imperative DOM, so a chapter change costs **0 React commits** (§3.6: ≤ 8 for the whole
  * reduced page). The next and previous stills are decoded ahead so the dark half never
  * waits on the network.
+ *
+ * THE PAPER POINT. `onSwap` fires once per blink, at the dark instant, right after the sources
+ * are re-pointed — the one moment nothing of either still is on screen. Anything else that
+ * changes with the chapter on this path (the window's state, §3.1) belongs there, so the
+ * reader sees ONE cut, not a window that jumps over a still that is still fully visible.
  */
-import { useEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef } from 'react';
 import { ARTBOARD_BREAKPOINT } from '@/stage/quality';
 import { createLadder } from '@/stage/timeline/ladder';
 import type { ChapterId, KeyId } from '@/stage/types';
@@ -35,6 +40,11 @@ export interface StillsFallbackProps {
   mode: StillsMode;
   /** Desktop keys, one per chapter of the reduced ladder, in order (§9.2). */
   keys: KeyId[];
+  /**
+   * Called at the blink's paper point (opacity 0, sources just re-pointed) with the chapter
+   * the new still belongs to. Read through a ref: changing it never re-runs the effect.
+   */
+  onSwap?: (chapter: ChapterId, key: KeyId) => void;
 }
 
 /** §9.2: the reduced blink is 0.15 s of opacity; the low path keeps the 0.35 s shutter. */
@@ -63,9 +73,11 @@ function currentUrl(key: KeyId): string {
   return stillUrl(stillKeyFor(key, art), density);
 }
 
-export function StillsFallback({ mode, keys }: StillsFallbackProps) {
+export function StillsFallback({ mode, keys, onSwap }: StillsFallbackProps) {
   const layer = useRef<HTMLDivElement | null>(null);
   const picture = useRef<HTMLPictureElement | null>(null);
+  const swapRef = useRef(onSwap);
+  useLayoutEffect(() => { swapRef.current = onSwap; });
   const first = keys[0] ?? 'K0';
 
   useEffect(() => {
@@ -84,6 +96,7 @@ export function StillsFallback({ mode, keys }: StillsFallbackProps) {
     const [outEase, inEase] = EASE[mode];
     let shown: KeyId = first;
     let want: KeyId = first;
+    let wantCh: ChapterId = order[0] ?? 'H';
     let running: Animation | null = null;
     const warm = new Map<string, HTMLImageElement>();
 
@@ -131,6 +144,7 @@ export function StillsFallback({ mode, keys }: StillsFallbackProps) {
       };
       out.onfinish = () => {
         point(want);
+        swapRef.current?.(wantCh, want);
         // Decoded ahead (the usual case): open in the same task, so the dark half is
         // exactly `half`. Not yet decoded (a jump past the neighbours): wait for it.
         const pending = warm.get(currentUrl(want));
@@ -141,6 +155,7 @@ export function StillsFallback({ mode, keys }: StillsFallbackProps) {
 
     warmAround(first);
     const off = getDirector().onChapter((ch) => {
+      wantCh = ch;
       want = keyOf(ch);
       if (want !== shown) blinkTo();
     });
