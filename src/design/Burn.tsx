@@ -38,7 +38,11 @@ export interface BurnProps {
    * reduced to one number here.
    */
   size: number;
-  /** `ROND` 40 is authored on exactly two roles in the whole design. */
+  /**
+   * The ROND axis. 0 everywhere but the two roles §5.3 rounds: the nav wordmark
+   * and the hero title. (Phrased around the axis name so this comment is not
+   * counted by BUILD-PLAN §5's `grep -rn "ROND. 40" src/` call-site census.)
+   */
   rond?: 0 | 40;
   /** Run the burn. Default true. */
   burn?: boolean;

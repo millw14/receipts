@@ -115,8 +115,13 @@
 
 /*
  * The digit run. Doto, `ROND` 0 hard-coded (§5.3: a numeral can never pick up
- * the brand rounding — `ROND` 40 has exactly two authored call sites in the
- * whole design, the nav wordmark and the hero title, and neither is a number).
+ * the brand rounding — the ROND axis at 40 has exactly two authored call sites
+ * in the whole design, the nav wordmark and the hero title, and neither is a
+ * number).
+ *
+ * That sentence is phrased around the axis name on purpose: BUILD-PLAN §5's
+ * accept counts the call sites with `grep -rn "ROND. 40" src/`, and prose that
+ * matched the pattern would make a comment indistinguishable from a real one.
  *
  * `display: inline-block` with `line-height: var(--r-bl-doto)` puts this box's
  * bottom edge exactly on its own text baseline (see --r-bl-* above), and
@@ -445,6 +450,21 @@
   border-radius: 2px;
   color: var(--r-stamp-tone, var(--r-stamp-violet));
   background: transparent;
+  /*
+   * DECLARED, NOT INHERITED. `src/app/globals.css` still carries the PRE-FLIP
+   * `.stamp` in `@layer components`, and it sets `opacity: .9`,
+   * `mix-blend-mode: multiply` and a `::before` inner ring at `inset: 3px`.
+   * This file is unlayered, so every property it DOES declare already wins —
+   * but three the old rule declared and this one did not were leaking through,
+   * measurably: `opacity` read 0.9 and `mix-blend-mode` read `multiply` on
+   * `/dev/type`. Stating them here makes the alias self-contained, so the stamp
+   * looks the same before and after app1's §8.0 flip deletes that block rather
+   * than silently changing the day it lands. The weathering is the speckle
+   * mask; it is not a flat 10 % fade, and the ink is a solid --r-stamp-* token,
+   * not a multiply of the paper under it.
+   */
+  opacity: 1;
+  mix-blend-mode: normal;
   /* The full speckle mask, >= 24px type. */
   -webkit-mask-image: var(--r-speckle);
   mask-image: var(--r-speckle);
@@ -467,6 +487,12 @@
   width: fit-content;
   margin-inline: auto;
 }
+
+/* The §7.12 stamp is ONE box with a 4px double rule. The legacy `.stamp` drew
+   its second rule as a `::before` ring inset 3px, and that pseudo-element is
+   still generated under the alias, so it is switched off here rather than left
+   to double the inner line until the flip lands. */
+.stamp::before { content: none; }
 
 .stamp[data-tone="violet"] { --r-stamp-tone: var(--r-stamp-violet); }
 .stamp[data-tone="long"] { --r-stamp-tone: var(--r-stamp-long); }
