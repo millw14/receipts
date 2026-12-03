@@ -12,16 +12,15 @@ import { describe, expect, it } from 'vitest';
 import { createLoadRegistry } from '../loadRegistry';
 import { storyFrom } from '../story';
 import { auditLadder, createLadder, EXPECTED_EXCLUDED_WINDOWS } from '../timeline/ladder';
-import { ANCHOR_ALIASES } from '../types';
-import type { BuildCtx, IntroData, Mode } from '../types';
+import { ANCHOR_ALIASES, INTRO_FALLBACK } from '../types';
+import type { BuildCtx, Mode } from '../types';
 import { createCameraRig } from './camera';
 import { CALLER, AUDITOR, travelTime } from './figure';
 import { candleY, candleZ, slipY, SLIP_TOP_REST } from './kit';
 import { createStubRoadWorld } from './world';
 
-const FALLBACK: IntroData = {
-  slot: null, solMark: null, at: 0, source: 'fallback', featuredId: null, top5: null, ridge: null,
-};
+// §5.8's fallback column, from the contract rather than a second literal.
+const FALLBACK = INTRO_FALLBACK;
 
 function ctx(mode: Mode = 'desktop'): BuildCtx {
   return {

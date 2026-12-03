@@ -41,13 +41,65 @@ export interface LeaderRow {
   avgReturn: number;      // signed fraction, e.g. 0.0241
   last10: Array<'W' | 'L'>;
 }
+/**
+ * The intro's one payload. DESIGN §5.8, which SUPERSEDES BUILD-PLAN §4 on this
+ * interface — §4 carried the v1.0 shape and the DESIGN-wins rule was never run
+ * on it (ERRATA 2026-12-03 03:4x). Six of the seven fields differed:
+ *
+ *   §4 (wrong)                       §5.8 (this, and what /api/intro emits)
+ *   at: number        ms epoch       at: string        ISO 8601 UTC
+ *   source: …'partial'…              source: …'cache'…   §5.8 rule 2's flip
+ *   slot: number | null              slot: number        0 when unknown
+ *   solMark: number | null           solMark: number     142.31 when unknown
+ *   top5: LeaderRow[] | null         top5: LeaderRow[]   [] when unknown
+ *   ridge: number[] | null           ridge: number[]     [] when unknown
+ *
+ * NOTHING here is nullable but `featuredId`, and that is load-bearing, not
+ * tidying: `/api/intro` owes all seven fields on EVERY response including the
+ * one where every upstream is dead (see that route's header), and §5.8's hook
+ * returns `INTRO_FALLBACK` until the first poll lands, so no consumer ever sees
+ * a hole. A card that renders `undefined` does not show a spinner — it shows a
+ * gap in a beat the camera is already flying through. Print `data.slot` and
+ * `data.ridge` directly; do not write a null guard for a state that cannot
+ * occur. `'partial'` exists nowhere in DESIGN and is not a state.
+ *
+ * `source` is read by the §4.2 LIVE chip and `/dev` only; it is never printed
+ * in the intro.
+ */
 export interface IntroData {
-  slot: number | null; solMark: number | null; at: number;   // ms epoch, server time
-  source: 'live' | 'partial' | 'fallback';
-  featuredId: string | null;
-  top5: LeaderRow[] | null;
-  ridge: number[] | null;                                     // 120 daily closes, oldest first
+  slot: number;                  // Solana slot, integer; 0 = unknown, printed as em dashes
+  solMark: number;               // SOL-PERP mark, USD, 2 dp
+  at: string;                    // ISO 8601 UTC of the server read
+  source: 'live' | 'cache' | 'fallback';
+  featuredId: string | null;     // newest status === 'target' among the last 50 settled
+  top5: LeaderRow[];             // length 0..5; [] renders §8.4's one designed empty row
+  ridge: number[];               // 120 daily closes, oldest first; [] = use horizon.ts's seeded series
 }
+
+/**
+ * §5.8's fallback column, as one value.
+ *
+ * Every client-side consumer of the fallback state MUST use this object rather
+ * than its own literal, because §5.8 rule 4 pins the whole payload under
+ * `?shot=1` and issues no fetch at all — which is the only reason acceptance
+ * stills are byte-comparable between owners. Three hand-copied literals is
+ * exactly how two owners' frames drift apart on a digit nobody is looking at.
+ *
+ * `at` is the epoch so a still is stable; `source: 'fallback'` is what makes the
+ * LIVE chip read FALLBACK rather than claim a mark it does not have. The server
+ * has its own `fallback(at)` in `src/app/api/intro/route.ts` carrying the real
+ * read time — same six values, one live field; the two agree by review against
+ * §5.8's table, and this comment is the pointer between them.
+ */
+export const INTRO_FALLBACK: IntroData = {
+  slot: 0,
+  solMark: 142.31,
+  at: '1970-01-01T00:00:00.000Z',
+  source: 'fallback',
+  featuredId: null,
+  top5: [],
+  ridge: [],
+};
 export interface Candle { i: number; t: string; o: number; h: number; l: number; c: number; post: boolean } // absolute prices
 export interface StoryValues { entry: number; tp: number; sl: number; candles: Candle[]; firstTouch: 31; t31: string; h31: number; ret: 0.08 }
 /** `storyFrom` — story.ts, pure, tested. Owner `core`. */

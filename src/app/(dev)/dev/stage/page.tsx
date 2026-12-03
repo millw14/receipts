@@ -30,12 +30,14 @@ import { createCameraRig, getDirector, disposeDirector } from '@/stage/stub';
 import { createLoadRegistry } from '@/stage/loadRegistry';
 import { storyFrom } from '@/stage/story';
 import { createLadder } from '@/stage/timeline/ladder';
-import type { CameraRig, IntroData, KeyId, Ladder, Mode, Tier, World } from '@/stage/types';
+import { INTRO_FALLBACK } from '@/stage/types';
+import type { CameraRig, KeyId, Ladder, Mode, Tier, World } from '@/stage/types';
 import type { WorldOpts } from '../_worlds/test';
 
-const FALLBACK: IntroData = {
-  slot: null, solMark: null, at: 0, source: 'fallback', featuredId: null, top5: null, ridge: null,
-};
+// DESIGN §5.8's fallback column, from the contract. NOT a local literal: §5.8 rule 4
+// pins this exact payload under `?shot=1`, so a second copy here would drift the
+// dev harness's stills away from every owner's.
+const FALLBACK = INTRO_FALLBACK;
 
 interface Q {
   world: string;

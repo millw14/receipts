@@ -5,6 +5,9 @@ import { rpcCall } from "@/lib/server/solana";
 import { allCalls, getProfiles } from "@/lib/server/store";
 import { viewRows } from "@/lib/server/views";
 import type { CallView } from "@/lib/types";
+// The frozen response contract (DESIGN §5.8). Type-only, erased at compile time
+// — see the note where this file's own duplicate declarations used to be.
+import type { IntroData, LeaderRow } from "@/stage/types";
 
 /**
  * GET /api/intro — the intro's one payload (DESIGN §5.8, BUILD-PLAN §3).
@@ -41,27 +44,27 @@ const FEATURED_WINDOW = 50;
 /** §5.8: the loader's documented mark fallback, and the value `?shot=1` pins. */
 const FALLBACK_MARK = 142.31;
 
-export interface LeaderRow {
-  rank: number;
-  wallet: string;
-  calls: number;
-  /** FRACTION 0..1, never a percentage (§5.8 rule 5). */
-  winRate: number;
-  /** FRACTION, signed, unlevered: -0.041 is -4.1 %. */
-  avgReturn: number;
-  /** Newest first, length 0..10. */
-  last10: Array<"W" | "L">;
-}
-
-export interface IntroData {
-  slot: number;
-  solMark: number;
-  at: string;
-  source: "live" | "cache" | "fallback";
-  featuredId: string | null;
-  top5: LeaderRow[];
-  ridge: number[];
-}
+/*
+ * The response shape is the FROZEN contract's, imported, not a second copy.
+ *
+ * This file used to declare its own `IntroData` and `LeaderRow`. They were
+ * DESIGN §5.8-correct and `src/stage/types.ts` was not, and because the two
+ * declarations never met, `tsc` stayed green over a six-field disagreement
+ * between the wire and the type ten owners build against — `at` was `number`
+ * here and `string` there, `source` carried a `'partial'` that exists nowhere
+ * in DESIGN. The duplication is what hid it, so the duplication is gone: one
+ * declaration, one truth, and the next drift is a compile error.
+ *
+ * Importing `@/stage/*` from a route is a type-only import and erases to
+ * nothing — `import type` emits no require, so no stage byte, and no `three`
+ * or `gsap` byte, can reach a bundle through this line. `scripts/check-boundary.mjs`
+ * proves that against the built chunks on every hand-off, and eslint's
+ * STAGE_ONLY globs (`src/components/**`, `src/app/(app)/**`, `src/design/**`)
+ * deliberately do not cover `src/app/api/**`: this is server-only code that is
+ * never sent to a browser at all.
+ *
+ * The import itself sits with the others at the top of the file.
+ */
 
 /**
  * Reject at `ms` instead of waiting on a hung socket.
