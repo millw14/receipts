@@ -33,7 +33,9 @@
  *   window.__dsysStampSub() the stamp sub-line's measured 4px baseline offset
  *   window.__dsysGrain()   the grain tile's measured mean and sigma
  *   window.__dsysAbsent() accept (7): the absent / present pair, measured
- *   window.__dsysDash()   one Doto digit advance and the ink midline, measured
+ *   window.__dsysDash()   the digit advance, Doto's seven dot ROWS (at two ems, so
+ *                         the raster quantum is visible), the ink span and 1cap as
+ *                         independent corroboration, and the RENDERED rule position
  */
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import { Burn } from "@/design/Burn";

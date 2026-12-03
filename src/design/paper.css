@@ -821,10 +821,29 @@
    *
    * CONSEQUENCE, stated because it is a real change: an isolated group blends
    * against a transparent backdrop, so the `mix-blend-mode: multiply` below is
-   * now inert and the swipe is flat `--r-hi`. Keeping the multiply live would
-   * mean painting the swipe OVER the ink, which changes the ink's rendered
-   * colour and retires the 13.69:1 figure. That is a framing-lock call, not
-   * one to make here; the declaration is kept so the choice stays visible.
+   * now inert and the swipe is flat `--r-hi`. Measured on the forced-hover
+   * specimen, the rendered swipe is `#F0F24A` — `--r-hi` exactly.
+   *
+   * BOTH ARE REACHABLE, AND HERE IS THE PRICE (measured 2026-12-03, dsys).
+   * The earlier note said keeping the multiply would mean painting the swipe
+   * OVER the ink. It would not: `.r-link-label` already establishes its own
+   * stacking context through its `clip-path`, so with `isolation: auto` and
+   * `z-index: 0` on this `::before` — two declarations, no DOM change — the
+   * swipe paints above every ancestor background, below the label, and blends
+   * against the page. Measured under exactly that override: the swipe renders
+   * `#DEDE42`, which is `--r-hi` x `--r-paper` to the digit (240x236/255 = 222,
+   * 242x234/255 = 222, 74x228/255 = 66).
+   *
+   * What it costs is the CONSTANT. On flat `--r-hi` the ink reads
+   * 13.690099229795786:1, which reproduces §5.1's recorded 13.69 exactly; on
+   * the multiplied `#DEDE42` it reads 11.444216315074598:1. Still far above
+   * 4.5, so the swipe is not the problem — the problem is that a multiplied
+   * swipe's colour is a FUNCTION OF ITS BACKDROP, so §5.1 would need a measured
+   * ratio for every surface a PaperLink can sit on (`--r-paper`, `--r-paper-hi`,
+   * `--r-paper-lo`, the Sheet, the inverse button) instead of the one number it
+   * records now. That is a framing-lock call and is not made here. The
+   * declaration below is kept so the choice stays visible and so this note
+   * stays attached to it.
    */
   isolation: isolate;
   display: inline-block;
