@@ -159,10 +159,18 @@ function patchDispatcherInPlace<T>(d: T): T {
  *   - uninstall restores the plain field but leaves the dispatchers wrapped. The wrappers are
  *     inert outside the frame phase, which is where they are already not consulted.
  *
- * BLAST RADIUS. Installed when the first Director is created, which only happens under
- * `src/intro/**` and `src/app/(dev)/**`; the app routes cannot reach this module at all
- * (BUILD-PLAN §1 rule 12's `no-restricted-imports` forbids `@/intro` from `src/components`,
- * `src/app/(app)` and `src/design`).
+ * WHEN. At the bottom of this module, not inside `getDirector()`, and that ordering is not
+ * cosmetic: a `useState` runs during the first RENDER, long before any effect calls
+ * `getDirector()`, so a guard installed from the Director's constructor would hand out an
+ * UNWRAPPED setter for every hook created on that first pass — and a guard that misses the
+ * setters a component made on mount is worse than none, because the probe reports a pass.
+ * Installing at import time costs nothing: the wrappers are inert while `frameDepth` is 0,
+ * which is everywhere outside the Director's own tick.
+ *
+ * BLAST RADIUS. This module is importable only from `src/intro/**` and `src/app/(dev)/**`;
+ * the app routes cannot reach it at all (BUILD-PLAN §1 rule 12's `no-restricted-imports`
+ * forbids `@/intro` from `src/components`, `src/app/(app)` and `src/design`), so importing it
+ * is exactly as narrow as constructing a Director would have been.
  */
 function installFrameGuard(): void {
   if (!DEV || typeof window === 'undefined') return;
@@ -204,6 +212,11 @@ function installFrameGuard(): void {
   guardState = 'on';
 }
 
+/**
+ * Restore React's plain `H` field. The dispatcher objects stay wrapped — they are React's
+ * shared singletons and there is no safe moment to unwrap them — but the wrappers only consult
+ * `frameDepth`, which is 0 once there is no Director ticking, so they are inert.
+ */
 function uninstallFrameGuard(): void {
   restoreH?.();
   restoreH = null;
@@ -597,6 +610,7 @@ let instance: IntroDirector | null = null;
 export function getDirector(): Director {
   if (!instance) {
     instance = new IntroDirector();
+    // Normally already installed at import time; this re-installs after a disposeDirector().
     installFrameGuard();
   }
   const stage = peekStage();
@@ -622,3 +636,7 @@ export function disposeDirector(): void {
   frameDepth = 0;
   uninstallFrameGuard();
 }
+
+// The guard goes in at import time, before the first render creates a single hook. See
+// `installFrameGuard`'s "WHEN". No-op in production and on the server.
+installFrameGuard();
