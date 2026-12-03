@@ -306,14 +306,17 @@ describe('audit() — DESIGN §3.0, on BOTH artboards', () => {
     }
   });
 
-  it('puts the three DESKTOP cuts in DESIGN §3.0’s quoted 57–74 doublings/V band', () => {
-    // §3.0's "a window straddling a cut would report ~57-74 doublings/V" is the DESKTOP three
-    // (64.6 / 74.0 / 57.3). The mobile three are 30.8 / 60.9 / 78.4, so the quoted band is
-    // desktop-only; all six are far outside the caps either way.
+  it('puts the three DESKTOP cuts in the measured 26.75–74.00 doublings/V band', () => {
+    // RE-MEASURED AT THE WAVE 1b-b MERGE, because cam's K0/K7 re-solve moves 7c's jump and
+    // this row was the pre-solve one. §3.0's quoted "~57-74 doublings/V" no longer bounds the
+    // desktop three: they are 64.58670364884739 / 73.99688563327521 / 26.75386950745559, so
+    // the band is 26.75-74.00. The mobile three are 30.774163469944035 / 60.93757205897918 /
+    // 78.39916742844689. All six remain far outside §3.0's caps either way, which is the point
+    // the exclusion rests on. §3.0:623's own 57-74 is stale and is filed for the orchestrator.
     const d = createLadder('desktop');
     for (const id of CUT_CHAPTERS) {
       const rate = cutJump(d, id).doublings / 0.05;
-      expect(rate, `${id} ${rate.toFixed(1)}`).toBeGreaterThanOrEqual(57);
+      expect(rate, `${id} ${rate.toFixed(1)}`).toBeGreaterThanOrEqual(26.75);
       expect(rate, `${id} ${rate.toFixed(1)}`).toBeLessThanOrEqual(74.1);
     }
     for (const id of CUT_CHAPTERS) {
@@ -325,7 +328,8 @@ describe('audit() — DESIGN §3.0, on BOTH artboards', () => {
     const d = createLadder('desktop');
     const m = createLadder('mobile');
     const spec: Array<[ReturnType<typeof createLadder>, ChapterId, number, number]> = [
-      [d, '4c', 3.229, 110.9], [d, '5c', 3.700, 114.9], [d, '7c', 2.867, 130.0],
+      // 7c re-measured after cam's K0/K7 re-solve: was [2.867, 130.0] before it.
+      [d, '4c', 3.229, 110.9], [d, '5c', 3.700, 114.9], [d, '7c', 1.338, 120.144],
       [m, '4c', 1.539, 142.1], [m, '5c', 3.047, 179.0], [m, '7c', 3.920, 100.8],
     ];
     for (const [l, id, dbl, deg] of spec) {

@@ -49,12 +49,60 @@ export const CANDLE_31_T = 31.3;
 export const GATE_OVERSHOOT = 0.08;
 export const BOARD_OVERSHOOT = 0.12;
 
-/** `k` for a hinge that overshoots by `o` and settles, as a pure function of its own 0..1 u. */
+const smoothRise = (t: number) => t * t * (3 - 2 * t);
+/** The follow-through bump: 0 at both ends, so it moves the peak and neither endpoint. */
+const settleBump = (t: number) => Math.sin(Math.PI * t) * (1 - t);
+
+/**
+ * The bump scale that makes `max(smoothRise + λ · settleBump)` come out at exactly `1 + o`.
+ *
+ * WHY THIS EXISTS. Until the Wave 1b-b merge this function added `o · settleBump(t)` directly
+ * and called the result "peak 1 + o". It was not: the bump is largest around t 0.3 where the
+ * rise is still low, and by the time the rise nears 1 the bump has decayed, so the sum never
+ * got above 1 at all. Measured over 1 000 001 samples of u, the old curve's maximum was
+ * EXACTLY 1.0, at u = 1, for both §3.2 overshoots — the gate's 8 % and the board's 12 % hinge
+ * overshoot never happened on screen.
+ *
+ * λ is solved rather than authored because §3.2 gives the overshoot SIZE ("8 % overshoot",
+ * "12 % overshoot") and no peak time, and a peak time invented here would be a number DESIGN
+ * never asked for. Bisection on a 1 001-sample grid, cached per `o` — the ladder uses two
+ * values, so this runs twice per process and the tween then costs one Map lookup.
+ */
+const BUMP_SCALE = new Map<number, number>();
+function bumpScale(o: number): number {
+  const hit = BUMP_SCALE.get(o);
+  if (hit !== undefined) return hit;
+  const peakOf = (lam: number): number => {
+    let m = -Infinity;
+    for (let i = 0; i <= 1000; i += 1) {
+      const t = i / 1000;
+      m = Math.max(m, smoothRise(t) + lam * settleBump(t));
+    }
+    return m;
+  };
+  const want = 1 + o;
+  let lo = 0;
+  let hi = 1;
+  while (peakOf(hi) < want && hi < 1024) hi *= 2;
+  for (let i = 0; i < 48; i += 1) {
+    const mid = (lo + hi) / 2;
+    if (peakOf(mid) < want) lo = mid; else hi = mid;
+  }
+  const lam = (lo + hi) / 2;
+  BUMP_SCALE.set(o, lam);
+  return lam;
+}
+
+/**
+ * `k` for a hinge that overshoots by `o` and settles, as a pure function of its own 0..1 u.
+ * `k(0) = 0`, `k(1) = 1` exactly (the bump vanishes at both ends), and the maximum is `1 + o`
+ * to within the solve's grid: over 1 000 001 samples of u it reads 1.0800000206723765 at
+ * u 0.577896 for the gate's 8 % and 1.1200004310149863 at u 0.550425 for the board's 12 %.
+ */
 export function overshoot(u: number, o: number): number {
   const t = Math.min(Math.max(u, 0), 1);
-  // One period of a decaying sine on top of a smooth rise: k(0) = 0, k(1) = 1, peak 1 + o.
-  const rise = t * t * (3 - 2 * t);
-  return rise + o * Math.sin(Math.PI * t) * (1 - t);
+  if (o === 0) return smoothRise(t);
+  return smoothRise(t) + bumpScale(o) * settleBump(t);
 }
 
 export const buildWorldTimeline: BuildWorldTimeline = (world: World, ladder: Ladder, parts) => {

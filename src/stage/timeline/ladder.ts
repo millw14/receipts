@@ -466,10 +466,13 @@ export interface AuditDetail extends CameraAudit {
  *
  * **A window is DROPPED, not scored 0, when any part of it lies inside a feed-cut chapter.**
  * The camera is not moved through a cut, it is REPLACED, and a replacement is not a move. The
- * three desktop cuts jump 3.229 / 3.700 / 2.867 doublings and 110.9° / 114.9° / 130.0°
+ * three desktop cuts jump 3.229 / 3.700 / 1.338 doublings and 110.9° / 114.9° / 120.1°
  * instantaneously, and the mobile cuts 1.539 / 3.047 / 3.920 and 142.1° / 179.0° / 100.8°; a
- * window straddling one would report ≈ 57–74 doublings/V and ≈ 2 000–2 600 °/V and fail the
- * caps by construction. Scoring them 0 would be a lie about the data. v1.0 asserted this
+ * window straddling one would report ≈ 26.75–78.40 doublings/V and ≈ 2 016–3 580 °/V and fail
+ * the caps by construction. (7c's figures and both ranges were re-measured at the Wave 1b-b
+ * merge: cam's K0/K7 re-solve moved 7c from 2.867 / 130.0, and the old "57–74 / 2 000–2 600"
+ * was the desktop three alone, before that solve. DESIGN §3.0:623 still carries the stale
+ * pair and is filed for the orchestrator.) Scoring them 0 would be a lie about the data. v1.0 asserted this
  * exclusion only in prose, which is the bug this closes.
  */
 export function auditLadder(ladder: Ladder): AuditDetail {

@@ -40,8 +40,16 @@ export const KEYS: Keys = {
   // with every fx already inside 0.0125 (the ruling: "K0's fx are now CORRECT and the
   // remaining miss is in fy"). This station reads slot (.4992, .3177), apex (.5213, .1227),
   // baseL (.3385, .7908), baseR (.6594, .7928): worst |err| 0.01771822, inside ±0.02.
-  // The distance is held at 103.1491 m so the `1a` dive still audits 3.599943 doublings/V and
-  // 27.799760 deg/V — `ladder.test.ts:260`'s 3.60 ± 0.01 / 27.8 ± 0.1 stay green.
+  // The distance lands at 103.14905040765038 m and the `1a` dive audits 3.5998125345484513
+  // doublings/V and 27.79975973263639 deg/V, so `ladder.test.ts:260`'s 3.60 ± 0.01 /
+  // 27.8 ± 0.1 stay green. CORRECTED at the Wave 1b-b merge: this comment said "held at
+  // 103.1491" and "still audits 3.599943 / 27.799760". The row is not UNCHANGED and the
+  // distance was not HELD — before the re-solve they were 103.29284437946319 m,
+  // 3.601496338963919 dbl/V and 27.82843621352234 deg/V (measured by replaying d4680ef's own
+  // K0/K7 rows through `auditLadder`). The move is 0.14379 m, 0.00168 dbl/V and 0.0287 deg/V:
+  // well inside the test's tolerance, which is the true claim, and 3.599943 was never a value
+  // this ladder produced. DESIGN §3.1:719-720 still prints the old pair and its 51.4296°
+  // quaternion figure; both are filed for the orchestrator.
   K0: { id: 'K0', pos: [10.10, 2.70, 103.26], look: [0.18, 10.29, 0.87], f: 75, hole: 'hero',  far: 420, shadowBox: [[-14, 0, -20], [22, 14, 104]] },
   K1: { id: 'K1', pos: [-11.82, 1.40, 12.90], look: [-8.07, 1.28, 9.23],  f: 55, hole: 'textR', far: 160, shadowBox: [[-14, 0, -2],  [6, 10, 15]] },
   K2: { id: 'K2', pos: [-16.06, 9.19, 74.18], look: [-4.42, 4.66, 24.08], f: 38, hole: 'textL', far: 300, shadowBox: [[-11, 0, 14],  [13, 16.5, 44]] },
@@ -59,7 +67,13 @@ export const KEYS: Keys = {
   //
   // THE fy QUARTET IS STILL NOT REACHABLE AND THIS KEY DOES NOT CLAIM IT IS. Measured minimax
   // over (axis depth, pitch, pos.y) at 1440×900: 0.0038448770 — the ruling's own figure — but
-  // ONLY at pos.y −5.0304 m (5 m underground, pitch +78.85°, throw 1.77 m). For EVERY camera at
+  // ONLY at pos.y −5.0304 m (5 m underground, pitch +78.85°, AXIS DEPTH 1.7724968476885683 m —
+  // its throw, the distance to its lookAt, is 9.164610523900567 m; this comment and DESIGN
+  // §3.1:726 both called the axis depth the throw, corrected at the Wave 1b-b merge. The two
+  // are the adjacent side and the hypotenuse of one triangle at DESIGN's own printed pitch:
+  // acos(1.7724968476885683 / 9.164610523900567) = 78.84833901703904°, against §3.1:726's
+  // +78.848°, which is how the mislabel is checkable without re-running the minimax. The
+  // 5.03 m-underground conclusion is untouched). For EVERY camera at
   // or above the ground plane the minimax is 0.0813 … 0.0891, flat in height, pitch and throw
   // (0.08128 at y 0, 0.08180 at y 1.35, 0.08400 here, 0.08906 at y 20) = 4.1 × DESIGN's ±0.02
   // and 2.8 × BUILD-PLAN's ±0.03. Achieved here: base .876105, slip0 .858136, slip24 .254149,
@@ -132,6 +146,34 @@ export function aspectAimFy(aspect: number): number {
 }
 
 /**
+ * HOW MANY HOLE CELLS FIT ACROSS THE VIEWPORT — 120, or 150 from 1920 px up.
+ *
+ * `tokens.css:155` declares exactly this as `@media (min-width: 1920px) { --r-hole-cell:
+ * calc(100vw / 150) }`, and a media query's `min-width` is measured on the same viewport width
+ * passed here, so this is not a proxy for the CSS: it is the CSS's own predicate. Fixed at the
+ * Wave 1b-b merge, where `aspectTiltDeg` had `120` hardwired — which is wrong over the whole
+ * band in which its "wider than 16:9" branch is non-zero. At 3440 × 1440 the `textL`/`textR`
+ * hole (7 cells top, 2 bottom) is 0.8566666666666667 of frame height on the shipped cell and
+ * 0.8208333333333333 on the hardwired one, a 4.18 % error in the tilt.
+ *
+ * WITHOUT A WIDTH it answers 120, because that is the branch below the breakpoint and a caller
+ * that cannot see the viewport is, by construction, not on an ultrawide artboard it could have
+ * measured. `camera/rig.ts` passes `window.innerWidth` when there is a window.
+ *
+ * ESCALATED, NOT DECIDED HERE: DESIGN contradicts itself about the boundary AT exactly 1920.
+ * §3.1:674 ("at 1920 it is 16 px"), §9.1:1097's table (1920 → hole cell 16.00) and §9.1:2073
+ * ("a hole cell (100vw/120) is the same at these widths", 1280–1920) all put 1920 on the /120
+ * branch, while §9.1:1951 and §9.1:2912 rule the opposite in terms — "1920 itself takes the
+ * /150 branch … at exactly 1920 the two branches give 16.0 px and 12.8 px" — which is what
+ * `tokens.css` ships. This function follows the shipped CSS, because the hole on screen is
+ * built from that variable; 1920 × 1080 is a GRADED artboard, so the two readings disagree
+ * about every anchor fraction on it and the orchestrator has to rule.
+ */
+export function holeCellsPerWidth(viewportW?: number): number {
+  return viewportW !== undefined && viewportW >= 1920 ? 150 : 120;
+}
+
+/**
  * `aspectAimFy` converted to the camera tilt that produces it, in degrees, for one key.
  *
  * `fy` counts DOWN from the hole's top, and pitching the camera up by δ moves content down the
@@ -144,13 +186,13 @@ export function aspectAimFy(aspect: number): number {
  * the shut window of a feed cut, and §3.1's mobile branch is "the same keys; hFOV follows
  * aspect", with no offset.
  */
-export function aspectTiltDeg(k: CameraKey, aspect: number): number {
+export function aspectTiltDeg(k: CameraKey, aspect: number, viewportW?: number): number {
   const dfy = aspectAimFy(aspect);
   if (dfy === 0) return 0;
   const cells = HOLE_CELLS[k.hole];
   if (cells.top === null || cells.bottom === null) return 0;
   const r = 1 / aspect;
-  const holeFrac = 1 - (cells.top + cells.bottom) / (120 * r);
+  const holeFrac = 1 - (cells.top + cells.bottom) / (holeCellsPerWidth(viewportW) * r);
   if (holeFrac <= 0) return 0;
   const kv = 0.5 * (FILM_GAUGE / aspect) / k.f;
   return ((dfy * 2 * kv * holeFrac) * 180) / Math.PI;

@@ -145,8 +145,31 @@ export const createCameraRig: CreateCameraRig = (ladder) => {
     // DESIGN §3.1's Aspect adaptation, from `camera.aspect` as the Stage last set it. It is
     // exactly 0 from 16:9 to 16:10, which is every artboard the anchor matrix is graded at, so
     // this line changes no measured number; outside that band it is the offset §3.1 declares.
-    const aspectTilt = aspectTiltDeg(KEYS[baseKey], camera.aspect);
-    if (aspectTilt !== 0) orbit(0, THREE.MathUtils.degToRad(aspectTilt));
+    //
+    // IT IS A TILT IN PLACE AND NOT AN ORBIT (fixed at the Wave 1b-b merge). As an
+    // `orbit(0, …)` about the lookAt it did two wrong things at once, both measured on this
+    // rig: (1) it MOVED `pos.y`, breaking DESIGN §3.0's 1.35 m eye-line floor on every board
+    // wider than 16:9 — at 3440×1440 K1 fell to 1.3076, K3 to 0.9958 and K5 to 1.1634, and at
+    // 5120×1440 to 1.2916 / 0.9226 / 1.1225, which is 42–427 mm under a floor this file's own
+    // keys.ts header calls absolute; and (2) it delivered NO aim offset at all, because an
+    // orbit about the lookAt rotates the camera and carries it round together, which leaves the
+    // lookAt exactly at frame centre by construction — the key's own look point moved by
+    // −1.7e-16 of the frame at 3440×1440 against the 0.080501 of hole §3.1 asked for.
+    //
+    // `aspectTiltDeg`'s own derivation is a pure rotation ("pitching the camera UP by δ moves
+    // content DOWN the image"), so the faithful form is to turn `baseQuat` about the camera's
+    // right axis and leave `basePos` alone. The floor then holds at the authored `pos.y` on
+    // every aspect — worst desktop human key 1.40 at 3440×1440 — and the offset lands: the same
+    // probe reads the look point at 0.568970 of the frame (K3 0.568976) instead of 0.500000,
+    // and the tilt itself is 1.052555° on the shipped hole cell against 1.008527° on the
+    // hardwired one this merge also fixed.
+    // The viewport width goes with the aspect because the HOLE CELL switches at 1920 px and a
+    // ratio cannot say which side of that it is on (see `holeCellsPerWidth`). `window.innerWidth`
+    // is the quantity `tokens.css`'s own `min-width` media query is measured against. Filed:
+    // the Stage knows its drawing size exactly and should pass it, which is core's call site.
+    const vw = typeof window === 'undefined' ? undefined : window.innerWidth;
+    const aspectTilt = aspectTiltDeg(KEYS[baseKey], camera.aspect, vw);
+    if (aspectTilt !== 0) tiltInPlace(THREE.MathUtils.degToRad(aspectTilt));
 
     camera.position.copy(basePos);
     camera.quaternion.copy(baseQuat);
@@ -173,6 +196,18 @@ export const createCameraRig: CreateCameraRig = (ladder) => {
       basePos.sub(baseTarget).applyQuaternion(tmpQ).add(baseTarget);
       baseQuat.premultiply(tmpQ);
     }
+  }
+
+  /**
+   * A pitch about the camera's own right axis with `basePos` HELD — the aim offset of §3.1's
+   * aspect adaptation. `baseTarget` is deliberately not re-derived: it stays the key's authored
+   * lookAt, so the parallax orbit keeps pivoting on the subject rather than on the tilted axis.
+   */
+  function tiltInPlace(pitch: number): void {
+    if (pitch === 0) return;
+    right.set(1, 0, 0).applyQuaternion(baseQuat).normalize();
+    tmpQ.setFromAxisAngle(right, pitch);
+    baseQuat.premultiply(tmpQ);
   }
 
   function place(V: number): void {
