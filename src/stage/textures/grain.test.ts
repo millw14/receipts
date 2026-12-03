@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { GRAIN_MEAN, GRAIN_SIGMA, GRAIN_SIZE, grainData } from './grain';
-import { worleyData } from './worley';
+import { worleyData, worleyStats } from './worley';
+import { STIPPLE_SPRAY_MEAN } from '../materials/inkpaper.glsl';
 
 // The grain tile is generated at runtime (BUILD-PLAN §1 rule 6), so its levelling is the only
 // thing between §1.7's "levelled to mean 0.5" and whatever the generator happens to emit.
@@ -57,5 +58,10 @@ describe('grain tile', () => {
   it('leaves the stipple Worley lattice byte-identical', () => {
     const sha = createHash('sha256').update(worleyData()).digest('hex');
     expect(sha.startsWith('230ce496')).toBe(true);
+  });
+
+  // The stipple's octave crossfade blends about this mean; a regenerated tile must move it too.
+  it('pins STIPPLE_SPRAY_MEAN to the Worley tile it blends', () => {
+    expect(STIPPLE_SPRAY_MEAN).toBeCloseTo(worleyStats(worleyData()).mean, 4);
   });
 });

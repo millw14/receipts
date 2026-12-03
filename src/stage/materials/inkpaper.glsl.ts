@@ -27,6 +27,7 @@
  * produced the washed-out mid-lavender frame §1.8 measures at ink 0.6 % / mid 39.6 %. There
  * is no `shadeTint` field and no `SHADE_TINT` constant anywhere in this module.
  */
+import { WORLEY_CELLS } from '../textures/worley';
 
 /** DESIGN §1.7 / §1.8: `world.ink` `#3E2F8F` in LINEAR Rec. 709. */
 export const WORLD_INK_LINEAR: readonly [number, number, number] = [0.0482, 0.0284, 0.2747];
@@ -64,15 +65,46 @@ export const STIPPLE_BAND_M = 1.0;
 export const STIPPLE_EDGE_GAIN = 2.0;
 
 /**
- * Stipple: metres of the receiver's own space per Worley tile.
+ * Stipple: the spray's CELL, in CSS px — one Worley cell (`WORLEY_CELLS` = 8 to a tile) as the
+ * reference lens draws it at the start of the octave. The tile itself is picked per fragment by
+ * the grain's own lens-aware octave rule (vGrainDepth, two octaves crossfaded by fract), so
  *
- * DERIVATION. `worley.ts` puts 8 cells in a tile, so one speck is one eighth of this. A torn
- * ink speck on a thermal roll is a fibre clump of 3–4 cm at the 13 m printer's scale, so
- * 8 × 3.75 cm = 0.30 m. Fixed in OBJECT space (DESIGN §1.7), never scaled by depth: that is
- * what makes the stipple stay on the ground under the one-centimetre dolly of `mat`'s accept
- * (4). A screen-space or depth-tracked scale measures identically in a still and swims.
+ *     tile = 2^floor(log2 depth') × WORLEY_CELLS × STIPPLE_CELL_CSS / GRAIN_F_REF_CSS
+ *          = 2^floor(log2 depth') × 0.004537 m
+ *
+ * and a cell measures 1.75 CSS px at an octave's start and its end, 1.24 / 2.47 for the two
+ * octaves at its middle (geometric mean 1.75): the "1.5–2 CSS px at every key" of the
+ * 1b-b-r art pass.
+ *
+ * WHY NOT A FIXED 0.3 m TILE ANY MORE (1b-b-r art pass, MAJOR). The 1b build fixed the tile at
+ * 0.3 m of object space for every receiver at every distance, so one cell was 3.75 cm whatever
+ * the lens. At K1's fringe (11 m down the ray, f 55, a 7.7:1 squeeze, all measured) that is
+ * about 8 CSS px across and 1 deep: horizontal streaks, with the fringe's horizontal
+ * autocorrelation 0.42 at lag 3 against −0.11 on lit ground (edge-aligned, 1440 d2). At K0's
+ * printer shadow the mip averaged it to a flat L* 65 plateau. With the octave pair (and
+ * `WORLEY_ANISOTROPY`) K1's fringe reads −0.09 at lag 3 and K0's plateau is speckle.
+ *
+ * WHAT IT DOES NOT CHANGE: the fringe's WIDTH. The lit side of a cast shadow is lifted over the
+ * whole 1.0 m band by §1.7's formula — its mean over the spray is (1 − 0.9 · 0.306 · edge)², the
+ * Worley mean being 0.694 — and the scale of the spray does not move its mean. Measured on the
+ * 17-column profile aligned on the edge, K1's tail is 31 CSS px before and after, K0's 6.5.
+ *
+ * IT STILL DOES NOT CRAWL. Inside an octave the tile is a constant of OBJECT space (DESIGN
+ * §1.7), exactly as before; only the crossfade weight moves with depth, and over `mat`'s
+ * one-centimetre dolly (accept 4b) that is a change in t of 0.01 / (depth · ln 2) — at the
+ * lab's 25 m, 0.0006. Each tile level carries its own fixed offset, so the coarser octave of
+ * one level is the finer octave of the next, sample for sample, and an octave crossing is
+ * seamless.
  */
-export const STIPPLE_TILE_M = 0.3;
+export const STIPPLE_CELL_CSS = 1.75;
+
+/**
+ * Stipple: the Worley tile's mean, `worleyStats(worleyData()).mean` — what the octave crossfade
+ * blends around so the mix keeps one octave's σ (two independent octaves mixed at t have
+ * σ · sqrt((1 − t)² + t²)). The tile is sha-pinned in `grain.test.ts`, and the same test
+ * holds this number to it.
+ */
+export const STIPPLE_SPRAY_MEAN = 0.6943;
 
 /**
  * Shadow: the RECEIVER'S SLOPE OFFSET, in shadow-map texels. Every shadow lookup this material
@@ -183,7 +215,23 @@ export const GRAIN_F_REF_CSS = (75 / 35) * 1440;
  * finishes fading out, and the squeeze past which the footprint model stops giving variance
  * back (GRAIN_COMP_SQUEEZE_MAX).
  *
- * WHY 10 → 24, AND WHY THE MODEL STOPS AT 6. Past a few cells of squeeze a pixel's footprint
+ * 6 → 14 (mat2 polish, 2026-12-03), NOT the 10 → 24 this block first shipped with. At 10 → 24
+ * the K2 near ground (device rect [300,820,700,1020] at 1440 d2, squeeze ≈ 10–20) sat INSIDE
+ * the fade, still at most of its amplitude, and kept the corduroy: its oriented autocorrelation
+ * at 0° read 0.67 / 0.05 / −0.31 / −0.36 at lags 1–4, the same ~4 CSS px period as the build
+ * the fade was meant to fix, at 0.66× the σ (the 1b-b-r verifier's must-fix; the art pass saw
+ * it at 1:1). The fade now STARTS where the footprint model stops restoring variance (6, below),
+ * so the two never overlap, and it is gone by 14, before whole tile periods average into column
+ * means. The lab's tapeFace (accept 4c's flat paper) sits at 4.8:1 and is untouched.
+ *
+ * ITS COST, MEASURED: K1's desk top is horizontal paper seen at 7.9–8.3:1 (the view ray's
+ * slope at CSS (600–700, 674–688), 1440 × 900), where 6 → 14 keeps 0.53–0.63 of the grain and
+ * 10 → 24 kept all of it. The desk-top rect reads σ 2.90, blob 2.05 CSS px at 1440 d2, against
+ * 3.41 / 1.43 for this same tree with 10 → 24 restored — below the 3.2–4.8 band `mat`'s K1
+ * accept holds it to. The fade's range came from the art pass and is left as given; the miss is
+ * reported, not tuned away.
+ *
+ * WHY THE FADE AT ALL, AND WHY THE MODEL STOPS AT 6. Past a few cells of squeeze a pixel's footprint
  * spans whole TILE PERIODS along depth, and what survives that average is not random: it is the
  * tile's column means, the same in every tile, which draw as fine lines converging on the
  * vanishing point. The 1b build drew the K0 road as 15-px horizontal streaks (aniso 4 blurring
@@ -192,11 +240,10 @@ export const GRAIN_F_REF_CSS = (75 / 35) * 1440;
  * autocorrelation (1.26 × 0.81 CSS px) but plain to the eye in the still. Real paper's tooth
  * is invisible edge-on, so the honest fix is to let it go: the model restores σ only up to a
  * 6:1 squeeze (the lab's tapeFace, the accept's flat paper, is 4.8:1 and keeps all of it), and
- * the grain fades over 10:1 → 24:1. Beyond GRAIN_ANISOTROPY (16) the hardware would blur across
- * the surface as well, so nothing past 24 is drawable as grain at all.
+ * the grain fades over 6:1 → 14:1.
  */
-export const GRAIN_GRAZE_START = 10;
-export const GRAIN_GRAZE_END = 24;
+export const GRAIN_GRAZE_START = 6;
+export const GRAIN_GRAZE_END = 14;
 export const GRAIN_COMP_SQUEEZE_MAX = 6;
 
 /**
@@ -381,39 +428,119 @@ float bayer4(vec2 frag) {
 }
 
 // ---------------------------------------------------------------------------
-// Triplanar fetch of a single-channel tile, in WORLD space.
-//
-// Weights are |N|^4 normalised: the fourth power is sharp enough that a face within 20 deg
-// of an axis takes 94 % of its value from one plane, so a box face shows one clean tile
-// rather than three crossfaded ones, and a sphere still has no visible plane seam.
+// Triplanar weights, |N|^4 normalised: the fourth power is sharp enough that a face within
+// 20 deg of an axis takes 94 % of its value from one plane, so a box face shows one clean tile
+// rather than three crossfaded ones, and a sphere still has no visible plane seam. Shared by
+// the grain and the stipple spray. Returned so the grain can normalise the blend's sigma:
+// three independent planes mixed with weights w have sigma |w| times one plane's, so a
+// 45-degree facet would otherwise carry 0.71 of the grain a flat face carries.
 // ---------------------------------------------------------------------------
-float triplanar(sampler2D tex, vec3 p, vec3 n, float tile) {
-  vec3 w = abs(n);
-  w = w * w * w * w;
-  w /= max(w.x + w.y + w.z, 1e-5);
-  vec3 q = p / tile;
-  float x = texture2D(tex, q.zy).r;
-  float y = texture2D(tex, q.xz).r;
-  float z = texture2D(tex, q.xy).r;
-  return x * w.x + y * w.y + z * w.z;
-}
-
-// The grain's triplanar weights, the same |N|^4 as above. Returned so the caller can
-// normalise the blend's sigma: three independent planes mixed with weights w have
-// sigma |w| times one plane's, so a 45-degree facet would otherwise carry 0.71 of the grain a
-// flat face carries.
 vec3 triWeights(vec3 n) {
   vec3 w = abs(n);
   w = w * w * w * w;
   return w / max(w.x + w.y + w.z, 1e-5);
 }
 
-// One grain octave: the triplanar blend of (g - 0.5), signed, NOT normalised.
-float grainOctave(vec3 p, vec3 w, float tile) {
+// ---------------------------------------------------------------------------
+// The stipple spray: the Worley tile at two LENS-AWARE octaves (STIPPLE_CELL_CSS), in OBJECT
+// space. px / py are dFdx / dFdy of p, taken by the caller in uniform control flow: the
+// fetch runs inside the stipple's early-out, where implicit derivatives are undefined, and
+// explicit ones also let the coordinate be wrapped by fract() with no mip seam at the wrap.
+// ---------------------------------------------------------------------------
+float sprayTri(vec3 q, vec3 qx, vec3 qy, vec3 w, vec2 off) {
+  float s = 0.0;
+  if (w.x > 0.002) s += textureGrad(uWorleyTex, fract(q.zy + off), qx.zy, qy.zy).r * w.x;
+  if (w.y > 0.002) s += textureGrad(uWorleyTex, fract(q.xz + off), qx.xz, qy.xz).r * w.y;
+  if (w.z > 0.002) s += textureGrad(uWorleyTex, fract(q.xy + off), qx.xy, qy.xy).r * w.z;
+  return s;
+}
+
+float sprayAt(vec3 p, vec3 n, vec3 px, vec3 py) {
+  vec3 w = triWeights(n);
+  float o = log2(max(vGrainDepth, 0.05));
+  float lo = floor(o);
+  float t = o - lo;
+  float tile = ${(WORLEY_CELLS * STIPPLE_CELL_CSS / GRAIN_F_REF_CSS).toFixed(7)} * exp2(lo);
+  // One fixed offset per tile LEVEL (not per role), so level lo + 1 is drawn identically as
+  // this octave's coarse layer and the next octave's fine one: no seam at an octave crossing.
+  vec2 off0 = fract(lo * vec2(0.6180340, 0.4142136));
+  vec2 off1 = fract((lo + 1.0) * vec2(0.6180340, 0.4142136));
+  float a = sprayTri(p / tile, px / tile, py / tile, w, off0) - ${STIPPLE_SPRAY_MEAN.toFixed(4)};
+  float b = sprayTri(p / (2.0 * tile), px / (2.0 * tile), py / (2.0 * tile), w, off1) - ${STIPPLE_SPRAY_MEAN.toFixed(4)};
+  // Mixed about the tile's mean and renormalised, so the crossfade keeps one octave's sigma.
+  float m = ((1.0 - t) * a + t * b) * inversesqrt((1.0 - t) * (1.0 - t) + t * t);
+  return clamp(${STIPPLE_SPRAY_MEAN.toFixed(4)} + m, 0.0, 1.0);
+}
+
+// ---------------------------------------------------------------------------
+// THE TILE NEVER REPEATS IN PLACE: hex-tiled, randomly offset, variance-preserving blend.
+//
+// WHY. §5.7's tile is 37 CSS px across at the reference lens, so on a receding plane it repeats
+// every 37 / squeeze CSS px ALONG DEPTH — 4.7 px on M0's road tape (squeeze 6.3), 4.5 px on
+// K2's near ground (8.3). Every few pixel rows re-read the same tile row, and the repeats line
+// up along lines of constant world x, which project as fine striations converging below the
+// frame: the "radial corduroy" of the 1b-b-r verifier and art pass. A grazing fade can only hide
+// it where the squeeze is large; M0's tape is at 6–8 and kept every stripe. Measured with
+// worldx.js (pixels binned by the world x of their ground point, std of the bin means over a
+// shuffled control): 3.03 on M0's tape and 2.82 on K2's ground as built, 2.97 / 1.99 with the
+// fade alone, 0.87 / 0.68 with this.
+//
+// WHAT IS LEFT. The striation along world-x lines is gone by that instrument; the grain's own
+// horizontal signature is not. On K2's near ground (device rect [300,820,700,1020], 1440 d2)
+// the oriented autocorrelation at 0° reads 0.53 / 0.04 / −0.21 / −0.21 at lags 1–4 against
+// 0.67 / 0.05 / −0.31 / −0.36 as built, at σ 0.465 against 1.61 — and that residue is all
+// grain (σ 0 with uGrainK 0 on the same frame). It is weaker, not gone.
+//
+// HOW. The plane is cut into hexagonal patches (a triangle grid, three patches per vertex
+// neighbourhood, ~0.29 tile = 10.7 CSS px across at the reference lens). Each patch reads the
+// tile at its own hashed offset, and every pixel blends its three nearest patches by barycentric
+// weight, divided by sqrt(Σw²) — the blend of independent zero-mean fields that keeps σ exactly
+// (and the autocorrelation, so §1.7's blob size) whatever the weights. That is the triangle-grid
+// form of Heitz & Neyret's "tiling and blending" (HPG 2018), written here from its description.
+// A hard per-tile offset was tried first: it removed the stripes but drew a faint seam every
+// 37 px on the hero tape at 3×. The offsets hash the patch's integer vertex, so the grain is
+// still WORLD-STUCK (§1.7); textureGrad takes the continuous coordinate's derivatives, so the
+// hardware's mip and anisotropic footprint never see an offset jump.
+// ---------------------------------------------------------------------------
+vec2 patchJitter(vec2 v, uint salt) {
+  // Integer hash of the patch vertex. ±2000 m at the 1.2 cm finest tile is |v| < 7e5; the 2^22
+  // bias keeps every index positive before the unsigned arithmetic.
+  uvec2 c = uvec2(ivec2(v) + ivec2(4194304));
+  uint h = (c.x * 1597334677u) ^ (c.y * 3812015801u) ^ (salt * 2654435769u);
+  h ^= h >> 16; h *= 0x7feb352du; h ^= h >> 15; h *= 0x846ca68bu; h ^= h >> 16;
+  return vec2(float(h & 0xffffu), float(h >> 16u)) * (1.0 / 65536.0);
+}
+
+float grainPlane(vec2 q, vec2 gx, vec2 gy, uint salt) {
+  vec2 st = q * 3.4641016;                                  // 2·sqrt(3)
+  vec2 sk = vec2(st.x - 0.57735027 * st.y, 1.15470054 * st.y);
+  vec2 base = floor(sk);
+  vec2 f = sk - base;
+  float tz = 1.0 - f.x - f.y;
+  vec3 w;
+  vec2 v1; vec2 v2; vec2 v3;
+  if (tz > 0.0) { w = vec3(tz, f.y, f.x);              v1 = base;              v2 = base + vec2(0.0, 1.0); v3 = base + vec2(1.0, 0.0); }
+  else          { w = vec3(-tz, 1.0 - f.y, 1.0 - f.x); v1 = base + vec2(1.0); v2 = base + vec2(1.0, 0.0); v3 = base + vec2(0.0, 1.0); }
+  // Sharpen so most of a patch is one read, but keep a blend wider than a blob at every edge.
+  w = w * w;
+  float g1 = textureGrad(uGrainTex, q + patchJitter(v1, salt), gx, gy).r - 0.5;
+  float g2 = textureGrad(uGrainTex, q + patchJitter(v2, salt), gx, gy).r - 0.5;
+  float g3 = textureGrad(uGrainTex, q + patchJitter(v3, salt), gx, gy).r - 0.5;
+  return (w.x * g1 + w.y * g2 + w.z * g3) * inversesqrt(max(dot(w, w), 1e-6));
+}
+
+// One grain octave: the triplanar blend of (g - 0.5), signed, NOT normalised. The derivatives
+// are taken HERE, in uniform control flow, because the plane reads below are skipped per pixel
+// where their triplanar weight is negligible (a flat face reads one plane, not three).
+float grainOctave(vec3 p, vec3 w, float tile, uint salt) {
   vec3 q = p / tile;
-  return (texture2D(uGrainTex, q.zy).r - 0.5) * w.x
-       + (texture2D(uGrainTex, q.xz).r - 0.5) * w.y
-       + (texture2D(uGrainTex, q.xy).r - 0.5) * w.z;
+  vec3 qx = dFdx(q);
+  vec3 qy = dFdy(q);
+  float g = 0.0;
+  if (w.x > 0.002) g += grainPlane(q.zy, qx.zy, qy.zy, salt) * w.x;
+  if (w.y > 0.002) g += grainPlane(q.xz, qx.xz, qy.xz, salt + 1u) * w.y;
+  if (w.z > 0.002) g += grainPlane(q.xy, qx.xy, qy.xy, salt + 2u) * w.z;
+  return g;
 }
 
 // ---------------------------------------------------------------------------
@@ -527,6 +654,10 @@ void main() {
     // difference rather than in the shading. Taps that travel along the receiver move the
     // sample's depth exactly as they move the stored depth, so the two track and the face
     // stays quiet.
+    // The spray's derivatives, HERE: this branch is uniform (two uniforms), the early-out
+    // below is not.
+    vec3 sprayDx = dFdx(vObject);
+    vec3 sprayDy = dFdy(vObject);
     vec3 t = normalize(abs(N.y) > 0.9 ? cross(N, vec3(1.0, 0.0, 0.0)) : cross(N, vec3(0.0, 1.0, 0.0)));
     vec3 b = normalize(cross(N, t));
     float r = ${STIPPLE_BAND_M.toFixed(4)};
@@ -562,8 +693,9 @@ void main() {
     // amplitude within ± 20 %; an early-out threshold is neither.
     if (edgeBand >= 0.001) {
       // OBJECT space, per DESIGN §1.7, with the object-space normal picking the triplanar
-      // plane so the spray is isotropic on a rotated receiver as well as on the flat road.
-      float spray = triplanar(uWorleyTex, vObject, normalize(vNObject), ${STIPPLE_TILE_M.toFixed(4)});
+      // plane so the spray is isotropic on a rotated receiver as well as on the flat road; the
+      // tile is the lens-aware octave pair of STIPPLE_CELL_CSS.
+      float spray = sprayAt(vObject, normalize(vNObject), sprayDx, sprayDy);
 
       // §1.7's edge, ONE-SIDED (mat2, 2026-12-03). §1.7 writes
       //   s' = pow(mix(1.0, s * (0.1 + 0.9 * spray), edge), 2.0)
@@ -669,8 +801,11 @@ void main() {
     float t = o - lo;
     float s0 = ${GRAIN_S0_M.toFixed(4)} * exp2(lo);
     vec3 w = triWeights(N);
-    float n0 = grainOctave(vWorld, w, s0);
-    float n1 = grainOctave(vWorld, w, s0 * 2.0);
+    // Salts follow the octave's own level (lo, lo + 1), so a world point keeps its patch
+    // offsets when the camera crosses an octave and the coarser octave becomes the finer one.
+    uint lvl = uint(int(lo) + 64);
+    float n0 = grainOctave(vWorld, w, s0, lvl * 3u);
+    float n1 = grainOctave(vWorld, w, s0 * 2.0, (lvl + 1u) * 3u);
     // SIGMA-PRESERVING BLENDS, PER OCTAVE, AFTER THE FOOTPRINT (GRAIN_RHO). Each octave reaches
     // the screen already averaged by the pixel's footprint, and by how much depends on that
     // octave's own blob: r0 / r1 below are the variance each keeps. Dividing the mixed signal
@@ -687,8 +822,8 @@ void main() {
     float r1 = 1.0 / ((1.0 + k1) * (1.0 + k1 * squeeze));
     float realised = length(w) * sqrt((1.0 - t) * (1.0 - t) * r0 + t * t * r1);
     float g = ((1.0 - t) * n0 + t * n1) * ${Math.sqrt(GRAIN_R_REF).toFixed(6)} / max(realised, 1e-4);
-    // The grazing fade (GRAIN_GRAZE_START/END): past a 10:1 squeeze the grain
-    // can only be drawn as streaks, so it is faded rather than drawn wrong.
+    // The grazing fade (GRAIN_GRAZE_START/END): past a 6:1 squeeze the grain can only be
+    // drawn as streaks and converging column means, so it is faded rather than drawn wrong.
     float graze = smoothstep(${(1 / GRAIN_GRAZE_END).toFixed(6)}, ${(1 / GRAIN_GRAZE_START).toFixed(6)}, ndv);
     color *= max(1.0 + ${GRAIN_AMP.toFixed(4)} * uGrainK * graze * (2.0 * g), 0.0);
   }

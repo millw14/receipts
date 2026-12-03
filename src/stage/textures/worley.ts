@@ -163,6 +163,18 @@ export function worleyStats(data: Uint8Array): { mean: number; sigma: number } {
 }
 
 /**
+ * The anisotropy the stipple spray asks for; three clamps it to the GPU's maximum. 16, as the
+ * grain's (`GRAIN_ANISOTROPY`) and for the same reason. Since the 1b-b-r art pass the spray is
+ * picked per octave so that a cell is about 1.75 CSS px ACROSS the receiver
+ * (`STIPPLE_CELL_CSS`); a shadow edge on the ground is seen at a grazing angle, and with
+ * isotropic filtering the hardware picks the mip from the DEPTH axis, averaging every cell
+ * across the road too, so the fringe became a smooth grey band: with the octave pair and no
+ * anisotropy, K1's fringe σ fell from 3.32 to 1.68 L*; with 16 it is 2.45, and its horizontal
+ * autocorrelation at lag 3 is −0.09 against lit ground's −0.11.
+ */
+export const WORLEY_ANISOTROPY = 16;
+
+/**
  * A repeating, mipmapped R8 texture of `worleyData`.
  *
  * `RepeatWrapping` is load-bearing, not tidiness: the shader's triplanar fetch uses the raw
@@ -178,6 +190,7 @@ export function createWorleyTexture(opts: WorleyOpts = {}): THREE.DataTexture {
   tex.magFilter = THREE.LinearFilter;
   tex.minFilter = THREE.LinearMipmapLinearFilter;
   tex.generateMipmaps = true;
+  tex.anisotropy = WORLEY_ANISOTROPY;
   tex.colorSpace = THREE.NoColorSpace;    // a mask, never a colour: no sRGB decode
   tex.needsUpdate = true;
   return tex;
