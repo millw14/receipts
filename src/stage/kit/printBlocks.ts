@@ -595,13 +595,32 @@ export function createPrintBlocksKit(
       bite: BITE.paper,
       grain: GRAIN.paper,
       decal: { map: sh.tex, printFront: own ?? uPrintFront, s0, s1 },
-      // A decal quad is a patch of the SAME sheet, 0.01 m proud, so it has to answer the light
-      // the same way the sheet does. §1.3 gives `tape.glow` to the hanging face only, and the
-      // header is the one block that lives there. Without this the header quad was a dark
-      // rectangle punched through a glowing tape at K0: measured L* 37.11 against the tape's
-      // own 99.22, a 1.68:1 read where §4's hero calls for 11.82:1. The glow line is gated on
-      // `back`, so on the road blocks (+Y, lit at every T in §1.6's table) it is inert anyway;
-      // asking for it only here keeps §1.3's "one surface" literal.
+      /*
+       * A decal quad is a patch of the SAME sheet, 0.01 m proud, so it has to answer the light
+       * the same way the sheet does. §1.3 gives `tape.glow` to the hanging face only, and the
+       * header is the one block that lives there. Without this the header quad is a dark
+       * rectangle punched through a glowing tape at K0: measured L* 37.11 against the tape's
+       * own 99.22, a 1.68:1 read where §4's hero calls for 11.82:1. On the road blocks (+Y,
+       * lit at every T in §1.6's table) `back` is 0 and the request is inert.
+       *
+       * AND ON THE HEADER IT ERASES THE INK. Do not read the paragraph above as saying this
+       * is settled; it is the lesser of two defects. `inkpaper.glsl.ts` computes the decal as
+       * `lit_lin = mix(lit_lin, printInk, a * fed)` and then, forty lines later,
+       * `color = mix(color, uGlowColor, uGlow * back)` — a REPLACEMENT, not a tint. The
+       * hanging face faces +Z and the sun is behind-left from the loader to T 34, so `back`
+       * is 1 across the whole hero and the header's ink is overwritten by flat #FDFBF4.
+       * §1.4 prints the header "During the loader, by the open" and it is not there.
+       *
+       * MEASURED, not argued: `?world=kitA&key=K0&glow=0` (the knob in `_worlds/kitA.ts`)
+       * renders the same still with `uGlow` zeroed and `RECEIPTS` / the dashed rule /
+       * `TRADE CALL` are legible; with it at 1 the face is blank. This is the mechanism
+       * behind the 12-03 blind-read failure, which was attributed to `uPrintFront` being 6.0
+       * at T 0 — that part is §1.4 working correctly, and the header is fed at every T.
+       *
+       * The repair is one line and it is in `mat`'s file, so it is filed in REQUESTS and not
+       * done here: on the PRINT_DECAL variant the glow must be gated by the ink it sits
+       * under, `uGlow * back * (1.0 - a * fed)`, which is also what a backlit sheet does.
+       */
       glow: id === 'header',
     });
     const mesh = count > 0

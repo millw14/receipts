@@ -392,6 +392,14 @@ export function createTapeKit(m: Mats): TapeKit {
    * so it does, which is the one surface §1.3 says may take it. When the drift carries the
    * azimuth past −90° the sheet front-lights and the glow switches itself off, which is the
    * physics the uniform encodes.
+   *
+   * SAFE FOR THE SHEET, NOT FOR THE PRINT ON IT. The glow line is
+   * `color = mix(color, uGlowColor, uGlow * back)`, a replacement, and it runs AFTER the
+   * decal's ink has been mixed into `lit_lin` — so wherever `back` is 1 the hanging face's
+   * header reads as flat #FDFBF4 and §1.4's "During the loader, by the open" is invisible.
+   * That is the whole hero. See the long note beside `glow: id === 'header'` in
+   * `printBlocks.ts`, the `?glow=0` knob in `_worlds/kitA.ts` that measures it, and the
+   * one-line shader request filed against `mat`.
    */
   const mat = m.make({ lit: TAPE_LIT, bite: BITE.paper, grain: GRAIN.paper, glow: true });
   const mesh = new THREE.Mesh(geo, mat);
