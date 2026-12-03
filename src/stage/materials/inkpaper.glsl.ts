@@ -305,9 +305,27 @@ float triplanar(sampler2D tex, vec3 p, vec3 n, float tile) {
 // WebGLUniforms uploads only what the program actually declares.
 uniform mat4 directionalShadowMatrix[ NUM_DIR_LIGHT_SHADOWS ];
 
-float shadowAtWorld(vec3 wp) {
+// A TAP THAT LANDS OUTSIDE THE SHADOW CAMERA RETURNS fallback, NOT 1.0.
+//
+// three's getShadow() returns a hard 1.0 - fully lit - for any coord outside the shadow
+// camera's box, which is right for shading and wrong for a DIFFERENCE. The four stipple taps
+// reach one metre past the pixel, and a shadow camera is fitted to its caster, so a receiver
+// deep inside a shadow that happens to lie within a metre of the box's edge gets taps that
+// read "lit" and a full-strength stipple with no shadow edge anywhere near it. Measured in
+// the lab: the cube's box is 16.4 m, the road at (4.9, 10.3) sits 0.71 m inside its lower
+// edge, and the stipple fired there at 36-49 bytes, 6.74 m from the real shadow boundary -
+// 10 % of the band's pixels, out to a p95 of 4.1 m.
+//
+// Passing the centre's own value as the fallback makes an off-map tap contribute nothing to
+// the difference, so the band depends on the shadow's shape and not on how tightly a world
+// fitted its shadow camera. Worlds are free to fit the box to the caster, which is what keeps
+// the texel density in DESIGN §3.1's table.
+float shadowAtWorld(vec3 wp, float fallback) {
   DirectionalLightShadow s = directionalLightShadows[0];
   vec4 c = directionalShadowMatrix[0] * vec4(wp, 1.0);
+  vec3 q = c.xyz / c.w;
+  bool inside = q.x >= 0.0 && q.x <= 1.0 && q.y >= 0.0 && q.y <= 1.0 && q.z <= 1.0;
+  if (!inside) return fallback;
   return getShadow(directionalShadowMap[0], s.shadowMapSize, s.shadowIntensity, s.shadowBias, s.shadowRadius, c);
 }
 #endif
@@ -343,11 +361,25 @@ void main() {
   shadow = mix(1.0, getShadowMask(), uShadowOn);
 
   if (uStipple * uStippleOn > 0.5) {
-    // Four taps at exactly STIPPLE_BAND_M in the light's tangent plane. edge is the mean
-    // absolute disagreement with our own value: 0.5 on a straight edge, 0.25 one metre in,
-    // 0 further out. See STIPPLE_EDGE_GAIN's derivation.
-    vec3 t = normalize(abs(L.y) > 0.9 ? cross(L, vec3(1.0, 0.0, 0.0)) : cross(L, vec3(0.0, 1.0, 0.0)));
-    vec3 b = normalize(cross(L, t));
+    // Four taps at exactly STIPPLE_BAND_M in the RECEIVER'S OWN tangent plane. edge is the
+    // mean absolute disagreement with our own value: 0.5 on a straight edge, 0.25 one metre
+    // in, 0 further out. See STIPPLE_EDGE_GAIN's derivation.
+    //
+    // THE RECEIVER'S PLANE, NOT THE LIGHT'S, and the difference is the whole accept. A metre
+    // in the light's tangent plane is a metre measured in the shadow map, which on a receiver
+    // tilted away from the light is 1/sin(angle) of receiver: §1.6's sun sits 21.7° up, so on
+    // the road the band reached 1/0.370 = 2.70 m down-sun, and the lab measured a p95 of
+    // 4.11 m with a tail to 6.74 m. DESIGN §1.7's metre is a metre of ROAD.
+    //
+    // It also removes a false positive the lab's debug pass made plain: the cube's whole lit
+    // FACE read edgeBand 1. A face lit at the terminator is 82° from the light, so a tap one
+    // metre along the light's plane moves the stored depth by nearly a metre while leaving
+    // the tap's own depth untouched, and the comparison flips - self-shadow acne, in the
+    // difference rather than in the shading. Taps that travel along the receiver move the
+    // sample's depth exactly as they move the stored depth, so the two track and the face
+    // stays quiet.
+    vec3 t = normalize(abs(N.y) > 0.9 ? cross(N, vec3(1.0, 0.0, 0.0)) : cross(N, vec3(0.0, 1.0, 0.0)));
+    vec3 b = normalize(cross(N, t));
     float r = ${STIPPLE_BAND_M.toFixed(4)};
     // THE CENTRE IS ITS OWN TAP, not the shadow mask above. That mask comes from the
     // VERTEX-stage shadow coordinate, which carries normalBias 0.02 along the vertex normal;
@@ -355,12 +387,12 @@ void main() {
     // as well as the edge, and on a plane seen at a grazing angle it never quite cancels: the
     // lab's probe found the stipple firing on 3.9 % of the frame, at a mean of 31 m from any
     // shadow edge. One more tap, and d is exactly zero wherever the five agree.
-    float c0 = shadowAtWorld(vWorld);
+    float c0 = shadowAtWorld(vWorld, 1.0);
     float d =
-      abs(shadowAtWorld(vWorld + t * r) - c0) +
-      abs(shadowAtWorld(vWorld - t * r) - c0) +
-      abs(shadowAtWorld(vWorld + b * r) - c0) +
-      abs(shadowAtWorld(vWorld - b * r) - c0);
+      abs(shadowAtWorld(vWorld + t * r, c0) - c0) +
+      abs(shadowAtWorld(vWorld - t * r, c0) - c0) +
+      abs(shadowAtWorld(vWorld + b * r, c0) - c0) +
+      abs(shadowAtWorld(vWorld - b * r, c0) - c0);
     float edgeBand = clamp(0.25 * d * ${STIPPLE_EDGE_GAIN.toFixed(4)}, 0.0, 1.0);
 
     // DESIGN §1.7's early-out, BEFORE the Worley fetch: it skips about 94 % of pixels.

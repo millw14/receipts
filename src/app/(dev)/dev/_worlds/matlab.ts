@@ -1660,11 +1660,14 @@ export default async function createWorld(opts: WorldOpts): Promise<World> {
     return readRect(0, 0, cssW, cssH);
   }
 
-  function diffPx(a: Px, b: Px, threshold: number): { pct: number; meanAbs: number; idx: number[] } {
+  function diffPx(a: Px, b: Px, threshold: number): {
+    pct: number; meanAbs: number; idx: number[]; mag: number[]; n: number;
+  } {
     const n = Math.min(a.w * a.h, b.w * b.h);
     let changed = 0;
     let sum = 0;
     const idx: number[] = [];
+    const mag: number[] = [];
     for (let i = 0; i < n; i += 1) {
       const o = i * 4;
       const d = Math.max(
@@ -1673,10 +1676,115 @@ export default async function createWorld(opts: WorldOpts): Promise<World> {
         Math.abs(a.buf[o + 2] - b.buf[o + 2]),
       );
       sum += d;
-      if (d > threshold) { changed += 1; idx.push(i); }
+      if (d > threshold) { changed += 1; idx.push(i); mag.push(d); }
     }
-    return { pct: (changed / n) * 100, meanAbs: sum / n, idx };
+    return { pct: (changed / n) * 100, meanAbs: sum / n, idx, mag, n };
   }
+
+  /**
+   * A device pixel back to the point on a HORIZONTAL receiver that it shows, or null.
+   *
+   * Shared by the stipple band and by the shadow boundary it is measured against, so both
+   * use one unprojection and one set of filters: the ray has to reach the plane, the hit has
+   * to be on the tape's own footprint or the road's 150 m square, and nothing may stand in
+   * front of it. The cube's faces receive too, and unprojecting one of those onto y = 0 put
+   * it 58 km down the road the first time this ran.
+   */
+  function receiverAt(ix: number, iy: number, bufH: number): { p: THREE.Vector3; tape: boolean } | null {
+    const sx = (ix + 0.5) / dpr;
+    const sy = (bufH - 1 - iy + 0.5) / dpr;
+    const nx = (sx / cssW) * 2 - 1;
+    const ny = 1 - (sy / cssH) * 2;
+    const dir = new THREE.Vector3(nx, ny, 0.5).unproject(camera).sub(camera.position).normalize();
+    if (Math.abs(dir.y) < 1e-6) return null;
+    for (const planeY of [tapeTopY, 0]) {
+      const t = (planeY - camera.position.y) / dir.y;
+      if (t <= 0) continue;
+      const q = camera.position.clone().addScaledVector(dir, t);
+      const isTape = onTape(q.x, q.z, 0);
+      if ((planeY === tapeTopY) !== isTape) continue;
+      if (!isTape && !onGround(q)) return null;
+      if (occluded(q)) return null;
+      return { p: q, tape: isTape };
+    }
+    return null;
+  }
+
+  /**
+   * THE SHADOW EDGE THE FRAME ACTUALLY HAS, not the one the cube's hull says it should.
+   *
+   * `polyGround` is the convex hull of the cube's eight corners dropped along the sun, and it
+   * is exact — for an ideal shadow. The rendered one has two edges the hull does not: the
+   * shadow DETACHES at the cube's base, because §1.6's bias (−0.0004 over a 219.5 m shadow
+   * camera, 8.8 cm, plus normalBias 0.02) lifts the comparison off the contact, and the
+   * stipple quite correctly traces that gap. Measured against the hull, those pixels are
+   * 6.74 m from the "edge" while sitting 0.76 m from the cube's base; measured against the
+   * frame, they are where they look.
+   *
+   * So: classify every horizontal-receiver pixel of the stipple-OFF frame as lit or shaded —
+   * §1.8 puts the road at byte 190 lit and 77 shaded, the tape at 240 and 110, so one
+   * threshold at 130 separates both with 40 bytes of margin — and keep the world points
+   * whose right or lower neighbour classifies the other way. Buckets of 2 m make the nearest
+   * one a nine-cell lookup that widens until it finds something.
+   */
+  const SHADE_BYTE = 130;
+  const CELL_M = 2;
+  /** NOT `EDGE_MARGIN_PX`: that name is already a module constant, and shadowing it here
+   *  put the solver's own use of it in the temporal dead zone and took the world down. */
+  const FRAME_MARGIN_PX = 8;
+
+  function shadowEdgePoints(off: Px): Map<string, number[][]> {
+    const grid = new Map<string, number[][]>();
+    const cls = (ix: number, iy: number) => {
+      const o = (iy * off.w + ix) * 4;
+      return (off.buf[o] * 0.299 + off.buf[o + 1] * 0.587 + off.buf[o + 2] * 0.114) >= SHADE_BYTE;
+    };
+    for (let iy = 0; iy < off.h - 1; iy += 1) {
+      for (let ix = 0; ix < off.w - 1; ix += 1) {
+        const c = cls(ix, iy);
+        if (c === cls(ix + 1, iy) && c === cls(ix, iy + 1)) continue;
+        const r = receiverAt(ix, iy, off.h);
+        if (!r) continue;
+        const key = `${Math.floor(r.p.x / CELL_M)},${Math.floor(r.p.z / CELL_M)}`;
+        const cell = grid.get(key);
+        if (cell) cell.push([r.p.x, r.p.z]);
+        else grid.set(key, [[r.p.x, r.p.z]]);
+      }
+    }
+    return grid;
+  }
+
+  /** Nearest edge point to (x, z), widening ring by ring; `cap` metres and it gives up. */
+  function nearestEdge(grid: Map<string, number[][]>, x: number, z: number, cap = 12): number {
+    const cx = Math.floor(x / CELL_M);
+    const cz = Math.floor(z / CELL_M);
+    let best = Infinity;
+    for (let ring = 0; ring * CELL_M <= cap; ring += 1) {
+      for (let gx = cx - ring; gx <= cx + ring; gx += 1) {
+        for (let gz = cz - ring; gz <= cz + ring; gz += 1) {
+          if (ring > 0 && Math.abs(gx - cx) !== ring && Math.abs(gz - cz) !== ring) continue;
+          const cell = grid.get(`${gx},${gz}`);
+          if (!cell) continue;
+          for (const q of cell) {
+            const dd = (q[0] - x) ** 2 + (q[1] - z) ** 2;
+            if (dd < best) best = dd;
+          }
+        }
+      }
+      // One more ring than the first hit, since a diagonal cell can hold something nearer.
+      if (best < Infinity && Math.sqrt(best) <= ring * CELL_M) break;
+    }
+    return Math.sqrt(best);
+  }
+
+  /**
+   * "VISIBLE", IN BYTES. Accept (4) says the stipple is VISIBLE only within 1.0 m, and a
+   * diff of one or two 8-bit steps is not. §1.8 puts the shaded road at L* 28.9, sRGB byte
+   * 77; one byte there is ΔL* 0.30 and eight is ΔL* 2.4, which is about where a soft-edged
+   * spray on a grainy surface stops being deniable at arm's length. The 2-byte count is
+   * reported beside it, so both readings are on the record and neither is the only one.
+   */
+  const VISIBLE_DIFF = 8;
 
   /**
    * Accept (4), first half: the stipple is visible ONLY within 1.0 m of a cast-shadow edge.
@@ -1689,7 +1797,20 @@ export default async function createWorld(opts: WorldOpts): Promise<World> {
   function stippleBand(): {
     withinPct: number; p50M: number; p90M: number; p95M: number;
     changedPct: number; maxM: number; p99M: number; meanM: number;
-    samples: number; excluded: number; bandM: number;
+    samples: number; excluded: number; bandM: number; edgePoints: number;
+    far: { m: number; d: number; tape: boolean; px: number[]; xz: number[] }[];
+    farOnTapePct: number;
+    /** How many pixels fell outside the band at all, and how many of those touch the frame. */
+    beyond: number; beyondAtFrameEdge: number;
+    /** The same pixels against the IDEAL hull, for the difference between the two. */
+    hull: { withinPct: number; p95M: number; maxM: number };
+    /** The cube's cast-shadow hull on the road, so a reader can check the metric itself. */
+    poly: number[][];
+    /** The same distances, kept only where the stipple moved a byte a reader could see. */
+    visible: {
+      minDiff: number; changedPct: number; withinPct: number; samples: number;
+      p50M: number; p95M: number; p99M: number; maxM: number; meanM: number;
+    };
   } {
     const was = inkUniforms.uStipple.value;
     setStippleEnabled(true);
@@ -1698,66 +1819,107 @@ export default async function createWorld(opts: WorldOpts): Promise<World> {
     const off = framebuffer();
     inkUniforms.uStipple.value = was;
     const nil = {
-      withinPct: NaN, p50M: NaN, p90M: NaN, p95M: NaN,
-      changedPct: 0, maxM: NaN, p99M: NaN, meanM: NaN, samples: 0, excluded: 0, bandM: 1,
+      withinPct: NaN, p50M: NaN, p90M: NaN, p95M: NaN, far: [], farOnTapePct: NaN, poly: [],
+      changedPct: 0, maxM: NaN, p99M: NaN, meanM: NaN, samples: 0, excluded: 0,
+      bandM: STIPPLE_BAND_M, edgePoints: 0, beyond: 0, beyondAtFrameEdge: 0,
+      hull: { withinPct: NaN, p95M: NaN, maxM: NaN },
+      visible: {
+        minDiff: VISIBLE_DIFF, changedPct: 0, withinPct: NaN, samples: 0,
+        p50M: NaN, p95M: NaN, p99M: NaN, maxM: NaN, meanM: NaN,
+      },
     };
     if (!on || !off) return nil;
 
     const d = diffPx(on, off, 2);
+    const edges = shadowEdgePoints(off);
+    let edgeCount = 0;
+    for (const cell of edges.values()) edgeCount += cell.length;
+
+    /** Distance to the frame's own shadow boundary, per changed pixel. */
     const dists: number[] = [];
+    /** The same pixels against the ideal hull, which is what this measured first. */
+    const hullDists: number[] = [];
+    /** The same distances, paired with how far the stipple actually moved that pixel. */
+    const mags: number[] = [];
+    /** Where the tail actually is, rather than only how long it is. */
+    const far: { m: number; d: number; tape: boolean; px: number[]; xz: number[] }[] = [];
+    let onTapeFar = 0;
+    let farAtFrameEdge = 0;
     let excluded = 0;
-    const dir = new THREE.Vector3();
-    for (const i of d.idx) {
+    for (let n = 0; n < d.idx.length; n += 1) {
+      const i = d.idx[n];
+      const mag = d.mag[n];
       const ix = i % on.w;
       const iy = Math.floor(i / on.w);
-      // Device px (bottom-up) back to CSS px (top-down).
-      const sx = (ix + 0.5) / dpr;
-      const sy = (on.h - 1 - iy + 0.5) / dpr;
-      const nx = (sx / cssW) * 2 - 1;
-      const ny = 1 - (sy / cssH) * 2;
-      dir.set(nx, ny, 0.5).unproject(camera).sub(camera.position).normalize();
-      if (Math.abs(dir.y) < 1e-6) continue;
-      /**
-       * A changed pixel is only measurable if it is on one of the two HORIZONTAL receivers.
-       * The cube receives too, and its own faces carry a stipple along the line where its
-       * shadow meets them — unprojecting one of those onto `y = 0` put it 58 km down the
-       * road and dragged the mean to 31 m. Three filters: the ray has to reach the plane,
-       * the hit has to be on the road's own 150 m square, and nothing may stand in front of
-       * it. What they drop is counted and reported as `excluded`, never silently.
-       */
-      let placed = false;
-      for (const planeY of [tapeTopY, 0]) {
-        const t = (planeY - camera.position.y) / dir.y;
-        if (t <= 0) continue;
-        const q = camera.position.clone().addScaledVector(dir, t);
-        const isTape = onTape(q.x, q.z, 0);
-        if ((planeY === tapeTopY) !== isTape) continue;
-        if (!isTape && !onGround(q)) break;
-        if (occluded(q)) break;
-        dists.push(Math.abs(hullSignedDist(isTape ? polyTape : polyGround, q.x, q.z)));
-        placed = true;
-        break;
+      const r = receiverAt(ix, iy, on.h);
+      if (!r) { excluded += 1; continue; }
+      const sd = nearestEdge(edges, r.p.x, r.p.z);
+      dists.push(sd);
+      hullDists.push(Math.abs(hullSignedDist(r.tape ? polyTape : polyGround, r.p.x, r.p.z)));
+      mags.push(mag);
+      if (sd > STIPPLE_BAND_M) {
+        onTapeFar += r.tape ? 1 : 0;
+        /*
+         * A pixel within a few px of the viewport cannot be measured against an edge that
+         * ran off it: the boundary set is built from what is on screen. Counted, not hidden.
+         */
+        if (ix < FRAME_MARGIN_PX || iy < FRAME_MARGIN_PX
+          || ix >= on.w - FRAME_MARGIN_PX || iy >= on.h - FRAME_MARGIN_PX) farAtFrameEdge += 1;
+        far.push({
+          m: +sd.toFixed(2), d: mag, tape: r.tape,
+          px: [ix, iy], xz: [+r.p.x.toFixed(1), +r.p.z.toFixed(1)],
+        });
       }
-      if (!placed) excluded += 1;
     }
-    dists.sort((a, b) => a - b);
-    const q = (f: number) => (dists.length ? dists[Math.min(dists.length - 1, Math.floor(f * dists.length))] : NaN);
-    /** The number accept (4) is actually about: how much of the stipple is inside 1.0 m. */
-    const within = dists.length
-      ? (dists.filter((x) => x <= STIPPLE_BAND_M).length / dists.length) * 100
-      : NaN;
+    /* `dists` must stay paired with `mags` until the subsets are taken, so sort copies. */
+    const hullSorted = [...hullDists].sort((a, b) => a - b);
+    const sorted = [...dists].sort((a, b) => a - b);
+    const vis = dists.filter((_, k) => mags[k] >= VISIBLE_DIFF).sort((a, b) => a - b);
+
+    const pick = (xs: number[]) => (f: number) =>
+      (xs.length ? xs[Math.min(xs.length - 1, Math.floor(f * xs.length))] : NaN);
+    const q = pick(sorted);
+    const vq = pick(vis);
+    const hq = pick(hullSorted);
+    const inBand = (xs: number[]) =>
+      (xs.length ? (xs.filter((x) => x <= STIPPLE_BAND_M).length / xs.length) * 100 : NaN);
+    const within = inBand(sorted);
+
+    far.sort((a, b) => Math.abs(b.m) - Math.abs(a.m));
     return {
+      visible: {
+        minDiff: VISIBLE_DIFF,
+        changedPct: (vis.length / d.n) * 100,
+        withinPct: vis.length ? (vis.filter((x) => x <= STIPPLE_BAND_M).length / vis.length) * 100 : NaN,
+        samples: vis.length,
+        p50M: vq(0.5),
+        p95M: vq(0.95),
+        p99M: vq(0.99),
+        maxM: vis.length ? vis[vis.length - 1] : NaN,
+        meanM: vis.length ? vis.reduce((a, b) => a + b, 0) / vis.length : NaN,
+      },
       withinPct: within,
+      far: far.slice(0, 10),
+      poly: polyGround.map((q2) => [+q2[0].toFixed(2), +q2[1].toFixed(2)]),
+      farOnTapePct: dists.length ? (onTapeFar / dists.length) * 100 : NaN,
+      beyond: far.length,
+      beyondAtFrameEdge: farAtFrameEdge,
       p50M: q(0.5),
       p90M: q(0.9),
       p95M: q(0.95),
       changedPct: d.pct,
-      maxM: dists.length ? dists[dists.length - 1] : NaN,
+      maxM: sorted.length ? sorted[sorted.length - 1] : NaN,
       p99M: q(0.99),
-      meanM: dists.length ? dists.reduce((a, b) => a + b, 0) / dists.length : NaN,
-      samples: dists.length,
+      meanM: sorted.length ? sorted.reduce((a, b) => a + b, 0) / sorted.length : NaN,
+      samples: sorted.length,
       excluded,
+      edgePoints: edgeCount,
       bandM: STIPPLE_BAND_M,
+      hull: {
+        withinPct: inBand(hullSorted),
+        p95M: hq(0.95),
+        maxM: hullSorted.length ? hullSorted[hullSorted.length - 1] : NaN,
+      },
     };
   }
 
