@@ -26,9 +26,28 @@
  *
  * ONE CREASE, at the slot lip, and it is deliberate. The rise leaves the slot VERTICALLY at
  * z −0.600 — the aperture's centre line, and the only way to stay inside an aperture 0.400 m
- * deep in z — while the curl's entry tangent at that station is 41.8° off vertical. A sheet
- * pulled over a tear bar creases exactly there, and the alternative (a tangential rise) exits
- * the body 1.2 m behind the aperture, through solid shell.
+ * deep in z. The curl's entry is at z −0.600 on a circle of r 0.900 about z 0, so
+ * `cos th0 = −2/3` EXACTLY, and the arc's tangent there is `(0, −cos th0, sin th0)` =
+ * `(0, 2/3, √5/3)`. The crease is therefore `acos(2/3)` = **48.189685104221404° off vertical**,
+ * which is the number BUILD-PLAN §5's rewritten tangent clause names as "a 48° crease at the
+ * rise → lip entry". (41.8° = `acos(√5/3)` is the entry RADIAL's angle off vertical, not the
+ * tangent's; this header carried that number until 12-03 and it was simply the wrong one of
+ * the two.)
+ *
+ * IT CANNOT BE MADE SMALLER THAN 8° AND KEEP §1.3. The vertical rise is tangent to a circle of
+ * r 0.900 about (0, 9.100) only where the radius is horizontal, i.e. at z −0.900 — 0.100 m
+ * behind the aperture's rear edge at z −0.800. §1.3's three curl numbers (r 0.9, apex y 10.0,
+ * hang plane z 0.9) fix that centre completely, and §1.3 cue 4 fixes the aperture at
+ * z −0.400 … −0.800, so no rise through the aperture is tangent to this curl. Moving the rise
+ * to the aperture's rear EDGE would give `acos(8/9)` = 27.27°, still far over 8°, at the cost
+ * of §1.3's own slot centre line and of all z-clearance from the throat's rear wall. A sheet
+ * pulled over a tear bar creases exactly here; the alternative, a tangential rise, exits the
+ * body about 1.28 m behind the aperture, through solid shell.
+ *
+ * Away from that one station the path is tangent-continuous: the lip curl → hanging run, the
+ * hanging run → ground curl and the ground curl → flat run all meet at a shared tangent, so a
+ * scan at 0.001 m steps reads a max |Δtangent| of 0.0637° (= step / 0.900 m, the lip curl's
+ * own curvature) once the crease's own step is excluded.
  */
 import * as THREE from 'three';
 import { edgeLinesFor, WIDTH } from '../materials/EdgeLines';
@@ -397,8 +416,20 @@ export function createTapeKit(m: Mats): TapeKit {
 
   /**
    * The print front, in metres along the path. §1.4's authored tween is `cam`'s to drive
-   * through `timeline/chapters.ts`; this object is the uniform every print decal shares BY
-   * REFERENCE, so one write moves all eleven blocks at once.
+   * through `timeline/chapters.ts`.
+   *
+   * THIS PLAIN OBJECT IS A PLACEHOLDER, NOT THE SHARED UNIFORM. The tape module has no
+   * opinion about §1.4, so it publishes somewhere for the property to point and nothing more;
+   * it holds the §1.4 start value and it does NOT clamp. `createPrintBlocksKit` — which owns
+   * §1.4 — then re-points `tape.uPrintFront` at its own clamping accessor with
+   * `Object.defineProperty`, and from that moment `tape.uPrintFront === blocks.uPrintFront`
+   * and one write through either moves all eleven blocks and takes the 24.5 m clamp. Until
+   * `createPrintBlocks` has run, a write here reaches no decal, because no decal exists yet;
+   * the tape's own mesh has no decal and never reads this.
+   *
+   * So the ORDER matters for a consumer: build the tape, build the blocks, then drive
+   * `tape.uPrintFront.value`. A stale claim that this object is itself the shared uniform was
+   * the 12-03 Wave 2 blocker — it sent `road` to write a dead cell.
    */
   const uPrintFront = { value: PRINT_FRONT_START };
 

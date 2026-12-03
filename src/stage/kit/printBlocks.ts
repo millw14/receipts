@@ -286,15 +286,16 @@ function anchorAt(name: string, x: number, y: number, z: number): THREE.Object3D
 export interface PrintBlocksKit extends PrintBlocksProp {
   /**
    * The print front, in metres along the tape path. The SAME object the tape and every
-   * front-driven decal material hold, so one write moves all of them.
+   * front-driven decal material hold, so one write through either prop moves all of them —
+   * `tape.uPrintFront === blocks.uPrintFront` is `true`, and the line in `createPrintBlocksKit`
+   * that re-points the tape's property is what makes that so.
    *
    * IT CLAMPS ON WRITE, to `[6.0, 24.5]`. DESIGN §1.4's clamp is an invariant of the
    * mechanism, not a convention for consumers to keep, and the five past-clamp blocks have
-   * `setReveal`. One consequence worth stating plainly: BUILD-PLAN §5 kitA's
-   * `uPrintFront.value` "never exceeds 24.5 at any T" is therefore true BY CONSTRUCTION and
-   * cannot fail — it is not evidence about this build. The half of that check which can fail
-   * is the other half: that `setReveal('entry', k)` moves its own block while the front reads
-   * 24.5 at both T values.
+   * `setReveal`. So READING this back after a tween cannot fail — the setter has already
+   * clamped — and BUILD-PLAN §5's accept was re-pointed on 12-03 to WRITE PAST IT instead:
+   * assign 99 and read 24.5. The other half that can fail is `setReveal('entry', k)` moving
+   * its own block while the front reads 24.5 at both T values.
    */
   readonly uPrintFront: { value: number };
   /** The current reveal of a past-clamp block, 0..1. `i` selects the tick. */
@@ -323,9 +324,23 @@ export function createPrintBlocksKit(
   /**
    * §1.4's clamp, enforced where it cannot be bypassed.
    *
-   * The tape's own `uPrintFront` object is replaced here on purpose: `tape.ts` publishes a
-   * plain `{ value }` so the tape module has no opinion about §1.4, and the block set — which
-   * owns §1.4 — wraps it. Both props then report the same number through the same accessor.
+   * `tape.ts` publishes a plain `{ value }` so the tape module has no opinion about §1.4, and
+   * the block set — which owns §1.4 — wraps it in an accessor that clamps on write.
+   *
+   * THE TAPE'S PROPERTY IS THEN RE-POINTED AT THAT ACCESSOR, with `defineProperty` rather than
+   * by writing through it. This matters and it was wrong until 12-03: `types.ts:311` declares
+   * `uPrintFront` on **TapeProp** and not on `PrintBlocksProp`, so a §4-conforming consumer
+   * reaches it as `tape.uPrintFront` — and `tape.uPrintFront.value = x` assigns into the plain
+   * object `tape.ts` published, which nothing reads, while the live accessor is a local only
+   * `blocks` receives. The road printed nothing. There is now exactly ONE object:
+   * `tape.uPrintFront === blocks.uPrintFront` is `true`, and a write through either reaches
+   * every print decal and takes the clamp.
+   *
+   * The descriptor keeps the attributes the object literal in `tape.ts` gave the property
+   * (writable, enumerable, configurable), so this replaces the property's VALUE and changes
+   * nothing else about the prop's shape. Nothing in `tape.ts` captures the old object — the
+   * tape's own mesh material has no decal — so the plain `{ value }` is unreachable after this
+   * line and the two props cannot drift apart.
    */
   const frontCell = { v: PRINT_FRONT_START };
   const uPrintFront = {
@@ -336,7 +351,12 @@ export function createPrintBlocksKit(
         : PRINT_FRONT_START;
     },
   };
-  tape.uPrintFront.value = PRINT_FRONT_START;
+  Object.defineProperty(tape, 'uPrintFront', {
+    value: uPrintFront,
+    writable: true,
+    enumerable: true,
+    configurable: true,
+  });
 
   const reveals: Record<RevealBlock, number> = { imprint: 0, entry: 0, ticks: 0, result: 0 };
   const tickReveals = new Array<number>(TICK_COUNT).fill(0);
