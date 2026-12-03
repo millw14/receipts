@@ -18,8 +18,8 @@
  *           axis every §2.5 forearm cell uses.
  *
  * A FINISHED MOVE KEEPS ITS `to`, and an unstarted one contributes nothing. That is what makes
- * a script a sequence rather than a set of impulses: the Auditor's forearm sits at +45 from
- * 22.31 until the visor move picks it up at 22.9, and the pose at T 30 is the accumulated
+ * a script a sequence rather than a set of impulses: the Auditor's right forearm sits at its
+ * hips value from 22.31 until the phone reach picks it up at 31.4, and the pose at T 30 is the accumulated
  * result of everything that has run, with no integration and no history — a re-entrant
  * `setTime(T)` at any T gives the same answer, which is what a scrubbed timeline needs.
  */

@@ -44,6 +44,7 @@
 import * as THREE from 'three';
 import type { BoneName, Euler3, Move, TravelTime } from '../types';
 import { padLines, penSchedule, penTrack, PEN_T0 } from './pen';
+import { AUDITOR_REST } from './cast';
 
 /** DESIGN §2.4 rule 2. Path seconds for a hand travel of `cm` centimetres. */
 export const travelTime: TravelTime = (cm) => 0.3 + 0.13 * cm;
@@ -56,6 +57,41 @@ export const HEAD_OFFSET = 0.35;
 export const CASCADE_GESTURE = { head: 0.25, upperArm: 0.54 } as const;
 
 const E = (x = 0, y = 0, z = 0): Euler3 => [x, y, z];
+
+/** An absolute Euler as a move value: minus the Auditor's rest on that bone. */
+const relA = (bone: BoneName, abs: Euler3): Euler3 => {
+  const r = AUDITOR_REST.bones[bone] ?? [0, 0, 0];
+  return [abs[0] - r[0], abs[1] - r[1], abs[2] - r[2]];
+};
+
+/**
+ * §2.5's hands-on-hips END pose, absolute, which ERRATA 20:27 leaves where it was ("upperArm X
+ * … → −10 and Y … → 0; forearm X … → −70"); Z ∓35 is §2.5's own.
+ */
+export const HIPS_ABS = {
+  upperArmL: [-10, 0, -35] as Euler3, upperArmR: [-10, 0, 35] as Euler3,
+  forearmL: [-70, 0, 0] as Euler3, forearmR: [-70, 0, 0] as Euler3,
+} as const;
+
+/**
+ * ERRATA 20:35: "the phone reach ends at the pectoral line: wrist y 1.33–1.37, 0.25 m forward
+ * of the chest". The reach's END pose, absolute, re-solved on this rig (figure.test.ts measures
+ * it: wrist y and the wrist's distance in front of the chest bone along his facing, the
+ * definition that reproduces the art director's "y 1.253, 0.36 m in front of the chest" on
+ * d28ecd0 to 1 mm). The hand comes back to Y 0 so the phone faces him, not his rest roll.
+ */
+export const PHONE_ABS = {
+  // Solved by a grid over upperArm X/Y/Z and forearm X for wrist y 1.35 ± 0.006 and 0.25 ±
+  // 0.006 forward, wrist within 0.12 m of the chest's centre line on his right, no forearm or
+  // mitten inside the torso, nearest to d28ecd0's end pose (−34, 16, 22; −82), which held the
+  // phone at y 1.259 / 0.36 m forward. More elbow (−112.5) lifts it and draws it in.
+  upperArmR: [-30, 35, 20] as Euler3,
+  forearmR: [-112.5, 0, 0] as Euler3,
+  handR: [-2, 0, 0] as Euler3,
+} as const;
+
+/** §2.5's thumb tap, "X −2 → +2 → 0" about the reach's end forearm X. */
+export const TAP_DEG = 2;
 
 /** The three bones an `ik` chain drives. */
 export function ikBones(chain: 'armL' | 'armR'): BoneName[] {
@@ -224,22 +260,25 @@ export function auditorMoves(): Move[] {
     // smoothsteps, 0.25 s each". THE one legal same-bone overlap in either script (rule 9).
     { id: 'auditor.startle', t0: 18.9, t1: 19.15, bones: { chest: { from: E(0), to: E(-3) } } },
     { id: 'auditor.startle.back', t0: 19.15, t1: 19.4, bones: { chest: { from: E(-3), to: E(0) } } },
-    // §2.5: "19.3 → 22.85 | upperArmL/R, forearmL/R | Arms crossed → hands on hips:
-    // upperArm Z ∓0 → ∓35, X −35 → −10; forearm X −115 → −70 | Cascade: forearm first, upper
-    // arm +0.54". Rest upperArm X −35 (so 0 → +25), forearm X −115 (so 0 → +45).
+    // §2.5: "19.3 → 22.85 | upperArmL/R, forearmL/R | Arms crossed → hands on hips … |
+    // Cascade: forearm first, upper arm +0.54", FROM ERRATA 20:27's crossed arms (cast.ts's
+    // AUDITOR_REST) TO §2.5's unchanged hips pose (`HIPS_ABS`). Values are relative to rest.
     {
       id: 'auditor.hips.fore',
       t0: 19.3,
       t1: 22.85 - CASCADE_GESTURE.upperArm,
-      bones: { forearmL: { from: E(0), to: E(45) }, forearmR: { from: E(0), to: E(45) } },
+      bones: {
+        forearmL: { from: E(0), to: relA('forearmL', HIPS_ABS.forearmL) },
+        forearmR: { from: E(0), to: relA('forearmR', HIPS_ABS.forearmR) },
+      },
     },
     {
       id: 'auditor.hips.upper',
       t0: 19.3 + CASCADE_GESTURE.upperArm,
       t1: 22.85,
       bones: {
-        upperArmL: { from: E(0, 0, 0), to: E(25, 0, -35) },
-        upperArmR: { from: E(0, 0, 0), to: E(25, 0, 35) },
+        upperArmL: { from: E(0, 0, 0), to: relA('upperArmL', HIPS_ABS.upperArmL) },
+        upperArmR: { from: E(0, 0, 0), to: relA('upperArmR', HIPS_ABS.upperArmR) },
       },
     },
     // §2.5: "21.0 → 23.4 | root | yaw −90 → −137 (feet pivot)". `rootYaw` is ABSOLUTE: it is
@@ -254,19 +293,8 @@ export function auditorMoves(): Move[] {
       t1: 23.9 + HEAD_OFFSET,
       bones: { head: { from: E(-12, -30), to: E(-24, -8) } },
     },
-    // §2.5: "22.9 → 25.54 | upperArmR, forearmR, handR | Hand from hip to the visor brim,
-    // 18 cm (D 2.64); pushes the visor up 8° | Starts after the hands-on-hips move ends
-    // (22.85): no bone overlaps". forearm −70 → −104 is rel +45 → +11.
-    {
-      id: 'auditor.visor',
-      t0: 22.9,
-      t1: 22.9 + travelTime(18),
-      bones: {
-        upperArmR: { from: E(25, 0, 35), to: E(-17, -6, 10) },
-        forearmR: { from: E(45), to: E(11) },
-        handR: { from: E(0), to: E(-14) },
-      },
-    },
+    // §2.5's "22.9 → 25.54" visor push is CUT (ERRATA 20:28): the right hand stays on the hip
+    // until the 31.4 phone reach, and the brim rides the 24.6 head pitch like the rest of him.
     // §2.5: "24.6 → 26.3 | chest, head | World pitch −24 → +18 (chest X 0 → +12 leads; head X
     // −24 → +6 trails +0.35 s) | Trails the bob's drop by 1.0 s".
     { id: 'auditor.bob.chest', t0: 24.6, t1: 26.3, bones: { chest: { from: E(0), to: E(12) } } },
@@ -292,30 +320,47 @@ export function auditorMoves(): Move[] {
     { id: 'auditor.nod.back', t0: 31.7, t1: 32.0, bones: { head: { from: E(-8, -8), to: E(0, -8) } } },
     // §2.5: "31.4 → 35.34 | upperArmR, forearmR, handR | Hip → waistcoat pocket → phone at
     // the chest, 28 cm (D 3.94) … | Torso X +4 at 31.4–33.7".
+    // FROM the hip (the hips move's end — the visor push is cut) TO `PHONE_ABS` (ERRATA 20:35).
     {
       id: 'auditor.phone',
       t0: 31.4,
       t1: 31.4 + travelTime(28),
       bones: {
-        upperArmR: { from: E(-17, -6, 10), to: E(1, -14, 22) },
-        forearmR: { from: E(11), to: E(33) },
-        handR: { from: E(-14), to: E(-2) },
+        upperArmR: { from: relA('upperArmR', HIPS_ABS.upperArmR), to: relA('upperArmR', PHONE_ABS.upperArmR) },
+        forearmR: { from: relA('forearmR', HIPS_ABS.forearmR), to: relA('forearmR', PHONE_ABS.forearmR) },
+        handR: { from: E(0), to: relA('handR', PHONE_ABS.handR) },
       },
     },
     { id: 'auditor.torso', t0: 31.4, t1: 33.7, bones: { spine: { from: E(0), to: E(4) } } },
     // §2.5: "34.4 → 36.2 | head | World pitch +12 → +26 (head X 0 → +14, chest held at +12)".
     { id: 'auditor.settle', t0: 34.4, t1: 36.2, bones: { head: { from: E(0, -8), to: E(14, -8) } } },
-    // §2.5: "35.4 → 35.96 | forearmR | X −2 → +2 → 0 (thumb tap, 2 cm, D 0.56)". The two
-    // halves sum to travelTime(2) = 0.56 and the FIRST keeps the bare id `auditor.tap`,
-    // because the accept reads `activeAt(35.4)` and looks for exactly that string. §2.5's
-    // own `from` of −2 against the phone move's final +33 is a 2° step at 35.4; it is §2.5's
-    // step, kept rather than smoothed, and reported.
-    { id: 'auditor.tap', t0: 35.4, t1: 35.4 + travelTime(2) / 2, bones: { forearmR: { from: E(31), to: E(35) } } },
+    // §2.5: "35.4 → 35.96 | forearmR | X −2 → +2 → 0 (thumb tap, 2 cm, D 0.56)", about the
+    // re-solved reach's end (ERRATA 20:35: "re-solves … the tap's absolute values; the tap
+    // still lands at 35.4"). The two halves sum to travelTime(2) = 0.56 and the FIRST keeps
+    // the bare id `auditor.tap`, because the accept reads `activeAt(35.4)` and looks for
+    // exactly that string. §2.5's own `from` of −2 against the reach's end is a 2° step at
+    // 35.4; it is §2.5's step, kept rather than smoothed, and reported.
+    {
+      id: 'auditor.tap',
+      t0: 35.4,
+      t1: 35.4 + travelTime(2) / 2,
+      bones: {
+        forearmR: {
+          from: relA('forearmR', [PHONE_ABS.forearmR[0] - TAP_DEG, 0, 0]),
+          to: relA('forearmR', [PHONE_ABS.forearmR[0] + TAP_DEG, 0, 0]),
+        },
+      },
+    },
     {
       id: 'auditor.tap.back',
       t0: 35.4 + travelTime(2) / 2,
       t1: 35.4 + travelTime(2),
-      bones: { forearmR: { from: E(35), to: E(33) } },
+      bones: {
+        forearmR: {
+          from: relA('forearmR', [PHONE_ABS.forearmR[0] + TAP_DEG, 0, 0]),
+          to: relA('forearmR', PHONE_ABS.forearmR),
+        },
+      },
     },
     // §2.5: "36.3 → 38.3 | chest, head | World pitch +26 → −14 (chest X +12 → 0, 12°; head X
     // +14 → −14, 28°); world yaw −8 → −20 (head Y) | '…copying it.'".

@@ -42,6 +42,19 @@ export const DOLL_TRIS = 120;
 /** `4n − 4 = 120`. */
 export const DOLL_POINTS = 31;
 
+/** The crotch notch's apex, as a fraction of the doll's height (the 1b-b art pass: "up to 0.45 h"). */
+export const DOLL_CROTCH = 0.45;
+/**
+ * Doll-A's head and hat, metres: the head's half-width (no neck — its sides rise straight off
+ * the shoulder line), the flat brim's underside, half-width and thickness, and the crown's
+ * half-width at its base and at the top.
+ */
+export const DOLL_A_HAT = {
+  headHalf: 0.085, brimY: 1.40, brimHalf: 0.145, brimThick: 0.028, crownBase: 0.088, crownTop: 0.068,
+} as const;
+/** Doll-B's held phone: §1.3's phone footprint (0.072 × 0.15), tilted, at the left hand. */
+export const DOLL_B_PHONE = { w: 0.072, h: 0.15, tiltDeg: -8 } as const;
+
 /**
  * The archetype outline, metres, origin at the ground between the feet, +X to the figure's
  * left. EXACTLY `DOLL_POINTS` points, every one of them a real corner of the silhouette.
@@ -50,15 +63,29 @@ export const DOLL_POINTS = 31;
  * and arc-length-resampled it to 31 points. Doll-A came out at 120 triangles and Doll-B at
  * **116** — measured, not guessed. The cause is `earcut`'s `filterPoints`, which deletes any
  * vertex whose signed area with its two neighbours is exactly 0, and a uniform resample of a
- * STRAIGHT edge (Doll-B's raised arm and phone rectangle are four long straight edges) lands
- * interior points dead on the line between their neighbours. Two such vertices were dropped,
- * each costing one triangle per cap: 120 − 2·2 = 116. Doll-A escaped only because its outline
- * is mostly the hat disc, where no three samples are collinear.
+ * STRAIGHT edge lands interior points dead on the line between their neighbours. So the budget
+ * is met by construction: 31 authored corners, no three consecutive ones collinear
+ * (`figure.test.ts` asserts the minimum |cross| over all 31 triples, zero self-crossings, and
+ * the triangle count `=== 120`, not `<= 120`).
  *
- * So the budget is met by construction instead: 31 authored corners, no three consecutive ones
- * collinear (`figure.test.ts` asserts the minimum |cross| over all 31 triples, and the triangle
- * count is asserted `=== 120`, not `<= 120`). The knee point at 1.70 head-heights exists for
- * that reason as much as for the silhouette: it breaks the shin→hip run into two directions.
+ * fig2, THE RE-AUTHOR (the 1b-b art pass, MAJOR: "Doll-A reads as a mummy capsule and Doll-B as
+ * a flame"). The head arc that spent 15 (A) and 9 (B) of the 31 points is gone from A and is 7
+ * on B, and the points it freed buy the three reads the outline lacked:
+ *   - a CROTCH NOTCH to `DOLL_CROTCH` × h on both dolls (3 points: inner foot, apex, inner
+ *     foot), so the legs are two legs and not a capsule's base;
+ *   - SHOULDERS ≥ 1.6× the head's width (A 2.03×, B 2.33×, asserted), which the old outline
+ *     had in its numbers but lost in its shape — it climbed from the shoulder tip straight into
+ *     the side of the head disc, so the head read as wide as the torso;
+ *   - Doll-A's HAT as a flat brim 1.71× the head's width over a short trapezoid crown, the head
+ *     rising straight off the shoulder line (§2.7's "no neck"); Doll-B's RAISED ARM 0.062 m
+ *     across at the hand and ≥ 0.07 m along its length (it was a single-point spike), and its
+ *     PHONE a true rectangle — four right-angled corners, the forearm meeting its inner side —
+ *     at chest height (§2.7).
+ * Doll-A spends NO points on a head arc, not the art pass's suggested 7: drawn with one, the
+ * crown came out a 0.27 m bottle and the brim a step in the shoulder (rendered and viewed:
+ * fig2p/dolls-big.png). Head sides + brim + a 4-point crown read as a hatted head at 36 px;
+ * A is mirror-symmetric, so its only axis point is the crotch apex, which keeps the count odd.
+ * Doll-B takes the 7-point head; its legs drop the shin point to pay for the phone.
  */
 export function dollProfile(which: 'A' | 'B'): Array<[number, number]> {
   const h = DOLL_HEIGHT[which];
@@ -68,61 +95,87 @@ export function dollProfile(which: 'A' | 'B'): Array<[number, number]> {
   const hipHalf = shoulderHalf * DOLL_HIP_SHOULDER[which];
   const slope = Math.tan((DOLL_SHOULDER_SLOPE[which] * Math.PI) / 180);
   const stanceHalf = DOLL_STANCE[which] / 2;
-  const headR = (which === 'A' ? 0.46 : 0.40) * hh;
-  const headY = h - headR;
+  const tipY = shoulderY - shoulderHalf * slope;        // the shoulder tip, below the neck line
+  const crotch: Array<[number, number]> = [
+    [stanceHalf - 0.040, 0],                              // left inner foot
+    [0, DOLL_CROTCH * h],                                 // the crotch apex
+    [-stanceHalf + 0.040, 0],                             // right inner foot
+  ];
+  const mirror = (pts: Array<[number, number]>) => pts.map(([x, y]) => [-x, y] as [number, number]).reverse();
 
-  // The figure's right (−X) side, ground up: foot, ankle, shin, knee, hip, waist, underarm.
+  if (which === 'A') {
+    // 12 + 4 + 12 + 3 = 31. The figure's right (−X) side, ground up.
+    const k = DOLL_A_HAT;
+    const shoulderTop = shoulderHalf * 0.97;
+    const headBase = shoulderY + (shoulderTop - k.headHalf) * slope;  // ON the shoulder line
+    const brimTop = k.brimY + k.brimThick;
+    const right: Array<[number, number]> = [
+      [-stanceHalf - 0.055, 0],
+      [-stanceHalf - 0.045, 0.045],
+      [-stanceHalf + 0.012, 0.26 * hh],
+      [-hipHalf * 0.98, 1.70 * hh],
+      [-hipHalf, 3.00 * hh],
+      [-hipHalf * 0.94, 4.10 * hh],
+      [-shoulderHalf, tipY],
+      [-shoulderTop, shoulderY],
+      [-k.headHalf, headBase],                            // no neck: the head starts here
+      [-k.headHalf, k.brimY],
+      [-k.brimHalf, k.brimY],                             // the brim, flat, wider than the head
+      [-k.brimHalf, brimTop],
+    ];
+    const crown: Array<[number, number]> = [
+      [-k.crownBase, brimTop], [-k.crownTop, h], [k.crownTop, h], [k.crownBase, brimTop],
+    ];
+    return checked(which, [...right, ...crown, ...mirror(right), ...crotch]);
+  }
+
+  // Doll-B: 9 + 7 + 12 + 3 = 31. The RIGHT arm raised, the phone held in the LEFT hand.
+  const headR = 0.40 * hh;
+  const headCY = h - headR;
   const right: Array<[number, number]> = [
     [-stanceHalf - 0.055, 0],
-    [-stanceHalf - 0.055, 0.045],
-    [-stanceHalf + 0.012, 0.26 * hh],
+    [-stanceHalf - 0.045, 0.045],
     [-hipHalf * 0.98, 1.70 * hh],
     [-hipHalf, 3.00 * hh],
     [-hipHalf * 0.94, 4.10 * hh],
-    [-shoulderHalf, shoulderY - shoulderHalf * slope],
+    [-shoulderHalf, tipY],                                // shoulder tip = the arm's outer root
+    [-shoulderHalf - 0.070, tipY + 0.345],                // the hand, outer
+    [-shoulderHalf - 0.010, tipY + 0.360],                // the hand, inner (0.062 across)
+    [-shoulderHalf + 0.075, shoulderY + 0.020],           // the arm's inner root, at the shoulder
   ];
-  // The left side is the mirror, read back down to the ground.
-  const left = right.map(([x, y]) => [-x, y] as [number, number]).reverse();
-
-  const pts: Array<[number, number]> = [...right];
-  if (which === 'A') {
-    // Doll-A: arms down, and a round hat disc straight on the shoulders — §2.7's "no neck".
-    // 7 + 1 + 15 + 1 + 7 = 31.
-    pts.push([-shoulderHalf, shoulderY]);
-    for (let i = 0; i < 15; i += 1) {
-      const a = Math.PI + (i / 14) * Math.PI;      // the hat disc, the figure's right to left
-      pts.push([Math.cos(a) * headR, headY + Math.sin(-a) * headR]);
-    }
-    pts.push([shoulderHalf, shoulderY]);
-    pts.push(...left);
-  } else {
-    // Doll-B: §2.7's two reads are two separate features of the outline — the figure's RIGHT
-    // arm raised (three points: outer edge, tip, inner edge), and a phone rectangle at chest
-    // height on the LEFT, where a bent forearm holds it out from the body (four points).
-    // 7 + 3 + 9 + 2 + 4 + 6 = 31.
-    //
-    // The first version held the phone at the top of the raised arm and brought the inner arm
-    // edge back DOWN past the underarm to an armpit point inboard of the torso. Measured: that
-    // outline self-intersects once (the inner-arm edge crosses the torso's own shoulder slope),
-    // and earcut on a self-intersecting ring produced 116 triangles, not 120. The raised arm's
-    // inner point therefore stays ABOVE the shoulder, which keeps the ring simple — the test
-    // asserts zero self-crossings over all 465 segment pairs, not just the triangle count.
-    pts.push([-shoulderHalf - 0.022, shoulderY + 0.115]);   // raised arm, outer edge
-    pts.push([-shoulderHalf - 0.040, shoulderY + 0.235]);   // raised arm, the hand
-    pts.push([-shoulderHalf + 0.052, shoulderY + 0.060]);   // raised arm, inner edge
-    for (let i = 0; i < 9; i += 1) {
-      const a = Math.PI + (i / 8) * Math.PI;
-      pts.push([Math.cos(a) * headR * 0.86, headY + Math.sin(-a) * headR]);
-    }
-    pts.push([shoulderHalf, shoulderY]);
-    pts.push([shoulderHalf, shoulderY - shoulderHalf * slope]);
-    pts.push([shoulderHalf + 0.055, shoulderY - 0.090]);    // forearm, out from the body
-    pts.push([shoulderHalf + 0.100, shoulderY - 0.110]);    // phone, top outer corner
-    pts.push([shoulderHalf + 0.100, shoulderY - 0.185]);    // phone, bottom outer corner
-    pts.push([shoulderHalf + 0.030, shoulderY - 0.165]);    // forearm, under the phone
-    pts.push(...left.slice(1));                             // left[0] is the shoulder, pushed
+  // The head: 7 points from the right side of the neck over the crown to the left.
+  const head: Array<[number, number]> = [];
+  for (let i = 0; i < 7; i += 1) {
+    const a = THREE.MathUtils.degToRad(240 - 50 * i);
+    head.push([Math.cos(a) * headR * 0.86, headCY + Math.sin(a) * headR]);
   }
+  // The phone: a true rectangle, tilted, its inner side meeting the forearm.
+  const t = THREE.MathUtils.degToRad(DOLL_B_PHONE.tiltDeg);
+  const u: [number, number] = [Math.cos(t), Math.sin(t)];          // along the phone's width
+  const v: [number, number] = [-Math.sin(t), Math.cos(t)];         // up the phone's height
+  const pc: [number, number] = [shoulderHalf + 0.085, tipY - 0.150];  // its centre
+  const corner = (su: number, sv: number): [number, number] => [
+    pc[0] + u[0] * su * DOLL_B_PHONE.w / 2 + v[0] * sv * DOLL_B_PHONE.h / 2,
+    pc[1] + u[1] * su * DOLL_B_PHONE.w / 2 + v[1] * sv * DOLL_B_PHONE.h / 2,
+  ];
+  const lerp = (a: [number, number], b: [number, number], k: number): [number, number] =>
+    [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k];
+  const ti = corner(-1, 1); const to = corner(1, 1); const bo = corner(1, -1); const bi = corner(-1, -1);
+  const left: Array<[number, number]> = [
+    [shoulderHalf, tipY],                                 // shoulder tip
+    lerp(ti, bi, 0.30),                                   // forearm top meets the phone's side
+    ti, to, bo, bi,                                       // the phone, four right angles
+    lerp(ti, bi, 0.62),                                   // forearm bottom leaves the phone
+    [hipHalf * 0.94, 4.10 * hh],
+    [hipHalf, 3.00 * hh],
+    [hipHalf * 0.98, 1.70 * hh],
+    [stanceHalf + 0.045, 0.045],
+    [stanceHalf + 0.055, 0],
+  ];
+  return checked(which, [...right, ...head, ...left, ...crotch]);
+}
 
+function checked(which: 'A' | 'B', pts: Array<[number, number]>): Array<[number, number]> {
   if (pts.length !== DOLL_POINTS) {
     throw new Error(`dollProfile('${which}') authored ${pts.length} points, needs ${DOLL_POINTS}`);
   }

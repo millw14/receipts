@@ -1,67 +1,183 @@
 /**
- * src/stage/figure/accessories.ts — DESIGN §2.3's accessory table. Owner `fig`.
+ * src/stage/figure/accessories.ts — DESIGN §2.3's accessory table, plus §1.3's pen. Owner `fig`.
  *
- * Six items, each with its own row in §2.3: the bob, the headphones, the visor, the nose
- * wedge, the sleeve garters and the pencil. Every one is RIGIDLY parented to a bone rather
- * than skinned — the bone's own `matrixWorld` carries them, which is both exact and free, and
- * none of them crosses a joint, so there is nothing for skin weights to do.
+ * Every item is RIGIDLY parented rather than skinned — the parent's own `matrixWorld` carries
+ * it, which is exact and free, and none of them crosses a joint.
  *
- * THE HAIR PROFILE IS THE ONE THAT CARRIES A DESIGN DECISION. §2.3 says "extruded SVG profile,
- * 0.20 thick; fringe edge at head-local y +0.052" and §2.1 says the read at 40 px is "a blunt
- * bob with a straight fringe". A SOLID slab 0.20 deep would bury the face: the head's own Z
- * extent is only 2 × 0.0865 × 0.86 = 0.149 m, so a 0.20 slab is 25 mm proud of the face on
- * both sides. So the profile carries a NOTCH — the face opening, x ±0.080, from the fringe
- * edge at y +0.052 down to y −0.020 — and the hair is solid everywhere else. The side lobes
- * outboard of the notch (|x| 0.080 → 0.105) are the bob hanging past the cheeks, which is what
- * makes the 40 px silhouette wider than the head and not a helmet.
+ * HEAD-LOCAL Y IS CENTRE-RELATIVE (fig2 polish, the art pass's first BLOCKER). The head bone's
+ * origin is the CHIN; §2.2 marks the ovoid centre at +0.11. §2.3's numbers — headphones at
+ * y +0.004, nose at +0.010, fringe at +0.052 — read from the root land on the jaw, the chin and
+ * mid-face, which is what shipped: cups on her jaw, a band round her neck, his visor worn as a
+ * collar. `design/figures/{caller,auditor}.svg` ("HEAD-LOCAL ORIGIN") resolve it: the numbers
+ * are measured from the centre. So every head accessory here is authored about the centre, and
+ * `buildPaper` parents them to one `headCentre` Object3D at bone-local (0, 0.11, 0) instead of
+ * to the bone. `HEAD_CENTRE_Y` is that 0.11.
  *
- * `POINTS.hair` is the SAME polygon as `design/figures/caller.svg`'s 1:2 hair profile. The SVG
- * is §2.0's silhouette authority and this array is what the mesh is built from; `figure.test`
- * asserts the two agree point for point, so the drawing cannot drift from the geometry.
+ * THE CALLER'S HAIR is ERRATA 20:25's SHELL on the head's own ring ladder — not §2.1's extruded
+ * side profile, which (built exactly, in fig2) rendered as a drum lying on its side from every
+ * view but dead front and dead side: "a robot with a can for a head". Every head ring from the
+ * chin to the crown is offset 12 mm out (on the flats front and back; the crown ring is lifted
+ * 12 mm too) and the shell is widened 8 % across X, so the bob is fuller at the cheeks than it
+ * is deep. Behind the ear plane (z 0, the hex's ±X vertices) it runs down to chin level and is
+ * cut straight there — the hem; in front it stops at the fringe line, a ring of its own at
+ * centre +0.052 — so the face shows below the fringe. The three cuts (hem, fringe, and the two
+ * vertical cuts in the ear plane between them) are closed back to the head surface by rim
+ * strips, so the bob reads as card with thickness, never as a hollow can. Same section as the
+ * head (`HEAD_SIDES`), and the crown closes with the head's own raised fan.
  *
- * THE AUDITOR HAS NO HAIR MESH. §2.1 tabulates no hair ink for him, §2.7's silhouette key for
- * him is "visor brim wedge above the head line; waistcoat V; long forearms", and the visor
- * ring sits where a bob would. The `hair` palette slot still carries an ink so the nine-slot
- * record is never short, exactly as `visor` does on the Caller.
+ * THE AUDITOR'S HAIR is auditor.svg's "HAIR — crop (derived)": a side profile extruded along X
+ * with chamfered side faces, one piece (the crop's own lower edge runs from the temple back to
+ * the nape; ERRATA 20:25 re-ruled only the Caller's bob, and his crop sits inside the visor).
+ * Extruded 0.162 along X, NOT the sheet's 0.195 — measured, not chosen: the crop sits inside
+ * the visor ring, whose outer wall is r 0.104, and a 0.195 slab's back corners at the ring's
+ * height (|z| 0.069) reach r 0.111 even after the chamfer, so four dark tabs stuck out through
+ * the eyeshade. At 0.162 the worst corner is r 0.1026, inside the wall. The cost is the head's
+ * widest ring (x 0.0855 at y ≈ 0) showing 4 mm past the hair at the temple, where it reads as
+ * an ear.
  */
 import * as THREE from 'three';
-import type { Slot } from './cast';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { CALLER_RINGS, HEAD_Z_SCALE, RING_T, SEGMENT, headRadiusAt, type Slot } from './cast';
 import { DEG, type Rig } from './rig';
+import { CAP_APEX, HEAD_SIDES } from './skin';
 
-/** §2.3: the bob is 0.20 m thick, extruded symmetrically about the head's own Z. */
-export const HAIR_THICK = 0.20;
-/** §2.3: "fringe edge at head-local y +0.052". */
+/** §2.2: "head 0.24 (centre +0.11)". Every head accessory below is authored about it. */
+export const HEAD_CENTRE_Y = 0.11;
+
+/** §2.3: "fringe edge at head-local y +0.052" — centre-relative. ERRATA 20:25's fringe cut. */
 export const FRINGE_Y = 0.052;
+/** The 6 mm chamfer on the crop slab's side faces. */
+export const HAIR_CHAMFER = 0.006;
 
 /**
- * The bob profile in HEAD-LOCAL metres, counter-clockwise, closed implicitly. Thirteen points:
- * nine on the outer bob, four on the face notch.
+ * ERRATA 20:25's shell: 12 mm off the head, 8 % wider across X, hem at chin level (centre
+ * −0.110), cut at the ear plane (z 0). `inset` is how far inside the head surface the rim
+ * strips end, so no sliver of background shows where card meets skin.
  */
-export const HAIR_PROFILE: ReadonlyArray<readonly [number, number]> = [
-  [-0.105, -0.020],
-  [-0.105, 0.190],
-  [-0.088, 0.235],
-  [-0.045, 0.262],
-  [0.000, 0.268],
-  [0.045, 0.262],
-  [0.088, 0.235],
-  [0.105, 0.190],
-  [0.105, -0.020],
-  [0.080, -0.020],
-  [0.080, FRINGE_Y],
-  [-0.080, FRINGE_Y],
-  [-0.080, -0.020],
+export const SHELL = { offset: 0.012, widenX: 1.08, hemY: -0.110, earZ: 0, inset: 0.002 } as const;
+
+/** The Caller's head segment (§2.2: 0.24) — the shell is authored on her ladder. */
+const HEAD_LEN = SEGMENT.head.len;
+const HEAD_RINGS = CALLER_RINGS.head;
+
+/** Centre-relative y of a head ring at fraction `t` of the head bone. */
+export const headRingY = (t: number): number => t * HEAD_LEN - HEAD_CENTRE_Y;
+
+/** The fringe line's fraction of the head bone: (0.11 + 0.052) / 0.24 = 0.675. */
+export const FRINGE_T = (HEAD_CENTRE_Y + FRINGE_Y) / HEAD_LEN;
+
+/**
+ * The head SURFACE's ring radius (circumradius, before the Z squash) at centre-relative `y`:
+ * piecewise-linear between the 7 head rings, because the faces between rings are planar.
+ */
+export function headSurfaceR(y: number): number {
+  const ts = RING_T[7];
+  const ys = ts.map(headRingY);
+  if (y <= ys[0]) return headRadiusAt(HEAD_RINGS, 0);
+  for (let i = 0; i + 1 < ts.length; i += 1) {
+    if (y <= ys[i + 1]) {
+      const k = (y - ys[i]) / (ys[i + 1] - ys[i]);
+      return headRadiusAt(HEAD_RINGS, ts[i]) + k * (headRadiusAt(HEAD_RINGS, ts[i + 1]) - headRadiusAt(HEAD_RINGS, ts[i]));
+    }
+  }
+  return headRadiusAt(HEAD_RINGS, 1);
+}
+
+export interface ShellRing {
+  t: number;
+  /** Centre-relative y. */
+  y: number;
+  /** The head's own ring radius here. */
+  r: number;
+  /** The shell's half-width along X (its ±X vertex) and its radius along Z before cos(π/n). */
+  rx: number;
+  rz: number;
+}
+
+/**
+ * The shell's rings, chin to crown: the 7 head rings plus one at the fringe line. The crown
+ * ring is lifted by the offset so the shell clears the head's own crown fan.
+ */
+export function shellRings(sides = HEAD_SIDES): ShellRing[] {
+  const ts = [...RING_T[7].filter((t) => t < FRINGE_T), FRINGE_T, ...RING_T[7].filter((t) => t > FRINGE_T)];
+  return ts.map((t) => {
+    const y0 = headRingY(t);
+    const r = headSurfaceR(y0);
+    return {
+      t,
+      y: y0 + (t === 1 ? SHELL.offset : 0),
+      r,
+      rx: SHELL.widenX * (r + SHELL.offset),
+      // On the flats (front and back) the offset is exactly `SHELL.offset`.
+      rz: HEAD_Z_SCALE * r + SHELL.offset / Math.cos(Math.PI / sides),
+    };
+  });
+}
+
+/** Vertex `k` of a shell ring (k 0 at +X, rising through +Z — the front — like the head). */
+export function shellPoint(ring: ShellRing, k: number, sides = HEAD_SIDES, proud = 0): THREE.Vector3 {
+  const a = (k / sides) * Math.PI * 2;
+  return new THREE.Vector3(Math.cos(a) * (ring.rx + proud), ring.y, Math.sin(a) * (ring.rz + proud));
+}
+
+/** A point on the head SURFACE at centre-relative y, bearing k, `SHELL.inset` inside it. */
+function headInner(y: number, k: number, sides: number): THREE.Vector3 {
+  const a = (k / sides) * Math.PI * 2;
+  const r = headSurfaceR(y) - SHELL.inset;
+  return new THREE.Vector3(Math.cos(a) * r, y, Math.sin(a) * r * HEAD_Z_SCALE);
+}
+
+/** The shell's crown apex: the head's own raised fan (`CAP_APEX.end` of the crown radius). */
+export function shellApex(sides = HEAD_SIDES): THREE.Vector3 {
+  const rings = shellRings(sides);
+  const c = rings[rings.length - 1];
+  return new THREE.Vector3(0, c.y + CAP_APEX.end * c.rx, 0);
+}
+
+/** The shell's ridge half-width (its ±X vertex) at centre-relative y — where cups and band sit. */
+export function shellRidgeX(y: number, sides = HEAD_SIDES): number {
+  const rings = shellRings(sides);
+  if (y <= rings[0].y) return rings[0].rx;
+  for (let i = 0; i + 1 < rings.length; i += 1) {
+    if (y <= rings[i + 1].y) {
+      const k = (y - rings[i].y) / (rings[i + 1].y - rings[i].y);
+      return rings[i].rx + k * (rings[i + 1].rx - rings[i].rx);
+    }
+  }
+  return rings[rings.length - 1].rx;
+}
+
+/** auditor.svg "HAIR — crop (derived)", side profile, (z, y) about the centre. 14 points. */
+export const CROP_PROFILE: ReadonlyArray<readonly [number, number]> = [
+  [0.066, 0.064], [0.060, 0.102], [0.038, 0.130], [0.002, 0.138],
+  [-0.036, 0.130], [-0.062, 0.106], [-0.076, 0.066], [-0.080, 0.012],
+  [-0.076, -0.018], [-0.040, -0.022], [-0.004, -0.016], [0.032, 0.006],
+  [0.054, 0.034], [0.063, 0.050],
 ];
+/** The crop's X extrusion — see the header for why it is not the sheet's 0.195. */
+export const CROP_THICK = 0.162;
 
-/** §2.3's headphone row: cylinders r 0.050 × 0.030 at head-local (±0.093, +0.004, 0). */
-export const CUP = { r: 0.050, h: 0.030, x: 0.093, y: 0.004 } as const;
-/** §2.3: "a half-torus band, tube r 0.012, major r 0.098". */
-export const BAND = { tube: 0.012, major: 0.098 } as const;
+/** §2.3's headphone row: cylinders r 0.050 × 0.030 at head-local y +0.004 (ear height). */
+export const CUP = { r: 0.050, h: 0.030, y: 0.004 } as const;
+/** How far a cup's inner face sinks into the shell's ridge, so no hairline shows between. */
+export const CUP_SINK = 0.002;
+/** ERRATA 20:25: "the headphone cups sit at ear height on the shell's surface". Centre |x|. */
+export const cupCentreX = (): number => shellRidgeX(CUP.y) - CUP_SINK + CUP.h / 2;
+/** §2.3's band tube r 0.012; ERRATA 20:25: its path is the shell's radius + 1 mm. */
+export const BAND = { tube: 0.012, proud: 0.001 } as const;
 
-/** §2.3's visor row. */
+/**
+ * §2.3's visor row, plus auditor.svg's derived vertical placement (§2.3 gives none): the ring's
+ * bottom at centre +0.085, just above `head.eyes`, its top at +0.129, flush with the crown.
+ */
 export const VISOR = {
   inner: 0.082, outer: 0.104, height: 0.044, brim: 0.100, tiltDeg: 15,
+  bottomY: 0.085, topY: 0.129, thick: 0.004,
 } as const;
+/** The brim's width at bearing `a` (0 = the figure's left, π/2 = straight ahead, π = right):
+ *  the full 0.100 forward, tapering to 12 mm at the temples — an eyeshade's crescent, not a
+ *  hat brim round the ears. */
+export const brimWidth = (a: number): number => VISOR.brim * (0.12 + 0.88 * Math.sin(a));
 
 /** §2.3's nose wedge: 0.052 long, base 0.030 × 0.022, at head-local (0, +0.010, +0.038). */
 export const NOSE = { len: 0.052, w: 0.030, h: 0.022, at: [0, 0.010, 0.038] as const } as const;
@@ -72,24 +188,136 @@ export const GARTER = { tube: 0.006, at: 0.78 } as const;
 /** §2.3: pencil, hex prism, length 0.14, across-flats 0.009. */
 export const PENCIL = { len: 0.14, acrossFlats: 0.009 } as const;
 
+/**
+ * §1.3's P0 pen: "r 0.0045 × 0.14, in her right hand (socket handR.pen), violet barrel,
+ * highlighter clip". The tip is the socket's origin, §2.6's (0, −0.02, +0.13) — the point
+ * `ik.ts` solves onto the pad — and the barrel runs back from it along `PEN_AXIS` into the heel
+ * of the fist. The last 12 mm is a ballpoint cone. The clip is 0.030 × 0.006, 0.02 m from the
+ * back end, on the ridge that faces K1 (see `penClipMesh`).
+ */
+export const PEN = { r: 0.0045, len: 0.14, cone: 0.012, clipLen: 0.030, clipW: 0.006, clipFromBack: 0.02 } as const;
+/**
+ * Unit vector, hand-local, from the barrel's back end toward the tip.
+ *
+ * fig4, the round-2 art pass's BLOCKER: the old axis, (0, 0.02, 0.13) straight down the palm
+ * normal, put 0 pen px on screen at K1 T 9.0/9.5/11.8 — the barrel lay 9° off the pad,
+ * behind the mitten and forearm. §2.6 fixes only the TIP, 0.13 m off the palm, so a 0.14 m
+ * pen can reach at most 1 cm past the palm plane: it cannot come out of the back of the fist,
+ * only lean. This leans the back end 35° off the palm normal toward the wrist (+Y, 80° round
+ * from the little-finger edge +X): back end at hand-local (0.014, 0.059, 0.015), in the heel
+ * of the hand where the forearm meets it (the probe's closest gap to the arm surface is
+ * 0.4 mm, so it reads held, not floating). That stands the barrel 61.4° above the pad at
+ * T9.5 — the art director's ~62° — with penBack y 0.877 / 0.880 / 0.896 at T 9.0 / 9.5 / 11.8
+ * (ask ≥ 0.87), and it clears the mitten's silhouette from K1: measured on the red/green
+ * material probe in kitC K1 at 1440×900, see the fig4 hand-off.
+ */
+export const PEN_AXIS = new THREE.Vector3(-0.0996, -0.5649, 0.8192).normalize();
+
 export interface Accessory {
   mesh: THREE.Mesh;
   slot: Slot;
   bone: THREE.Object3D;
 }
 
-const hairShape = (): THREE.Shape => {
+/** A closed (z, y) profile as a THREE.Shape in shape-space (x = z, y = y). */
+const profileShape = (pts: ReadonlyArray<readonly [number, number]>): THREE.Shape => {
   const s = new THREE.Shape();
-  s.moveTo(HAIR_PROFILE[0][0], HAIR_PROFILE[0][1]);
-  for (let i = 1; i < HAIR_PROFILE.length; i += 1) s.lineTo(HAIR_PROFILE[i][0], HAIR_PROFILE[i][1]);
+  s.moveTo(pts[0][0], pts[0][1]);
+  for (let i = 1; i < pts.length; i += 1) s.lineTo(pts[i][0], pts[i][1]);
   s.closePath();
   return s;
 };
 
-/** The bob. Extruded along +Z then re-centred, so it straddles the head symmetrically. */
-export function hairMesh(): THREE.Mesh {
-  const g = new THREE.ExtrudeGeometry(hairShape(), { depth: HAIR_THICK, bevelEnabled: false, curveSegments: 1 });
-  g.translate(0, 0, -HAIR_THICK / 2);
+/**
+ * Extrude a side profile along X between `x0` and `x1`. Shape space is (z, y); ExtrudeGeometry
+ * extrudes along shape +Z, and a −90° turn about Y sends shape-x to world +Z and the extrusion
+ * to world −X. With `chamfer`, the two side faces are inset by it and joined to the walls by a
+ * 45° chamfer, so the walls stay exactly on the authored profile.
+ */
+function sideExtrude(
+  pts: ReadonlyArray<readonly [number, number]>, x0: number, x1: number, chamfer: number,
+): THREE.BufferGeometry {
+  const width = x1 - x0;
+  const depth = width - 2 * chamfer;
+  const g = new THREE.ExtrudeGeometry(profileShape(pts), chamfer > 0 ? {
+    depth, bevelEnabled: true, bevelThickness: chamfer, bevelSize: chamfer, bevelOffset: -chamfer,
+    bevelSegments: 1, curveSegments: 1,
+  } : { depth, bevelEnabled: false, curveSegments: 1 });
+  g.translate(0, 0, -depth / 2);
+  g.rotateY(-Math.PI / 2);
+  g.translate((x0 + x1) / 2, 0, 0);
+  g.deleteAttribute('uv');
+  return g;
+}
+
+/** Push a triangle with its winding turned so its normal faces `ref`. */
+function triOut(pos: number[], idx: number[], p0: THREE.Vector3, p1: THREE.Vector3, p2: THREE.Vector3, ref: THREE.Vector3) {
+  const n = p1.clone().sub(p0).cross(p2.clone().sub(p0));
+  if (n.lengthSq() < 1e-16) return;
+  const base = pos.length / 3;
+  const pts = n.dot(ref) >= 0 ? [p0, p1, p2] : [p0, p2, p1];
+  for (const p of pts) pos.push(p.x, p.y, p.z);
+  idx.push(base, base + 1, base + 2);
+}
+
+/**
+ * The Caller's bob (ERRATA 20:25): the shell, its crown fan, and the rim strips that close the
+ * hem, the fringe and the two ear-plane cuts back to the head. One flat-shaded geometry.
+ */
+export function hairMesh(sides = HEAD_SIDES): THREE.Mesh {
+  const rings = shellRings(sides);
+  const fi = rings.findIndex((r) => r.t === FRINGE_T);
+  const half = sides / 2;
+  const pos: number[] = [];
+  const idx: number[] = [];
+  const P = (j: number, k: number) => shellPoint(rings[j], k, sides);
+  const I = (j: number, k: number) => headInner(rings[j].y, k, sides);
+  const radial = (a: THREE.Vector3, b: THREE.Vector3, c: THREE.Vector3) => {
+    const m = a.clone().add(b).add(c).multiplyScalar(1 / 3);
+    return new THREE.Vector3(m.x, 0, m.z);
+  };
+  // The shell: the back half (faces k ≥ n/2) from the hem up, the front half from the fringe.
+  for (let j = 0; j + 1 < rings.length; j += 1) {
+    for (let k = 0; k < sides; k += 1) {
+      const front = k < half;
+      if (front && j < fi) continue;
+      const a = P(j, k); const b = P(j, k + 1); const c = P(j + 1, k); const d = P(j + 1, k + 1);
+      triOut(pos, idx, a, c, b, radial(a, b, c));
+      triOut(pos, idx, b, c, d, radial(b, c, d));
+    }
+  }
+  // The crown: the head's raised fan.
+  const top = rings.length - 1;
+  const apex = shellApex(sides);
+  for (let k = 0; k < sides; k += 1) triOut(pos, idx, P(top, k), P(top, k + 1), apex, new THREE.Vector3(0, 1, 0));
+  // Rims. The hem (back half of ring 0) and the fringe (front half of the fringe ring) face down.
+  const down = new THREE.Vector3(0, -1, 0);
+  for (let k = half; k < sides; k += 1) {
+    triOut(pos, idx, P(0, k), P(0, k + 1), I(0, k + 1), down);
+    triOut(pos, idx, P(0, k), I(0, k + 1), I(0, k), down);
+  }
+  for (let k = 0; k < half; k += 1) {
+    triOut(pos, idx, P(fi, k), P(fi, k + 1), I(fi, k + 1), down);
+    triOut(pos, idx, P(fi, k), I(fi, k + 1), I(fi, k), down);
+  }
+  // The ear-plane cuts, hem to fringe, at k 0 (+X) and k n/2 (−X): the back half's front face.
+  const fwd = new THREE.Vector3(0, 0, 1);
+  for (const k of [0, half]) {
+    for (let j = 0; j < fi; j += 1) {
+      triOut(pos, idx, P(j, k), P(j + 1, k), I(j + 1, k), fwd);
+      triOut(pos, idx, P(j, k), I(j + 1, k), I(j, k), fwd);
+    }
+  }
+  const g = flatIndexed(pos, idx.map((_, i) => i));
+  g.name = 'hair';
+  const mesh = new THREE.Mesh(g);
+  mesh.name = 'hair';
+  return mesh;
+}
+
+/** The Auditor's crop: one chamfered slab, `CROP_THICK` wide. */
+export function cropMesh(): THREE.Mesh {
+  const g = sideExtrude(CROP_PROFILE, -CROP_THICK / 2, CROP_THICK / 2, HAIR_CHAMFER);
   g.name = 'hair';
   const mesh = new THREE.Mesh(g);
   mesh.name = 'hair';
@@ -100,28 +328,116 @@ export function hairMesh(): THREE.Mesh {
 export function cupMesh(side: 1 | -1): THREE.Mesh {
   const g = new THREE.CylinderGeometry(CUP.r, CUP.r, CUP.h, 10, 1);
   g.rotateZ(Math.PI / 2);                 // the cylinder's axis is +Y by default
-  g.translate(CUP.x * side, CUP.y, 0);
+  g.translate(cupCentreX() * side, CUP.y, 0);
   const mesh = new THREE.Mesh(g);
   mesh.name = `cup${side > 0 ? 'L' : 'R'}`;
   return mesh;
 }
 
-/** The band: a half torus over the crown, in the head's own XY plane. */
-export function bandMesh(): THREE.Mesh {
-  const g = new THREE.TorusGeometry(BAND.major, BAND.tube, 6, 12, Math.PI);
-  g.rotateY(Math.PI / 2);
-  g.translate(0, CUP.y, 0);
+/**
+ * ERRATA 20:25's band path, in the head's z 0 plane: up the shell's +X ridge from ear height,
+ * over the crown fan's apex, down the −X ridge — every point `proud` metres out along the
+ * ridge's own outward normal (mitred at the corners). The fringe ring is skipped (it sits 2 mm
+ * above the 4/6 ring and would only add a kink).
+ */
+export function bandPath(proud: number, fromY: number = CUP.y, sides = HEAD_SIDES): THREE.Vector3[] {
+  const rings = shellRings(sides).filter((r) => r.y > fromY + 0.02 && r.t !== FRINGE_T);
+  const halfPts = [
+    new THREE.Vector3(shellRidgeX(fromY, sides), fromY, 0),
+    ...rings.map((r) => new THREE.Vector3(r.rx, r.y, 0)),
+    shellApex(sides),
+  ];
+  const pts = [...halfPts, ...halfPts.slice(0, -1).reverse().map((p) => new THREE.Vector3(-p.x, p.y, 0))];
+  const out: THREE.Vector3[] = [];
+  const nrm = (a: THREE.Vector3, b: THREE.Vector3) => {
+    const d = b.clone().sub(a).normalize();
+    const n = new THREE.Vector3(d.y, -d.x, 0);
+    const mid = a.clone().add(b).multiplyScalar(0.5);
+    return n.dot(mid) < 0 ? n.negate() : n;
+  };
+  for (let i = 0; i < pts.length; i += 1) {
+    const nA = i > 0 ? nrm(pts[i - 1], pts[i]) : null;
+    const nB = i + 1 < pts.length ? nrm(pts[i], pts[i + 1]) : null;
+    let n: THREE.Vector3;
+    if (nA && nB) {
+      const bis = nA.clone().add(nB).normalize();
+      n = bis.multiplyScalar(1 / Math.max(bis.dot(nA), 0.2));      // mitre
+    } else n = (nA ?? nB)!.clone();
+    out.push(pts[i].clone().addScaledVector(n, proud));
+  }
+  return out;
+}
+
+/**
+ * The band (ERRATA 20:25): a hex tube, §2.3's tube r 0.012, swept along `bandPath` at the
+ * shell's radius + 1 mm, ends closed. Its two ends run down into the cups.
+ *
+ * fig4 (the round-2 art pass's POLISH: "the band end pokes past the cup as a spike about
+ * 3 CSS px long at K1"): the path's end points were the ridge + 1 mm at ear height, 2 mm
+ * OUTSIDE the cup's inner face, so the end ring's inner vertices (r 0.012 about it) sat in
+ * the 3 mm gap between the shell's hex faces and the sunk cup, outside both. The ends are now
+ * the cups' own centres (`cupCentreX`, `CUP.y`), on the cup's centre plane as the art pass
+ * asked, and every vertex of the end ring lies inside the cup cylinder (`figure.test.ts`).
+ * `bandPath` itself — the crest score's path too — is unchanged.
+ */
+export function bandMesh(sides = HEAD_SIDES): THREE.Mesh {
+  const path = bandPath(BAND.proud, CUP.y, sides);
+  path[0] = new THREE.Vector3(cupCentreX(), CUP.y, 0);
+  path[path.length - 1] = new THREE.Vector3(-cupCentreX(), CUP.y, 0);
+  const pos: number[] = [];
+  const idx: number[] = [];
+  const Z = new THREE.Vector3(0, 0, 1);
+  const ringAt = (i: number): THREE.Vector3[] => {
+    const a = path[Math.max(i - 1, 0)];
+    const b = path[Math.min(i + 1, path.length - 1)];
+    const t = b.clone().sub(a).normalize();
+    const n = new THREE.Vector3(t.y, -t.x, 0);
+    if (n.dot(path[i]) < 0) n.negate();
+    return Array.from({ length: 6 }, (_, k) => {
+      const ang = (k / 6) * Math.PI * 2;
+      return path[i].clone().addScaledVector(n, Math.cos(ang) * BAND.tube).addScaledVector(Z, Math.sin(ang) * BAND.tube);
+    });
+  };
+  const rs = path.map((_, i) => ringAt(i));
+  for (let i = 0; i + 1 < rs.length; i += 1) {
+    const mid = path[i].clone().add(path[i + 1]).multiplyScalar(0.5);
+    for (let k = 0; k < 6; k += 1) {
+      const a = rs[i][k]; const b = rs[i][(k + 1) % 6]; const c = rs[i + 1][k]; const d = rs[i + 1][(k + 1) % 6];
+      triOut(pos, idx, a, c, b, a.clone().add(b).add(c).multiplyScalar(1 / 3).sub(mid));
+      triOut(pos, idx, b, c, d, b.clone().add(c).add(d).multiplyScalar(1 / 3).sub(mid));
+    }
+  }
+  for (const [i, j] of [[0, 1], [path.length - 1, path.length - 2]] as const) {
+    const out = path[i].clone().sub(path[j]);
+    for (let k = 0; k < 6; k += 1) triOut(pos, idx, rs[i][k], rs[i][(k + 1) % 6], path[i], out);
+  }
+  const g = flatIndexed(pos, idx.map((_, i) => i));
+  g.name = 'band';
   const mesh = new THREE.Mesh(g);
   mesh.name = 'band';
   return mesh;
 }
 
 /**
- * The eyeshade visor: a truncated cone RING (a band around the head, inner 0.082 to outer
- * 0.104, 0.044 tall) plus the brim, a plate projecting 0.100 forward over the front 180° and
- * tilted 15° down. Built by hand rather than from a LatheGeometry so the brim's underside and
- * its rim are real faces and the 65° edge pass finds the brim's front edge — §2.3's first
- * Auditor score line.
+ * Flat-shaded indexed geometry from a triangle soup: every face gets its own three vertices
+ * (so `computeVertexNormals` gives the face normal) and a trivial index (so `hardEdges`, which
+ * welds by position, can still measure each edge's dihedral).
+ */
+function flatIndexed(pos: number[], idx: number[]): THREE.BufferGeometry {
+  const out: number[] = [];
+  for (const i of idx) out.push(pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]);
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(out, 3));
+  g.setIndex(Array.from({ length: idx.length }, (_, i) => i));
+  g.computeVertexNormals();
+  return g;
+}
+
+/**
+ * The eyeshade visor, about the head centre: a ring band (inner 0.082, outer 0.104) from
+ * y +0.085 to +0.129, and a brim off the band's bottom edge over the FRONT half — bearing
+ * a ∈ [0, π] with z = sin a ≥ 0, centred on +Z (the first build ran −π/2 → π/2, which centres
+ * on +X and stuck the brim out of his left ear) — tilted 15° down, 4 mm of card.
  */
 export function visorMesh(): THREE.Mesh {
   const seg = 16;
@@ -129,7 +445,6 @@ export function visorMesh(): THREE.Mesh {
   const idx: number[] = [];
   const push = (x: number, y: number, z: number) => { pos.push(x, y, z); return pos.length / 3 - 1; };
 
-  // The band: four rings of `seg` points — outer top/bottom and inner top/bottom.
   const ring = (r: number, y: number): number[] => {
     const ids: number[] = [];
     for (let i = 0; i < seg; i += 1) {
@@ -138,11 +453,12 @@ export function visorMesh(): THREE.Mesh {
     }
     return ids;
   };
-  const h = VISOR.height / 2;
-  const ot = ring(VISOR.outer, h);
-  const ob = ring(VISOR.outer, -h);
-  const it = ring(VISOR.inner, h);
-  const ib = ring(VISOR.inner, -h);
+  const yT = VISOR.topY;
+  const yB = VISOR.bottomY;
+  const ot = ring(VISOR.outer, yT);
+  const ob = ring(VISOR.outer, yB);
+  const it = ring(VISOR.inner, yT);
+  const ib = ring(VISOR.inner, yB);
   const quad = (a: number, b: number, c: number, d: number) => { idx.push(a, b, c, a, c, d); };
   for (let i = 0; i < seg; i += 1) {
     const j = (i + 1) % seg;
@@ -152,33 +468,32 @@ export function visorMesh(): THREE.Mesh {
     quad(ob[i], ib[i], ib[j], ob[j]);       // bottom annulus
   }
 
-  // The brim: the front half, swept out to outer + 0.100 and dropped by the 15° tilt.
-  const bs = 8;
+  const bs = 10;
   const tilt = Math.tan(VISOR.tiltDeg * DEG);
   const inner: number[] = [];
   const outer: number[] = [];
   const innerU: number[] = [];
   const outerU: number[] = [];
-  const thick = 0.004;                      // the brim is 4 mm of card
   for (let i = 0; i <= bs; i += 1) {
-    const a = -Math.PI / 2 + (i / bs) * Math.PI;   // the front 180°, centred on +Z
+    const a = (i / bs) * Math.PI;
     const cx = Math.cos(a); const cz = Math.sin(a);
-    const r0 = VISOR.outer; const r1 = VISOR.outer + VISOR.brim;
-    inner.push(push(cx * r0, -h, cz * r0));
-    outer.push(push(cx * r1, -h - VISOR.brim * tilt, cz * r1));
-    innerU.push(push(cx * r0, -h - thick, cz * r0));
-    outerU.push(push(cx * r1, -h - VISOR.brim * tilt - thick, cz * r1));
+    const r0 = VISOR.outer;
+    const w = brimWidth(a);
+    const r1 = r0 + w;
+    inner.push(push(cx * r0, yB, cz * r0));
+    outer.push(push(cx * r1, yB - w * tilt, cz * r1));
+    innerU.push(push(cx * r0, yB - VISOR.thick, cz * r0));
+    outerU.push(push(cx * r1, yB - w * tilt - VISOR.thick, cz * r1));
   }
   for (let i = 0; i < bs; i += 1) {
     quad(inner[i], outer[i], outer[i + 1], inner[i + 1]);         // brim top
     quad(innerU[i + 1], outerU[i + 1], outerU[i], innerU[i]);     // brim underside
     quad(outer[i], outerU[i], outerU[i + 1], outer[i + 1]);       // brim front rim
   }
+  quad(inner[0], innerU[0], outerU[0], outer[0]);                 // the two brim ends
+  quad(inner[bs], outer[bs], outerU[bs], innerU[bs]);
 
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  g.setIndex(idx);
-  g.computeVertexNormals();
+  const g = flatIndexed(pos, idx);
   g.name = 'visor';
   const mesh = new THREE.Mesh(g);
   mesh.name = 'visor';
@@ -228,5 +543,55 @@ export function pencilMesh(): THREE.Mesh {
   g.name = 'pencil';
   const mesh = new THREE.Mesh(g);
   mesh.name = 'pencil';
+  return mesh;
+}
+
+/** The rotation that takes +Y onto `PEN_AXIS`, so a Y-axis cylinder lies along the pen. */
+const penFrame = (): THREE.Quaternion => new THREE.Quaternion()
+  .setFromUnitVectors(new THREE.Vector3(0, 1, 0), PEN_AXIS);
+
+/**
+ * §1.3's pen barrel, in the `handR.pen` socket's frame: a 6-sided prism r 0.0045 and a 12 mm
+ * ballpoint cone, 0.14 m in all, the cone's point EXACTLY at the socket origin.
+ */
+export function penMesh(): THREE.Mesh {
+  const barrelLen = PEN.len - PEN.cone;
+  const barrel = new THREE.CylinderGeometry(PEN.r, PEN.r, barrelLen, 6, 1);
+  barrel.translate(0, -(PEN.cone + barrelLen / 2), 0);       // +Y toward the tip, tip at 0
+  const cone = new THREE.CylinderGeometry(PEN.r, 0.0006, PEN.cone, 6, 1);
+  cone.rotateX(Math.PI);                                       // wide end back, point forward
+  cone.translate(0, -PEN.cone / 2, 0);
+  const parts = [barrel.toNonIndexed(), cone.toNonIndexed()];
+  for (const p of parts) p.deleteAttribute('uv');
+  const merged = mergeGeometries(parts, false)!;
+  barrel.dispose(); cone.dispose(); for (const p of parts) p.dispose();
+  merged.applyQuaternion(penFrame());
+  // Re-index trivially so the 65° edge pass can weld and measure it (see `flatIndexed`).
+  merged.setIndex(Array.from({ length: merged.getAttribute('position').count }, (_, i) => i));
+  merged.computeVertexNormals();
+  merged.name = 'pen';
+  const mesh = new THREE.Mesh(merged);
+  mesh.name = 'pen';
+  return mesh;
+}
+
+/**
+ * The pen's highlighter clip: 0.030 × 0.006, 1.5 mm proud, 0.02 m from the back end. fig4: at
+ * 0.004 wide its own 1.2 px outlines covered it at K1 and dpr 1.
+ */
+export function penClipMesh(): THREE.Mesh {
+  const g = new THREE.BoxGeometry(PEN.clipW, PEN.clipLen, 0.0015);
+  // Centre 0.02 m + half the clip from the back end. A three hex cylinder has a VERTEX ridge
+  // on ±Z, so the clip sits r + half its thickness out on one of them. fig4: the +Z ridge.
+  // Under `penFrame` it is the one that faces K1 — the camera's direction, resolved across the
+  // barrel, is 176° from the −Z ridge the clip sat on before, which is why the old clip read
+  // 0 px even with the arm hidden.
+  const fromTip = PEN.len - PEN.clipFromBack - PEN.clipLen / 2;
+  g.translate(0, -fromTip, PEN.r + 0.00075);
+  g.applyQuaternion(penFrame());
+  g.deleteAttribute('uv');
+  g.name = 'penClip';
+  const mesh = new THREE.Mesh(g);
+  mesh.name = 'penClip';
   return mesh;
 }

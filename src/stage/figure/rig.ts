@@ -18,7 +18,7 @@
  */
 import * as THREE from 'three';
 import type { BoneName, FigureSpec, SocketName, Vec3 } from '../types';
-import { PELVIS_SEATED_Y, REST_OFFSET, SEGMENT, radiusAt } from './cast';
+import { PELVIS_SEATED_Y, REST_OFFSET, SEGMENT, boneRadiusAt } from './cast';
 
 export const DEG = Math.PI / 180;
 
@@ -64,10 +64,19 @@ export const CHAIN_NAMES = Object.keys(CHAINS) as ChainName[];
  * value was a placeholder in the stub's own words ("what is missing is the SKIN … and the
  * IK"); §2.6 states the offset outright and the 4 mm pen accept is measured through it.
  */
+/**
+ * fig2: `head.eyes` and `head.ear.R` are CENTRE-relative, like every other head-local number
+ * in §2.3 (see `accessories.ts`' header): the bone origin is the chin, so §2.2's "+0.06 y"
+ * read from it put the eyes on the jaw, and the stub's ear at y 0.04 put the Auditor's pencil
+ * on his jawline. Both now sit about `HEAD_CENTRE_Y`. The ear is moved out to clear his crop
+ * (0.081 half-width) and down to clear the visor ring's bottom (+0.085). Neither socket is
+ * read outside `figure/*` (grepped: `head.ear.R` and `head.eyes` appear only in `types.ts`'s
+ * union and the stub); `head.top`, the crown, was already right and does not move.
+ */
 export const SOCKET: Record<SocketName, { bone: BoneName; at: Vec3 }> = {
   'head.top': { bone: 'head', at: [0, 0.24, 0] },
-  'head.eyes': { bone: 'head', at: [0, 0.06, 0.08] },
-  'head.ear.R': { bone: 'head', at: [-0.085, 0.04, 0] },
+  'head.eyes': { bone: 'head', at: [0, 0.11 + 0.06, 0.08] },
+  'head.ear.R': { bone: 'head', at: [-0.082, 0.11 + 0.066, -0.012] },
   'handR.pen': { bone: 'handR', at: [0, -0.02, 0.13] },
   'handR.phone': { bone: 'handR', at: [0, -0.09, 0.03] },
   'handL.mug': { bone: 'handL', at: [0, -0.09, 0.03] },
@@ -166,7 +175,7 @@ export function createRig(spec: FigureSpec): Rig {
     ringRadius(bone, t) {
       const r = spec.rings[bone];
       if (!r) throw new Error(`figure(${spec.id}): spec.rings has no row for '${bone}'`);
-      return radiusAt(r, t);
+      return boneRadiusAt(bone, r, t);
     },
   };
 }
