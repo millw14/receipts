@@ -1641,10 +1641,24 @@ export default async function createWorld(opts: WorldOpts): Promise<World> {
       const cy = (ay + by) / 2;
 
       // One device-pixel step along the normal, 2 × reach + 1 taps.
+      /*
+       * EVERY TAP HAS TO BE INSIDE THE FRAME, AND A SCAN THAT IS NOT IS DROPPED.
+       *
+       * ADDED 2026-12-03. `readRect` CLAMPS its rect into the drawing buffer rather than
+       * failing, which is right for a swatch and silently wrong here: a scan that has run
+       * off the frame reads the same clamped pixel fifteen times, the baseline ramp is
+       * flat, every tap matches it, and the coverage integral comes out **0.0** — a
+       * confident, perfectly reproducible reading of "there is no outline here". Accept (5)
+       * was passing at 1440 × 900 and reading propMean 0 at 1920 × 1080 for exactly this
+       * reason: the lab's prop edge is the cube's TOP edge, and 1920 × 1080 is the tighter
+       * vertical field of the two artboards, so that edge is above the viewport. A missing
+       * measurement must read NaN, not a number that happens to be far from the target.
+       */
       const vals: number[][] = [];
       for (let k = -reach; k <= reach; k += 1) {
         const sx = cx + nx * k;
         const sy = cy + ny * k;
+        if (sx < 0 || sy < 0 || sx >= cssW * dpr || sy >= cssH * dpr) { vals.length = 0; break; }
         const p = readRect(sx / dpr, sy / dpr, 1 / dpr, 1 / dpr, k === -reach);
         if (!p) { vals.length = 0; break; }
         vals.push([p.buf[0], p.buf[1], p.buf[2]]);

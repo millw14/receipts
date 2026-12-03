@@ -58,6 +58,16 @@
  *     DPR 1.8 and at DPR 1. Filed with core as a REQUESTS line, because only one of the two
  *     can be right.
  *
+ *     RULED 2026-12-03 (ERRATA, orchestrator): THE 4× MSAA STAYS, as a recorded deviation
+ *     against §9.3 with a MEASURED trigger. The two halves of mechanism 9 have to land
+ *     together or the look breaks, and this file implements only the first — the hard
+ *     discard, no alpha feather — so flipping `antialias` to false today would leave every
+ *     outline aliasing instead of anti-aliasing itself. `qa` owns the flip in Wave 4 and it
+ *     is gated on §9's fps targets being measurably missed, not on taste. The three changes
+ *     below stay unmade until then, and nothing in this tree may assume SAMPLES is 0: a
+ *     1.1 px outline's coverage quantises to quarter pixels under 4×, which is why accept
+ *     (5) is 61 perpendicular scans and their mean rather than one scan.
+ *
  *     If core sets `antialias: false`, this file needs three changes and they are not made
  *     in advance, because under MSAA they would narrow every outline by double-counting
  *     coverage: (a) a `uFeather` uniform, written from `renderer.getContext()
