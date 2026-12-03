@@ -12,15 +12,34 @@
  *   phase       data                                         when
  *   loading     INTRO_FALLBACK (slot 0 → printed as dashes)   before the first poll lands; SSR
  *   live        the response                                  the server read upstream
- *   cache       the response, or the last good values         the server served a cached read,
- *                                                             or ONE client poll failed
- *   fallback    the response, or INTRO_FALLBACK's values      the server's upstreams are dead,
- *                                                             or TWO client polls failed in a row
- *                                                             after a good one (§5.8 rule 2)
+ *   cache       the response, or the last good values         Phoenix missed and the server held
+ *                                                             its last live read, or ONE client
+ *                                                             poll failed
+ *   fallback    the response, or INTRO_FALLBACK's values      the server has no live read to stand
+ *                                                             on, or TWO client polls failed in a
+ *                                                             row after a good one (§5.8 rule 2)
  *   error       INTRO_FALLBACK                                every poll so far failed: the page
  *                                                             has never reached /api/intro
  *
  * `?shot` issues NO fetch and pins INTRO_SHOT (§5.8 rule 4), so acceptance stills are stable.
+ *
+ * THE SOL MARK IS NOT `data.solMark` (ERRATA 2026-12-03 19:10). The product never prints a price it
+ * did not read live, so every consumer asks `markOf(feed)`, never the payload:
+ *
+ *   phase      markOf               printed as
+ *   live       the live mark         the figure, in ink
+ *   cache      the LAST live mark    the figure in --r-ink-2 + a STALE tag; a dash if no live
+ *                                    answer has landed yet
+ *   fallback   —                     a dash (DotoNum's absent state)
+ *   error      —                     a dash
+ *   loading    —                     a dash
+ *
+ * `liveMark` is the last mark a `live` ANSWER carried. A `cache` answer's own `solMark` is never
+ * adopted — the server's word for "cache" is not a live read on this page — and a fallback (two
+ * missed polls, or the server's own) forgets it, so a stale figure cannot outlive the break.
+ * `INTRO_SHOT` is labelled `fallback`, so `?shot` stills print the dash too; the illustrative beat
+ * numbers derive from `markOf(feed).value ?? INTRO_FALLBACK.solMark` and print under
+ * "ILLUSTRATIVE CALL", which is the one place a made-up mark is allowed to stand.
  *
  * TWO CADENCES (§5.8): slot and mark adopt every poll; `featuredId` and `top5` adopt at most
  * every 30 s, so a leaderboard row does not reshuffle under a reader's eye; `ridge` adopts from
@@ -45,6 +64,25 @@ export interface IntroFeed {
   failures: number;
   /** Polls attempted. */
   polls: number;
+  /**
+   * The last SOL mark a `live` answer carried, or null: before one has landed, and again after any
+   * fallback. The only number a SOL mark may print (read it through `markOf`).
+   */
+  liveMark: number | null;
+}
+
+/** What a SOL mark prints: a live figure, the last live figure tagged STALE, or the absent dash. */
+export interface MarkRead {
+  value: number | null;
+  state: 'live' | 'stale' | 'absent';
+}
+
+/** ERRATA 19:10: the one way any consumer reads the SOL mark out of the feed. */
+export function markOf(feed: IntroFeed): MarkRead {
+  if (feed.liveMark === null) return { value: null, state: 'absent' };
+  if (feed.phase === 'live') return { value: feed.liveMark, state: 'live' };
+  if (feed.phase === 'cache') return { value: feed.liveMark, state: 'stale' };
+  return { value: null, state: 'absent' };
 }
 
 export const INTRO_URL = '/api/intro';
@@ -58,6 +96,7 @@ export const INITIAL_FEED: IntroFeed = Object.freeze({
   okAt: null,
   failures: 0,
   polls: 0,
+  liveMark: null,
 }) as IntroFeed;
 
 // ---------------------------------------------------------------------------
@@ -65,6 +104,7 @@ export const INITIAL_FEED: IntroFeed = Object.freeze({
 // ---------------------------------------------------------------------------
 
 const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+const isPrice = (v: unknown): v is number => isNum(v) && v > 0;
 
 /** A response is adopted only if every field the intro prints is the right type. */
 export function parseIntro(v: unknown): IntroData | null {
@@ -110,8 +150,15 @@ export function reduceFeed(
       top5: adoptSlow ? res.top5 : prev.data.top5,
       ridge,
     };
+    // Only a `live` answer writes the mark; `cache` keeps the page's own last live one; a fallback
+    // forgets it (ERRATA 19:10).
+    const liveMark = res.source === 'live'
+      ? (isPrice(res.solMark) ? res.solMark : null)
+      : res.source === 'cache' ? prev.liveMark : null;
+    // A `live` label on a non-price cannot print as live.
+    const phase: IntroPhase = res.source === 'live' && liveMark === null ? 'fallback' : res.source;
     return {
-      feed: { data, phase: res.source, okAt: ctx.now, failures: 0, polls },
+      feed: { data, phase, okAt: ctx.now, failures: 0, polls, liveMark },
       slowAt: adoptSlow ? ctx.now : ctx.slowAt,
       ridge,
     };
@@ -119,10 +166,10 @@ export function reduceFeed(
   const failures = prev.failures + 1;
   if (prev.okAt === null) {
     // Never reached the server: print the absent state honestly.
-    return { feed: { data: INTRO_FALLBACK, phase: 'error', okAt: null, failures, polls }, slowAt: ctx.slowAt, ridge: ctx.ridge };
+    return { feed: { data: INTRO_FALLBACK, phase: 'error', okAt: null, failures, polls, liveMark: null }, slowAt: ctx.slowAt, ridge: ctx.ridge };
   }
   if (failures === 1) {
-    // One miss: keep the last good values, say they are not fresh.
+    // One miss: keep the last good values, say they are not fresh. The last live mark holds, STALE.
     return { feed: { ...prev, data: { ...prev.data, source: 'cache' }, phase: 'cache', failures, polls }, slowAt: ctx.slowAt, ridge: ctx.ridge };
   }
   // §5.8 rule 2: two in a row revert to the fallback values; the horizon keeps its shape.
@@ -133,6 +180,7 @@ export function reduceFeed(
       okAt: prev.okAt,
       failures,
       polls,
+      liveMark: null,
     },
     slowAt: ctx.slowAt,
     ridge: ctx.ridge,
@@ -236,7 +284,7 @@ export function startIntroFeed(o: FeedOptions = {}): () => void {
     const shot = o.shot ?? (typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('shot'));
     if (shot) {
       pinned = true;
-      setFeed({ data: INTRO_SHOT, phase: INTRO_SHOT.source, okAt: null, failures: 0, polls: 0 });
+      setFeed({ data: INTRO_SHOT, phase: INTRO_SHOT.source, okAt: null, failures: 0, polls: 0, liveMark: null });
     } else if (!pinned) {
       document.addEventListener('visibilitychange', onVisible);
       schedule(0);

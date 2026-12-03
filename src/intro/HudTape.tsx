@@ -24,6 +24,13 @@
  * value lands. The printed slot never runs backwards: an interpolation one slot ahead of the next
  * poll holds until the chain catches up.
  *
+ * THE MARK IS `markOf(feed)` (ERRATA 2026-12-03 19:10), never `data.solMark`: the live figure under
+ * LIVE, the last live figure in --r-ink-2 under the STALE chip (`copy.chip.cache`), and DotoNum's
+ * absent dashes otherwise — before the first live answer, under any fallback, and under `?shot` —
+ * beside a SYNC, FALLBACK or OFFLINE chip, never STALE: a dash is not a stale figure.
+ * The crosshair's price band and the LOCKED clone hang off the same value, so neither can print a
+ * figure the tape would not.
+ *
  * Every number is a `DotoNum`. The crosshair price is the one exception in form, not in source: it
  * changes every frame, so it is written imperatively with DotoNum's own `splitDotoNum` /
  * `joinDotoRuns`, which is exactly the string DotoNum prints below 18 px.
@@ -33,7 +40,7 @@ import { DotoNum, joinDotoRuns, splitDotoNum } from '@/design/DotoNum';
 import type { FrameState } from '@/stage/types';
 import { useFrame } from './useDirector';
 import {
-  type IntroFeed, type IntroPhase, startIntroFeed, useIntroFeedPassive,
+  type IntroFeed, type IntroPhase, markOf, startIntroFeed, useIntroFeedPassive,
 } from './useIntroData';
 import './intro.css';
 
@@ -92,7 +99,7 @@ export interface HudTapeCopy {
   /** Read aloud in place of the dashes, e.g. "Solana slot unavailable" (§7.13). */
   slotAbsent: string;
   markAbsent: string;
-  /** The chip's label per feed phase: LIVE, SYNC, CACHED, FALLBACK, OFFLINE. */
+  /** The chip's label per feed phase: LIVE, SYNC, STALE (ERRATA 19:10's tag), FALLBACK, OFFLINE. */
   chip: Record<IntroPhase, string>;
   /** `LOCKED` */
   locked: string;
@@ -179,15 +186,20 @@ export function HudTape({ side, copy, feed: pinned, crosshair, locked, inline }:
   const freezeDue = useRef(false);
   const crossOn = side === 'L' && crosshair !== false && !inline;
 
-  /** Print the live mark into the frozen slot, burn settled. False when there is no value yet. */
+  /**
+   * Print what the tape shows into the frozen slot, burn settled. False when that was the dash, not
+   * a value: the lock stays due and freezes on the first live figure. The dash is still cloned, so a
+   * lock with no mark shows the dash beside LOCKED rather than an empty gap (fallback and `?shot`
+   * print the dash since ERRATA 19:10, so this is a state a still can reach).
+   */
   const freeze = (): boolean => {
     const from = live.current;
     const to = frozen.current;
-    if (!from || !to || markRef.current === null) return false;
+    if (!from || !to) return false;
     const clone = from.cloneNode(true) as HTMLElement;
     clone.querySelectorAll('[data-burn]').forEach((n) => n.setAttribute('data-burn', 'on'));
     to.replaceChildren(...Array.from(clone.childNodes));
-    return true;
+    return markRef.current !== null;
   };
 
   const setLock = (on: boolean) => {
@@ -252,8 +264,12 @@ export function HudTape({ side, copy, feed: pinned, crosshair, locked, inline }:
   }, [crossOn]);
 
   // ---- values ------------------------------------------------------------
-  const markAbsent = phase === 'loading';
-  const mark = markAbsent ? null : data.solMark;
+  const read = markOf(feed);
+  const mark = read.value;
+  // The chip pairs with what is printed: a figure with LIVE or STALE, the dash with SYNC, FALLBACK
+  // or OFFLINE. A cache answer on a page that has no live mark to hold prints the dash, so its chip
+  // says FALLBACK rather than calling nothing stale.
+  const chipPhase: IntroPhase = phase === 'cache' && read.state === 'absent' ? 'fallback' : phase;
   useEffect(() => {
     markRef.current = mark;
     // A lock that engaged before any value had landed freezes on the first one that does.
@@ -279,6 +295,7 @@ export function HudTape({ side, copy, feed: pinned, crosshair, locked, inline }:
         className="r-hud"
         data-side={side}
         data-phase={phase}
+        data-mark={side === 'R' ? read.state : undefined}
         data-locked="0"
         data-xhair="0"
         style={style}
@@ -314,9 +331,9 @@ export function HudTape({ side, copy, feed: pinned, crosshair, locked, inline }:
                 </span>
                 <span ref={frozen} className="r-hud-frozen" />
               </span>
-              <span ref={chip} className="r-hud-chip" data-phase={phase} role="status">
+              <span ref={chip} className="r-hud-chip" data-phase={chipPhase} role="status">
                 <i className="r-hud-dot" aria-hidden="true" />
-                <span className="r-hud-chip-live">{copy.chip[phase]}</span>
+                <span className="r-hud-chip-live">{copy.chip[chipPhase]}</span>
                 <span className="r-hud-chip-lock">{copy.locked}</span>
               </span>
             </>

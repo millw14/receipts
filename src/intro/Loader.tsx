@@ -14,8 +14,11 @@
  *   SLOT {312,447,901}
  *
  * Each line stays ≥ 0.25 s; the tape feeds 0.18 s per line on `feed(3)`. The two live values are
- * `DotoNum`s (Martian below 18 px, so no Doto point). While waiting, the print head scans in
- * 0.5 s on `pen` and the LED steps every 0.6 s — two CSS clocks, unlocked from each other.
+ * `DotoNum`s (Martian below 18 px, so no Doto point). MARK prints `markOf(feed)` (ERRATA 2026-12-03
+ * 19:10): a live figure, the last live one in --r-ink-2 with `copy.stale`, or DotoNum's absent
+ * dashes — never §4.1's `{142.31}`, which is the payload's fallback constant and not a price.
+ * While waiting, the print head scans in 0.5 s on `pen` and the LED steps every 0.6 s — two CSS
+ * clocks, unlocked from each other.
  *
  * EXIT (T0 = all lines printed AND `registry.all()` AND the caller's `gate`, the first
  * `stage:render`), times from `LOADER_EXIT`:
@@ -38,7 +41,7 @@ import type { LoadLine, LoadRegistry } from '@/stage/types';
 import { easeOf } from './eases';
 import type { PaperWindowEngine } from './paperWindow';
 import { CLOSED_Y } from './paperWindow';
-import { useIntroFeed } from './useIntroData';
+import { markOf, useIntroFeed } from './useIntroData';
 import './intro.css';
 
 /** §4.1's exit table, seconds after T0. */
@@ -70,6 +73,8 @@ export interface LoaderCopy {
   status: string;
   markAbsent: string;
   slotAbsent: string;
+  /** The tag after a held (cache) mark: `STALE` (ERRATA 19:10). */
+  stale: string;
 }
 
 export interface LoaderProps {
@@ -266,27 +271,33 @@ export function Loader({
     focusable?.focus();
   };
 
-  // A line's verdict. The data lines (CLOCK, MARK) of a held still read the live feed rather than a
-  // canned OK: a still taken while /api/intro is down must say FALLBACK (and set the fallback mark
-  // in the fallback ink), and one taken before the first poll prints dashes. `null` is "not settled
-  // yet".
+  // A line's verdict. CLOCK of a held still reads the live feed rather than a canned OK: a still
+  // taken while /api/intro is down must say FALLBACK, and one taken before the first poll prints
+  // dashes. `null` is "not settled yet". MARK's verdict is the mark itself: only a live figure is
+  // set in the live ink.
   const feedOk = feed.phase === 'live' || feed.phase === 'cache';
+  const mark = markOf(feed);
   const verdict = (r: Extract<Row, { k: 'line' }>): boolean | null => {
-    if (!hold || (r.line !== 'CLOCK' && r.line !== 'MARK')) return r.ok;
+    if (r.line === 'MARK') return feed.phase === 'loading' ? null : mark.state === 'live';
+    if (!hold || r.line !== 'CLOCK') return r.ok;
     return feed.phase === 'loading' ? null : feedOk;
   };
 
   const value = (r: Extract<Row, { k: 'line' }>, ok: boolean | null) => {
-    if (ok === null) {
-      return r.line === 'MARK'
-        ? <DotoNum value={null} frac={2} absentWhole={3} size={12} tone="ink" label={copy.markAbsent} />
-        : <DotoNum value={null} absentWhole={2} size={12} tone="ink" label={copy.status} />;
-    }
-    // MARK always prints a figure (§4.1: "fallback 142.31"); a fallback one is set in --r-ink-2
-    // through `data-ok="0"`, so the loader never stamps it in the live ink.
+    // MARK prints only what a live answer carried (ERRATA 19:10): the live figure, the last live
+    // one tagged STALE, or the dash. The payload's 142.31 is never a figure here.
     if (r.line === 'MARK') {
-      return <DotoNum value={feed.data.solMark} frac={2} absentWhole={3} size={12} tone="ink" />;
+      if (mark.value === null) {
+        return <DotoNum value={null} frac={2} absentWhole={3} size={12} tone="ink" label={copy.markAbsent} />;
+      }
+      return (
+        <>
+          <DotoNum value={mark.value} frac={2} absentWhole={3} size={12} tone="ink" />
+          {mark.state === 'stale' ? <span className="r-loader-stale">{copy.stale}</span> : null}
+        </>
+      );
     }
+    if (ok === null) return <DotoNum value={null} absentWhole={2} size={12} tone="ink" label={copy.status} />;
     return ok ? copy.ok : copy.fallback;
   };
 

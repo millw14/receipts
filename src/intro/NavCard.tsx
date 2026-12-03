@@ -3,7 +3,10 @@
  * src/intro/NavCard.tsx — the intro's nav card and its chapter index. Owner `domA`. §4.2, §7.1.
  *
  * Frame numbers come from `NAV` (tokens.ts), not literals, so this card, the hand-off skeleton and
- * the app header cannot drift. The card is paper in every chapter.
+ * the app header cannot drift. The card is paper in every chapter. Its WIDTH is the one exception:
+ * on the desktop artboard the card spans the hole's side gutters (`--r-hole-gutter`, 4 cells) at
+ * every width, uncapped by `NAV.maxW`, so its edges and the hole's are one axis (ERRATA 2026-12-03
+ * 19:15). `NAV.maxW` still caps the app header, which has no hole to align to.
  *
  *   left    the receipt logo glyph (NAV.logoGlyph) + the Doto wordmark at NAV.brandSize, ROND 40
  *   centre  HOW IT WORKS (a disclosure that opens the ①–⑤ chapter index) · PROOFS · LEADERBOARD · FAQ
