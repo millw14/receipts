@@ -14,14 +14,31 @@
  * event. `dsys`'s gate is "every glyph draws on in <= 0.6 s", which a hard-coded duration
  * would pass without proving anything.
  *
- * THE ART IS NOT core's. The names here are DESIGN §6's and the single-stroke paths are
- * placeholders from `src/stage/stub/glyphs.ts`. When `dsys` lands
- * `src/design/glyphs/paths.ts`, the integrator changes the ONE import below — nothing else on
- * this page knows where the glyphs came from. See REQUESTS for the ask that `dsys` export
- * `GLYPH_NAMES` and `GLYPH_PATHS` in this shape.
+ * THE ART IS NOT core's. The names here are DESIGN §6's and the single-stroke paths were
+ * placeholders from `src/stage/stub/glyphs.ts` until `dsys` landed the real marks.
+ * REPOINTED AT C1a (BUILD-PLAN §1 rule 11): the one import below now reads
+ * `src/design/glyphs/paths.ts` and `src/stage/stub/glyphs.ts` is deleted, so this page can no
+ * longer shadow the shipped art. `paths.ts` exports keyed records rather than the stub's row
+ * array, so the three-line adapter below rebuilds the row shape the grid renders — the
+ * `{name, group, d}` mapping `dsys` specified in its own REQUESTS line. Nothing else on this
+ * page knows where the glyphs came from.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { GLYPH_STROKE, GLYPH_VIEWBOX, STUB_GLYPHS, type StubGlyph } from '@/stage/stub/glyphs';
+import {
+  GLYPH_GROUP,
+  GLYPH_NAMES,
+  GLYPH_PATHS,
+  GLYPH_STROKE,
+  GLYPH_VIEWBOX,
+  type GlyphGroup,
+} from '@/design/glyphs/paths';
+
+interface StubGlyph { name: string; group: GlyphGroup; d: string }
+const STUB_GLYPHS: readonly StubGlyph[] = GLYPH_NAMES.map((n) => ({
+  name: n,
+  group: GLYPH_GROUP[n],
+  d: GLYPH_PATHS[n],
+}));
 
 /** DESIGN §6: marks draw at 120 px/s. One normalised run of a 24-grid glyph is ~0.33 s. */
 const DRAW_MS = 330;
@@ -138,8 +155,9 @@ export default function DevGlyphsPage() {
         </section>
       ))}
       <p style={{ opacity: 0.7 }}>
-        placeholder art from src/stage/stub/glyphs.ts — names are DESIGN §6&apos;s, strokes are not
-        the final marks. Repoint the one import when src/design/glyphs/paths.ts lands.
+        real marks from src/design/glyphs/paths.ts (dsys) — repointed at C1a; the stub art is
+        deleted. NOTE: the dashoffset run below is this page&apos;s own fixed {DRAW_MS} ms, not
+        DESIGN §6&apos;s 120 px/s rate, so drawMs measures the harness and not the art.
       </p>
     </div>
   );

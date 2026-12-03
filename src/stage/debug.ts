@@ -26,7 +26,10 @@ import { loopRunning, loopStats, resetLoopStats } from './loop';
 import { debugEnabled } from './quality';
 import type { StageImpl } from './Stage';
 import { peekStage } from './Stage';
-import { canvasFont } from './stub/textures';
+// Repointed from './stub/textures' at the C1a merge, per BUILD-PLAN §1 rule 11 and `mat`'s
+// own [to-core] REQUESTS line: `mat` accept (6) reads `__rcpt.canvasFont` and was measuring
+// the stub, not the shipped module. The stub file is deleted.
+import { canvasFont } from './textures/canvasText';
 import { keyAt } from './timeline/ladder';
 import type {
   AnchorPoint, CameraRig, ChapterId, Director, FpsReport, KeyId, Ladder, LeakReport, Patch,

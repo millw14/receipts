@@ -27,14 +27,14 @@
  */
 
 // ---- materials (owner `mat`) -------------------------------------------
-export {
-  WORLD_INK,
-  createInkPaperMaterial,
-  inkUniforms,
-  edgeLinesFor,
-  silhouetteFor,
-  setLineResolution,
-} from './materials';
+// NOT STUBS ANY MORE. `mat`'s real modules landed in the C1a commit, so
+// `src/stage/stub/materials.ts` was DELETED at merge time (BUILD-PLAN §1 rule 11) and this
+// barrel forwards to the real files. Keeping the MeshLambertMaterial placeholders would have
+// shadowed the shade law — DESIGN §1.7/§1.8 is the whole look, and a lambert stand-in passes
+// `tsc` while rendering the wrong world for every Wave 1b kit owner.
+export { WORLD_INK, createInkPaperMaterial, inkUniforms } from '../materials/InkPaperMaterial';
+export { edgeLinesFor, setLineResolution } from '../materials/EdgeLines';
+export { silhouetteFor } from '../materials/Silhouette';
 
 // ---- the prop kit (owners `kitA`, `kitB`, `kitC`) -----------------------
 export {
@@ -111,7 +111,16 @@ export { createStubMats, lambert, stubProp, stubPropNoAnchors } from './prop';
 export type { Box } from './prop';
 
 // ---- canvas text (owner `mat`, src/stage/textures/canvasText.ts) ---------
-// NOT a placeholder: DESIGN §5.10 specifies `canvasFont` completely, and `debug.ts` has to
-// expose `__rcpt.canvasFont` in Wave 0. The integrator repoints debug.ts's import.
-export { FONTS, canvasFont, ensureCanvasFonts, CANVAS_FONT_TUPLES } from './textures';
-export type { CanvasFamily } from './textures';
+// REPOINTED AT C1a (BUILD-PLAN §1 rule 11). `src/stage/stub/textures.ts` is deleted and
+// `debug.ts`'s import moved with it, which is exactly what `mat`'s own `[to-core]` REQUESTS
+// line asked for: until it moved, `mat` accept (6) exercised the stub instead of the shipped
+// module. `mat` verified the swap is a no-op for that check — the stub and the real
+// `canvasFont` return byte-identical strings on the same page.
+export {
+  FONTS,
+  canvasFont,
+  ensureCanvasFonts,
+  canvasFontsReady,
+  CANVAS_FONT_TUPLES,
+} from '../textures/canvasText';
+export type { CanvasFamily } from '../textures/canvasText';
