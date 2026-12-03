@@ -25,12 +25,16 @@
  *   plumb     drops T 24.8 -> 25.6
  *   entry     prints T 25.6 -> 26.2
  *   ribbons   rise T 27.2 -> 28.0; candle 31 snaps the target at T 31.3
- *   candles   pop from T 28.4, 0.094 path-s stagger, 40 of them
+ *   candles   pop from T 28.4, 0.0854 path-s stagger (ERRATA 12-03 18:22), 40 of them
+ *   outcome   `uOutcomeInk` 0 -> 1 over T 28.4 -> 29.4 on the candles, the finish tapes AND
+ *             the older roads (§4.8 "First green"), so the crane at T 37.2 finds them on
+ *   ticks     tick i labels candle 5i and fades in over THAT candle's pop (§1.4 "Each tick
+ *             reveals with its own candle"): tick 0 T 28.4 -> 28.65 … tick 7 T 31.389 -> 31.639
  *   result    prints T 31.5 -> 32.1
- *   ticks     T 25.4 -> 26.3 is where `revealOf('entry')` goes 0 -> 1 (kitA's measured row)
- *   outcome   older roads' inks already on by the crane, T 37.2
  */
 import { gsap } from 'gsap';
+import { STAGGER } from '@/design/tokens';
+import { CANDLE_COUNT } from '../story';
 import type { BuildWorldTimeline, IntroData, Ladder, RevealBlock, World } from '../types';
 
 type Fn = (...args: never[]) => unknown;
@@ -40,10 +44,56 @@ const call = (o: unknown, k: string, ...args: unknown[]): void => {
   ((o as Record<string, Fn>)[k] as unknown as (...a: unknown[]) => unknown)(...args);
 };
 
-/** DESIGN §1.3: 40 candles from T 28.4 at a 0.094 path-s stagger. */
+/**
+ * DESIGN §1.3: 40 candles from T 28.4, each popping over 0.25 path-s (§4.8), at
+ * `STAGGER.candle` — 0.0854 path-s by ERRATA 2026-12-03 18:22, not §4.8's 0.094. Candle 31
+ * then pops T 31.0474 → 31.2974, before the T 31.3 snap it causes, and candle 39 lands at
+ * T 31.9806 inside B4's hold.
+ */
 export const CANDLE_T0 = 28.4;
-export const CANDLE_STAGGER = 0.094;
+export const CANDLE_STAGGER = STAGGER.candle;
+/** §4.8: "each scales y from its low over 0.25 path-s". Must equal `kit/candles.ts` POP_DUR. */
+export const CANDLE_POP_DUR = 0.25;
 export const CANDLE_31_T = 31.3;
+/** The last candle's pop ends here, and so must the tween that drives `setPopped`. */
+export const CANDLE_END_T = CANDLE_T0 + CANDLE_STAGGER * (CANDLE_COUNT - 1) + CANDLE_POP_DUR;
+
+/**
+ * DESIGN §4.8, "First green": "The first green ink in the whole intro appears when candle 0
+ * pops. `uOutcomeInk` ramps 0 → 1 over T 28.4–29.4 on every outcome-coloured object,
+ * including the older roads." §3.2's crane row ("Older roads' outcome inks already on") and
+ * §4.10 ("on from T 29.4") both read off this one ramp.
+ *
+ * Until the Wave 1b-b-r polish the only driver was a 32.1 → 33.0 ramp on the CANDLES alone:
+ * through B4's whole hold (T 28.2–32.4) the chart, the ribbons and the older roads stayed the
+ * violet stand-in, and B4 had no green or red at all. Every K4 frame reviewed before then came
+ * from `_worlds/kitb.ts`'s own driver, which did this right, so no frame showed it.
+ */
+export const OUTCOME_T0 = CANDLE_T0;
+export const OUTCOME_T1 = 29.4;
+/**
+ * Every prop that carries an outcome ink, by root name. `setOutcomeInk` is on the frozen
+ * `CandlesProp`; `finishTapes` and `oldRoads` expose it beyond their contract types, so it is
+ * capability-detected like every other setter here (a world without older roads — DESIGN
+ * §9.3's mobile tier — records the skip instead of throwing).
+ */
+export const OUTCOME_PARTS = ['candles', 'finishTapes', 'oldRoads'] as const;
+
+/**
+ * DESIGN §1.4: the time ticks sit "beside every 5th candle", and "Each tick reveals with its
+ * own candle". Must equal `kit/printBlocks.ts` TICK_EVERY / TICK_COUNT (pinned by the test;
+ * not imported, so the timeline stays free of kit modules).
+ */
+export const TICK_EVERY = 5;
+export const TICK_COUNT = Math.ceil(CANDLE_COUNT / TICK_EVERY);
+/**
+ * Tick `i`'s reveal window: the pop of candle `i × TICK_EVERY`, the candle it labels. The one
+ * definition — `_worlds/kitA.ts` reads it too, so the harness and production cannot drift.
+ */
+export function tickWindow(i: number): [number, number] {
+  const t0 = CANDLE_T0 + CANDLE_STAGGER * (i * TICK_EVERY);
+  return [t0, t0 + CANDLE_POP_DUR];
+}
 
 /** DESIGN §3.2's overshoots: the gate 8 %, the board 12 %. */
 export const GATE_OVERSHOOT = 0.08;
@@ -148,8 +198,14 @@ export const buildWorldTimeline: BuildWorldTimeline = (world: World, ladder: Lad
   ramp('blocks', 'setImprint', 18.9, 19.4, (k) => call(part('blocks'), 'setImprint', 1 - k));
   reveal('imprint', 18.9, 19.4);
   reveal('entry', 25.4, 26.3);
-  reveal('ticks', 29.0, 31.0);
   reveal('result', 31.5, 32.1);
+  // The ticks are PER TICK: `setReveal('ticks', k, i)`. One unindexed ramp here used to write
+  // index 0 only (`i` defaults to 0), so ticks 1–7 never printed and the K6 aerial was missing
+  // seven of its eight time labels.
+  for (let i = 0; i < TICK_COUNT; i += 1) {
+    const [t0, t1] = tickWindow(i);
+    ramp('blocks', 'setReveal', t0, t1, (k) => call(part('blocks'), 'setReveal', 'ticks', k, i));
+  }
 
   // ---- board: rise, digits lock at 24.6, fold flat behind `4c` ------------
   ramp('board', 'setRaise', 21.0, 22.2, (k) => call(part('board'), 'setRaise', overshoot(k, BOARD_OVERSHOOT)));
@@ -163,17 +219,32 @@ export const buildWorldTimeline: BuildWorldTimeline = (world: World, ladder: Lad
   ramp('finishTapes', 'setRaise', 27.2, 28.0, (k) => call(part('finishTapes'), 'setRaise', k));
   ramp('finishTapes', 'setSnap', CANDLE_31_T, CANDLE_31_T + 0.4, (k) => call(part('finishTapes'), 'setSnap', k));
 
-  // ---- candles: 40 pops on a 0.094 path-s stagger, then the outcome inks --
+  // ---- candles: 40 pops on the STAGGER.candle stagger, then the outcome inks --
   {
     const o = part('candles');
     if (has(o, 'setPopped')) {
       const state = { T: CANDLE_T0 };
-      const t1 = CANDLE_T0 + CANDLE_STAGGER * 40;
+      // To the END of the last pop, not `T0 + 40 × stagger`: that is the 41st candle's START,
+      // 0.1646 path-s before candle 39 lands, and a finished tween holds its last value — so
+      // `setPopped` never saw a T past it and candles 38 and 39 froze part-grown for good.
+      const t1 = CANDLE_END_T;
       tl.fromTo(state, { T: CANDLE_T0 }, {
         T: t1, duration: t1 - CANDLE_T0, ease: 'none', onUpdate: () => call(o, 'setPopped', state.T),
       }, CANDLE_T0);
     } else skipped.push('candles.setPopped');
-    ramp('candles', 'setOutcomeInk', 32.1, 33.0, (k) => call(part('candles'), 'setOutcomeInk', k));
+  }
+
+  // ---- outcome inks: ONE ramp, every outcome-coloured prop (§4.8 "First green") ----
+  {
+    const live = OUTCOME_PARTS.filter((n) => has(part(n), 'setOutcomeInk'));
+    for (const n of OUTCOME_PARTS) if (!live.includes(n)) skipped.push(`${n}.setOutcomeInk`);
+    if (live.length > 0) {
+      const state = { k: 0 };
+      tl.fromTo(state, { k: 0 }, {
+        k: 1, duration: OUTCOME_T1 - OUTCOME_T0, ease: 'none',
+        onUpdate: () => { for (const n of live) call(part(n), 'setOutcomeInk', state.k); },
+      }, OUTCOME_T0);
+    }
   }
 
   // ---- the gate's counter follows the board's digits ----------------------

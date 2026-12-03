@@ -61,8 +61,19 @@ export const STAGGER = {
   line: 0.12,
   cardDeal: 0.05,
   row: 0.04,
-  /** Path-seconds, not wall-clock: the candle pops are scrubbed (§4.8). */
-  candle: 0.094,
+  /**
+   * Path-seconds, not wall-clock: the candle pops are scrubbed (§4.8). The ONE source of the
+   * candle and time-tick stagger — `kit/candles.ts`, `timeline/chapters.ts` and
+   * `_worlds/kitA.ts` import it.
+   *
+   * 0.0854, NOT §4.8's 0.094 (ERRATA 2026-12-03 18:22). Each pop runs 0.25 path-s from
+   * T 28.4 + i × stagger. At 0.094 candle 31 started at T 31.314, 14 ms AFTER the target
+   * ribbon's snap at T 31.3 that it is supposed to cause. At 0.0854 candle 31 pops
+   * T 31.0474 → 31.2974 and finishes 2.6 ms before the snap, and candle 39 finishes at
+   * T 31.9806, inside B4's hold (T 28.2 – 32.4). The snap is the fixed point because the
+   * result print (T 31.5) and the hold are timed off it.
+   */
+  candle: 0.0854,
 } as const;
 
 /**

@@ -11,7 +11,9 @@
  *
  *   1. `patch()` RENDERS synchronously and then reads the drawing buffer in the same task.
  *      The renderer is not constructed with `preserveDrawingBuffer`, so a read in a later
- *      task comes back cleared; a read right after a synchronous render is defined.
+ *      task comes back cleared; a read right after a synchronous render is defined. That
+ *      render CLEARS colour, depth and stencil first and refreshes the shadow map, because
+ *      `autoClear` is false and two reads in one task otherwise composite (see `renderNow`).
  *   2. `patch()`'s rects are `core`'s DERIVATION. DESIGN §1.8 names the seven patches and
  *      says each "is a CSS-px rect, read back from the framebuffer at the key named in its
  *      row" — but tabulates no rows and no rects. PATCH_SPECS below is the one definition,
@@ -149,11 +151,40 @@ function clampToHole(r: Rect, hole: Rect): Rect | null {
   return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
 }
 
-/** One synchronous render of the active world, so the drawing buffer is defined to read. */
-function renderNow(stage: StageImpl): World | null {
+/**
+ * One synchronous render of the active world, so the drawing buffer is defined to read — and
+ * defined as THIS frame, not this frame composited over the last one.
+ *
+ * WHY THE CLEAR IS HERE AND NOT LEFT TO THE WORLD (ERRATA 2026-12-03 18:24). `Stage.ts` sets
+ * `renderer.autoClear = false` and keeps its one colour/depth/stencil clear inside
+ * `Stage.render`, which this function bypasses. Shipped without it, a second read in the same
+ * task drew over the first frame's DEPTH: hide the printer, call `patch()` again, and the
+ * ground behind it failed the depth test against the printer that was no longer there, so the
+ * printer's pixels survived. Measured on `?world=kitA&key=K0&shot=1` at 1e63358: the census
+ * with the printer hidden was byte-identical to the census with it shown (inkPct 79.0232
+ * both). Any accept of the form "the frame with X minus the frame without X" was one
+ * `patch()` pair away from measuring nothing.
+ *
+ * WHY THE SHADOW MAP IS RE-RENDERED TOO. `shadowMap.autoUpdate` is false and only
+ * `Stage.render` sets `needsUpdate` — when T moves, not when a prop's visibility or pose does.
+ * With the clear alone, the same hidden-printer read gave inkPct 78.2762: the printer gone,
+ * its cast shadow still on the ground. With the refresh it reads 75.3424, in the same task
+ * and in a fresh one alike. A `world.setTime(T)` followed by `patch()` had the same flaw: lit
+ * by T's sun, shadowed by the previous one's. A measurement pass can afford one shadow
+ * render; a census of a frame that never existed is not affordable. On an unchanged scene the
+ * map re-renders to the same texels: the intact K0 census reads 79.0232 before and after.
+ *
+ * Exported for `debug.test.ts`, which pins the order (shadow refresh and full clear BEFORE the
+ * world draws). Without it, commenting both lines out left vitest and tsc green; only an in-page
+ * census could see the stale frame come back.
+ */
+export function renderNow(stage: Pick<StageImpl, 'active' | 'renderer'>): World | null {
   const world = stage.active;
   if (!world) return null;
-  world.render(stage.renderer);
+  const r = stage.renderer;
+  r.shadowMap.needsUpdate = true;
+  r.clear(true, true, true);
+  world.render(r);
   return world;
 }
 
@@ -215,20 +246,31 @@ function readPatch(stage: StageImpl, name: PatchName): Patch | null {
 // probe() and info()
 // ---------------------------------------------------------------------------
 
-/** The authored window state at `V`, from the ladder's own spans. */
-function windowAt(ladder: Ladder | null, V: number): WindowState {
+/**
+ * The authored window state at `V`, from the ladder's own spans.
+ *
+ * BETWEEN SPANS THE WINDOW IS WHERE THE LAST SPAN LEFT IT. A feed cut's two spans are
+ * `hold → slot` over p 0 – .45 and `slot → dest` over p .55 – 1 (ladder.ts `cutWindow`), so
+ * p .45 – .55 is the SHUT GAP, and the state there is `slot`. The first version fell through
+ * to the chapter's LAST span's `to` and reported the gap as `dest` — fully open exactly where
+ * the hole is most shut (measured under `?dom=director` at 1e63358: V 9.18778, chapter 4c,
+ * p 0.469, read `textL`). Before the first span, the state is that span's `from`.
+ */
+export function windowAt(ladder: Ladder | null, V: number): WindowState {
   if (!ladder) return 'closed';
   const s = ladder.at(V);
   const ch = ladder.chapters.find((c) => c.id === s.chapter);
-  if (!ch) return 'closed';
+  if (!ch || ch.window.length === 0) return 'closed';
+  let ended: WindowState | null = null;
   for (const span of ch.window) {
     if (V >= span.v0 && V <= span.v1) {
       const len = span.v1 - span.v0;
       const q = len <= 0 ? 1 : (V - span.v0) / len;
       return q < 0.5 ? span.from : span.to;
     }
+    if (span.v1 < V) ended = span.to;
   }
-  return ch.window[ch.window.length - 1]?.to ?? 'closed';
+  return ended ?? ch.window[0].from;
 }
 
 function countStageCanvases(): number {
@@ -288,6 +330,9 @@ function readInfo(stage: StageImpl): Probe['info'] {
   }
 
   info.reset();
+  // A clear is not a draw call, so it moves neither `calls` nor `triangles`; it only keeps
+  // the buffer this read leaves behind a real frame rather than a frame drawn over the bg pass.
+  stage.renderer.clear(true, true, true);
   if (world) world.render(stage.renderer);
   const calls = info.render.calls;
   const triangles = info.render.triangles;
@@ -406,6 +451,13 @@ export interface DebugWiring {
   ladder?: Ladder | null;
   director?: Director | null;
   rig?: CameraRig | null;
+  /**
+   * The page's own V, for a page that drives the ladder WITHOUT a Director. `/dev/stage`
+   * passes the same `scrollY / innerHeight` its ladder subscriber feeds `ladder.at()`, so
+   * `probe().V`, `.T`, `.chapter`, `.key` and `.window` read the state the page is actually
+   * driving. A wired Director still wins: its `state.V` is the published frame.
+   */
+  scrollV?: (() => number) | null;
 }
 
 declare global {
@@ -447,7 +499,11 @@ function buildApi(): RcptDebug {
     probe(): Probe {
       const s = stageOf();
       const ladder = wiring.ladder ?? null;
-      const V = wiring.director?.state.V ?? 0;
+      // ERRATA 2026-12-03 18:24. This read `wiring.director?.state.V ?? 0`, and `/dev/stage`
+      // wires the Director only under `?dom=director` — so on the page every kit owner
+      // measures on, V, T, chapter, key and window were pinned at 0 / 0 / H / K0 / hero at
+      // every scroll position. The Director path is unchanged; without one, V is the page's.
+      const V = wiring.director?.state.V ?? wiring.scrollV?.() ?? 0;
       const state = ladder ? ladder.at(V) : null;
       const chapter: ChapterId = state?.chapter ?? 'H';
       const key: KeyId = ladder ? keyAt(ladder, V) : 'K0';

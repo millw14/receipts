@@ -7,7 +7,8 @@
  * Wick    r 0.06, from its low to its high
  * Height  y = 7.0 + 0.9 × (% from entry) — +8 % is y 14.2 and −4 % is y 3.4
  * Drops   dashed drop line (fat line, dash 0.3/0.3) from each low to the tape
- * Pops    from T 28.4 at a 0.094 path-s stagger; each scales y FROM ITS LOW over 0.25
+ * Pops    from T 28.4 at a 0.0854 path-s stagger (ERRATA 12-03 18:22; §4.8 printed 0.094);
+ *         each scales y FROM ITS LOW over 0.25
  *         path-s on `--r-ease-ink` with 6 % overshoot; its drop line draws over 0.2 s
  * Ink     green `#2F7F57` / shade `#174A31`; red `#BE4A35` / shade `#6B2619`; uBite 0.00,
  *         both gated by `uOutcomeInk`, which §4.8 ramps 0 → 1 over T 28.4–29.4
@@ -33,7 +34,7 @@
  * ---------------------------------------------------------------------------------------
  */
 import * as THREE from 'three';
-import { EASE } from '@/design/tokens';
+import { EASE, STAGGER } from '@/design/tokens';
 import { BITE, GRAIN } from '../materials/InkPaperMaterial';
 import { OUTLINE_HEX, WIDTH, outlineMaterial } from '../materials/EdgeLines';
 import { LineSegments2 } from '../materials/lines/LineSegments2';
@@ -52,9 +53,13 @@ export function candleY(pct: number): number {
 export const BODY_W = 1.0;
 /** DESIGN §1.3: wick r 0.06 — carried as the 0.12 m section of the header's note. */
 export const WICK_W = 0.12;
-/** DESIGN §4.8: pops from T 28.4 at a 0.094 path-s stagger, 0.25 path-s each. */
+/**
+ * DESIGN §4.8: pops from T 28.4, 0.25 path-s each, at `STAGGER.candle` — 0.0854 path-s by
+ * ERRATA 2026-12-03 18:22, so candle 31 pops T 31.0474 → 31.2974 and lands before the
+ * T 31.3 snap it causes. Imported, never retyped: tokens.ts is the one source.
+ */
 export const POP_T0 = 28.4;
-export const POP_STAGGER = 0.094;
+export const POP_STAGGER = STAGGER.candle;
 export const POP_DUR = 0.25;
 export const POP_OVERSHOOT = 0.06;
 /** DESIGN §4.8: "its drop line draws over 0.2 s". */
