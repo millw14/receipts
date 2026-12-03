@@ -14,7 +14,7 @@
  * interpolation; one implementation, one set of numbers.
  */
 import { distanceOf, KEYS, upOf } from '../camera/keys';
-import type { CameraAudit, Chapter, ChapterId, Ladder, LadderState, Mode, Vec3, WindowSpan, WindowState } from '../types';
+import type { CameraAudit, Chapter, ChapterId, KeyId, Ladder, LadderState, Mode, Vec3, WindowSpan, WindowState } from '../types';
 
 // ---------------------------------------------------------------------------
 // DESIGN §3.2's hold-in / hold-out and the one camera ease
@@ -544,4 +544,60 @@ export function cutJump(ladder: Ladder, id: ChapterId): { doublings: number; deg
     doublings: Math.abs(Math.log2(distanceOf(b) / distanceOf(a))),
     deg: poseAngleDeg(poseFrom(a.pos, a.look, upOf(a)), poseFrom(b.pos, b.look, upOf(b))),
   };
+}
+
+/**
+ * The inverse of `tOfV`. `CameraRig.setTime(T, mode)` takes PATH SECONDS, and only the
+ * desktop ladder satisfies T = 3V — the mobile ladder shares desktop's T windows with its
+ * own V lengths (2.05 / 1.65 / 1.20 / 2.55 V on the four moves, 15.65 V in all), so dividing
+ * by 3 is wrong there by up to 1.35 V. Every consumer that holds a T and needs a V goes
+ * through here. Both artboards' T windows are identical, so `T` is artboard-independent and
+ * this is the one place the two diverge.
+ */
+export function vOfT(ladder: Ladder, T: number): number {
+  const chapters = ladder.chapters;
+  const first = chapters[0];
+  const last = chapters[chapters.length - 1];
+  if (T <= first.t0) return first.v0;
+  if (T >= last.t1) return last.v1;
+  for (const c of chapters) {
+    if (T < c.t1 || c === last) {
+      const len = c.t1 - c.t0;
+      const p = len <= 0 ? 0 : (T - c.t0) / len;
+      return c.v0 + Math.min(Math.max(p, 0), 1) * (c.v1 - c.v0);
+    }
+  }
+  return last.v1;
+}
+
+/** The chapter live at `V`, as an object rather than an id. Throws on an unknown state. */
+export function chapterAt(ladder: Ladder, V: number): Chapter {
+  const id = ladder.at(V).chapter;
+  const ch = ladder.chapters.find((c) => c.id === id);
+  if (!ch) throw new Error(`chapterAt: no chapter for V ${V}`);
+  return ch;
+}
+
+/**
+ * The key a chapter is SHOWING at progress `p` — the one `__rcpt.probe().key` reports.
+ * On a move this is the destination; on a cut it is `from` before the midpoint and `to`
+ * after, which is the frame-exact answer the cut's acceptance checks.
+ */
+export function keyAt(ladder: Ladder, V: number): KeyId {
+  const ch = chapterAt(ladder, V);
+  if (ch.cut && ch.from) return ladder.at(V).p < CUT_SETKEY_P ? ch.from : (ch.to ?? ch.from);
+  if (ch.to) return ch.to;
+  if (ch.from) return ch.from;
+  throw new Error(`keyAt: chapter '${ch.id}' names no key`);
+}
+
+/**
+ * DESIGN §3.2's ease token for a segment, by name. `'railLong'` for every approach and the
+ * crane, `'cut'` for 4c / 5c / 7c, `'hold'` when the two keys are the same.
+ */
+export function easeBetween(ladder: Ladder, from: KeyId, to: KeyId): 'railLong' | 'cut' | 'hold' {
+  if (from === to) return 'hold';
+  const ch = ladder.chapters.find((c) => c.from === from && c.to === to);
+  if (ch?.cut) return 'cut';
+  return 'railLong';
 }
