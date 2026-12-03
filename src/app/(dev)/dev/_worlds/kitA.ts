@@ -288,7 +288,7 @@ export default async function createWorld(opts: WorldOpts): Promise<World> {
   };
 
   // --- T -----------------------------------------------------------------
-  let pinnedT: number | null = q.pin ? q.T : null;
+  const pinnedT: number | null = q.pin ? q.T : null;
   let currentT = q.T ?? 0;
 
   const apply = (T: number) => {
