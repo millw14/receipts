@@ -364,6 +364,9 @@ class IntroDirector implements Director {
     this.prevV = this.frame.V;
 
     if (ch !== this.prevChapter) this.changeChapter(ch, s, forward);
+    // Outside the frame phase: `toggle` is edge-triggered at the same cadence as a chapter
+    // boundary, so its `on` may touch React state.
+    this.enterToggles(ch, s);
 
     frameDepth += 1;
     try {
@@ -425,8 +428,23 @@ class IntroDirector implements Director {
       const c = this.chaptered[k];
       if (!c.dead) c.fn(ch, prev);
     }
+  }
 
-    for (const t of this.toggled) {
+  /**
+   * Enter every toggle whose chapter is live and which is not already in. Runs EVERY frame,
+   * not only at a boundary, so a component that mounts mid-chapter fires its `on` on the next
+   * tick instead of waiting for the next chapter — a beat card dealt in on `toggle` would
+   * otherwise never appear if its chapter was already live when it mounted.
+   *
+   * The earlier version handled that by resetting `prevChapter` from inside `toggle()`, which
+   * forced a full chapter-change pass and fired EVERY `onChapter` callback with `(ch, null)`.
+   * That is a React commit outside a chapter boundary — one straight through DESIGN §3.6's
+   * budget, caused by a component merely subscribing.
+   */
+  private enterToggles(ch: ChapterId, s: FrameState): void {
+    const n = this.toggled.length;
+    for (let k = 0; k < n; k += 1) {
+      const t = this.toggled[k];
       if (t.dead || t.ch !== ch || t.inside) continue;
       t.inside = true;
       t.on(s);
@@ -544,10 +562,10 @@ class IntroDirector implements Director {
   }
 
   toggle(ch: ChapterId, on: (s: FrameState) => void, off: (s: FrameState) => void): Unsub {
+    // A late subscriber to the LIVE chapter is entered by `enterToggles` on the next tick;
+    // nothing needs doing here, and touching `prevChapter` would fire every `onChapter`.
     const t: Toggled = { ch, on, off, inside: false, dead: false };
     this.toggled.push(t);
-    // A late subscriber to the LIVE chapter fires on the next tick, not never.
-    if (ch === this.frame.chapter) this.prevChapter = null;
     return () => { t.dead = true; };
   }
 
