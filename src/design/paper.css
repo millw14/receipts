@@ -1059,8 +1059,10 @@
  * inside the sheet: with the app button's 20px pad the text lands there only at
  * `right: 4px`, which drew the ring flush with the sheet's edge. `.btn.` because
  * `.btn[data-scale="app"]` sets the pad at the same specificity, earlier. The
- * 40px app button gets a measured 44px hit area from `::after` (ERRATA 19:14's
- * floor).
+ * 40px app button gets a 44px hit area from `::after` (ERRATA 19:14's floor),
+ * sized as 44px centred on the padding box rather than as a fixed outset from
+ * it: the padding box is 40px less the USED border (1.5px authored, 1px used),
+ * so `inset: -2px 0` measured 42px, not 44.
  */
 .btn.r-sheet-close {
   --r-btn-pad: 10px;
@@ -1071,7 +1073,7 @@
 .r-sheet-close::after {
   content: "";
   position: absolute;
-  inset: -2px 0;
+  inset: calc(50% - 22px) 0;
 }
 .r-sheet-x {
   margin-right: 0.55em;
