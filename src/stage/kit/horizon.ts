@@ -27,11 +27,26 @@
  * which the shipped shader reproduces §1.5's formula exactly; a lit horizon surface would put
  * the terminator and the grain between the formula and the pixel.
  *
- * Consequence, measured and NOT worked around: §1.8's delta row `ridgeFront / ridgeBack`
- * (>= 1.20:1 and >= 7 dL*) holds for the two TOKENS (1.3240:1 / dL* 9.1766) and FAILS for the
- * two HAZED colours this file draws (1.1159:1 / dL* 3.6060), because the haze pulls both
- * ridges toward one sky value and pulls the farther one harder. `ridgeContrast()` returns
- * both pairs so the conflict is a number and not an opinion. Filed for the integrator.
+ * CONSEQUENCE FOR §1.8'S DELTA ROW — AND WHY IT IS NOT A CONFLICT (corrected at the Wave 1b-b
+ * merge; this file previously filed it as one). §1.8's delta table says of its own middle
+ * columns "what the palette above produces", so every row of it is a PALETTE property read
+ * off the two tokens with no renderer — and the `ridgeFront / ridgeBack` row reproduces from
+ * the tokens and from nothing else. Measured on this tree (`ridgeContrast()`, WCAG-form ratio
+ * (Y + 0.05) / (Y + 0.05)):
+ *
+ *   tokens        ratio 1.317455544878093 -> 1.32 : 1,  dL* 9.202341601743314 -> 9.2   MEETS
+ *   as drawn      ratio 1.1066387542922074,             dL* 3.594867653304476
+ *
+ * The tabulated pair is 1.32 : 1 / 9.2, which is the token line exactly; the as-drawn line
+ * reproduces neither figure. The row above it closes the same way (sky horizon / `ridgeBack`
+ * tabulated 1.94 : 1 / 23.4; tokens 1.9445987428424572 / 23.44616264142458; as drawn
+ * 1.4211884653071385 / 12.926303910296483). So §1.8's minimum is MET by this build's palette,
+ * and §1.5's haze law needs no weakening and no token darkened to satisfy it.
+ *
+ * The haze does compress the pair as drawn — it pulls both ridges toward one sky value and
+ * pulls the farther one harder (haze 0.31372069792470647 at R 700, 0.38989099866126264 at
+ * R 900) — and `ridgeContrast()` returns both pairs so that stays a number rather than an
+ * opinion. It is a consequence of §1.5, not a failure against §1.8.
  *
  * THE BACKGROUND DRAW BUDGET (§9.3: background pass <= 9) is spent here, all of it:
  * sky 1 + ridgeFront 1 + ridgeBack 1 + silos 1 + silo spirals 1 + spindle pins 1 +

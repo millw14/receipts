@@ -71,14 +71,23 @@ describe('horizon: the ring-radius haze', () => {
   });
 
   /**
-   * The conflict, as a test rather than as an opinion: §1.8's delta row holds on the TOKENS
-   * and fails on the HAZED colours this kit draws. If a later palette change makes the hazed
-   * pair pass, this test fails and says so.
+   * §1.8's delta row, which its table states is "what the palette above produces" — a TOKEN
+   * property. It is MET, and the tabulated 1.32 : 1 / 9.2 is the token line to two digits in
+   * WCAG form. The second half of this test records what the haze does to the pair as drawn;
+   * that is a §1.5 consequence and not a failure against §1.8.
    */
-  it('§1.8 ridgeFront/ridgeBack: the tokens MEET >= 1.20:1 / >= 7 and the hazed pair does NOT', () => {
-    const { token, hazed } = ridgeContrast();
+  it('§1.8 ridgeFront/ridgeBack is a TOKEN row and the tokens MEET >= 1.20:1 / >= 7', () => {
+    const { token } = ridgeContrast();
+    const wcag = (token.frontY + 0.05) / (token.backY + 0.05);
     expect(token.ratio).toBeGreaterThanOrEqual(1.2);
     expect(token.dL).toBeGreaterThanOrEqual(7);
+    // The two tabulated figures, to the precision §1.8 prints them.
+    expect(wcag).toBeCloseTo(1.32, 2);
+    expect(token.dL).toBeCloseTo(9.2, 1);
+  });
+
+  it('the haze compresses the pair AS DRAWN, which §1.8 does not grade', () => {
+    const { hazed } = ridgeContrast();
     expect(hazed.ratio).toBeLessThan(1.2);
     expect(hazed.dL).toBeLessThan(7);
   });

@@ -22,10 +22,20 @@
  *      and even on `road` the page parks its OWN `createCameraRig` camera, which is a
  *      different `PerspectiveCamera` from the one `world.render` draws through. So this world
  *      reads `?key=` itself and parks its own camera from `KEYS`.
- *   2. `?T=` IS ERASED ON THE FIRST FRAME: the page sets T, then subscribes `onScrollFrame`
- *      with `lastV = NaN`, whose first call runs `setTime(ladder.at(0).T)`. A `T` in the URL
- *      therefore PINS this world; `&pin=0` releases the pin, which is how the `--scroll`
- *      accept drives T at all.
+ *   2. `?T=` IS ERASED ON THE FIRST FRAME *by the page*: `dev/stage/page.tsx:176` sets T, then
+ *      line 181 subscribes `onScrollFrame` with `lastV = NaN`, whose first call runs
+ *      `world.setTime(ladder.at(0).T)`. THE PIN THAT ANSWERS THAT IS THIS FILE'S OWN, not the
+ *      page's — `readKitQuery` defaults `pin` to true (`q.get('pin') !== '0'`) and `setTime`
+ *      returns early while `pinnedT !== null`. The attribution was filed the wrong way round
+ *      at Wave 1b-b verification and is corrected here: core ERASES a `?T=`, kitC PINS it.
+ *
+ *      WHAT THAT COSTS A MULTI-FRAME COMMAND, stated plainly because an accept in kitC's row
+ *      is written without it: with the pin in force every frame of a `--scroll a,b,c` /
+ *      `--shots N` run is THE SAME FRAME REPEATED at the URL's `?T=`, so such a command grades
+ *      nothing until `&pin=0` is added to it. Any kitC accept that drives T by scrolling MUST
+ *      carry `&pin=0`; a single still at a fixed `?T=` must NOT, or the page erases its T to
+ *      `ladder.at(0).T`. The default stays `pin=true` because that is the only way a lone
+ *      `?T=` still is honoured at all.
  *   3. **THE BACKGROUND PASS IS RENDERED WITH THE MAIN PASS'S NEAR AND FAR.**
  *      `stub/world.ts`'s `render` is `r.render(bgScene, camera); r.clearDepth();
  *      r.render(scene, camera)` — one camera, one frustum. DESIGN §1.7's two depth passes are
