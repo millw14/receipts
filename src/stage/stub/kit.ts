@@ -1,6 +1,29 @@
 /**
  * src/stage/stub/kit.ts — a compiling no-op for every prop factory in BUILD-PLAN §4.
  * Owner `core`. Every box and anchor position is DESIGN §1.3's.
+ *
+ * STATE AT THE C1b-a MERGE (integrator, BUILD-PLAN §1 rule 11 — "the integrator deletes a stub
+ * in the same merge that lands its real module, so no module is ever shadowed"):
+ *
+ *   - THE FOUR DERIVED PLACEMENTS BELOW ARE NO LONGER DEFINED HERE. `candleY`/`candleZ`,
+ *     `slipY`/`SLIP_TOP_REST` and `PRINT_FRONT_START`/`PRINT_FRONT_CLAMP` now RE-EXPORT
+ *     `kitB`'s and `kitA`'s real modules, so `stub.test.ts`'s "stub derived placements" block
+ *     grades the shipped constants instead of a second copy of them. Verified identical before
+ *     the swap: 6.0 / 24.5, candleY(8) 14.2, candleY(-4) 3.4, candleZ(31) 68.1, slipY(0) 0.45,
+ *     slipY(24) 10.53, SLIP_TOP_REST [0, 10.95, 92].
+ *
+ *   - THE ELEVEN PROP FACTORIES BELOW ARE NO LONGER REACHABLE THROUGH `@/stage/stub`.
+ *     `stub/index.ts` forwards all eleven to `kitA`'s and `kitB`'s real modules, so no importer
+ *     can be handed a placeholder box. They survive here for ONE caller — `stub/world.ts`'s
+ *     `createStubRoadWorld`, which `road` replaces in Wave 2 — and they are NOT dead code until
+ *     then. They could not be swapped for the real props: `desk`, `gate`, `stamp`, `printBlocks`
+ *     and `spike` all call `document.createElement('canvas')` at construction, and `vitest.config.ts`
+ *     runs `environment: "node"`, so `stub.test.ts`'s four `createStubRoadWorld()` tests would
+ *     throw. Filed as a `[to-core]`/`[to-road]` REQUESTS line; `?world=road` still measures
+ *     placeholder geometry and no kit accept may be run against it.
+ *
+ *   - `createHorizon`, `createOldRoads`, `createCrowd` and `createCoins` are STILL REAL STUBS:
+ *     `kitC` has not landed, and `@/stage/stub` is still their only source.
  */
 import * as THREE from 'three';
 import { anchorPct, CANDLE_COUNT } from '../story';
@@ -12,19 +35,23 @@ import type {
   SpikeProp, StampProp, TapeProp,
 } from '../types';
 import { stubProp, stubPropNoAnchors, type Box } from './prop';
+// The four derived placements, taken from the SHIPPED modules rather than re-declared here.
+import { candleY, candleZ } from '../kit/candles';
+import { SLIP_TOP_REST, slipY } from '../kit/spike';
+import { PRINT_FRONT_CLAMP, PRINT_FRONT_START } from '../kit/tape';
 
-/** DESIGN §1.4: `uPrintFront` is held at 6.0 m through the hero and CLAMPED at 24.5 m. */
-export const PRINT_FRONT_START = 6.0;
-export const PRINT_FRONT_CLAMP = 24.5;
+/**
+ * DESIGN §1.4: `uPrintFront` is held at 6.0 m through the hero and CLAMPED at 24.5 m.
+ * REPOINTED at C1b-a to `kitA`'s real `kit/tape.ts` (rule 11).
+ */
+export { PRINT_FRONT_CLAMP, PRINT_FRONT_START };
 
-/** DESIGN §1.3: candle price height, `y = 7.0 + 0.9 × (% from entry)`. +8 % is 14.2, −4 % is 3.4. */
-export function candleY(pct: number): number {
-  return 7.0 + 0.9 * pct;
-}
-/** DESIGN §1.3: 40 candles at `z_i = 34 + 1.1·i`, so z 34 .. 76.9, candle 31 at z 68.1. */
-export function candleZ(i: number): number {
-  return 34 + 1.1 * i;
-}
+/**
+ * DESIGN §1.3: candle price height `y = 7.0 + 0.9 × (% from entry)` (+8 % is 14.2, −4 % is 3.4)
+ * and the 40 candle stations `z_i = 34 + 1.1·i` (candle 31 at z 68.1).
+ * REPOINTED at C1b-a to `kitB`'s real `kit/candles.ts` (rule 11).
+ */
+export { candleY, candleZ };
 
 // ---- printer: body 14.5 W x 19.0 D, front top edge y 9.0, bulge apex y 13.85 at z -12.2 ----
 export const createPrinter: CreatePrinter = (m) =>
@@ -255,12 +282,12 @@ export const createFinishTapes: CreateFinishTapes = (m) => {
 };
 
 // ---- spike: base disc r 1.20 x 0.30 at (0, 0, 92.0); pin r 0.15 x 15.0; 25 slips ----
-/** DESIGN §1.3: slip `i` sits at `y = 0.45 + 0.42·i`, so y 0.45 (slip 0) .. 10.53 (slip 24). */
-export function slipY(i: number): number {
-  return 0.45 + 0.42 * i;
-}
-/** DESIGN §4.11: the top edge of the topmost slip, (0, 10.95, 92.0) at rest with 25 slips. */
-export const SLIP_TOP_REST: readonly [number, number, number] = [0, 10.95, 92.0];
+/**
+ * DESIGN §1.3: slip `i` sits at `y = 0.45 + 0.42·i`, so y 0.45 (slip 0) .. 10.53 (slip 24), and
+ * §4.11's `slipTop` rest point is (0, 10.95, 92.0) with 25 slips.
+ * REPOINTED at C1b-a to `kitB`'s real `kit/spike.ts` (rule 11).
+ */
+export { SLIP_TOP_REST, slipY };
 
 export const createSpike: CreateSpike = (m, _names, _seed) => {
   void _names; void _seed;

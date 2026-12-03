@@ -37,30 +37,29 @@ export { edgeLinesFor, setLineResolution } from '../materials/EdgeLines';
 export { silhouetteFor } from '../materials/Silhouette';
 
 // ---- the prop kit (owners `kitA`, `kitB`, `kitC`) -----------------------
-export {
-  createPrinter,
-  createTape,
-  createPrintBlocks,
-  createDeskSet,
-  createGate,
-  createStamp,
-  createBoard,
-  createPlumb,
-  createCandles,
-  createFinishTapes,
-  createSpike,
-  createHorizon,
-  createOldRoads,
-  createCrowd,
-  createCoins,
-  // Derived placements a kit owner needs before their own module exists.
-  candleY,
-  candleZ,
-  slipY,
-  SLIP_TOP_REST,
-  PRINT_FRONT_START,
-  PRINT_FRONT_CLAMP,
-} from './kit';
+// REPOINTED AT C1b-a (BUILD-PLAN §1 rule 11): `kitA`'s four props and `kitB`'s seven landed, so
+// all eleven now forward to the real modules and NO importer can be handed a placeholder box.
+// The stub bodies in `./kit` are no longer reachable from here; they survive for `./world`'s
+// `createStubRoadWorld` alone, which `road` replaces in Wave 2. They were not swapped in there
+// because `desk`, `gate`, `stamp`, `printBlocks` and `spike` build a `document.createElement`
+// canvas at construction and `vitest.config.ts` is `environment: "node"` — `stub.test.ts` would
+// throw. So `/dev/stage?world=road` STILL RENDERS PLACEHOLDER GEOMETRY: filed to REQUESTS, and
+// a kit accept must be run on the owner's own world (`?world=kitA`, `?world=kitb`), never road.
+export { createPrinter } from '../kit/printer';
+export { createTape, PRINT_FRONT_CLAMP, PRINT_FRONT_START } from '../kit/tape';
+export { createPrintBlocks } from '../kit/printBlocks';
+export { createDeskSet } from '../kit/desk';
+export { createGate } from '../kit/gate';
+export { createStamp } from '../kit/stamp';
+export { createBoard } from '../kit/board';
+export { createPlumb } from '../kit/plumb';
+export { candleY, candleZ, createCandles } from '../kit/candles';
+export { createFinishTapes } from '../kit/finishTapes';
+export { createSpike, SLIP_TOP_REST, slipY } from '../kit/spike';
+
+// `kitC` has NOT landed. These four are still real stubs and `@/stage/stub` is still the only
+// place to get them.
+export { createCoins, createCrowd, createHorizon, createOldRoads } from './kit';
 
 // ---- figures (owner `fig`) ---------------------------------------------
 export {
