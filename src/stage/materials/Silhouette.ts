@@ -63,6 +63,15 @@ void main() {
   // uWidthPx, and convert back. Multiplying by clip.w undoes the perspective divide, so the
   // band holds its pixel width at 5 m and at 175 m alike.
   vec3 n = normalize(transformedNormal);
+  // UNDO three's BackSide flip. side: BackSide makes three define FLIP_SIDED, and
+  // <defaultnormal_vertex> then NEGATES transformedNormal so a back face lights like a front
+  // one. For a hull that is exactly wrong: n then points INTO the mesh, every vertex was
+  // pushed 1.5 px inward, and the hull hid behind the figure it outlines (1b-b-r art pass,
+  // BLOCKER: hull on vs off changed 285 px of a 227,969 px footprint, no rim on any limb).
+  // The push must follow the GEOMETRIC outward normal.
+  #ifdef FLIP_SIDED
+    n = -n;
+  #endif
   vec4 clip = gl_Position;
 
   vec2 ndcDir = vec2(projectionMatrix[0][0] * n.x, projectionMatrix[1][1] * n.y);
