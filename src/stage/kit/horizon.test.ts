@@ -8,10 +8,10 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import {
-  CLOUD, CLOUD_DRIFT, CLOUD_SHADE, CLOUD_TEAR, CLOUD_WRAP, DAY_T0, DAY_T1, HORIZON_SEED, RIDGE,
+  CLOUD, CLOUD_DRIFT, CLOUD_SHADE, CLOUD_TABLE, CLOUD_TEAR, CLOUD_WRAP, DAY_T0, DAY_T1, HORIZON_SEED, RIDGE,
   RIDGE_BACK_SHIFT, RIDGE_DECKLE_GAP_SEP_M, RIDGE_DECKLE_M, RIDGE_DECKLE_MIN_M, RIDGE_DECKLE_STEP_M,
   RIDGE_FRONT_SHIFT, RIDGE_HAZE_STRENGTH, RIDGE_HAZE_TARGET,
-  RIDGE_SAMPLES, RIDGE_SEED,
+  RIDGE_SAMPLES, RIDGE_SEED, SPINDLE, SPINDLE_TABLE, SPINDLE_TIP,
   closeTheta, cloudOutline, cloudWrapT, cloudX, hazedRidgeColor, normaliseRidge, ridgeContrast,
   ridgeEdge, ridgeHaze, ridgeHazeLaw,
 } from './horizon';
@@ -20,7 +20,7 @@ import {
   CLEARANCE_MIN, IMPRINT_DROPOUT, OUTCOME_INKS, ROAD_COUNT, ROAD_W, TEAR_DEPTH, TEAR_TEETH,
   roadClearance, roadOutline2D, roadRows, roadToWorld, speckleAlpha,
 } from './oldRoads';
-import { FILM_GAUGE, KEYS } from '../camera/keys';
+import { FILM_GAUGE, KEYS, upOf } from '../camera/keys';
 import {
   CROWD_PAIR, CROWD_PAIR_GAP_M, CROWD_YAW_JITTER_DEG, CROWD_Z, CROWD_Z_JITTER, DOLL_A, DOLL_B,
   createCrowd, crowdRows, dollOutline, dollTriangles,
@@ -409,9 +409,9 @@ describe('horizon: the cloud wrap', () => {
     expect(cloudX(0, 0)).toBeCloseTo(cloudX(0, CLOUD_WRAP / CLOUD_DRIFT), 9);
   });
 
-  it('puts every shipped cloud\'s wrap seam far outside T 0..45', () => {
-    for (const x0 of [-520, -190, 140]) {
-      expect(cloudWrapT(x0)).toBeGreaterThan(45);
+  it('puts every shipped cloud\'s wrap seam far outside the piece\'s T 0..51', () => {
+    for (const [x0] of CLOUD_TABLE) {
+      expect(cloudWrapT(x0)).toBeGreaterThan(1000);
     }
   });
 
@@ -425,6 +425,136 @@ describe('horizon: the cloud wrap', () => {
     const before = cloudX(x0, 9.99);
     const after = cloudX(x0, 10.01);
     expect(Math.abs(after - before)).toBeGreaterThan(CLOUD_WRAP * 0.99);
+  });
+});
+
+describe('horizon: the cloud placements (art direction POLISH "cloud re-seed")', () => {
+  const ARTS: Array<[number, number]> = [[1280, 800], [1366, 768], [1440, 900], [1920, 1080]];
+  type Ref = { dolly?: number; pan?: number; tilt?: number };
+  type Box = { x0: number; x1: number; y0: number; y1: number; behind: boolean };
+  const cam = (id: keyof typeof KEYS, w: number, h: number, r: Ref = {}): THREE.PerspectiveCamera => {
+    const k = KEYS[id];
+    const c = new THREE.PerspectiveCamera(50, w / h, 1, 5000);
+    c.filmGauge = FILM_GAUGE;
+    c.setFocalLength(k.f);
+    const up = upOf(k);
+    c.up.set(up[0], up[1], up[2]);
+    const look = new THREE.Vector3(...k.look);
+    c.position.copy(new THREE.Vector3(...k.pos).sub(look).multiplyScalar(r.dolly ?? 1).add(look));
+    c.lookAt(look);
+    if (r.pan) c.rotateOnWorldAxis(new THREE.Vector3(0, 1, 0), (r.pan * Math.PI) / 180);
+    if (r.tilt) c.rotateX((r.tilt * Math.PI) / 180);
+    c.updateMatrixWorld(true);
+    c.updateProjectionMatrix();
+    return c;
+  };
+  const corners = (cx: number, cy: number, cz: number, hx: number, hy: number, hz: number): THREE.Vector3[] => {
+    const o: THREE.Vector3[] = [];
+    for (const a of [-1, 1]) for (const b of [-1, 1]) for (const d of [-1, 1]) o.push(new THREE.Vector3(cx + a * hx, cy + b * hy, cz + d * hz));
+    return o;
+  };
+  const box = (c: THREE.PerspectiveCamera, w: number, h: number, pts: THREE.Vector3[]): Box => {
+    const b: Box = { x0: Infinity, x1: -Infinity, y0: Infinity, y1: -Infinity, behind: false };
+    for (const p of pts) {
+      if (p.clone().applyMatrix4(c.matrixWorldInverse).z > -1) { b.behind = true; continue; }
+      const s = p.clone().project(c);
+      const X = ((s.x + 1) / 2) * w; const Y = ((1 - s.y) / 2) * h;
+      b.x0 = Math.min(b.x0, X); b.x1 = Math.max(b.x1, X); b.y0 = Math.min(b.y0, Y); b.y1 = Math.max(b.y1, Y);
+    }
+    return b;
+  };
+  /** A cloud's bounding box: its length, the strip's 6 m plus the 1.4 m centre-line drift, 0.5 m deep. */
+  const cloudPts = (row: readonly number[], T: number) => corners(cloudX(row[0], T), row[1], row[2], row[3] / 2, 4.4, 0.25);
+  const status = (b: Box, w: number, h: number, m: number): 'in' | 'out' | 'cut' => {
+    if (!b.behind && b.x0 >= m && b.x1 <= w - m && b.y0 >= m && b.y1 <= h - m) return 'in';
+    if (b.behind && !Number.isFinite(b.x0)) return 'out';
+    if (!b.behind && (b.x1 < 0 || b.x0 > w || b.y1 < 0 || b.y0 > h)) return 'out';
+    return 'cut';
+  };
+  const lap = (a: Box, b: Box, m: number) => !(a.x1 + m < b.x0 || b.x1 + m < a.x0 || a.y1 + m < b.y0 || b.y1 + m < a.y0);
+  const OLD_1BB = [[-520, 120, -760, 90], [-190, 160, -1000, 75], [140, 200, -1240, 60]] as const;
+  /** Min over the four artboards of |Δ screen-y| between the two K0-visible clouds, and max length ratio. */
+  const k0Pair = (rows: ReadonlyArray<readonly number[]>): { dy: number; ratio: number; inside: number[][] } => {
+    let dy = Infinity; let ratio = 0; const inside: number[][] = [];
+    for (const [w, h] of ARTS) {
+      const c = cam('K0', w, h);
+      const bs = rows.map((r) => box(c, w, h, cloudPts(r, 0)));
+      const ins = bs.map((b, i) => (status(b, w, h, 16) === 'in' ? i : -1)).filter((i) => i >= 0);
+      inside.push(ins);
+      if (ins.length !== 2) continue;
+      const [a, b] = ins.map((i) => bs[i]);
+      dy = Math.min(dy, Math.abs((a.y0 + a.y1) / 2 - (b.y0 + b.y1) / 2));
+      const la = a.x1 - a.x0; const lb = b.x1 - b.x0;
+      ratio = Math.max(ratio, Math.min(la, lb) / Math.max(la, lb));
+    }
+    return { dy, ratio, inside };
+  };
+
+  it('shows exactly two clouds at K0, wholly in frame, at all four artboards × dolly 1/0.97 × T 0/2.4', () => {
+    for (const [w, h] of ARTS) for (const d of [1, 0.97]) for (const T of [0, 2.4]) {
+      const c = cam('K0', w, h, { dolly: d });
+      const st = CLOUD_TABLE.map((r) => status(box(c, w, h, cloudPts(r, T)), w, h, 16));
+      expect(st).toEqual(['out', 'in', 'in']);
+    }
+  });
+
+  it('separates the two K0 clouds by >= 60 CSS px in height and >= 30 % in length', () => {
+    const p = k0Pair(CLOUD_TABLE);
+    expect(p.dy).toBeGreaterThanOrEqual(60);
+    expect(p.ratio).toBeLessThanOrEqual(0.7);
+  });
+
+  it('POSITIVE CONTROL: the 1b-b spread put its two K0 clouds < 60 px apart in height', () => {
+    expect(k0Pair(OLD_1BB).dy).toBeLessThan(60);
+  });
+
+  it('cuts no cloud at M0\'s frame edge at T 0 (wholly out, or >= 24 px inside)', () => {
+    const c = cam('M0', 390, 844);
+    for (const r of CLOUD_TABLE) expect(status(box(c, 390, 844, cloudPts(r, 0)), 390, 844, 24)).not.toBe('cut');
+  });
+
+  it('POSITIVE CONTROL: the 1b-b cloud 1 WAS cut at M0\'s left edge', () => {
+    const c = cam('M0', 390, 844);
+    expect(status(box(c, 390, 844, cloudPts(OLD_1BB[1], 0)), 390, 844, 24)).toBe('cut');
+  });
+
+  const SPIN_SHOTS: Array<[keyof typeof KEYS, number, Ref]> = [
+    ['K2', 17.7, {}], ['K2', 20.7, { pan: 1 }], ['K2', 20.7, { pan: -1 }],
+    ['K3', 24.0, {}], ['K3', 27.0, { tilt: -6 }],
+    ['K5', 33.6, {}], ['K5', 37.2, { dolly: 0.97, tilt: -0.8 }],
+    ['K7', 46.2, {}], ['K7', 51.0, {}],
+  ];
+  const topH = SPINDLE.h + SPINDLE_TIP;
+  const spinTops = SPINDLE_TABLE.map(([x, z]) => corners(x, (30 + topH) / 2, z, 8.6, (topH - 30) / 2, 8.6));
+  const spindleHits = (rows: ReadonlyArray<readonly number[]>): string[] => {
+    const hits: string[] = [];
+    for (const [id, T, r] of SPIN_SHOTS) for (const [w, h] of ARTS) {
+      const c = cam(id, w, h, r);
+      rows.forEach((row, i) => {
+        const b = box(c, w, h, cloudPts(row, T));
+        if (b.behind) return;
+        spinTops.forEach((st, j) => { const sb = box(c, w, h, st); if (!sb.behind && lap(b, sb, 16)) hits.push(`${id}@${T} ${w} cloud${i}/spindle${j}`); });
+      });
+    }
+    return hits;
+  };
+
+  it('keeps every cloud >= 16 px clear of the spindle tops at K2, K3, K5 and K7 across their holds', () => {
+    expect(spindleHits(CLOUD_TABLE)).toEqual([]);
+  });
+
+  it('POSITIVE CONTROL: the 1b-b spread put a cloud on a spindle top', () => {
+    expect(spindleHits(OLD_1BB).length).toBeGreaterThan(0);
+  });
+
+  it('stays inside DESIGN §1.5\'s 60–90 m length and y 120–200', () => {
+    for (const [, y, , w] of CLOUD_TABLE) {
+      expect(w).toBeGreaterThanOrEqual(CLOUD.wMin);
+      expect(w).toBeLessThanOrEqual(CLOUD.wMax);
+      expect(y).toBeGreaterThanOrEqual(CLOUD.yMin);
+      expect(y).toBeLessThanOrEqual(CLOUD.yMax);
+    }
+    expect(CLOUD_TABLE).toHaveLength(CLOUD.count);
   });
 });
 

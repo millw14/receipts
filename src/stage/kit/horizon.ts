@@ -296,6 +296,31 @@ export const CLOUD_WRAP = 1600;
  */
 export const CLOUD_LIT = '#F2EFF6';
 export const CLOUD_SHADE = '#D2C9E3';
+/**
+ * The three clouds' placements at T 0, (x0, y, z, w), in metres. Written out, not spread by a
+ * formula: the 1b-b spread (x0 −520 + 330i, y 120/160/200, z −760 − 240i) put the two K0
+ * clouds 31 px apart in height at 1920 × 1080 (two stripes at one altitude), cut cloud 1 at
+ * M0's left edge, and stood cloud 0 behind K2's spindle tops. These rows were chosen by
+ * projecting every (x0 step 20, y step 20, z step 100, w step 10) through the real keys:
+ *   - K0 at 1280 × 800, 1366 × 768, 1440 × 900, 1920 × 1080, dolly 1 and 0.97, T 0 and 2.4:
+ *     clouds 1 and 2 wholly in frame (16 px clear of every edge, clear of the printer), cloud
+ *     0 wholly out; 1 and 2 differ by >= 120 CSS px in height (cloud 2 high right, cloud 1 low
+ *     left) and the short one is <= 0.48 of the long one's length, at every artboard;
+ *   - M0 at 390 × 844, T 0: cloud 2 wholly in (>= 24 px clear), clouds 0 and 1 wholly out;
+ *   - K2, K3, K5 and K7 across their holds (T, pan, tilt and dolly of each hold's ends), at
+ *     the same four artboards: no cloud within 16 px of a spindle's top half (y 30–63, the
+ *     top slips and the tip);
+ *   - cloud 1's lower edge at >= 6.3° elevation from K0's eye, where the sky as drawn is
+ *     L* >= 88 and the shade's dL* >= 5 holds with margin; every cloud >= 5° off the sun;
+ *   - <= 0.45 CSS px per 0.25 path-s of drift at K0 1440 × 900 (the 0.48 px motion bound).
+ * All within DESIGN §1.5's 60–90 m length and y 120–200 m, and none reaches the wrap seam
+ * before T 1233 (cloud 2's `cloudWrapT`).
+ */
+export const CLOUD_TABLE: ReadonlyArray<readonly [number, number, number, number]> = [
+  [-620, 120, -1500, 90],
+  [-360, 200, -1500, 60],
+  [60, 200, -1100, 90],
+];
 /** The clouds' TORN ends (ERRATA 18:20): fibre teeth in metres, and how far a tear slants. */
 export const CLOUD_TEAR = { teeth: [0.22, 0.75] as const, slant: [1.2, 4.2] as const, bite: [1.0, 1.9] as const };
 
@@ -1054,20 +1079,10 @@ export const createHorizon = ((m: Mats, ridge: number[] | null, seed: number): K
   // --- 3 clouds ------------------------------------------------------------
   interface CloudRow { i: number; x0: number; y: number; z: number; w: number; x: number; seed: number }
   const cloudRows: CloudRow[] = [];
-  for (let i = 0; i < CLOUD.count; i += 1) {
-    const u = i / (CLOUD.count - 1);
-    cloudRows.push({
-      i,
-      // Spread across the band so no two reach the wrap seam together, and so none of the
-      // three crosses it inside the piece's own T 0..45 (see `cloudWrapT`).
-      x0: -520 + i * 330,
-      y: CLOUD.yMin + (CLOUD.yMax - CLOUD.yMin) * u,
-      z: -760 - i * 240,
-      w: CLOUD.wMin + (CLOUD.wMax - CLOUD.wMin) * (1 - u),
-      x: 0,
-      seed: HORIZON_SEED ^ (0xc10 + i * 0x101),
-    });
-  }
+  CLOUD_TABLE.forEach(([x0, y, z, w], i) => {
+    // See CLOUD_TABLE for how each row was chosen; the seeds are the 1b-b ones, by index.
+    cloudRows.push({ i, x0, y, z, w, x: 0, seed: HORIZON_SEED ^ (0xc10 + i * 0x101) });
+  });
   const cg = cloudGeometry(cloudRows);
   const cloudGeo = cg.geo;
   const cloudMat = m.make({
