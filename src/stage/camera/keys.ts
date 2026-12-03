@@ -95,8 +95,10 @@ export const KEYS: Keys = {
   // THE FAMILY. Every eye height y and azimuth θ about the spike (axis x 0, z 92) has ONE
   // station that meets all three graded rows EXACTLY at 1440×900 (Newton on throw/yaw/pitch,
   // residual ≤ 1.4e-15): throw 60.3–60.9 m, so the choice is the gaze, not the fit. Pitch is
-  // +6.41° at y 1.6, +3.69° at y 4.5, +1.17° at y 7.2 and +0.053° at y 8.4 — y 8.4 is the
-  // near-LEVEL "held, monumental" gaze the errata prefers, not a worm's-eye.
+  // +6.41° at y 1.6, +3.69° at y 4.5, +1.17° at y 7.2 and +0.053° at y 8.4. y 8.4, the
+  // near-level gaze, is the `cam` owner's choice within that family. ERRATA 18:10 states no
+  // preference among above-ground stations; it rules out only the underground, worm's-eye one
+  // (corrected by the cam2 polisher, 2026-12-03: an earlier line cited the errata for this pick).
   //
   // THE AZIMUTH, chosen by rendering and viewing seven stations (`?world=kitb&key=K7&T=48.6`,
   // 1440×900): θ −4.3 (down the road) stacks the spike on the candle column and the printer;
