@@ -312,14 +312,39 @@ function createAtlas(): Atlas {
       if (!ctx) return;
       ctx.clearRect(0, 0, ATLAS_W, ATLAS_H);
 
+      /**
+       * TWO LINES, NOT ONE, AND THE REASON IS A MEASUREMENT.
+       *
+       * Set on one line, the longest name (`post_rejects_not_authority`, 26 characters) only
+       * fits the cell's 240 px type area at 13 px, in a cell 64 px tall. Shot at K7 and
+       * looked at: that leaves a cell ~97 % blank, and at K7's station the slips are seen
+       * 12° off their own plane, so the 13 px line foreshortens to about 3 screen px and the
+       * GPU's v-derivative picks a mip that averages it into the paper. The print read as a
+       * grey smudge — dirt, not type — on the one prop whose whole job is to say that 25
+       * machine-checked theorems exist.
+       *
+       * Splitting each name at its LAST underscore halves the longest line to 13 characters,
+       * which doubles the fitting size and roughly quadruples the ink mass in the cell. The
+       * slip then reads as two lines of printed mono even when the letters themselves are
+       * past resolving. DESIGN §1.3 fixes the cell (256 × 64), the atlas (1024 × 2048), the
+       * family (Martian Mono) and the ink (`printInk` on `stub`); it does not fix the line
+       * count, and §4.11 says in as many words that the names are carried as real text by the
+       * PROOFS ply, so the slip's job is to read as print, not to be read.
+       */
+      const split = (n: string): [string, string] => {
+        const at = n.lastIndexOf('_');
+        return at <= 0 ? [n, ''] : [n.slice(0, at + 1), n.slice(at + 1)];
+      };
+      const lines = names.map(split);
+
       // ONE font size for all 25, so the stack reads as one printing rather than as 25
-      // posters. Chosen as the largest size at which the LONGEST name still fits the cell's
-      // 240 px type area, capped at 40 px (the cell is 64 px tall).
+      // posters. The largest size at which the LONGEST line still fits the cell's 240 px type
+      // area, capped at 28 px so two lines plus their leading stay inside the 64 px cell.
       const area = CELL_W - 16;
-      let px = 40;
+      let px = 28;
       for (; px > 6; px -= 1) {
         ctx.font = canvasFont('mono', 500, px);
-        const widest = names.reduce((w, n) => Math.max(w, ctx.measureText(n).width), 0);
+        const widest = lines.reduce((w, [a, b]) => Math.max(w, ctx.measureText(a).width, ctx.measureText(b).width), 0);
         if (widest <= area) break;
       }
       chosenPx = px;
@@ -328,10 +353,18 @@ function createAtlas(): Atlas {
       ctx.fillStyle = PRINT_INK;
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
-      names.forEach((name, i) => {
+      const lead = px * 1.08;
+      lines.forEach(([a, b], i) => {
         const col = i % ATLAS_COLS;
         const row = Math.floor(i / ATLAS_COLS);
-        ctx.fillText(name, col * CELL_W + 8, row * CELL_H + CELL_H / 2);
+        const x = col * CELL_W + 8;
+        const cy = row * CELL_H + CELL_H / 2;
+        if (b === '') {
+          ctx.fillText(a, x, cy);
+        } else {
+          ctx.fillText(a, x, cy - lead / 2);
+          ctx.fillText(b, x, cy + lead / 2);
+        }
       });
       texture.needsUpdate = true;
     },
