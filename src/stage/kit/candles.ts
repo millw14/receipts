@@ -32,11 +32,28 @@
  * of r 0.06; at K4 (175 m, f 85 mm) 0.12 m subtends 2.3 px at 1440, where a 12-segment
  * cylinder and a square prism are the same two pixels for 40 × 20 extra triangles.
  * ---------------------------------------------------------------------------------------
+ * AN UNPOPPED CANDLE DRAWS NOTHING (kitB3, 1b-b-r AD blocker). Before its pop starts
+ * (`g === 0`) a candle's two boxes, its 12 outline edges and its drop line all collapse to a
+ * point 1 m UNDER the ground, where the depth test hides them. The first build wrote the
+ * edges at the body's full 1.0 m half-width whatever the height, so a zero-height box still
+ * drew its top square: at T 28.4 all 40 candles traced the future price curve as floating
+ * 1 m dashes before a single one had popped.
+ *
+ * THE POST-EXIT DITHER COVERS THE INK, NOT ONLY THE FILL (kitB3). Candles 32–39 are ghosts at
+ * 35 % (§4.8), and a ghost with full-strength outlines and drop lines carries the strongest
+ * marks in the chart. The outlines and drop lines therefore carry a PER-SEGMENT dither value
+ * (`instanceDither`, 1 or 0.35) into a line shader that applies the fill's own 4 × 4 Bayer
+ * threshold, in phase with it, so the fill and its edge break up together. Still one draw
+ * each. At DPR ≤ 1.25 the Bayer cell is 2 × 2 device px, on the lines AND on the fills
+ * (`DITHER_CELL_GLSL`): a 1 px lattice at DPR 1 reads as a grey cross-hatch and loses the
+ * red/green, a 2 px one keeps it.
+ * ---------------------------------------------------------------------------------------
  */
 import * as THREE from 'three';
 import { EASE, STAGGER } from '@/design/tokens';
-import { BITE, GRAIN } from '../materials/InkPaperMaterial';
+import { BITE, GRAIN, grainFrame } from '../materials/InkPaperMaterial';
 import { OUTLINE_HEX, WIDTH, outlineMaterial } from '../materials/EdgeLines';
+import type { LineMaterial } from '../materials/lines/LineMaterial';
 import { LineSegments2 } from '../materials/lines/LineSegments2';
 import { LineSegmentsGeometry } from '../materials/lines/LineSegmentsGeometry';
 import { CANDLE_COUNT, FIRST_TOUCH } from '../story';
@@ -74,6 +91,97 @@ export const RED: OutcomeInk = { lit: '#BE4A35', shade: '#6B2619' };
 export const STAND_IN = '#443493';
 /** DESIGN §1.3: "lie flat at y 0.02" — the tape top the drop lines run down to. */
 const TAPE_Y = 0.02;
+/** Where an unpopped candle's geometry is parked: under the ground, behind the depth test. */
+export const PARK_Y = -1;
+/**
+ * At or below this DPR the Bayer cell is 2 × 2 device px (kitB3). 1.25 is the ruling's figure:
+ * it keeps DPR 1 and the 1.25 of a 125 % Windows desktop on the coarse cell and every Retina
+ * ratio (the stage's 1.42 and 1.8 caps included) on the native one.
+ */
+export const DITHER_COARSE_DPR = 1.25;
+
+/**
+ * The cell size in GLSL, from the two SHARED uniforms every InkPaper material already reads:
+ * `uResolution` is the drawing buffer in device px and `uCssHeight` the CSS height, so their
+ * ratio is the live DPR (inkpaper.glsl.ts says so beside the declaration). `uCssHeight` is 0
+ * in a world that never called `setLineResolution`; the native cell is used then.
+ */
+const DITHER_CELL_GLSL = /* glsl */ `
+float kbDitherCell( vec2 res, float cssH ) {
+  float dpr = cssH > 1.0 ? res.y / cssH : 2.0;
+  return dpr <= ${DITHER_COARSE_DPR.toFixed(2)} ? 2.0 : 1.0;
+}
+`;
+
+/**
+ * The fill's dither line as `mat` ships it (inkpaper.glsl.ts). The candle materials swap it
+ * for the cell-aware form in `onBeforeCompile`; if `mat` ever rewrites the line, the swap
+ * finds nothing, `state().fillCellPatched` reads false and the console says so once, rather
+ * than the coarse cell silently not happening.
+ */
+const FILL_DITHER_NEEDLE = 'if (bayer4(gl_FragCoord.xy) > uDither) discard;';
+const FILL_DITHER_CELL = 'if (bayer4(floor(gl_FragCoord.xy / kbDitherCell(uResolution, uCssHeight))) > uDither) discard;';
+let fillCellPatched: boolean | null = null;
+
+/**
+ * ONE function object for all four candle materials, so three's program key
+ * (`customProgramCacheKey()` is `onBeforeCompile.toString()`) is the same for all of them and
+ * the 40 candles still compile to ONE InkPaper variant. It is inert on the two opaque meshes:
+ * mat's own `uDither < 0.999` guard skips the line it rewrites.
+ */
+function patchFillDither(shader: { fragmentShader: string }): void {
+  const src = shader.fragmentShader;
+  if (!src.includes(FILL_DITHER_NEEDLE)) {
+    if (fillCellPatched !== false && typeof console !== 'undefined') {
+      console.warn('[candles] the InkPaper dither line moved; the DPR <= 1.25 2x2 cell is NOT applied to the fills');
+    }
+    fillCellPatched = false;
+    return;
+  }
+  shader.fragmentShader = src
+    .replace('void main() {', `${DITHER_CELL_GLSL}\nvoid main() {`)
+    .replace(FILL_DITHER_NEEDLE, FILL_DITHER_CELL);
+  fillCellPatched = true;
+}
+
+/**
+ * A copy of `EdgeLines`' outline material that reads a per-SEGMENT dither (`instanceDither`)
+ * and discards with the fill's own Bayer threshold. A clone, not the cached material itself:
+ * every other prop shares `outlineMaterial(WIDTH.prop)`, and its program must not change.
+ * `resolution` needs no registry — the forked `LineSegments2.onBeforeRender` writes the
+ * drawing-buffer size into it on every draw — and `uCssHeight` is re-pointed at the shared
+ * `grainFrame` object, which `setLineResolution` keeps current.
+ */
+function ditheredLineMaterial(dash?: [number, number]): LineMaterial {
+  const mat = outlineMaterial(WIDTH.prop, OUTLINE_HEX, dash).clone() as LineMaterial;
+  mat.uniforms.uCssHeight = grainFrame.uCssHeight;
+  mat.vertexShader = mat.vertexShader.replace(
+    'void main() {',
+    'attribute float instanceDither;\nvarying float vDither;\nvoid main() {\n  vDither = instanceDither;',
+  );
+  mat.fragmentShader = mat.fragmentShader.replace(
+    'void main() {',
+    `uniform vec2 resolution;
+uniform float uCssHeight;
+varying float vDither;
+${DITHER_CELL_GLSL}
+// inkpaper.glsl.ts's Bayer, verbatim, so the edge breaks up in phase with the fill.
+float kbBayer2( vec2 p ) { return 2.0 * p.x + 3.0 * p.y - 4.0 * p.x * p.y; }
+float kbBayer4( vec2 frag ) {
+  vec2 q = floor( mod( frag, 4.0 ) );
+  vec2 inner = mod( q, 2.0 );
+  vec2 block = floor( q * 0.5 );
+  return ( 4.0 * kbBayer2( inner ) + kbBayer2( block ) + 0.5 ) / 16.0;
+}
+void main() {
+  if ( vDither < 0.999 ) {
+    if ( kbBayer4( floor( gl_FragCoord.xy / kbDitherCell( resolution, uCssHeight ) ) ) > vDither ) discard;
+  }`,
+  );
+  mat.name = dash ? 'candles.dropsDither' : 'candles.outlineDither';
+  mat.needsUpdate = true;
+  return mat;
+}
 
 /** A cubic-bezier ease, by binary search on x. 10 bisections is 1e-3 of t, well under a px. */
 function bezier(p: readonly number[], t: number): number {
@@ -97,7 +205,14 @@ export interface KitBCandlesProp extends CandlesProp {
     i: number; z: number; green: boolean; post: boolean;
     lowY: number; highY: number; bodyLo: number; bodyHi: number; pop: number;
   }>;
-  state(): { T: number; outcomeInk: number; popped: number; draws: number; triangles: number };
+  /**
+   * `fillCellPatched`: null until the first candle program compiles, then whether the fills'
+   * DPR ≤ 1.25 2 × 2 cell was applied (false means `mat` moved the dither line).
+   */
+  state(): {
+    T: number; outcomeInk: number; popped: number; draws: number; triangles: number;
+    fillCellPatched: boolean | null;
+  };
 }
 
 /**
@@ -166,6 +281,9 @@ export const createCandles = ((m: Mats, s: StoryValues): KitBCandlesProp => {
       dither: spec.dither,
       outcome: { standIn: STAND_IN, uOutcomeInk },
     });
+    // The 2 × 2 cell at DPR ≤ 1.25 (kitB3). `outcome` materials are never cached by `m.make`,
+    // so this reaches the candles' own four materials and nothing else.
+    mat.onBeforeCompile = patchFillDither;
     const mesh = new THREE.InstancedMesh(unit, mat, Math.max(n * 2, 1));
     mesh.name = spec.name;
     mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -189,10 +307,18 @@ export const createCandles = ((m: Mats, s: StoryValues): KitBCandlesProp => {
   const EDGE_PAIRS: Array<[number, number]> = [
     [0, 1], [1, 2], [2, 3], [3, 0], [4, 5], [5, 6], [6, 7], [7, 4], [0, 4], [1, 5], [2, 6], [3, 7],
   ];
+  /** Per segment: 1 on candles 0–31, `POST_DITHER` on the post-exit ghosts 32–39. */
+  const ditherAttr = (perRow: number) => {
+    const a = new Float32Array(rows.length * perRow);
+    rows.forEach((r, n) => a.fill(r.post ? POST_DITHER : 1, n * perRow, (n + 1) * perRow));
+    return new THREE.InstancedBufferAttribute(a, 1);
+  };
   const outlinePos = new Float32Array(rows.length * EDGE_PAIRS.length * 6);
   const outlineGeo = new LineSegmentsGeometry();
   outlineGeo.setPositions(outlinePos);
-  const outlines = new LineSegments2(outlineGeo, outlineMaterial(WIDTH.prop, OUTLINE_HEX));
+  outlineGeo.setAttribute('instanceDither', ditherAttr(EDGE_PAIRS.length));
+  const outlineMat = ditheredLineMaterial();
+  const outlines = new LineSegments2(outlineGeo, outlineMat);
   outlines.name = 'candles.outline';
   outlines.renderOrder = 1;
   outlines.frustumCulled = false;
@@ -203,7 +329,9 @@ export const createCandles = ((m: Mats, s: StoryValues): KitBCandlesProp => {
   const dropPos = new Float32Array(rows.length * 6);
   const dropGeo = new LineSegmentsGeometry();
   dropGeo.setPositions(dropPos);
-  const drops = new LineSegments2(dropGeo, outlineMaterial(WIDTH.prop, OUTLINE_HEX, [0.3, 0.3]));
+  dropGeo.setAttribute('instanceDither', ditherAttr(1));
+  const dropMat = ditheredLineMaterial([0.3, 0.3]);
+  const drops = new LineSegments2(dropGeo, dropMat);
   drops.name = 'candles.drops';
   drops.renderOrder = 1;
   drops.frustumCulled = false;
@@ -256,7 +384,28 @@ export const createCandles = ((m: Mats, s: StoryValues): KitBCandlesProp => {
     rows.forEach((r, n) => {
       const g = popOf(r, T);
       r.pop = g;
-      if (g > 0) popped += 1;
+      const mesh = meshes[r.mesh];
+
+      if (g <= 0) {
+        // NOT YET POPPED: draw nothing. Both boxes shrink to a point and every edge and the
+        // drop line become zero-length segments, all parked under the ground, so neither a
+        // face nor a butt cap survives the depth test.
+        _p.set(0, PARK_Y, r.z);
+        _s.set(1e-5, 1e-5, 1e-5);
+        _mat4.compose(_p, _q, _s);
+        mesh.setMatrixAt(r.slot * 2, _mat4);
+        mesh.setMatrixAt(r.slot * 2 + 1, _mat4);
+        for (let e = 0; e < EDGE_PAIRS.length; e += 1) {
+          const o = (n * EDGE_PAIRS.length + e) * 6;
+          ov[o] = 0; ov[o + 1] = PARK_Y; ov[o + 2] = r.z;
+          ov[o + 3] = 0; ov[o + 4] = PARK_Y; ov[o + 5] = r.z;
+        }
+        const o = n * 6;
+        dv[o] = 0; dv[o + 1] = PARK_Y; dv[o + 2] = r.z;
+        dv[o + 3] = 0; dv[o + 4] = PARK_Y; dv[o + 5] = r.z;
+        return;
+      }
+      popped += 1;
 
       // Growth is anchored at the candle's LOW (§4.8), so the whole candle rises out of the
       // bottom of its own range rather than out of the chart floor.
@@ -265,7 +414,6 @@ export const createCandles = ((m: Mats, s: StoryValues): KitBCandlesProp => {
       const bodyHi = grow(r.bodyHi);
       const wickHi = grow(r.highY);
 
-      const mesh = meshes[r.mesh];
       _p.set(0, bodyLo, r.z);
       _s.set(BODY_W, Math.max(bodyHi - bodyLo, 1e-4), BODY_W);
       mesh.setMatrixAt(r.slot * 2, _mat4.compose(_p, _q, _s));
@@ -326,6 +474,7 @@ export const createCandles = ((m: Mats, s: StoryValues): KitBCandlesProp => {
         popped,
         draws: meshes.filter((x) => x.visible).length + 2,
         triangles: rows.length * 2 * 12,
+        fillCellPatched,
       };
     },
     dispose() {
@@ -333,6 +482,8 @@ export const createCandles = ((m: Mats, s: StoryValues): KitBCandlesProp => {
       for (const mesh of meshes) mesh.dispose();
       outlineGeo.dispose();
       dropGeo.dispose();
+      outlineMat.dispose();
+      dropMat.dispose();
       root.clear();
     },
   };
