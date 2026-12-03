@@ -8,7 +8,8 @@
  * Rise     T 27.2–28.0
  * Snap     at z 68.1 the TARGET ribbon BREAKS (ERRATA 2026-12-03 21:21): it flashes `hiWorld`
  *          for 0.1 s, then each half recoils to its OWN pole on `--r-ease-slam` and hangs
- *          from the pole top with a 3° settle. The whole snap is 0.6 s. No half ever crosses
+ *          from the pole top with a 3° settle. The whole snap is 0.6 s by the ruling, held at
+ *          0.4 s until chapters.ts's window moves (SNAP_S). No half ever crosses
  *          the candle band
  * Ink      outcome ink only from beat 4, through `uOutcomeInk`
  * ```
@@ -44,7 +45,8 @@
  *           vertical into the post and bounces 3° back (the 3° settle), then hangs.
  *
  * Inside this file and not in the driver: `setSnap(k)` takes the LINEAR progress of the
- * 0.6 s snap (chapters.ts runs CANDLE_31_T → +0.6), and every ease is applied here.
+ * snap window (SNAP_S: chapters.ts runs CANDLE_31_T → +0.4 until cam's +0.6 lands), and every
+ * ease is applied here.
  *
  * ONE COLOURED LINE PER RIBBON. The ribbons are 0.12 m bands seen nearly edge-on; with all
  * twelve box edges outlined each drew as a coloured strip between two ink lines, and the
@@ -77,16 +79,20 @@ export const Z1 = 80.0;
 export const SNAP_Z = candleZ(FIRST_TOUCH);
 /**
  * ERRATA 2026-12-03 21:21: the whole snap is 0.6 path-s and opens on a 0.1 s `hiWorld` flash.
- * The driver passes LINEAR progress over those 0.6 s; FLASH_K is the flash's share of it.
+ * The driver passes LINEAR progress over the snap window; FLASH_K is the flash's share of it.
+ * HELD AT 0.4 (1b-d integration): the ruling's 0.6 lands together with chapters.ts's
+ * CANDLE_31_T → +0.6 window, which is in cam3, and cam3 was held this round; the shipped
+ * timeline still drives setSnap over +0.4, so SNAP_S matches it and the 0.1 s flash stays
+ * 0.1 s. Set this back to 0.6 in the same merge that lands chapters.ts's SNAP_DUR 0.6.
  */
-export const SNAP_S = 0.6;
+export const SNAP_S = 0.4;
 export const FLASH_S = 0.1;
 export const FLASH_K = FLASH_S / SNAP_S;
 /** How long the flash takes to fall back to the outcome green, path-s. */
 const FLASH_FADE_S = 0.05;
 /** DESIGN §5.1 `hiWorld`, sRGB. THREE.Color takes it to linear .8148 .7913 .0685. */
 export const HI_WORLD = '#E9E64A';
-/** The post-flash 0.5 s, as fractions: recoil to the pole, drop to hang, settle. */
+/** The post-flash time (SNAP_S − FLASH_S), as fractions: recoil to the pole, drop to hang, settle. */
 export const RECOIL_END = 0.6;
 export const DROP_END = 0.8;
 /** The recoiled stub and the hanging tail, metres. */
