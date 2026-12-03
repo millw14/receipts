@@ -75,16 +75,49 @@ function teeth(a: Pt, b: Pt, count: number, depth: number): Pt[] {
   return out;
 }
 
-/** An ellipse as two half-arcs plus a closing overshoot arc of `over` degrees (§6). */
-function ringPath(rx: number, ry: number, over: number): string {
-  const a = (over * Math.PI) / 180;
-  const ex = r3(C + rx * Math.cos(a));
-  const ey = r3(C + ry * Math.sin(a));
+/**
+ * ERRATA 2026-12-03 19:12: the overshoot arc is drawn at rx, ry x 1.06, with the
+ * ring's start rotated 8 deg off the major axis. As first built, the overshoot
+ * retraced the ellipse it had just closed, so every hand ring rendered as a clean
+ * CSS pill: a pen that passes its own start never lands back on its own line.
+ */
+export const RING_OVERSHOOT_GROW = 1.06;
+/** Degrees the start is rotated (screen y-down, so negative is counter-clockwise: up off 3 o'clock). */
+export const RING_START_DEG = -8;
+
+/**
+ * An ellipse as two half-arcs, then a closing overshoot arc of `over` degrees (§6).
+ *
+ * With `over > 0` (a HAND ring) the pen starts `RING_START_DEG` off the major
+ * axis, closes the ellipse back on that start, and the overshoot then runs on
+ * an ellipse `RING_OVERSHOOT_GROW` x larger about the same centre, so the tail
+ * passes OUTSIDE the start and ends `over` degrees past it — 0.51u outside the
+ * first stroke at the ring glyph's rx 8.5, about a third of the 1.75 stroke.
+ * The arc command's radii are the grown ones, so the tail curves with the
+ * larger ellipse rather than cutting a chord.
+ *
+ * With `over === 0` (the `clock` face, a UI mark) the result is the plain closed
+ * circle from 3 o'clock, byte-identical to the first build (its trailing arc is
+ * zero-length and draws nothing): a UI mark has no pen.
+ */
+export function ringPath(rx: number, ry: number, over: number): string {
+  if (over <= 0) {
+    return (
+      `M${r3(C + rx)} ${C}` +
+      `A${rx} ${ry} 0 1 1 ${r3(C - rx)} ${C}` +
+      `A${rx} ${ry} 0 1 1 ${r3(C + rx)} ${C}` +
+      `A${rx} ${ry} 0 0 1 ${r3(C + rx)} ${C}`
+    );
+  }
+  const rad = (d: number) => (d * Math.PI) / 180;
+  const at = (deg: number, k: number) => `${r3(C + k * rx * Math.cos(rad(deg)))} ${r3(C + k * ry * Math.sin(rad(deg)))}`;
+  const s = RING_START_DEG;
+  const k = RING_OVERSHOOT_GROW;
   return (
-    `M${r3(C + rx)} ${C}` +
-    `A${rx} ${ry} 0 1 1 ${r3(C - rx)} ${C}` +
-    `A${rx} ${ry} 0 1 1 ${r3(C + rx)} ${C}` +
-    `A${rx} ${ry} 0 0 1 ${ex} ${ey}`
+    `M${at(s, 1)}` +
+    `A${rx} ${ry} 0 1 1 ${at(s + 180, 1)}` +
+    `A${rx} ${ry} 0 1 1 ${at(s, 1)}` +
+    `A${r3(k * rx)} ${r3(k * ry)} 0 0 1 ${at(s + over, k)}`
   );
 }
 

@@ -36,10 +36,18 @@
  *   window.__dsysDash()   the digit advance, Doto's seven dot ROWS (at two ems, so
  *                         the raster quantum is visible), the ink span and 1cap as
  *                         independent corroboration, and the RENDERED rule position
+ *   window.__dsysDot()    ERRATA 18:57: Doto's own dot (diameter, bottom row, pitch)
+ *                         at each weight, and every rendered `.r-dp` against it
+ *   window.__dsysSep()    ERRATA 19:11: the group separator each grouped specimen
+ *                         prints, by size, and its rendered gap
+ *   window.__dsysRollClip() ERRATA 19:11: every odometer window's clip against the
+ *                         ink of the glyph inside it, with a comma control
+ *   window.__dsysRollSet(n) / __dsysRollAt(ms)  drive the 20px odometer specimen
+ *                         and freeze its roll at `ms` to read both wheels
  */
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import { Burn } from "@/design/Burn";
-import { DOTO_RUN_CLASS, DotoNum, splitDotoNum } from "@/design/DotoNum";
+import { DOTO_RUN_CLASS, DotoNum, THIN_SPACE, splitDotoNum } from "@/design/DotoNum";
 import { Hand } from "@/design/Hand";
 import { PaperButton } from "@/design/PaperButton";
 import { PaperLink } from "@/design/PaperLink";
@@ -47,7 +55,14 @@ import { Sheet } from "@/design/Sheet";
 import { StampMark } from "@/design/StampMark";
 import * as GlyphModule from "@/design/glyphs/Glyph";
 import { Glyph, type GlyphName } from "@/design/glyphs/Glyph";
-import { GLYPH_GROUP, GLYPH_NAMES, GLYPH_NOTCHES } from "@/design/glyphs/paths";
+import {
+  GLYPH_GROUP,
+  GLYPH_NAMES,
+  GLYPH_NOTCHES,
+  GLYPH_PATHS,
+  RING_OVERSHOOT_GROW,
+  RING_START_DEG,
+} from "@/design/glyphs/paths";
 import { attachGrain, buildGrainTile } from "@/design/grain";
 import "@/design/paper.css";
 
@@ -102,6 +117,8 @@ declare global {
 
 export default function DsysView() {
   const [sheetOpen, setSheetOpen] = useState(true);
+  /** The 20px odometer specimen's value: the nav HUD's slot, at the nav's size. */
+  const [rollValue, setRollValue] = useState(477051720);
   const glyphSink = useRef<GlyphRecord[]>([]);
   const [drawn, setDrawn] = useState(0);
 
@@ -380,13 +397,14 @@ export default function DsysView() {
        * Prose and code disagreed, and the code was the weaker of the two.
        *
        * A `.r-num-doto` run's client rect is NOT the baseline: it carries the
-       * font's full line box. `.r-dp` is, by construction — §7.13 sets
-       * `vertical-align: baseline` on an empty inline-block, whose baseline is
-       * its bottom margin edge, so `dp.bottom` IS the baseline to the pixel. So
-       * the probe is the absent specimen that has BOTH a dash and a point
-       * (`frac={2}`), and the number below is the one the docblock claims: the
-       * rule's centre, in em above the baseline, which must land on the middle
-       * dot row's 0.35 em.
+       * font's full line box. `.r-dp` is an empty inline-block, whose baseline is
+       * its bottom margin edge, raised by its own `vertical-align` (`baseline`,
+       * i.e. 0, today; a length is added back if a ruling ever raises the point
+       * into Doto's bottom dot row) — so the BASELINE is `dp.bottom + raise`, to
+       * the pixel. So the probe is the absent specimen that has BOTH a dash and a
+       * point (`frac={2}`), and the number below is the one the docblock claims:
+       * the rule's centre, in em above the baseline, which must land on the
+       * middle dot row's 0.35 em.
        */
       const pair = [...document.querySelectorAll<HTMLElement>(".r-num-absent")].find(
         (el) => el.querySelector(".r-num-dash") && el.querySelector(".r-dp"),
@@ -396,7 +414,10 @@ export default function DsysView() {
       if (pairDash && pairDp) {
         const fs = parseFloat(getComputedStyle(pairDash).fontSize);
         const dr = pairDash.getBoundingClientRect();
-        const pr = pairDp.getBoundingClientRect();
+        const dpRect = pairDp.getBoundingClientRect();
+        const raise = parseFloat(getComputedStyle(pairDp).verticalAlign) || 0;
+        // `pr.bottom` below is the BASELINE (the point's bottom plus its raise).
+        const pr = { bottom: dpRect.bottom + raise };
         out.rendered = {
           fontSizePx: fs,
           verticalAlign: getComputedStyle(pairDash).verticalAlign,
@@ -413,6 +434,235 @@ export default function DsysView() {
         out.digitRunBottomPx = digitEl.getBoundingClientRect().bottom;
       }
       return out;
+    };
+
+    /*
+     * ERRATA 2026-12-03 18:57 — DOTO'S OWN DOT, AND EVERY `.r-dp` AGAINST IT.
+     *
+     * '1' is rasterised at a 1000px em per weight (its bottom row is five dots
+     * wide) and read off as runs of inked rows and columns: the last row run is
+     * the bottom dot row, its height is the dot's diameter, and the step between
+     * its column runs is the pitch. No metric is consulted. Then each rendered
+     * point is compared with the dot at ITS weight (the computed `--r-dp-wght`):
+     * size, height of its bottom above the baseline, and — inside a DotoNum —
+     * where it lands on the dot lattice that starts at the run's left edge.
+     */
+    w.__dsysDot = () => {
+      const run = document.querySelector<HTMLElement>(".r-num-doto");
+      if (!run) return null;
+      const fam = getComputedStyle(run).fontFamily;
+      const EM = 1000;
+      const BASE = 1300;
+      const cv = document.createElement("canvas");
+      cv.width = 900;
+      cv.height = 1500;
+      const ctx = cv.getContext("2d", { willReadFrequently: true });
+      if (!ctx) return null;
+      const face: Record<string, { dotEm: number; bottomRowBottomEm: number; pitchEm: number; columns: number }> = {};
+      for (const wg of [850, 820, 760]) {
+        ctx.clearRect(0, 0, cv.width, cv.height);
+        ctx.font = `${wg} ${EM}px ${fam}`;
+        ctx.fillStyle = "#000";
+        ctx.fillText("1", 100, BASE);
+        const px = ctx.getImageData(0, 0, cv.width, cv.height).data;
+        const inked = (x: number, y: number) => px[(y * cv.width + x) * 4 + 3] > 127;
+        let y1 = -1;
+        let y0 = -1;
+        for (let y = cv.height - 1; y >= 0 && y0 < 0; y--) {
+          let any = false;
+          for (let x = 0; x < cv.width && !any; x++) any = inked(x, y);
+          if (any && y1 < 0) y1 = y + 1;
+          if (!any && y1 >= 0) y0 = y + 1;
+        }
+        const cols: number[] = [];
+        let inRun = false;
+        for (let x = 0; x < cv.width; x++) {
+          let any = false;
+          for (let y = y0; y < y1 && !any; y++) any = inked(x, y);
+          if (any && !inRun) cols.push(x);
+          inRun = any;
+        }
+        face[wg] = {
+          dotEm: (y1 - y0) / EM,
+          bottomRowBottomEm: (BASE - y1) / EM,
+          pitchEm: cols.length > 1 ? (cols[1] - cols[0]) / EM : NaN,
+          columns: cols.length,
+        };
+      }
+      const points = [...document.querySelectorAll<HTMLElement>(".r-dp")].map((dp) => {
+        const cs = getComputedStyle(dp);
+        const fs = parseFloat(cs.fontSize);
+        const wght = Number(cs.getPropertyValue("--r-dp-wght").trim() || 820);
+        const ref = face[wght] ?? face[820];
+        const r = dp.getBoundingClientRect();
+        const num = dp.closest<HTMLElement>(".r-num");
+        const first = num?.querySelector<HTMLElement>(".r-num-doto");
+        // `.r-num-doto`'s box bottom IS the baseline (paper.css --r-bl-*).
+        const baseline = first ? first.getBoundingClientRect().bottom : r.bottom + (parseFloat(cs.verticalAlign) || 0);
+        const lattice = first ? ((r.left - first.getBoundingClientRect().left) / fs) % 0.1 : null;
+        return {
+          where: num ? `DotoNum ${fs}px` : `${(dp.parentElement?.textContent ?? "").trim().slice(0, 18)} ${fs}px`,
+          wght,
+          sizeEm: +(r.width / fs).toFixed(4),
+          faceDotEm: ref.dotEm,
+          sizeVsDot: +(r.width / fs / ref.dotEm).toFixed(3),
+          square: Math.abs(r.width - r.height) < 0.01,
+          bottomAboveBaselineEm: +((baseline - r.bottom) / fs).toFixed(4),
+          faceBottomRowEm: ref.bottomRowBottomEm,
+          bottomVsDigitsBaselinePx: first ? +Math.abs(r.bottom - baseline).toFixed(3) : null,
+          latticeOffsetEm: lattice === null ? null : +lattice.toFixed(4),
+          advanceEm: +((r.width + parseFloat(cs.marginLeft) + parseFloat(cs.marginRight)) / fs).toFixed(4),
+        };
+      });
+      return { face, points };
+    };
+
+    /* ERRATA 2026-12-03 19:11 — the separator each grouped specimen prints. */
+    w.__dsysSep = () =>
+      [...document.querySelectorAll<HTMLElement>("[data-sep-probe]")].map((host) => {
+        const num = host.querySelector<HTMLElement>(".r-num");
+        const runs = [...(num?.querySelectorAll<HTMLElement>(".r-num-doto") ?? [])];
+        const printed = runs.map((r) => r.textContent).join("");
+        const sep = / /.test(printed) ? "U+2009" : /,/.test(printed) ? "comma" : "none";
+        const sepEl = num?.querySelector<HTMLElement>(".r-num-sep");
+        return {
+          size: Number(host.dataset.sepProbe),
+          sep,
+          printed: printed.replaceAll(THIN_SPACE, " "),
+          sr: num?.querySelector(".sr-only")?.textContent ?? null,
+          sepAdvanceEm: sepEl ? +(sepEl.getBoundingClientRect().width / parseFloat(getComputedStyle(sepEl).fontSize)).toFixed(4) : null,
+        };
+      });
+
+    /*
+     * ERRATA 2026-12-03 19:11 — THE WINDOW CLIPS NO GLYPH, measured.
+     *
+     * For every odometer window at rest: the clip rectangle (the window's box
+     * grown by its computed `clip-path: inset()`, or the box itself under
+     * `overflow: hidden`) against the INK of the glyph inside it, which canvas
+     * measures at the glyph's own computed weight, size and family and which is
+     * placed at the window's baseline (its box bottom — the --r-bl-doto line
+     * box). A negative margin is ink the window cuts off. The control rebuilds
+     * the first build's window (`overflow: hidden`, no clip-path) around a Doto
+     * COMMA and must come back negative — it is what printed 477.038.893.
+     */
+    w.__dsysRollClip = () => {
+      const ctx = document.createElement("canvas").getContext("2d");
+      if (!ctx) return null;
+      const measure = (cell: HTMLElement, glyph: HTMLElement, ch: string) => {
+        const cs = getComputedStyle(glyph);
+        const fs = parseFloat(cs.fontSize);
+        ctx.font = `${cs.fontWeight} ${fs}px ${cs.fontFamily}`;
+        const m = ctx.measureText(ch);
+        const box = cell.getBoundingClientRect();
+        const gx = glyph.getBoundingClientRect().left;
+        const base = box.bottom;
+        const ink = {
+          left: gx - m.actualBoundingBoxLeft,
+          right: gx + m.actualBoundingBoxRight,
+          top: base - m.actualBoundingBoxAscent,
+          bottom: base + m.actualBoundingBoxDescent,
+        };
+        const ccs = getComputedStyle(cell);
+        let clip = { left: box.left, right: box.right, top: box.top, bottom: box.bottom };
+        const ins = /inset\(([^)]*)\)/.exec(ccs.clipPath);
+        if (ins) {
+          const v = ins[1].split(/\s+/).map((t) => (t.endsWith("em") ? parseFloat(t) * fs : parseFloat(t)));
+          const [t, r = t, b = t, l = r] = v;
+          clip = { left: box.left + l, right: box.right - r, top: box.top + t, bottom: box.bottom - b };
+        } else if (ccs.overflow === "visible") {
+          clip = { left: -1e9, right: 1e9, top: -1e9, bottom: 1e9 };
+        }
+        const margin = {
+          top: ink.top - clip.top,
+          bottom: clip.bottom - ink.bottom,
+          left: ink.left - clip.left,
+          right: clip.right - ink.right,
+        };
+        const min = Math.min(margin.top, margin.bottom, margin.left, margin.right);
+        return { ch, fs, minMarginPx: +min.toFixed(3), minMarginEm: +(min / fs).toFixed(4), clipPath: ccs.clipPath, overflow: ccs.overflow };
+      };
+      const cells = [...document.querySelectorAll<HTMLElement>(".r-num-roll")].map((cell) => {
+        const g = cell.querySelector<HTMLElement>(".r-num-g");
+        return g ? measure(cell, g, g.dataset.ch ?? g.textContent ?? "") : null;
+      });
+      const live = cells.filter((c): c is NonNullable<typeof c> => c !== null);
+      // The control: the first build's window round a comma.
+      const host = document.querySelector<HTMLElement>("[data-roll-probe] .r-num-doto");
+      let control = null;
+      if (host) {
+        const cell = document.createElement("span");
+        cell.className = "r-num-roll";
+        cell.style.cssText = "overflow:hidden;clip-path:none";
+        const g = document.createElement("span");
+        g.className = "r-num-g";
+        g.textContent = ",";
+        cell.appendChild(g);
+        host.appendChild(cell);
+        control = measure(cell, g, ",");
+        cell.remove();
+      }
+      return {
+        cells: live.length,
+        minMarginPx: live.length ? Math.min(...live.map((c) => c.minMarginPx)) : null,
+        minMarginEm: live.length ? Math.min(...live.map((c) => c.minMarginEm)) : null,
+        clippedCells: live.filter((c) => c.minMarginPx < 0).length,
+        sample: live.slice(0, 3),
+        control,
+      };
+    };
+
+    /* Drive the 20px odometer specimen. */
+    w.__dsysRollSet = (n: number) => setRollValue(n);
+    /*
+     * Freeze every running digit roll at `ms` into its 0.3s and read both wheels:
+     * the fraction of the INCOMING digit's ink and of the OUTGOING digit's
+     * (`::after`) ink inside the window. "The outgoing digit rolls out as the new
+     * one rolls in" means both are non-zero mid-roll.
+     */
+    w.__dsysRollAt = (ms: number) => {
+      const host = document.querySelector<HTMLElement>("[data-roll-probe]");
+      if (!host) return null;
+      const anims = document
+        .getAnimations()
+        .filter(
+          (a) =>
+            a instanceof CSSTransition &&
+            a.transitionProperty === "transform" &&
+            host.contains((a.effect as KeyframeEffect | null)?.target as Node | null),
+        );
+      for (const a of anims) {
+        a.pause();
+        a.currentTime = ms;
+      }
+      const ink = { top: 0.693, bottom: 0.007 }; // '0'-'9' ink, em above the baseline (__dsysDot)
+      return [...host.querySelectorAll<HTMLElement>(".r-num-g[data-fresh]")].map((g) => {
+        const cell = g.parentElement as HTMLElement;
+        const fs = parseFloat(getComputedStyle(g).fontSize);
+        const m = new DOMMatrixReadOnly(getComputedStyle(g).transform === "none" ? undefined : getComputedStyle(g).transform);
+        const ty = m.m42 / fs; // em, +down
+        const pitch = parseFloat(getComputedStyle(g).getPropertyValue("--r-roll-pitch")) || 1.25;
+        const ins = /inset\(([^)]*)\)/.exec(getComputedStyle(cell).clipPath);
+        const v = ins ? ins[1].split(/\s+/).map((t) => (t.endsWith("em") ? parseFloat(t) : parseFloat(t) / fs)) : [0, 0, 0, 0];
+        const [t, , b = t] = v;
+        // Window, em, y-DOWN from the baseline: [-(0.7 - t), -b]  (t, b are negative insets)
+        const winTop = -0.7 + t;
+        const winBot = -b;
+        const frac = (off: number) => {
+          const top = off - ink.top;
+          const bot = off - ink.bottom;
+          const vis = Math.max(0, Math.min(bot, winBot) - Math.max(top, winTop));
+          return +(vis / (ink.top - ink.bottom)).toFixed(3);
+        };
+        return {
+          ch: g.dataset.ch,
+          prev: g.dataset.prev ?? null,
+          tyEm: +ty.toFixed(3),
+          incomingVisible: frac(ty),
+          outgoingVisible: g.dataset.prev ? frac(ty + pitch) : 0,
+          paused: anims.length,
+        };
+      });
     };
 
     w.__dsysAliases = () =>
@@ -547,7 +797,7 @@ export default function DsysView() {
        *    come from the same specimen for the delta to mean anything.
        * ------------------------------------------------------------------ */}
       <section style={SECTION}>
-        <h2 style={H}>DotoNum · §7.13 · the point is one 0.16em Doto dot cell, on the baseline</h2>
+        <h2 style={H}>DotoNum · §7.13 · the point is one rendered Doto dot, in the bottom dot row · ERRATA 18:57</h2>
         <div style={ROW}>
           <span data-dp-probe="20">
             <DotoNum value={142.31} size={20} unit="USDC" />
@@ -571,6 +821,36 @@ export default function DsysView() {
           <DotoNum value={3} unit="×" size={28} tone="violet" />
           <DotoNum value="7.5" size={28} />
           <DotoNum value={0} size={28} tone="ink-3" label="no slot" />
+        </div>
+        {/*
+         * ERRATA 2026-12-03 19:11 — the group separator by size: U+2009 below 32px
+         * (Doto's comma reads as a period at 18–20px), the comma at >= 32px.
+         */}
+        <h2 style={{ ...H, marginTop: 22 }}>
+          Group separator · U+2009 below 32px, comma at ≥ 32px · ERRATA 19:11
+        </h2>
+        <div style={ROW}>
+          <span data-sep-probe="20">
+            <DotoNum value={477051720} size={20} group />
+          </span>
+          <span data-sep-probe="28">
+            <DotoNum value={312447901} size={28} />
+          </span>
+          <span data-sep-probe="44">
+            <DotoNum value={312447901} size={44} />
+          </span>
+        </div>
+        {/*
+         * The odometer at the nav HUD's size. `__dsysRollSet(n)` changes it and
+         * `__dsysRollAt(ms)` freezes the roll so both wheels can be read and shot.
+         */}
+        <h2 style={{ ...H, marginTop: 22 }}>
+          Odometer · 20px · the outgoing digit rolls out as the new one rolls in · ERRATA 19:11
+        </h2>
+        <div style={ROW}>
+          <span data-roll-probe="" style={{ display: "inline-block", padding: "6px 10px", background: "var(--r-paper-hi)" }}>
+            <DotoNum value={rollValue} size={20} group label={`Solana slot ${rollValue}`} />
+          </span>
         </div>
       </section>
 
@@ -648,10 +928,10 @@ export default function DsysView() {
          * title, and `Burn` now throws in development if a caller tries to put
          * the stop inside the burn instead.
          *
-         * `marginLeft: 0` overrides `.r-dp`'s `margin: 0 .10em`. That margin is
-         * half of the DECIMAL point's `.36em` advance (§7.13's CSS block) and is
-         * correct between two digits; before a SENTENCE stop it reads as a word
-         * space — 13 px at this size. A beat card wants the same override.
+         * No margin override any more (ERRATA 2026-12-03 18:57): the point now
+         * starts one dot bearing after the glyph before it, on Doto's own dot
+         * lattice, which is exactly where a sentence stop belongs. `Burn`
+         * publishes its weight, so the dot is drawn at THIS title's dot size.
          */}
         {/* 84u resolves to 63px at 1440, which is §4.4's 32-63 bucket at wght
             820 — not the 760 the hero takes. `size` is px here for the same
@@ -660,7 +940,7 @@ export default function DsysView() {
           <Burn size={63} as="span">
             Call it
           </Burn>
-          <span className="r-dp" aria-hidden="true" style={{ marginLeft: 0 }} />
+          <span className="r-dp" aria-hidden="true" />
         </div>
         {/*
          * The HUD role. `--r-fs-hud` is `max(calc(22 * var(--r-u)), 18px)` with
@@ -704,6 +984,44 @@ export default function DsysView() {
               <figcaption style={{ font: "400 9px/1.3 var(--r-ff-mono), monospace", wordBreak: "break-all" }}>{n}</figcaption>
             </figure>
           ))}
+        </div>
+      </section>
+
+      {/*
+       * ERRATA 2026-12-03 19:12: the hand ring's overshoot leaves the ellipse —
+       * drawn at rx, ry x RING_OVERSHOOT_GROW with the start rotated
+       * RING_START_DEG — so the stroke passes its own start like a pen. Shown at
+       * the glyph's own stroke and stretched round a word with a 1.4px pen, the
+       * way the nav's active link and `.label-idx` use the same path.
+       */}
+      <section style={SECTION} data-ring-probe="">
+        <h2 style={H}>
+          {`Hand ring · overshoot at rx, ry × ${RING_OVERSHOOT_GROW}, start rotated ${Math.abs(RING_START_DEG)}° · ERRATA 19:12`}
+        </h2>
+        <div style={{ ...ROW, alignItems: "center", color: "var(--r-violet)" }}>
+          <Glyph name="ring" size={160} />
+          <Glyph name="ring" size={64} />
+          <Glyph name="ring" size={32} />
+          <span style={{ position: "relative", display: "inline-block", padding: "10px 18px", color: "var(--r-ink)" }}>
+            <svg
+              viewBox="2.4 3.6 19.2 16.8"
+              preserveAspectRatio="none"
+              aria-hidden="true"
+              style={{ position: "absolute", inset: 0, width: "100%", height: "100%", color: "var(--r-violet)", overflow: "visible" }}
+            >
+              <path
+                d={GLYPH_PATHS.ring}
+                fill="none"
+                stroke="currentColor"
+                strokeWidth={1.4}
+                strokeLinecap="round"
+                vectorEffect="non-scaling-stroke"
+              />
+            </svg>
+            <span style={{ font: "500 14px/1 var(--r-ff-mono), monospace", letterSpacing: "0.06em", textTransform: "uppercase" }}>
+              Leaderboard
+            </span>
+          </span>
         </div>
       </section>
 

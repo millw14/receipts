@@ -120,6 +120,9 @@ export function Burn({
     <Tag
       className={className ? `r-burn ${className}` : "r-burn"}
       data-burn={burn ? (lit ? "on" : "pre") : undefined}
+      // Published so a `.r-dp` stop composed beside the title draws at THIS
+      // weight's dot diameter (paper.css, ERRATA 2026-12-03 18:57).
+      data-doto-wght={dotoWeight(size)}
       style={{
         fontWeight: dotoWeight(size),
         fontVariationSettings: `"ROND" ${rond}`,

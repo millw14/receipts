@@ -11,13 +11,16 @@
  * Focus trap, Esc, `aria-modal`. Mobile is `min(420px, 100% - 32px)`, because a
  * fixed 420px clips labels at 390.
  *
+ * ONE close control, "× CLOSE", top right, centred on the first line of the
+ * sheet's first heading — the Sheet's own title, or the consumer's (WalletModal
+ * draws its own) — so the header reads as one line (ERRATA 2026-12-03 19:13).
+ *
  * `feed(6)` is the CSS `linear()` in `paper.css`, whose plateaus are the `ink`
  * curve sampled at k/6: `src/design/**` may not import gsap at all, so the
  * CustomEase in `src/intro/eases.ts` is not reachable from here (BUILD-PLAN §1
  * rule 5).
  */
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { Glyph } from "./glyphs/Glyph";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import "./paper.css";
 
 export interface SheetProps {
@@ -64,6 +67,7 @@ function SheetPanel({
   className,
 }: SheetProps) {
   const panel = useRef<HTMLDivElement | null>(null);
+  const closeBtn = useRef<HTMLButtonElement | null>(null);
   const restore = useRef<HTMLElement | null>(null);
   /**
    * The tear-off has to finish before the node leaves, so closing is two steps:
@@ -73,6 +77,24 @@ function SheetPanel({
   const [leaving, setLeaving] = useState(false);
 
   const begin = useCallback(() => setLeaving(true), []);
+
+  /*
+   * Seat the close on the heading's FIRST LINE, measured, not guessed: the Sheet
+   * cannot know a consumer's padding or title size, and a close 9px off the title
+   * line is what made the header read as two things. A transform on the panel
+   * (the feed-in) moves both rects equally, so the difference is exact mid-feed.
+   * Written straight to the node — layout, not state — so nothing re-renders.
+   */
+  useLayoutEffect(() => {
+    const btn = closeBtn.current;
+    const head = panel.current?.querySelector<HTMLElement>("h1, h2, h3");
+    if (!btn || !head || !panel.current) return;
+    const range = document.createRange();
+    range.selectNodeContents(head);
+    const line = range.getClientRects()[0] ?? head.getBoundingClientRect();
+    const top = line.top + line.height / 2 - panel.current.getBoundingClientRect().top - btn.offsetHeight / 2;
+    btn.style.top = `${Math.round(top)}px`;
+  }, []);
 
   useEffect(() => {
     restore.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -139,21 +161,34 @@ function SheetPanel({
               {title}
             </h2>
           )}
+          {/*
+           * ONE close affordance (ERRATA 2026-12-03 19:13): "× CLOSE" is a single
+           * label on a single ghost button. As first built the × sat in PaperButton's
+           * icon square behind a 1.5px rule and CLOSE in the label beside it, which
+           * read as two controls for one action. The × is Martian Mono's own U+00D7,
+           * set in the label's face and weight, so it reads as part of the word —
+           * the same × the DotoNum unit uses. The accessible name stays "Close".
+           */}
           <button
+            ref={closeBtn}
             type="button"
-            className="btn"
+            className="btn r-sheet-close"
             data-variant="ghost"
             data-scale="app"
             onClick={begin}
-            style={{ position: "absolute", top: 12, right: 12 }}
           >
-            <span className="btn-ico" aria-hidden="true">
-              <Glyph name="close" size="1em" />
-            </span>
             <span className="btn-label">
               <span className="btn-roll">
-                <span>Close</span>
-                <span aria-hidden="true">Close</span>
+                <span>
+                  <span className="r-sheet-x" aria-hidden="true">
+                    ×
+                  </span>
+                  Close
+                </span>
+                <span aria-hidden="true">
+                  <span className="r-sheet-x">×</span>
+                  Close
+                </span>
               </span>
             </span>
           </button>
