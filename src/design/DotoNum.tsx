@@ -37,12 +37,23 @@ export interface DotoNumProps {
    * ABSENT STATE ONLY: the whole-part digit count the dashes draw. Default 3,
    * so `frac={2}` alone gives `———.——` (§4.2's SSR line); the HUD slot passes
    * `absentWhole={9} group frac={0}` and gets `———,———,———` (§5.8).
+   *
+   * Truncated and clamped into `[1, ABSENT_WHOLE_MAX]`; a non-finite value falls
+   * back to the default 3, exactly as an omitted one does.
    */
   absentWhole?: number;
   /**
-   * Fraction digits. The default is NOT inferred from what the number "means" —
-   * the component cannot know that — it is the mechanical rule on the two inputs
-   * in `defaultFrac` below. `frac` is only ever passed to override it.
+   * Fraction digits, on BOTH the present and the absent path — the two must agree
+   * or §8.5's null -> number burn changes meaning mid-transition. The default is
+   * NOT inferred from what the number "means" — the component cannot know that —
+   * it is the mechanical rule on the two inputs in `defaultFrac` below. `frac` is
+   * only ever passed to override it.
+   *
+   * Truncated and clamped into `[0, FRAC_MAX]`; a non-finite value falls back to
+   * `defaultFrac`, exactly as an omitted one does. Note that `defaultFrac` of an
+   * ABSENT value is 0 and cannot be otherwise, so a field whose present form has
+   * fraction digits must pass `frac` explicitly or the dash row will be narrower
+   * than the number that replaces it.
    */
   frac?: number;
   /**
@@ -50,7 +61,10 @@ export interface DotoNumProps {
    * before formatting. Required on every field §5.8's data contract declares as
    * a fraction (`winRate`, `avgReturn`), because `unit="%"` alone only appends
    * the sign and would print `0.62%`. `pct` and a string `value` are mutually
-   * exclusive and that combination throws in development.
+   * exclusive and that combination throws — unconditionally, and above every
+   * early return. `pct` with `value={null}` does NOT throw: it is ignored, like
+   * `sign`, because an absent value has no magnitude to multiply and because
+   * `pct` is a static prop on a field whose VALUE is what goes absent.
    */
   pct?: boolean;
   /** `'always'` prints a leading `+` on positives. Default `'auto'`. */
@@ -90,6 +104,63 @@ export const ABSENT_READING = "unavailable";
 
 /** The units that are a letter run rather than a symbol run. */
 const WORD_UNITS = new Set<string>(["USDC", "SOL", "bps", "bp"]);
+
+/**
+ * The class every Doto digit run carries.
+ *
+ * It is exported, and a token this small is exported for a reason: §7.13's
+ * single-owner rule is enforced by `__tests__/doto-no-dot.test.ts`, which asserts
+ * that exactly ONE module under the scanned roots spells the bare token. Anything
+ * that needs to SELECT the class — a dev probe's `querySelector`, an accept's
+ * alias list — writes `.${DOTO_RUN_CLASS}` or imports this constant, so a second
+ * bare spelling in the tree means a second EMITTER and not a mention.
+ */
+export const DOTO_RUN_CLASS = "r-num-doto";
+
+/**
+ * §7.13's two banned characters, in one guard that BOTH Doto renderers use.
+ *
+ * Doto is a dot-matrix face whose punctuation does not survive at display sizes:
+ * a trailing period draws as a sub-baseline dot cluster and `%` as a shape close
+ * to `X`. The policy was enforced here for numerals from the start; it was
+ * UNENFORCED for Doto TEXT until 2026-12-03, because `Burn` carried no throw and
+ * `doto-no-dot.test.ts` matched no `<Burn>` element. §4.3's hero title and every
+ * §4.4 beat title go through `Burn`, so the largest type in the product was the
+ * one place the rule could not fail. Both halves now call this.
+ *
+ * DEV only: a throw is an author-time instrument, and a production surface that
+ * has already shipped a mangled stop is better than a production surface that
+ * white-screens. `splitDotoNum`'s MALFORMED-STRING throw is a different animal
+ * and stays unconditional — a malformed string has no correct rendering at all.
+ */
+export function assertDotoText(text: string, where: string): void {
+  if (!DEV || !/[.%]/.test(text)) return;
+  throw new Error(
+    `${where}: Doto may never render '.' or '%' (DESIGN §7.13). Got ${JSON.stringify(text)}. ` +
+      `Substitute instead: a decimal point OR a sentence stop is a ` +
+      `<span className="r-dp" aria-hidden="true" /> — one Doto dot cell, sitting ON the ` +
+      `baseline — and '%' is Martian Mono 500 at 0.62em. A NUMBER goes through <DotoNum>, ` +
+      `which does both for you. A TITLE composes its own stop, which is what DESIGN §4.4 ` +
+      `means by "the comma is a Doto glyph; the final period is a .r-dp span, never a Doto ` +
+      `glyph": write <Burn>Call it</Burn><span className="r-dp" aria-hidden="true" />.`,
+  );
+}
+
+/**
+ * The widest dash row and the widest fraction the component will draw.
+ *
+ * Both are bounds on a LOOP and on `toFixed`, not taste: §5.8's widest field is
+ * the 9-digit slot and `toFixed` accepts 0–100, so these are generous by an order
+ * of magnitude in the direction a caller might plausibly mean, and finite in the
+ * direction that killed the process. A number over the bound is clamped, not
+ * refused: an over-wide dash row is a cosmetic wrong, and the burn it sits in
+ * (§8.5) is worth more than a crash.
+ */
+export const ABSENT_WHOLE_MAX = 64;
+export const FRAC_MAX = 20;
+
+/** Truncate toward zero, then clamp into `[lo, hi]`. Finite in, finite out. */
+const clampInt = (n: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, Math.trunc(n)));
 
 /**
  * THE MECHANICAL `frac` RULE (§7.13), as a pure function of (value, unit).
@@ -137,6 +208,83 @@ export function splitDotoNum(value: number | string | null, o: SplitOptions = {}
   const sign = o.sign ?? "auto";
 
   /*
+   * THE PCT GUARD SITS ABOVE EVERY EARLY RETURN (RULED 2026-12-03).
+   *
+   * It used to sit below the absent block, so whether it could be reached at all
+   * depended on the order of two unrelated branches. Order is not a contract.
+   *
+   * It does NOT fire on `value={null}`, and that is deliberate rather than an
+   * oversight. §4.12's leaderboard cell is
+   * `<DotoNum pct unit="%" frac={2} value={row.winRate ?? null} />`: `pct` is a
+   * STATIC prop describing the FIELD, and the value is the thing that goes
+   * absent. Throwing here would crash the leaderboard on exactly the data state
+   * the absent state was added to render. §7.13's absent-state table puts `sign`
+   * in the same class — ignored, because an absent value has no sign — and `pct`
+   * follows it, because an absent value has no magnitude to multiply. A STRING
+   * is different: a string had to be typed by a caller, and it carries its own
+   * digits, so `pct` on one is a statement about the value that is false.
+   */
+  if (o.pct && typeof value === "string") {
+    /*
+     * A string value keeps its own digits, so multiplying it by 100 is a caller
+     * bug and silently printing `0.62%` is the failure this throw prevents: a
+     * win rate shown as 0.62 % instead of 62 % is a wrong number on a trading
+     * surface, not a formatting nit. Fractions stay fractions all the way to
+     * here (§5.8 rule 5) and only this component converts them.
+     */
+    throw new Error(
+      `splitDotoNum: pct is for a FRACTION, and a string value keeps its own digits. ` +
+        `Got value=${JSON.stringify(value)} with pct:true. Pass the number ${Number(value)} ` +
+        `(or drop pct and pass the already-multiplied string).`,
+    );
+  }
+
+  /*
+   * COERCE ONCE, AND USE IT ON BOTH BRANCHES (RULED 2026-12-03).
+   *
+   * The two numeric options used to be read separately by the two branches, with
+   * different arithmetic, and the disagreement was the defect — not the raw
+   * inputs. Measured on the version before this commit:
+   *
+   *   absentWhole: Infinity  -> the dash loop never terminates. It does NOT
+   *                            raise 'Invalid array length': the array grows
+   *                            until the heap dies. Measured under vitest: a
+   *                            FATAL out-of-memory at 4 GB and SIGABRT, i.e. the
+   *                            renderer process, not a React error boundary.
+   *   frac: Infinity         -> the same loop, the same death.
+   *   absentWhole: NaN       -> `Math.max(1, NaN)` is NaN, `0 < NaN` is false,
+   *                            so the row renders as the EMPTY STRING: no
+   *                            dashes, no throw, silently nothing where a number
+   *                            belongs. The `value={0}` bug in another costume.
+   *   frac: -1               -> clamped to 0 on the absent path and NOT on the
+   *                            present path, so the SAME props drew a tidy
+   *                            `———` while the data was absent and threw a
+   *                            RangeError out of `toFixed` the moment the real
+   *                            number landed. That transition IS §8.5's
+   *                            null -> number burn, which is the whole reason
+   *                            the absent state exists, so the asymmetry put the
+   *                            failure precisely where it could not be seen in
+   *                            advance.
+   *
+   * Hence: one expression per option, above both branches, with the fallback
+   * being the DOCUMENTED default rather than a second rule. A non-finite option
+   * is not a value at all and falls back exactly as an omitted one does, which
+   * is why `Number.isFinite` and not a clamp of NaN (clamping NaN yields NaN).
+   * `defaultFrac(null, unit)` is 0, so the absent path keeps §7.13's "defaults
+   * to 0 when there is no value to infer from" without a branch of its own.
+   */
+  const absentWhole = Number.isFinite(o.absentWhole)
+    ? clampInt(o.absentWhole as number, 1, ABSENT_WHOLE_MAX)
+    : ABSENT_WHOLE_DEFAULT;
+  const frac = Number.isFinite(o.frac) ? clampInt(o.frac as number, 0, FRAC_MAX) : defaultFrac(value, unit);
+  /*
+   * An OVERRIDE is a finite `frac`, not merely a present one. `frac: NaN` must
+   * behave as an omitted `frac` on the string path too, or `'7.5'` would be
+   * re-formatted through `Number` by an option that carried no number.
+   */
+  const fracOverridden = Number.isFinite(o.frac);
+
+  /*
    * THE ABSENT STATE (§7.13, added 2026-12-03). `value={null}` and nothing else.
    *
    * `value={0}` must keep printing `0` — zero calls and a 0.00 % return are real
@@ -153,8 +301,7 @@ export function splitDotoNum(value: number | string | null, o: SplitOptions = {}
    * `unit` is still printed, in Martian, unchanged.
    */
   if (value === null) {
-    const whole = Math.max(1, Math.trunc(o.absentWhole ?? ABSENT_WHOLE_DEFAULT));
-    const frac = Math.max(0, Math.trunc(o.frac ?? 0));
+    const whole = absentWhole;
     const runs: DotoRun[] = [];
     for (let i = 0; i < whole; i++) {
       // Grouped exactly as a number of `whole` digits would be: a separator
@@ -169,23 +316,6 @@ export function splitDotoNum(value: number | string | null, o: SplitOptions = {}
     if (unit) runs.push({ t: "mono", s: unit });
     return runs;
   }
-
-  if (o.pct && typeof value === "string") {
-    /*
-     * A string value keeps its own digits, so multiplying it by 100 is a caller
-     * bug and silently printing `0.62%` is the failure this throw prevents: a
-     * win rate shown as 0.62 % instead of 62 % is a wrong number on a trading
-     * surface, not a formatting nit. Fractions stay fractions all the way to
-     * here (§5.8 rule 5) and only this component converts them.
-     */
-    throw new Error(
-      `splitDotoNum: pct is for a FRACTION, and a string value keeps its own digits. ` +
-        `Got value=${JSON.stringify(value)} with pct:true. Pass the number ${Number(value)} ` +
-        `(or drop pct and pass the already-multiplied string).`,
-    );
-  }
-
-  const frac = o.frac ?? defaultFrac(value, unit);
 
   let negative: boolean;
   let body: string;
@@ -206,23 +336,37 @@ export function splitDotoNum(value: number | string | null, o: SplitOptions = {}
     // is a character RANGE from U+002B to U+2212 and swallows every digit, which
     // printed `7.5` as `0.5` because the `7` was eaten as the sign.
     const m = /^([-+−]?)(\d*)(?:\.(\d*))?$/.exec(bare);
-    if (!m) {
-      /*
-       * The malformed-string throw STAYS — it is what caught `[+-−]` being a
-       * character range. But a row of em dashes is not an input at all, and the
-       * message has to say so, because the unreachable absent state was reached
-       * by callers passing `'———.——'` and getting this error inside render.
-       */
+    /*
+     * The malformed-string throw STAYS — it is what caught `[+-−]` being a
+     * character range. But a row of em dashes is not an input at all, and the
+     * message has to say so, because the unreachable absent state was reached
+     * by callers passing `'———.——'` and getting this error inside render.
+     *
+     * A MATCH WITH NO DIGIT IS MALFORMED TOO (RULED 2026-12-03, and this is the
+     * decision the ruling asked for). `(\d*)` is happy to match nothing, so
+     * `''`, `'-'`, `'+'`, `'−'` and `'.'` all matched and all printed `0` — a
+     * real number where the data holds none, which is the `value={0}` bug in
+     * another costume and is a PRICE on this surface.
+     *
+     * It throws rather than falling back to the absent state, because the absent
+     * state is MEANT: §7.13's table gives it `absentWhole` / `frac` / `group`,
+     * and a caller that reached `''` chose none of them — it leaked a formatting
+     * accident. Drawing three dashes would hide the caller's bug and then shift
+     * the row's width when the real number landed. Nothing conforming can reach
+     * it: §5.8's documented idiom is `value={data.slot || null}` and `''` is
+     * falsy, so it maps to `null` before it arrives.
+     */
+    if (!m || (m[2] === "" && (m[3] ?? "") === "")) {
       throw new Error(
-        `splitDotoNum: value string must be [+-]?digits[.digits]?, with optional group commas. ` +
-          `Got ${JSON.stringify(value)}. If there is NO number to print, pass value={null} — ` +
-          `§7.13's absent state draws the dash row itself (absentWhole / frac / group), and a ` +
-          `row of dashes is never an input.`,
+        `splitDotoNum: value string must be [+-]?digits[.digits]?, with optional group commas, ` +
+          `and must carry at least one digit. Got ${JSON.stringify(value)}. If there is NO ` +
+          `number to print, pass value={null} — §7.13's absent state draws the dash row itself ` +
+          `(absentWhole / frac / group), and neither a row of dashes nor an empty string is an input.`,
       );
     }
     negative = m[1] === "-" || m[1] === MINUS;
     const whole = m[2] === "" ? "0" : m[2];
-    if (o.frac === undefined) {
+    if (!fracOverridden) {
       // No override: the string keeps its own digits, verbatim.
       body = m[3] === undefined ? whole : `${whole}.${m[3]}`;
     } else {
@@ -259,12 +403,8 @@ export function splitDotoNum(value: number | string | null, o: SplitOptions = {}
   }
   if (unit) runs.push({ t: "mono", s: unit });
 
-  if (DEV) {
-    for (const r of runs) {
-      if (r.t === "doto" && /[.%]/.test(r.s)) {
-        throw new Error(`splitDotoNum: a Doto run may never contain '.' or '%'. Got ${JSON.stringify(r.s)}.`);
-      }
-    }
+  for (const r of runs) {
+    if (r.t === "doto") assertDotoText(r.s, "splitDotoNum: a Doto run");
   }
   return runs;
 }
@@ -306,7 +446,7 @@ function DotoRunSpan({
   roll: boolean;
   sign: boolean;
 }) {
-  const cls = sign ? "r-num-doto r-num-sign" : "r-num-doto";
+  const cls = sign ? `${DOTO_RUN_CLASS} r-num-sign` : DOTO_RUN_CLASS;
   if (!burn && !roll) {
     return (
       <span aria-hidden="true" className={cls}>
