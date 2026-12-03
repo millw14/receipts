@@ -1,0 +1,184 @@
+/**
+ * src/stage/materials/EdgeLines.ts — the ink outlines. Owner `mat`.
+ *
+ * DESIGN §1.7's "Outlines" block, which is the whole spec:
+ *   - threshold **35° on props** and **65° on figures** — a hex crease is 60°, so at 65° the
+ *     figure's wireframe scribble at 36–81 px does not draw;
+ *   - **1.1 px on props**, 1.2 px on figures, 1.5 px on the plumb line, 0.9 px on spike slips;
+ *   - colour `outline` `#16112B`, butt caps, `renderOrder` 1;
+ *   - **one merged `LineSegments2` per kit** (≤ 24 line draws in total);
+ *   - horizon objects have no outlines.
+ *
+ * WIDTH IS IN DEVICE PIXELS. `setLineResolution(w, h, dpr)` writes `w * dpr, h * dpr`, and the
+ * forked `LineSegments2.onBeforeRender` writes the drawing-buffer size for the same reason —
+ * so 1.1 measures 1.1 PNG pixels at `--dpr 1` and at `--dpr 2`. Upstream three resolves the
+ * width against the CSS viewport, which is what makes a 1.1 px outline 2.2 px at DPR 2 and is
+ * the mistake BUILD-PLAN §5's `mat` accept (5) is written to catch. See
+ * `lines/LineMaterial.ts`'s attribution header.
+ *
+ * MERGED IN ROOT SPACE. `edgeLinesFor(objects)` bakes each object's edges through its own
+ * `matrixWorld` relative to the FIRST object's parent, and returns ONE `LineSegments2`. That
+ * is what makes "one merged `LineSegments2` per kit" a single draw call: a per-mesh outline
+ * would put the printer alone at 4 extra draws against §9.3's budget of 6 for all merged
+ * outlines in the frame.
+ */
+import * as THREE from 'three';
+import type { EdgeLinesFor, EdgeLinesOpts, SetLineResolution } from '../types';
+import { inkUniforms } from './InkPaperMaterial';
+import { LineMaterial } from './lines/LineMaterial';
+import { LineSegments2 } from './lines/LineSegments2';
+import { LineSegmentsGeometry } from './lines/LineSegmentsGeometry';
+
+/** DESIGN §1.8: `outline` `#16112B`, L* 6.7. */
+export const OUTLINE_HEX = '#16112B';
+
+/** DESIGN §1.7's two `EdgesGeometry` thresholds. */
+export const THRESHOLD_PROP_DEG = 35;
+export const THRESHOLD_FIGURE_DEG = 65;
+
+/** DESIGN §1.7's four widths, in DEVICE px. */
+export const WIDTH = {
+  prop: 1.1,
+  figure: 1.2,
+  plumb: 1.5,
+  slip: 0.9,
+} as const;
+
+/** DESIGN §1.7: outlines sit on top of the surfaces they bound. */
+export const OUTLINE_RENDER_ORDER = 1;
+
+const _m = new THREE.Matrix4();
+const _v = new THREE.Vector3();
+
+/** Every `LineMaterial` this module made, so `setLineResolution` can reach all of them. */
+const materials = new Set<LineMaterial>();
+
+/**
+ * BUILD-PLAN §4's `setLineResolution`.
+ *
+ * `w` and `h` are CSS px and `dpr` the device pixel ratio, exactly as `World.resize` receives
+ * them; the product is the drawing-buffer size, which is the frame `LineMaterial.linewidth`
+ * is measured in. It also writes `inkUniforms.uResolution`, which is the one shared
+ * resolution the InkPaper shader reads — the two must never disagree.
+ */
+export const setLineResolution: SetLineResolution = (w, h, dpr) => {
+  inkUniforms.uResolution.value.set(w * dpr, h * dpr);
+  for (const m of materials) m.resolution.set(w * dpr, h * dpr);
+};
+
+/**
+ * One `LineMaterial` at a given width. Cached by width, so the four widths of DESIGN §1.7 are
+ * four materials in the whole application rather than one per prop.
+ */
+const byWidth = new Map<string, LineMaterial>();
+
+export function outlineMaterial(widthPx: number, color: THREE.ColorRepresentation = OUTLINE_HEX, dash?: [number, number]): LineMaterial {
+  const key = `${widthPx}|${new THREE.Color(color).getHexString()}|${dash ? dash.join(',') : ''}`;
+  let m = byWidth.get(key);
+  if (m) return m;
+
+  m = new LineMaterial({
+    color,
+    linewidth: widthPx,
+    // Opaque ink, depth-tested: the outline is drawn after the surface and must not bleed
+    // through the printer it bounds.
+    transparent: false,
+    depthTest: true,
+    depthWrite: true,
+    /**
+     * COPLANAR OUTLINES NEED THE OFFSET. `LineSegments2` draws its segments as instanced
+     * screen-space quads whose depth is interpolated from the segment's own endpoints — and
+     * an outline's endpoints lie exactly ON the surface it bounds, so half the quad's pixels
+     * lose the depth test by an epsilon. Measured on the caller's card, whose edge is in the
+     * plane of the card: 0.94 device px of ink where `WIDTH.figure` asks for 1.2, a 22 %
+     * loss. One depth unit toward the lens is far less than the shallowest surface the stage
+     * draws and restores the full width.
+     */
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
+  });
+  if (dash) {
+    m.dashed = true;
+    m.dashSize = dash[0];
+    m.gapSize = dash[1];
+  }
+  m.resolution.copy(inkUniforms.uResolution.value);
+  materials.add(m);
+  byWidth.set(key, m);
+  return m;
+}
+
+/**
+ * BUILD-PLAN §4's `edgeLinesFor`. Merged `LineSegments2`, baked in root space.
+ *
+ * Defaults are DESIGN §1.7's prop row: threshold 35°, width 1.1 device px, colour `#16112B`.
+ * A figure owner passes `{ thresholdDeg: 65, widthPx: 1.2 }`; the plumb line passes 1.5 and
+ * the spike slips 0.9.
+ *
+ * `objects` is traversed, so passing a prop's root picks up every mesh under it. Meshes
+ * marked `userData.noOutline` are skipped, which is how a horizon object or a decal quad opts
+ * out without its kit owner having to split the traversal.
+ */
+export const edgeLinesFor: EdgeLinesFor = (objects: THREE.Object3D[], o?: EdgeLinesOpts) => {
+  const thresholdDeg = o?.thresholdDeg ?? THRESHOLD_PROP_DEG;
+  const widthPx = o?.widthPx ?? WIDTH.prop;
+  const color = o?.color ?? OUTLINE_HEX;
+
+  // Root space: the frame the merged result is placed in. The first object's parent, or the
+  // first object itself when it has none, so `edgeLinesFor([printer.root])` returns lines in
+  // the printer's own frame and the caller can add them as a sibling.
+  const first = objects[0];
+  const root = first?.parent ?? first ?? null;
+  if (root) root.updateWorldMatrix(true, false);
+  _m.copy(root ? root.matrixWorld : new THREE.Matrix4()).invert();
+
+  const positions: number[] = [];
+
+  for (const obj of objects) {
+    obj.updateWorldMatrix(true, true);
+    obj.traverse((child) => {
+      const mesh = child as THREE.Mesh;
+      if (!(mesh as { isMesh?: boolean }).isMesh) return;
+      if (child.userData.noOutline === true) return;
+      if (!mesh.geometry) return;
+
+      const edges = new THREE.EdgesGeometry(mesh.geometry, thresholdDeg);
+      const attr = edges.attributes.position;
+      // Bake: mesh-local -> world -> root. One matrix per mesh, applied on the CPU once, so
+      // the merged result needs no per-mesh transform at draw time.
+      const toRoot = _m.clone().multiply(mesh.matrixWorld);
+      for (let i = 0; i < attr.count; i += 1) {
+        _v.fromBufferAttribute(attr, i).applyMatrix4(toRoot);
+        positions.push(_v.x, _v.y, _v.z);
+      }
+      edges.dispose();
+    });
+  }
+
+  const geometry = new LineSegmentsGeometry();
+  // An empty `setPositions` leaves three with a zero-count instanced attribute, which draws
+  // nothing and logs nothing — better than a NaN bounding sphere from no attribute at all.
+  geometry.setPositions(positions);
+
+  const lines = new LineSegments2(geometry, outlineMaterial(widthPx, color, o?.dash));
+  lines.name = `edgeLines(${thresholdDeg}deg, ${widthPx}px)`;
+  lines.renderOrder = OUTLINE_RENDER_ORDER;
+  lines.castShadow = false;
+  lines.receiveShadow = false;
+  lines.frustumCulled = positions.length > 0;
+  lines.userData.segments = positions.length / 6;
+  return lines;
+};
+
+/** The number of segments a merged outline carries. For `?stats` and a kit owner's budget. */
+export function outlineSegments(lines: THREE.Object3D): number {
+  return typeof lines.userData.segments === 'number' ? lines.userData.segments : 0;
+}
+
+/** HMR and `stage.dispose()`: drop the four cached materials. */
+export function disposeOutlineMaterials(): void {
+  for (const m of materials) m.dispose();
+  materials.clear();
+  byWidth.clear();
+}
