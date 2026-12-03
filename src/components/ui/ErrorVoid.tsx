@@ -4,7 +4,10 @@
  * ui/ErrorVoid.tsx — the designed failure (DESIGN §7.14, §8.4). Owner `app1`.
  *
  * Error: a `VOID` stamp in `--r-short` (`StampMark`, tone `short`), the message
- * in Martian 13 `--r-ink-2`, and a **Retry** secondary `PaperButton`.
+ * in Martian 13 `--r-ink-2`, and a **Retry** secondary `PaperButton`. The stamp
+ * and the message sit on the same torn `--r-paper-hi` sheet as the not-found
+ * card and EmptyReceipt, so a failure is a voided receipt, not loose type on
+ * the page.
  * Not found (`notFound`): its words — `NO SUCH RECEIPT` by default — stencilled
  * on a torn blank receipt, plus **Back to the tape** → `/app`.
  */
@@ -54,8 +57,10 @@ export function ErrorVoid({
 
   return (
     <div className={`r-void ${className}`} role="alert" data-state="error">
-      <StampMark label="VOID" tone="short" seed={message ?? "void"} />
-      <p className="r-void-msg">{message ?? "Something didn’t print. The record is safe; this view isn’t."}</p>
+      <div className="r-void-sheet" data-sheet="error">
+        <StampMark label="VOID" tone="short" seed={message ?? "void"} className="r-void-stamp" />
+        <p className="r-void-msg">{message ?? "Something didn’t print. The record is safe; this view isn’t."}</p>
+      </div>
       {onRetry ? (
         <div className="r-void-actions">
           <PaperButton label="Retry" icon="arrow-hook" variant="secondary" scale="app" onClick={onRetry} />

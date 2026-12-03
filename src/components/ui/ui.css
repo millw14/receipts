@@ -210,6 +210,23 @@
   color: var(--r-ink-2);
   overflow-wrap: anywhere;
 }
+/* A body that is one token (a link, an address, a signature) never breaks
+   mid-token: it stays on one line and, if it does not fit, loses its middle,
+   so both the head and the tail an eye checks stay visible. The whole token is
+   still in the DOM, so it reads and copies in full. */
+.r-toast-body[data-token] {
+  display: flex;
+  white-space: nowrap;
+  overflow-wrap: normal;
+}
+.r-toast-tok-h {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.r-toast-tok-t {
+  flex: none;
+}
 .r-toast-link {
   position: relative;
   z-index: 0;
@@ -337,16 +354,18 @@
   height: 6px;
   background: var(--r-violet-deep);
 }
-/* The head rides the rail 2 px proud of it on both sides, so the ink reads
-   against paper where it would vanish against violet-deep. */
+/* The head runs INSIDE the slot (§4: "a 12u --r-ink bar inside the slot"),
+   clamped to the bar's own box. Riding 2 px proud of it made it read as
+   misregistered against the bar-plus-lip below. Ink on violet-deep is close in
+   value, so a paper rim draws the head's edge. */
 .r-load-head {
   position: absolute;
-  top: -2px;
+  top: 0;
   left: 0;
   width: 12px;
-  height: 10px;
+  height: 100%;
   background: var(--r-ink);
-  box-shadow: inset 0 0 0 1px rgb(250 249 244 / 0.28);
+  box-shadow: inset 0 0 0 1px rgb(250 249 244 / 0.5);
   animation: r-head-scan 0.5s var(--r-ease-pen) infinite alternate;
 }
 @keyframes r-head-scan {
@@ -483,8 +502,10 @@
 }
 
 /* ── ErrorVoid (§7.14) ───────────────────────────────────────────────────
-   VOID in `--r-short`, the message in Martian 13 `--r-ink-2`, and Retry. The
-   not-found form stencils its words on a torn blank receipt. */
+   VOID in `--r-short`, the message in Martian 13 `--r-ink-2`, and Retry. Both
+   forms are a torn `--r-paper-hi` receipt (the EmptyReceipt anatomy): the error
+   form is a voided slip carrying the stamp and the message, the not-found form
+   a blank one carrying its stencilled words. */
 .r-void {
   display: flex;
   flex-direction: column;
@@ -502,6 +523,8 @@
   line-height: 1.55;
   color: var(--r-ink-2);
   overflow-wrap: anywhere;
+  /* Two even lines, never a one-word widow ("view isn’t."). */
+  text-wrap: balance;
 }
 .r-void-sheet {
   position: relative;
@@ -513,6 +536,29 @@
   background: var(--r-paper-hi);
   rotate: 1.5deg;
   filter: drop-shadow(4px 4px 0 rgb(34 29 43 / 0.1));
+}
+/* The voided slip: the stamp struck across the top, the message under it. It
+   leans the other way from the not-found card so two states never look like
+   one sheet reused. */
+.r-void-sheet[data-sheet="error"] {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 22px;
+  min-height: 0;
+  padding: 34px 26px 32px;
+  rotate: -1.5deg;
+}
+.r-void-sheet[data-sheet="error"] .r-void-msg {
+  max-width: 34ch;
+}
+/* The stamp at display size. §7.14 gives ErrorVoid's VOID no size of its own;
+   the state primitives' display type is 44 px (the not-found stencil), and at
+   that size the stamp is far above §5.6's 24 px line, so it keeps the full
+   speckle mask that `.stamp` already carries. */
+.r-void-stamp > .stamp {
+  font-size: max(var(--r-fs-stamp), 44px);
 }
 .r-void-sheet::before,
 .r-void-sheet::after {
@@ -541,8 +587,18 @@
   letter-spacing: 0.04em;
   text-transform: uppercase;
   color: var(--r-void);
-  -webkit-mask-image: var(--r-speckle);
-  mask-image: var(--r-speckle);
+  /*
+   * A stencil, not a rubber stamp: §8.4 says the words are "stencilled", and
+   * §5.6's two masks are the stamp's. It takes speckle-sm, which leaves the
+   * void ink solid with a fine wear. The full `--r-speckle` read as a grey
+   * photocopy here because, as dsys ships it, it keeps alpha only where the
+   * noise R >= .55: measured on a solid square it keeps 0.329 of the ink,
+   * against 0.660 for the style tile's own filter (alpha = -11R + 6.55, which
+   * keeps the LOW-R side) and 0.908 for speckle-sm. That polarity is dsys's to
+   * fix in paper.css; the stamps that use it, VOID included, follow it.
+   */
+  -webkit-mask-image: var(--r-speckle-sm);
+  mask-image: var(--r-speckle-sm);
   -webkit-mask-size: 180px 180px;
   mask-size: 180px 180px;
   rotate: -4deg;

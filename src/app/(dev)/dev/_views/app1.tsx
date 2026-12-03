@@ -20,6 +20,7 @@ import { ErrorVoid } from "@/components/ui/ErrorVoid";
 import { Glyph as Seal } from "@/components/ui/Glyph";
 import { LoadingSlot } from "@/components/ui/LoadingSlot";
 import { SectionHead } from "@/components/ui/SectionHead";
+import { RING_MASK_VARS } from "@/components/ui/ringMask";
 import { useToast } from "@/components/ui/Toast";
 import { ConnectButton } from "@/components/wallet/ConnectButton";
 import { PaperButton } from "@/design/PaperButton";
@@ -77,7 +78,7 @@ function Gallery() {
   }, []);
 
   return (
-    <div className="r-app" style={{ minHeight: "100vh", paddingBottom: 160 }}>
+    <div className="r-app" style={{ ...RING_MASK_VARS, minHeight: "100vh", paddingBottom: 160 }}>
       <div className="shell" style={{ paddingTop: 40 }}>
         <Wordmark size={28} />
 
@@ -154,17 +155,23 @@ function Gallery() {
         </Row>
 
         <Row title="label-idx / live-dot / slot / hl / r-muted / r-faint">
-          <span className="label-idx">01</span>
+          {/* Specimens sit in the faces the app gives them: the index inside a
+              `.label` (Martian), the inline marks in `.mono`. The gallery does
+              not load Host Grotesk (two next/font call sites, by accept), so
+              bare body text here would fall back to ui-monospace. */}
+          <span className="label">
+            <span className="label-idx">01</span>
+          </span>
           <span className="label" style={{ display: "inline-flex", gap: 8, alignItems: "center" }}>
             <span className="live-dot" /> Live
           </span>
           <span className="slot" style={{ width: 200 }} />
-          <span>
+          <span className="mono">
             Printed <span className="hl">on the record</span>.
           </span>
-          <span className="r-muted">r-muted text</span>
-          <span className="r-faint">r-faint text</span>
-          <span className="text-hi">text-hi (violet)</span>
+          <span className="mono r-muted">r-muted text</span>
+          <span className="mono r-faint">r-faint text</span>
+          <span className="mono text-hi">text-hi (violet)</span>
         </Row>
 
         <Row title="seals · 20 / 28 / 40 / 64">

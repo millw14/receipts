@@ -38,6 +38,25 @@ export function useToast() {
 
 /** §7.11 */
 export const TOAST_MS = 4_500;
+
+/** How much of a one-token body's end always stays visible: an id's tail. */
+const TOKEN_TAIL = 6;
+
+/**
+ * The body. Prose wraps as prose; a body that is one token (a link, an address,
+ * a signature: no whitespace) is split into a head that may ellipsize and a
+ * tail that may not, so it stays on one line and loses its middle rather than
+ * breaking across lines mid-token. The DOM keeps every character.
+ */
+function ToastBody({ text }: { text: string }) {
+  if (/\s/.test(text) || text.length <= TOKEN_TAIL * 2) return <p className="r-toast-body">{text}</p>;
+  return (
+    <p className="r-toast-body" data-token="">
+      <span className="r-toast-tok-h">{text.slice(0, -TOKEN_TAIL)}</span>
+      <span className="r-toast-tok-t">{text.slice(-TOKEN_TAIL)}</span>
+    </p>
+  );
+}
 const MAX = 3;
 
 let seq = 0;
@@ -125,7 +144,7 @@ function ToastSlip({
           <span className="tnum">{at} UTC</span>
         </div>
         <p className="r-toast-title">{t.title}</p>
-        {t.body ? <p className="r-toast-body">{t.body}</p> : null}
+        {t.body ? <ToastBody text={t.body} /> : null}
         {t.href ? (
           <a href={t.href} target="_blank" rel="noreferrer" className="r-toast-link">
             {t.hrefLabel ?? "View"}

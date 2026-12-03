@@ -12,6 +12,17 @@
  * API unchanged: `Glyph({ seed, size })`.
  */
 
+/**
+ * The dot radius, in grid units (pitch 1), by rendered size. At 28 px and
+ * below a dot is 0.84 of the pitch, so the seal still reads as a solid mark at
+ * a list row's size. Larger, the dots shrink toward 0.58 of the pitch at 64 px
+ * (CallerScreen's seal), where 0.84 left 1.5 px gaps between 7.7 px dots and
+ * the seal read as a grey blob rather than a dot matrix.
+ */
+export function sealDotR(size: number): number {
+  return Math.max(0.29, Math.min(0.42, 0.42 - (size - 28) * 0.0036));
+}
+
 function hash(s: string): number {
   let h = 0x811c9dc5;
   for (let i = 0; i < s.length; i++) {
@@ -38,6 +49,7 @@ export function Glyph({ seed, size = 28, className = "" }: { seed: string; size?
     }
   }
   const accent = hash(seed + "a") % 4 === 0;
+  const r = sealDotR(size);
   return (
     <span
       className={`seal ${className}`}
@@ -54,13 +66,13 @@ export function Glyph({ seed, size = 28, className = "" }: { seed: string; size?
               key={i}
               cx={x + 1.5}
               cy={y + 1.5}
-              r={0.44}
+              r={r + 0.02}
               fill="var(--r-hi)"
               stroke="var(--r-ink)"
               strokeWidth={0.09}
             />
           ) : (
-            <circle key={i} cx={x + 1.5} cy={y + 1.5} r={0.42} fill="var(--r-violet)" />
+            <circle key={i} cx={x + 1.5} cy={y + 1.5} r={r} fill="var(--r-violet)" />
           ),
         )}
       </svg>
