@@ -94,12 +94,19 @@ export const STIPPLE_TILE_M = 0.3;
  *
  *   tape  Y 0.8720, dL* per dY 42.35, uGrain 0.5  →  σ_L* =  6.16 · A   (§1.8 target 4, band 3–5)
  *   skin  Y 0.7911, dL* per dY 45.22, uGrain 1.0  →  σ_L* = 11.93 · A   (§1.8 target 7, band 6–8)
- *   printer Y 0.6555, dL* per dY 51.20, uGrain .25 →  σ_L* =  2.80 · A  (§1.8 target 1)
+ *   printer Y 0.6555, dL* per dY 51.20, uGrain .44 →  σ_L* =  4.93 · A  (§1.8 target 1)
  *
  * A = 0.60 puts the two GATED targets inside their bands simultaneously — tape 3.69 and
  * skin 7.16 — which no single amplitude does for all three, because §1.8's 4 / 7 / 1 are not
  * proportional to its own 0.5 / 1.0 / 0.25 intensities (proportionality would read 4 / 8 / 2).
- * `printerFace` comes out near 1.7 rather than 1; that is logged as a deviation.
+ * `printerFace` IS NOT THIS ROW. The line above is the printer's LIT face; §1.8's patch and
+ * the lab's anchor both sit on the printer's BACK face, which the shade law takes to
+ * Y ≈ 0.0173 and dL* per dY · Y to 10.0 rather than 33.6 — a third of the lit figure — so the
+ * same intensity realises about a third of the σ there. That is why the row read 0.5711 at
+ * uGrain .25 and why raising it to .44 lands §1.8's ≈ 1 exactly (measured 1.0047) while the
+ * lit face stays well inside "the massing reads clean". The 1.7 this comment used to predict
+ * was the lit-face figure measured against a back-face target; it was never a deviation, it
+ * was two different surfaces. See GRAIN.clean.
  *
  * The figure above is the ANALYTIC amplitude before mip filtering, which cuts the realised σ.
  * The measured value is in `mat`'s hand-off.
