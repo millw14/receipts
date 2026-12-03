@@ -1,0 +1,1130 @@
+/*
+ * src/intro/intro.css — the paper window, loader, nav card, HUD tapes and hero. Owner `domA`.
+ * DESIGN §4.0–§4.3, §7.1, §7.2.
+ *
+ * Every colour, ease and type size is a `--r-*` token from tokens.css / paper.css; nothing here
+ * declares a hex. The only literal colours are shadow and glow alphas: the ink rgb(34 29 43), the
+ * slot bar's violet-night rgb(23 16 56) and the LED's --r-hi rgb(240 242 74), never opaque.
+ * Geometry is in u (`--r-u` = 100vw / 1920), except the nav card, which is px in both artboards
+ * because `NAV` is shared with the app header (§4.2), and the hero, which is in the hero unit
+ * (the hole cell / 16, see HERO).
+ *
+ * THE WINDOW'S FOUR EDGES ARE FOUR CUSTOM PROPERTIES. `paperWindow.ts` writes `--r-win-t/r/b/l`
+ * on <html> in px every time an edge moves; every rule below that touches the hole reads them.
+ * The defaults here are the `hero` state in cells, so a server render with no script still draws
+ * a correct hero window.
+ */
+
+:root {
+  --r-win-t: calc(26 * var(--r-hole-cell));
+  --r-win-r: calc(4 * var(--r-hole-cell));
+  --r-win-b: calc(2 * var(--r-hole-cell));
+  --r-win-l: calc(4 * var(--r-hole-cell));
+
+  /* Stacking, bottom to top. The world canvas is 0. */
+  --r-z-window: 10;
+  --r-z-hero: 12;
+  --r-z-hud: 14;
+  --r-z-nav: 20;
+  --r-z-loader: 30;
+
+  /* feed(3): `ink` sampled at k/3 with paper.css's 8 % risers (§5.5). */
+  --r-ease-feed-3: linear(0 0%, 0.7835 2.667%, 0.7835 33.333%, 0.9623 36%, 0.9623 66.667%, 1 69.333%, 1 100%);
+}
+
+@media (max-width: 1239.98px) {
+  :root {
+    --r-win-t: 42vh;
+    --r-win-r: calc(16 * var(--r-um));
+    --r-win-b: calc(16 * var(--r-um));
+    --r-win-l: calc(16 * var(--r-um));
+  }
+}
+
+/* ========================================================================== *
+ * PAPER WINDOW (§4.0)
+ * ========================================================================== */
+
+.r-pw {
+  --u: var(--r-u);
+  position: fixed;
+  inset: 0;
+  z-index: var(--r-z-window);
+  pointer-events: none;
+  /* §4.0: the parent's 1u ink drop-shadow is the hole's hairline. */
+  filter: drop-shadow(0 0 calc(1 * var(--u)) var(--r-ink));
+}
+
+.r-pw-panel {
+  position: absolute;
+  inset: 0;
+  background-color: var(--r-paper);
+  /* Dot grid: r 1u, pitch 16u, --r-dot; feeds with the scroll (P1). */
+  background-image: radial-gradient(circle, var(--r-dot) calc(1 * var(--u)), transparent calc(1.2 * var(--u)));
+  background-size: calc(16 * var(--u)) calc(16 * var(--u));
+  background-position: 0 var(--r-feed, 0px);
+}
+/*
+ * Four `clip-path: inset()` sheets. The side sheets reach 1 px into the top and bottom sheets:
+ * two antialiased clip edges that abut at a fractional pixel (1366 px puts the hero edge at
+ * 295.97) composite to ~97 % alpha and draw a faint seam across the side strips. Overlapping
+ * paper with the same fixed dot grid has no seam to draw.
+ */
+.r-pw-panel[data-edge="t"] { clip-path: inset(0 0 calc(100% - var(--r-win-t)) 0); }
+.r-pw-panel[data-edge="b"] { clip-path: inset(calc(100% - var(--r-win-b)) 0 0 0); }
+.r-pw-panel[data-edge="l"] {
+  clip-path: inset(calc(var(--r-win-t) - 1px) calc(100% - var(--r-win-l)) calc(var(--r-win-b) - 1px) 0);
+}
+.r-pw-panel[data-edge="r"] {
+  clip-path: inset(calc(var(--r-win-t) - 1px) 0 calc(var(--r-win-b) - 1px) calc(100% - var(--r-win-r)));
+}
+
+/*
+ * Band 1, the tractor strip (§4.0): the outer 32u of each side, dot grid suppressed, one row of
+ * holes 8u across at a 16u pitch, centred 14u from the viewport edge. Each hole is a --r-paper-lo
+ * disc with a 1u --r-hair ring and a 1u inner top shadow, built as four stacked gradients:
+ * ring, the lit floor shifted 1u down, the shadow, the disc. The 0.4 px feathers are the
+ * antialiasing a hard gradient stop does not get.
+ */
+.r-pw-strip {
+  --hx: 14;
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: calc(32 * var(--u));
+  background-color: var(--r-paper);
+  background-image:
+    radial-gradient(circle at calc(var(--hx) * var(--u)) calc(8 * var(--u)),
+      transparent calc(3 * var(--u) - 0.4px), var(--r-hair) calc(3 * var(--u)),
+      var(--r-hair) calc(4 * var(--u) - 0.4px), transparent calc(4 * var(--u))),
+    radial-gradient(circle at calc(var(--hx) * var(--u)) calc(9 * var(--u)),
+      var(--r-paper-lo) calc(3 * var(--u) - 0.4px), transparent calc(3 * var(--u))),
+    radial-gradient(circle at calc(var(--hx) * var(--u)) calc(8 * var(--u)),
+      var(--r-hair) calc(3 * var(--u) - 0.4px), transparent calc(3 * var(--u))),
+    radial-gradient(circle at calc(var(--hx) * var(--u)) calc(8 * var(--u)),
+      var(--r-paper-lo) calc(4 * var(--u) - 0.4px), transparent calc(4 * var(--u)));
+  background-size: calc(32 * var(--u)) calc(16 * var(--u));
+  background-repeat: repeat-y;
+  background-position: 0 var(--r-feed, 0px);
+}
+/* 14u from the RIGHT edge is 18u into a 32u strip that hugs it. */
+.r-pw-strip[data-side="r"] { --hx: 18; left: auto; right: 0; }
+
+/* The tear teeth (§4.0): 8u deep, 16u period, riding the top edge into the hole. The height
+   follows the top inset down to 0, so a `full` window has no teeth floating at the screen top.
+   They are the top sheet's paper, so they carry its dot grid REGISTERED TO THE VIEWPORT (the
+   panels' grid starts at 0,0 and feeds by --r-feed; this strip starts at win-l, win-t − 1px). In
+   the slot state the teeth lie over the bottom sheet, and a plain strip erased a whole dot row. */
+.r-pw-teeth {
+  position: absolute;
+  top: 0;
+  left: var(--r-win-l);
+  right: var(--r-win-r);
+  height: min(calc(8 * var(--u) + 1px), var(--r-win-t));
+  transform: translateY(calc(var(--r-win-t) - 1px));
+  background-color: var(--r-paper);
+  background-image: radial-gradient(circle, var(--r-dot) calc(1 * var(--u)), transparent calc(1.2 * var(--u)));
+  background-size: calc(16 * var(--u)) calc(16 * var(--u));
+  background-position: calc(-1 * var(--r-win-l)) calc(var(--r-feed, 0px) - var(--r-win-t) + 1px);
+  -webkit-mask: conic-gradient(from -45deg at 50% 100%, #000 90deg, #0000 0) 0 0 / calc(16 * var(--u)) 100%;
+  mask: conic-gradient(from -45deg at 50% 100%, #000 90deg, #0000 0) 0 0 / calc(16 * var(--u)) 100%;
+}
+/* The seam. While the hole is open the frame's drop-shadow draws the teeth's hairline against the
+   world; once the window shuts there is paper under the teeth and nothing to draw against, so the
+   torn edge is inked instead: a 1 px band just inside the zigzag (the tooth shape minus itself
+   raised 1.5 px), fading in as --r-win-open falls to 0 and gone while the hole is open. */
+.r-pw-teeth::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--r-ink);
+  opacity: calc((1 - var(--r-win-open, 1)) * 0.5);
+  -webkit-mask:
+    conic-gradient(from -45deg at 50% 100%, #000 90deg, #0000 0) 0 0 / calc(16 * var(--u)) 100%,
+    conic-gradient(from -45deg at 50% calc(100% - 1.5px), #000 90deg, #0000 0) 0 0 / calc(16 * var(--u)) 100%;
+  -webkit-mask-composite: xor;
+  mask:
+    conic-gradient(from -45deg at 50% 100%, #000 90deg, #0000 0) 0 0 / calc(16 * var(--u)) 100%,
+    conic-gradient(from -45deg at 50% calc(100% - 1.5px), #000 90deg, #0000 0) 0 0 / calc(16 * var(--u)) 100%;
+  mask-composite: exclude;
+}
+
+/* Reduced motion's shutter: paper fades over the world and back (§4.16). */
+.r-pw-veil {
+  position: absolute;
+  inset: 0;
+  background: var(--r-paper);
+  opacity: 0;
+}
+
+/* The hole itself, invisible: the rect every acceptance measures, positioned by the same four
+   properties the panels clip with. */
+.r-pw-hole {
+  position: fixed;
+  top: var(--r-win-t);
+  right: var(--r-win-r);
+  bottom: var(--r-win-b);
+  left: var(--r-win-l);
+  visibility: hidden;
+  pointer-events: none;
+}
+
+/* ========================================================================== *
+ * HUD TAPES (§4.2, §7.2)
+ * ========================================================================== */
+
+.r-hud {
+  --u: var(--r-u);
+  position: fixed;
+  z-index: var(--r-z-hud);
+  /* Hangs INSIDE the hole at ht + 14u. The max() keeps it clear of the nav card's band
+     (24u + 64 px) in a `full` window, where ht is 0. */
+  top: max(calc(var(--r-win-t) + 14 * var(--u)), calc(38 * var(--u) + 64px));
+  pointer-events: none;
+  /* The hairline and the strip's own lift; outside the mask so the mask cannot clip them. */
+  filter: drop-shadow(0 0 0.6px rgb(34 29 43 / 0.55)) drop-shadow(2px 2px 0 rgb(34 29 43 / 0.07));
+  /* The tapes hang in the hole, so they go with it: `--r-win-open` is 0 at the shut line and 1
+     once the hole is 72u tall (paperWindow.ts writes it per frame; no transition to lag it). */
+  opacity: var(--r-win-open, 1);
+}
+.r-hud[data-side="L"] { left: calc(var(--r-win-l) + 48 * var(--u)); }
+.r-hud[data-side="R"] { right: calc(var(--r-win-r) + 48 * var(--u)); }
+html[data-r-win="closed"] .r-hud,
+html[data-r-win="covered"] .r-hud { opacity: 0; }
+
+.r-hud-tape {
+  --t: calc(6 * var(--u));
+  display: flex;
+  align-items: center;
+  gap: calc(10 * var(--u));
+  /* 32u, floored at 24 px so the 18 px Doto floor keeps air above and below it at 1280. */
+  height: max(calc(32 * var(--u)), 24px);
+  padding: 0 calc(18 * var(--u));
+  background: var(--r-paper-hi);
+  /* Serrated short ends, 6u teeth (§7.2), centred on the strip's mid-line. Each tile is 2t tall;
+     its notch is a right-angled wedge whose apex sits t in from the end, opening outward, so the
+     tile boundaries are the tooth points. */
+  -webkit-mask:
+    conic-gradient(from 45deg at calc(100% - var(--t)) 50%, #0000 90deg, #000 0) 100% 50% / 51% calc(var(--t) * 2) repeat-y,
+    conic-gradient(from -135deg at var(--t) 50%, #0000 90deg, #000 0) 0 50% / 51% calc(var(--t) * 2) repeat-y;
+  mask:
+    conic-gradient(from 45deg at calc(100% - var(--t)) 50%, #0000 90deg, #000 0) 100% 50% / 51% calc(var(--t) * 2) repeat-y,
+    conic-gradient(from -135deg at var(--t) 50%, #0000 90deg, #000 0) 0 50% / 51% calc(var(--t) * 2) repeat-y;
+}
+
+.r-hud-k {
+  font-family: var(--r-ff-mono), ui-monospace, monospace;
+  font-variation-settings: "wdth" 100;
+  font-weight: 500;
+  font-size: var(--r-fs-label);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--r-ink-3);
+  line-height: 1;
+}
+/* DotoNum takes a px `size`; the HUD role is fluid (`max(22u, 18px)`), so the tape passes the
+   floor (18 → Doto, wght 850, odometer roll) and the role size wins here. */
+.r-hud .r-hud-v .r-num { --r-fs: var(--r-fs-hud) !important; }
+.r-hud-v { display: inline-flex; align-items: baseline; line-height: 1; min-width: 0; }
+/* The odometer's clip window is the digit's own line box, which ends on the baseline, so it cut
+   the tails off the thousands separators — at some sub-pixel tops 477,038,893 printed as
+   477.038.893. The window opens downward by the comma's descent and stays shut above, where the
+   rolling digit comes from. */
+.r-hud .r-num-roll { overflow: visible; clip-path: inset(-0.12em -0.3em -0.45em -0.3em); }
+/* An interpolation tick (HudTape `data-tick`) swaps the digit in place; only a poll rolls. */
+.r-hud .r-hud-v[data-tick="1"] .r-num .r-num-roll > .r-num-g { transform: none; transition: none; }
+/* Figures that are not fresh are not printed in the fresh ink: one missed poll (cache) fades a
+   step, the fallback column and a never-reached server fade two. The chip says why. */
+.r-hud[data-phase="cache"] .r-hud-v .r-num { --r-num-tone: var(--r-ink-2) !important; }
+.r-hud[data-phase="fallback"] .r-hud-v .r-num,
+.r-hud[data-phase="error"] .r-hud-v .r-num { --r-num-tone: var(--r-ink-3) !important; }
+
+/* The status chip. Violet, never green: green and red are withheld until beat 4 (§1.7). */
+.r-hud-chip {
+  position: relative;
+  isolation: isolate;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55em;
+  height: 1.9em;
+  padding: 0 0.6em;
+  border: max(1px, calc(1 * var(--u))) solid var(--r-ink);
+  font-family: var(--r-ff-mono), ui-monospace, monospace;
+  font-variation-settings: "wdth" 100;
+  font-weight: 600;
+  /* §9.4: no text below 11 px. */
+  font-size: max(calc(11 * var(--u)), 11px);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--r-ink);
+  white-space: nowrap;
+  line-height: 1;
+  /* One width for every label (FALLBACK is the longest), so the right-anchored tape does not
+     change length as the chip goes SYNC → LIVE → CACHED → LOCKED. */
+  min-width: 8.9em;
+  justify-content: center;
+}
+.r-hud-dot {
+  position: relative;
+  flex: 0 0 auto;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--r-violet);
+  box-shadow: 0 0 0 1px var(--r-ink);
+}
+/* LIVE: every good poll sends one ring out from the disc. Two names so a re-trigger restarts. */
+.r-hud-dot::after {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  border-radius: 50%;
+  border: 1px solid var(--r-violet);
+  opacity: 0;
+}
+.r-hud-chip[data-ping="a"] .r-hud-dot::after { animation: r-hud-ping-a 1.1s var(--r-ease-ink) 1; }
+.r-hud-chip[data-ping="b"] .r-hud-dot::after { animation: r-hud-ping-b 1.1s var(--r-ease-ink) 1; }
+@keyframes r-hud-ping-a { from { opacity: 0.9; transform: scale(1); } to { opacity: 0; transform: scale(3.2); } }
+@keyframes r-hud-ping-b { from { opacity: 0.9; transform: scale(1); } to { opacity: 0; transform: scale(3.2); } }
+
+/* SYNC: a hollow ring that steps on and off until the first poll lands. */
+.r-hud-chip[data-phase="loading"] .r-hud-dot {
+  background: transparent;
+  animation: r-hud-sync 1.2s steps(1, end) infinite;
+}
+@keyframes r-hud-sync { 0% { opacity: 1; } 50% { opacity: 0.25; } }
+/* CACHED: the mark is real but not fresh — a violet ring with no fill. */
+.r-hud-chip[data-phase="cache"] .r-hud-dot { background: transparent; box-shadow: 0 0 0 1.5px var(--r-violet); }
+/* FALLBACK: not a live read. Graphite ring, graphite label. */
+.r-hud-chip[data-phase="fallback"] { color: var(--r-ink-2); border-color: var(--r-ink-3); }
+.r-hud-chip[data-phase="fallback"] .r-hud-dot { background: transparent; box-shadow: 0 0 0 1px var(--r-ink-3); }
+/* OFFLINE: the page never reached the server. A struck ring. */
+.r-hud-chip[data-phase="error"] { color: var(--r-ink-2); border-color: var(--r-ink-3); }
+.r-hud-chip[data-phase="error"] .r-hud-dot {
+  background: linear-gradient(135deg, transparent 44%, var(--r-ink-3) 44% 56%, transparent 56%);
+  box-shadow: 0 0 0 1px var(--r-ink-3);
+}
+
+/* LOCKED (T 24.6 → 37.2): the chip burns to --r-hi under multiply, the label swaps, the disc
+   drops. Set imperatively from the frame (`data-locked`), so the lock costs no commit. */
+.r-hud-chip-lock { display: none; }
+.r-hud-chip::before {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  z-index: -1;
+  background: var(--r-hi);
+  mix-blend-mode: multiply;
+  transform-origin: 0 50%;
+  transform: scaleX(0);
+  transition: transform 0.35s var(--r-ease-pen);
+}
+.r-hud[data-locked="1"] .r-hud-chip { color: var(--r-hi-ink); border-color: var(--r-ink); }
+.r-hud[data-locked="1"] .r-hud-chip::before { transform: scaleX(1); }
+.r-hud[data-locked="1"] .r-hud-chip-live,
+.r-hud[data-locked="1"] .r-hud-dot { display: none; }
+.r-hud[data-locked="1"] .r-hud-chip-lock { display: inline; }
+/* LOCKED freezes the figure as printed: the live number hides, its clone stands in. */
+.r-hud-frozen { display: none; }
+.r-hud[data-locked="1"] .r-hud-live { display: none; }
+.r-hud[data-locked="1"] .r-hud-frozen { display: inline-flex; align-items: baseline; }
+
+/* The crosshair readout (§4.2): hairlines across the hole at 15 % ink, a 3u centre dot, and a
+   T · P tag in the left tape's shadow. Desktop only; off under ?shot. */
+.r-xhair {
+  --u: var(--r-u);
+  position: fixed;
+  top: var(--r-win-t);
+  right: var(--r-win-r);
+  bottom: var(--r-win-b);
+  left: var(--r-win-l);
+  z-index: calc(var(--r-z-hud) - 1);
+  overflow: hidden;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.2s var(--r-ease-ink);
+}
+.r-xhair[data-on="1"] { opacity: 1; }
+.r-xhair-v,
+.r-xhair-h,
+.r-xhair-dot { position: absolute; top: 0; left: 0; will-change: transform; }
+.r-xhair-v { width: max(1px, calc(1 * var(--u))); height: 100%; background: rgb(34 29 43 / 0.15); }
+.r-xhair-h { height: max(1px, calc(1 * var(--u))); width: 100%; background: rgb(34 29 43 / 0.15); }
+.r-xhair-dot {
+  width: max(3px, calc(3 * var(--u)));
+  height: max(3px, calc(3 * var(--u)));
+  margin: calc(max(3px, calc(3 * var(--u))) / -2) 0 0 calc(max(3px, calc(3 * var(--u))) / -2);
+  border-radius: 50%;
+  background: var(--r-ink);
+}
+.r-xhair-read {
+  position: absolute;
+  top: calc(100% + 8 * var(--u));
+  left: 0;
+  padding: 0.45em 0.7em;
+  background: var(--r-paper-hi);
+  box-shadow: 0 0 0 max(1px, calc(1 * var(--u))) var(--r-hair-2), 2px 2px 0 rgb(34 29 43 / 0.07);
+  font-family: var(--r-ff-mono), ui-monospace, monospace;
+  font-variation-settings: "wdth" 100;
+  font-weight: 500;
+  font-size: var(--r-fs-label);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.04em;
+  color: var(--r-ink);
+  white-space: nowrap;
+  opacity: 0;
+  transition: opacity 0.2s var(--r-ease-ink);
+}
+.r-hud[data-xhair="1"] .r-xhair-read { opacity: 1; }
+.r-xhair-sep { color: var(--r-ink-3); padding: 0 0.5em; }
+
+@media (max-width: 1239.98px) {
+  .r-hud[data-side="L"],
+  .r-xhair { display: none; }
+  .r-hud {
+    top: calc(var(--r-win-t) + 10px);
+    filter: drop-shadow(0 0 0.6px rgb(34 29 43 / 0.55));
+    /* The mobile roles are max(N u_m, floor) with no ceiling, and u_m is 100vw / 390: at 1100 px
+       the HUD role is 56 px inside a 28 px tape. Capped here, at the tape height − 6 px and at
+       the label's 430 px value, so every phone keeps DESIGN's number and a tablet stops growing. */
+    --r-fs-hud: min(max(calc(20 * var(--r-um)), 18px), 22px);
+    --r-fs-label: min(max(calc(11 * var(--r-um)), 11px), 12.1px);
+  }
+  .r-hud[data-side="R"] { right: calc(var(--r-win-r) + 12px); }
+  .r-hud-tape { height: 28px; padding: 0 12px; gap: 8px; }
+}
+
+/* ========================================================================== *
+ * NAV CARD (§4.2, §7.1) — px-sized: NAV is shared with the app header.
+ * ========================================================================== */
+
+.r-navcard {
+  --u: var(--r-u);
+  /* PaperButton is authored in --r-k; 40/48 px makes the intro CTA NAV.ctaH = 40 px tall. */
+  --r-k: calc(40px / 48);
+  position: fixed;
+  z-index: var(--r-z-nav);
+  top: calc(24 * var(--u));
+  left: max(calc(32 * var(--u)), calc((100vw - 1440px) / 2));
+  right: max(calc(32 * var(--u)), calc((100vw - 1440px) / 2));
+  height: 64px;
+  filter: drop-shadow(4px 4px 0 rgb(34 29 43 / 0.1));
+  transform-origin: 50% 0;
+  transition: transform 0.7s var(--r-ease-ink), opacity 0.35s linear;
+}
+.r-navcard[data-entered="0"] { transform: translateY(-120%) rotate(-2deg); opacity: 0; }
+.r-navcard[data-entered="0"] * { visibility: hidden; }
+
+.r-navcard-frame {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+.r-navcard-fill { fill: var(--r-paper-hi); transition: opacity 0.16s linear 0.64s; }
+.r-navcard-line {
+  fill: none;
+  stroke: var(--r-ink);
+  stroke-width: max(1px, calc(1.5 * var(--u)));
+  stroke-linejoin: miter;
+  stroke-dasharray: 1;
+  stroke-dashoffset: 0;
+  transition: stroke-dashoffset 0.8s var(--r-ease-ink);
+}
+.r-navcard[data-entered="0"] .r-navcard-fill { opacity: 0; transition: none; }
+.r-navcard[data-entered="0"] .r-navcard-line { stroke-dashoffset: 1; transition: none; }
+
+.r-navcard-in {
+  position: relative;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  height: 100%;
+  /* NAV.padX at both ends: the brand and the CTA sit the same distance in from the serrations. */
+  padding: 0 24px;
+}
+.r-navcard-in > * { transition: opacity 0.35s var(--r-ease-ink), transform 0.35s var(--r-ease-ink); }
+.r-navcard[data-entered="0"] .r-navcard-in > * { opacity: 0; transform: translateY(-6px); transition: none; }
+.r-navcard-in > :nth-child(1) { transition-delay: 0.3s; }
+.r-navcard-in > :nth-child(2) { transition-delay: 0.4s; }
+.r-navcard-in > :nth-child(3) { transition-delay: 0.5s; }
+
+.r-navcard-brand {
+  justify-self: start;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  width: 132px;
+  color: var(--r-ink);
+  text-decoration: none;
+}
+/* §9.4: every ring in the card is the same square 2 px ink ring at a 2 px offset. */
+.r-navcard-brand:focus-visible { outline: 2px solid var(--r-ink); outline-offset: 2px; }
+.r-navcard-word {
+  font-family: var(--r-ff-doto), ui-monospace, monospace;
+  font-size: var(--r-fs-brand);
+  font-weight: 850;
+  letter-spacing: 0.005em;
+  line-height: 1;
+}
+
+.r-navcard-links {
+  display: flex;
+  align-items: center;
+  gap: calc(40 * var(--u));
+  font-family: var(--r-ff-mono), ui-monospace, monospace;
+  font-variation-settings: "wdth" 100;
+  font-weight: 500;
+  font-size: var(--r-fs-label);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.r-navcard-links .r-link { color: var(--r-ink); }
+/* `HOW IT WORKS` is a button that wears PaperLink's anatomy (it opens, it does not navigate). */
+button.r-link {
+  appearance: none;
+  border: 0;
+  margin: 0;
+  background-color: transparent;
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35em;
+}
+button.r-link:focus-visible { outline: 2px solid var(--r-ink); outline-offset: 2px; }
+.r-navcard-chev { display: inline-flex; width: 1em; height: 1em; transition: transform 0.35s var(--r-ease-pen); }
+button.r-link[aria-expanded="true"] .r-navcard-chev { transform: rotate(180deg); }
+
+.r-navcard-cta { justify-self: end; display: inline-flex; }
+.r-navcard-cta .btn { min-width: 148px; }
+.r-navcard-menu { display: none; }
+
+/* The chapter index (§4.2): directly beneath HOW IT WORKS, fed out like a receipt. */
+.r-navindex {
+  --u: var(--r-u);
+  position: absolute;
+  /* The wrapper is centred in the 64 px card: 50 % + 32 px is the card's bottom edge. */
+  top: calc(50% + 42px);
+  left: 50%;
+  width: max(calc(360 * var(--u)), 292px);
+  translate: -50% 0;
+  background: var(--r-paper-hi);
+  box-shadow: 0 0 0 max(1px, calc(1 * var(--u))) var(--r-hair), var(--r-sh-2);
+  clip-path: inset(0 -8px -8px -8px);
+  animation: r-navindex-in 0.32s var(--r-ease-feed-6) both;
+  text-transform: none;
+  letter-spacing: 0;
+}
+@keyframes r-navindex-in { from { clip-path: inset(0 -8px 100% -8px); } to { clip-path: inset(0 -8px -8px -8px); } }
+.r-navindex-list { list-style: none; margin: 0; padding: calc(4 * var(--u)) 0; }
+.r-navindex-row + .r-navindex-row {
+  background: linear-gradient(90deg, var(--r-rule) 50%, transparent 0) 0 0 / max(6px, calc(6 * var(--u))) max(1px, calc(1 * var(--u))) repeat-x;
+}
+.r-navindex-btn {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  width: 100%;
+  min-height: max(calc(40 * var(--u)), 34px);
+  display: grid;
+  grid-template-columns: 22px 1fr 14px;
+  align-items: center;
+  gap: 10px;
+  padding: 0 14px 0 12px;
+  font-family: var(--r-ff-mono), ui-monospace, monospace;
+  font-variation-settings: "wdth" 100;
+  font-weight: 500;
+  font-size: var(--r-fs-label);
+  letter-spacing: 0.02em;
+  color: var(--r-ink);
+  text-align: left;
+  cursor: pointer;
+}
+.r-navindex-num { display: inline-flex; width: 22px; height: 22px; color: var(--r-violet); }
+.r-navindex-label { position: relative; isolation: isolate; justify-self: start; }
+.r-navindex-label::before {
+  content: "";
+  position: absolute;
+  inset: -0.1em -0.25em 0 -0.25em;
+  z-index: -1;
+  background: var(--r-hi);
+  transform-origin: 0 50%;
+  transform: scaleX(0) rotate(-1deg);
+  transition: transform 0.35s var(--r-ease-pen);
+}
+.r-navindex-go { display: inline-flex; width: 14px; height: 14px; opacity: 0; transform: translateX(-4px); transition: opacity 0.25s var(--r-ease-pen), transform 0.25s var(--r-ease-pen); }
+.r-navindex-btn:hover .r-navindex-label::before,
+.r-navindex-btn:focus-visible .r-navindex-label::before { transform: scaleX(1) rotate(-1deg); }
+.r-navindex-btn:hover .r-navindex-go,
+.r-navindex-btn:focus-visible .r-navindex-go { opacity: 1; transform: none; }
+.r-navindex-btn:focus-visible { outline: 2px solid var(--r-ink); outline-offset: -3px; }
+
+/* Mobile: a 48 px strip (NAV.hCompact), full width, with a menu (§9.1). */
+@media (max-width: 1239.98px) {
+  .r-navcard {
+    --r-k: 0.7px;
+    /* The furniture is authored in --r-k; the type roles are capped at their 430 px values so a
+       tablet on the mobile artboard does not print a 33 px label in a 40 px pill. */
+    --r-fs-label: min(max(calc(11 * var(--r-um)), 11px), 12.1px);
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 48px;
+    filter: drop-shadow(0 3px 0 rgb(34 29 43 / 0.08));
+  }
+  .r-navcard-in { grid-template-columns: 1fr auto auto; gap: 2px; padding: 0 2px 0 16px; }
+  .r-navcard-links { display: none; }
+  /* 44 px tall hit area; the mark and the wordmark are unchanged. */
+  .r-navcard-brand { width: auto; min-height: 44px; }
+  /* §9.1 / §9.4: the CTA pill is EXCLUDED from the strip's 0.7 px --r-k and keeps 40 px, the
+     touch-target floor. */
+  .r-navcard-cta { align-items: center; }
+  .r-navcard-cta .btn { --r-k: calc(40px / 48); min-width: 0; }
+  /* A 44 × 44 target around the 22 px glyph. */
+  .r-navcard-menu {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--r-ink);
+    cursor: pointer;
+  }
+  .r-navcard-menu:focus-visible { outline: 2px solid var(--r-ink); outline-offset: -4px; }
+
+  /* The fed-down menu panel: the five chapter rows, then PROOFS · LEADERBOARD · FAQ, eight 48 px
+     rows on one grid, numerals and link labels on one left edge. */
+  .r-navcard-scrim {
+    position: absolute;
+    top: 100%;
+    left: 0;
+    right: 0;
+    height: 100vh;
+    background: rgb(34 29 43 / 0.16);
+    animation: r-scrim-in 0.24s linear both;
+  }
+  @keyframes r-scrim-in { from { opacity: 0; } to { opacity: 1; } }
+  .r-navcard-mob {
+    position: absolute;
+    top: 100%;
+    left: 0;
+    right: 0;
+    max-height: calc(100vh - 48px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    background: var(--r-paper-hi);
+    box-shadow: 0 1px 0 var(--r-hair-2), var(--r-sh-2);
+    padding: 4px 0 12px;
+    animation: r-navindex-in 0.32s var(--r-ease-feed-6) both;
+  }
+  /* The panel's bottom is the previous tear. */
+  .r-navcard-mob::after {
+    content: "";
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: -4px;
+    height: 4px;
+    background: var(--r-paper-hi);
+    -webkit-mask: conic-gradient(from 135deg at 50% 0, #000 90deg, #0000 0) 0 0 / 8px 100%;
+    mask: conic-gradient(from 135deg at 50% 0, #000 90deg, #0000 0) 0 0 / 8px 100%;
+  }
+  .r-navmob-list { list-style: none; margin: 0; padding: 0; }
+  /* The dashed rule runs on the content edge, 16 px in from both sides. */
+  .r-navcard-mob .r-navindex-row + .r-navindex-row { background: none; }
+  .r-navcard-mob .r-navindex-row + .r-navindex-row > .r-navindex-btn {
+    background: linear-gradient(90deg, var(--r-rule) 50%, transparent 0) 0 0 / 6px 1px repeat-x;
+    background-origin: content-box;
+    background-clip: content-box;
+  }
+  .r-navcard-mob .r-navindex-row[data-first-link] > .r-navindex-btn { background: none; }
+  .r-navcard-mob .r-navindex-row[data-first-link] { margin-top: 6px; }
+  .r-navcard-mob .r-navindex-row[data-first-link]::before {
+    content: "";
+    display: block;
+    height: 0;
+    margin: 0 16px 6px;
+    border-top: 1px solid var(--r-hair-2);
+  }
+  .r-navcard-mob .r-navindex-btn {
+    min-height: 48px;
+    padding: 0 16px;
+    font-size: max(var(--r-fs-label), 12px);
+    text-decoration: none;
+  }
+  .r-navcard-mob .r-navindex-go { opacity: 0.55; transform: none; }
+  /* A link row's label starts on the numerals' edge and spans their column. */
+  .r-navcard-mob .r-navmob-link .r-navindex-label {
+    grid-column: 1 / 3;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+  }
+}
+
+/* ========================================================================== *
+ * HERO (§4.3)
+ * ========================================================================== */
+
+/*
+ * THE HERO UNIT. §4.3 composes the hero in u on the 1920 artboard, where its paper band is 26 cells
+ * = 416u. Above 1920 the cell drops to 100vw / 150 (§3.1) and the band to 332.8u, so a u-composed
+ * hero would print line 2 (baseline 372u) into the hole on every ultrawide. The hero's own unit is
+ * therefore the CELL / 16: it IS u wherever the cell is 100vw / 120, and it shrinks with the band
+ * above that, so the composition always fits the paper it is printed on. The roles it sets are
+ * tokens.css's formulas with this unit in place of --r-u (same coefficients and px floors).
+ */
+@media (min-width: 1240px) {
+  .r-hero,
+  .r-hero-over,
+  .r-hero-strap {
+    --u: calc(var(--r-hole-cell) / 16);
+    --r-fs-hero-title: max(calc(176 * var(--u)), 112px);
+    --r-fs-hero-italic: max(calc(76 * var(--u)), 50px);
+    --r-fs-subline: max(calc(22 * var(--u)), 16px);
+    --r-fs-label: max(calc(13 * var(--u)), 11px);
+    --r-fs-hand: max(calc(46 * var(--u)), 30px);
+  }
+}
+
+/* Clipped to the top paper; the content RIDES that paper as the window moves from `hero`. */
+.r-hero {
+  position: fixed;
+  inset: 0;
+  z-index: var(--r-z-hero);
+  pointer-events: none;
+  clip-path: inset(0 0 calc(100% - var(--r-win-t)) 0);
+}
+.r-hero-ride,
+.r-hero-over-ride {
+  position: absolute;
+  inset: 0;
+  transform: translateY(calc(var(--r-win-t) - 26 * var(--r-hole-cell)));
+}
+/* The annotation and its arrow cross into the hole, so they ride unclipped. */
+.r-hero-over {
+  position: fixed;
+  inset: 0;
+  z-index: var(--r-z-hero);
+  pointer-events: none;
+}
+
+.r-hero-block {
+  position: absolute;
+  left: calc(64 * var(--u));
+  top: calc(96 * var(--u));
+  width: calc(1100 * var(--u));
+  height: calc(300 * var(--u));
+  transform-origin: 0 0;
+}
+.r-hero-h1 { margin: 0; font: inherit; }
+.r-hero-title {
+  --r-content-w: calc(1792 * var(--u));
+  --n: 9;
+  --r-title-fit: calc(var(--r-content-w) / (0.62 * var(--n)));
+  position: absolute;
+  left: 0;
+  /* Baseline 284u: a line box of --r-bl-doto puts the box's bottom on the baseline. */
+  top: calc(284 * var(--u) - 96 * var(--u));
+  translate: 0 -100%;
+  display: block;
+  font-family: var(--r-ff-doto), ui-monospace, monospace;
+  font-size: max(min(var(--r-fs-hero-title), var(--r-title-fit)), 44px);
+  line-height: var(--r-bl-doto);
+  letter-spacing: -0.01em;
+  color: var(--r-ink);
+  white-space: nowrap;
+}
+.r-hero-l2 {
+  position: absolute;
+  left: calc(8 * var(--u));
+  top: calc(372 * var(--u) - 96 * var(--u));
+  translate: 0 -100%;
+  margin: 0;
+  font-family: var(--r-ff-news), Georgia, serif;
+  font-style: italic;
+  font-weight: 400;
+  font-size: var(--r-fs-hero-italic);
+  line-height: var(--r-bl-news);
+  letter-spacing: -0.005em;
+  color: var(--r-violet);
+  white-space: nowrap;
+}
+.r-hero-l2-ghost {
+  position: absolute;
+  inset: 0;
+  color: var(--r-violet);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.r-hero-side {
+  position: absolute;
+  /* 1296u on the artboard, held 624u from the RIGHT so the column ends on the hole's right edge
+     when the hero unit is smaller than u. */
+  left: calc(100% - 624 * var(--u));
+  top: calc(300 * var(--u));
+  width: calc(560 * var(--u));
+  /* The column runs from 300u down to 16 px above the hole's top edge (416u in the ride). Its
+     content sits at the top while it fits; where the 16 px and 11 px floors make it taller than
+     that band (1280 × 720 left the cue 4.9 px off the tear teeth) the flex-end packing pushes the
+     overflow UP, so the cue never comes closer than 16 px to the edge. */
+  height: calc(116 * var(--u) - 16px);
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+}
+.r-hero-side > * { flex: none; }
+.r-hero-side::after { content: ""; flex: 1 1 0; }
+/* Two set lines on the desktop artboard; on a phone the measure is too short to break by hand. */
+.r-hero-sub-l { display: block; }
+@media (max-width: 1239.98px) { .r-hero-sub-l { display: inline; } }
+.r-hero-sub {
+  margin: 0;
+  max-width: calc(560 * var(--u));
+  font-family: var(--r-ff-news), Georgia, serif;
+  font-size: var(--r-fs-subline);
+  line-height: 1.35;
+  color: var(--r-ink-2);
+  text-wrap: pretty;
+}
+/* The cue FOLLOWS the subline (20u gap) rather than sitting at a fixed 404u: at 404u its 13u
+   line ends below the 416u hero edge and collides with the tear teeth (§4.3, found row). */
+.r-hero-cue {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.6em;
+  margin: calc(20 * var(--u)) 0 0;
+  font-family: var(--r-ff-mono), ui-monospace, monospace;
+  font-variation-settings: "wdth" 100;
+  font-weight: 500;
+  font-size: var(--r-fs-label);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--r-ink-3);
+}
+.r-hero-cue-ico { display: inline-flex; width: 1.15em; height: 1.15em; rotate: 90deg; animation: r-cue-bob 1.6s var(--r-ease-pen) infinite; }
+.r-hero[data-scrolled="1"] .r-hero-cue-ico { animation: none; }
+@keyframes r-cue-bob { 0%, 100% { translate: 0 0; } 50% { translate: 0 calc(4 * var(--u)); } }
+
+.r-hero-annot {
+  position: absolute;
+  left: calc(100% - 740 * var(--u));
+  top: calc(212 * var(--u));
+  translate: 0 -100%;
+  line-height: var(--r-bl-hand);
+  white-space: nowrap;
+}
+/* §4.3 rotates the annotation −3.5°, half a degree past the caller voice's −3°. */
+.r-hero-over .r-hero-annot .r-hand { rotate: -3.5deg; transform-origin: 0 100%; }
+
+.r-hero-arrow {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: calc(600 * var(--u));
+  overflow: visible;
+}
+/* A 1000-unit ruler Hero.tsx reads (on resize only) to put the arrow in hero units. */
+.r-hero-unit { position: absolute; left: 0; top: 0; width: calc(1000 * var(--u)); height: 0; visibility: hidden; }
+.r-hero-arrow path {
+  fill: none;
+  stroke: var(--r-violet);
+  stroke-width: 3;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.r-hero-arrow .r-hero-arrow-body { stroke-dasharray: 1; stroke-dashoffset: 1; }
+.r-hero-arrow .r-hero-arrow-head { stroke-dasharray: 1; stroke-dashoffset: 1; }
+.r-hero-over[data-arrow="1"] .r-hero-arrow-body { stroke-dashoffset: 0; transition: stroke-dashoffset 0.42s var(--r-ease-pen); }
+.r-hero-over[data-arrow="1"] .r-hero-arrow-head { stroke-dashoffset: 0; transition: stroke-dashoffset 0.12s var(--r-ease-pen) 0.4s; }
+
+/* The strap rides the BOTTOM paper, centred in its band, never over the hole. It is anchored at
+   its right end (1856u, the hole's right edge at 1920) and grows left: the label size has a px
+   floor, so below ~1400 px the line is wider than §4.3's 800u box and a fixed box clipped its
+   first word. */
+.r-hero-strap {
+  position: fixed;
+  z-index: var(--r-z-hero);
+  right: calc(64 * var(--u));
+  bottom: max(0px, calc((var(--r-win-b) - 20 * var(--u)) / 2));
+  height: calc(20 * var(--u));
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  margin: 0;
+  font-family: var(--r-ff-mono), ui-monospace, monospace;
+  font-variation-settings: "wdth" 100;
+  font-weight: 500;
+  font-size: var(--r-fs-label);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--r-ink-3);
+  white-space: nowrap;
+  pointer-events: none;
+  clip-path: inset(calc(-1 * var(--r-win-b)) -1em 0 -1em);
+}
+/* The caps sit on clean paper: the strap knocks the dot grid out behind itself. */
+.r-hero-strap > span { padding: 0.2em 0.6em; margin-right: -0.6em; background: var(--r-paper); }
+
+/* Entry: line 2's registration (§4.3 Burn). The duplicate lands 0.35 s after the title. */
+.r-hero[data-in="1"] .r-hero-l2-main { animation: r-l2-main 0.25s linear both; animation-delay: var(--r-l2-delay, 0.35s); }
+.r-hero[data-in="1"] .r-hero-l2-ghost { animation: r-l2-ghost 0.55s both; animation-delay: var(--r-l2-delay, 0.35s); }
+.r-hero[data-in="0"] .r-hero-l2-main { opacity: 0; }
+@keyframes r-l2-main { from { opacity: 0; } to { opacity: 1; } }
+@keyframes r-l2-ghost {
+  0% { opacity: 0; transform: translate(calc(3 * var(--u)), calc(-2 * var(--u))); animation-timing-function: linear; }
+  27% { opacity: 0.9; transform: translate(calc(3 * var(--u)), calc(-2 * var(--u))); animation-timing-function: cubic-bezier(.45, 0, .2, 1); }
+  100% { opacity: 0; transform: translate(0, 0); }
+}
+.r-hero[data-in="0"] .r-hero-side,
+.r-hero-strap[data-in="0"] { opacity: 0; }
+.r-hero-side,
+.r-hero-strap { transition: opacity 0.5s var(--r-ease-ink) 0.5s; }
+
+@media (max-width: 1239.98px) {
+  .r-hero {
+    --u: var(--r-um);
+    /* The mobile roles have no ceiling (u_m = 100vw / 390), so on a tablet on this artboard the
+       title reached 168 px and line 2 ran into the subline. Capped here; every phone width up
+       to 430 keeps DESIGN's value. */
+    --r-fs-hero-title: min(max(calc(64 * var(--r-um)), 52px), 96px);
+    --r-fs-hero-italic: min(max(calc(30 * var(--r-um)), 26px), 44px);
+    --r-fs-subline: min(max(calc(16 * var(--r-um)), 15px), 19px);
+    --r-fs-label: min(max(calc(11 * var(--r-um)), 11px), 12.1px);
+  }
+  /* IN FLOW, in the paper band between the nav strip and the hole (mobileHero's top is 42 % of
+     the height). The headline, line 2 and the subline read as one block from the top; the cue
+     is the window's caption, standing 24 px above the hole, and any spare height of the band
+     falls between the two. The band is the mobileHero state's, not the live edge, so the stack
+     does not reflow while the window opens upward over it. */
+  .r-hero-ride {
+    inset: auto;
+    top: 48px;
+    left: calc(16 * var(--r-um));
+    right: calc(16 * var(--r-um));
+    height: calc(42% - 48px);
+    transform: none;
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+    padding: 18px 0 24px;
+  }
+  .r-hero-block,
+  .r-hero-side { position: relative; left: auto; right: auto; top: auto; width: auto; height: auto; }
+  .r-hero-block { display: block; flex: none; }
+  .r-hero-side { flex: 1 1 auto; display: flex; flex-direction: column; justify-content: flex-start; }
+  .r-hero-side > div { flex: 1 1 auto; display: flex; flex-direction: column; }
+  .r-hero-side::after { content: none; }
+  .r-hero-title { position: relative; top: 0; translate: none; font-size: var(--r-fs-hero-title); }
+  .r-hero-l2 { position: relative; left: 0; top: 0; translate: none; margin-top: 0.35em; font-size: var(--r-fs-hero-italic); line-height: 1.1; }
+  .r-hero-sub { max-width: 34em; }
+  .r-hero-cue { align-self: flex-start; margin-top: auto; padding-top: 14px; }
+  .r-hero-over,
+  .r-hero-strap { display: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .r-hero-cue-ico { animation: none; }
+  .r-hero[data-in="1"] .r-hero-l2-ghost { animation: none; }
+  .r-navcard { transition: opacity 0.2s linear; }
+  .r-navcard[data-entered="0"] { transform: none; }
+}
+
+/* ========================================================================== *
+ * LOADER (§4.1)
+ * ========================================================================== */
+
+.r-loader {
+  --u: var(--r-u);
+  position: fixed;
+  inset: 0;
+  z-index: var(--r-z-loader);
+  pointer-events: none;
+}
+.r-loader-machine {
+  /* The tape's columns are Martian at the label role, condensed. 160u cannot hold a 24-column
+     line at the role's 11 px floor (found row), so the tape is the wider of the two. */
+  --r-tape-w: max(calc(160 * var(--u)), calc(25.5ch + 24 * var(--u)));
+  --r-bar-w: max(calc(220 * var(--u)), calc(var(--r-tape-w) + 48 * var(--u)));
+  --r-bar-h: max(calc(28 * var(--u)), 20px);
+  position: absolute;
+  left: 50%;
+  top: calc(40% - var(--r-bar-h) / 2);
+  width: var(--r-bar-w);
+  translate: -50% 0;
+  font-family: var(--r-ff-mono), ui-monospace, monospace;
+  font-variation-settings: "wdth" 87.5;
+  font-weight: 500;
+  font-size: var(--r-fs-label);
+  line-height: 1.6;
+  color: var(--r-ink);
+}
+.r-loader-bar {
+  position: relative;
+  z-index: 2;
+  height: var(--r-bar-h);
+  border-radius: max(2px, calc(3 * var(--u)));
+  background: var(--r-violet-night);
+  box-shadow: 0 1px 0 rgb(255 255 255 / 0.08) inset, 0 3px 0 rgb(23 16 56 / 0.18);
+  transform-origin: 50% 50%;
+}
+/* The paper slit the tape leaves through, and the print head scanning across it. */
+.r-loader-slit {
+  position: absolute;
+  left: 50%;
+  bottom: calc(5 * var(--u));
+  width: var(--r-tape-w);
+  height: max(3px, calc(4 * var(--u)));
+  translate: -50% 0;
+  border-radius: 1px;
+  background: linear-gradient(var(--r-preheat), var(--r-paper-lo));
+  overflow: hidden;
+}
+.r-loader-head {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: calc(12 * var(--u));
+  background: var(--r-ink);
+  animation: r-loader-scan 0.5s var(--r-ease-pen) infinite alternate;
+}
+@keyframes r-loader-scan { from { left: 0; } to { left: calc(100% - 12 * var(--u)); } }
+.r-loader-led {
+  position: absolute;
+  right: calc(10 * var(--u));
+  top: 50%;
+  width: max(4px, calc(6 * var(--u)));
+  height: max(4px, calc(6 * var(--u)));
+  margin-top: calc(max(4px, calc(6 * var(--u))) / -2);
+  border-radius: 50%;
+  background: var(--r-hi);
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 0.25), 0 0 6px rgb(240 242 74 / 0.55);
+  animation: r-loader-led 1.2s steps(1, end) infinite;
+}
+@keyframes r-loader-led { 0% { opacity: 1; } 50% { opacity: 0.12; box-shadow: none; } }
+/* The 10-tooth tear lip on the bar's lower edge. */
+.r-loader-lip {
+  position: absolute;
+  z-index: 3;
+  left: calc(50% - var(--r-tape-w) / 2 - 6 * var(--u));
+  width: calc(var(--r-tape-w) + 12 * var(--u));
+  top: calc(var(--r-bar-h) - 1px);
+  height: max(5px, calc(7 * var(--u)));
+  display: block;
+  color: var(--r-violet-deep);
+}
+
+.r-loader-tape {
+  position: absolute;
+  z-index: 1;
+  left: 50%;
+  top: calc(var(--r-bar-h) - 2px);
+  width: var(--r-tape-w);
+  translate: -50% 0;
+  transform-origin: 0 0;
+  filter: drop-shadow(0 0 0.6px rgb(34 29 43 / 0.45)) drop-shadow(2px 3px 0 rgb(34 29 43 / 0.08));
+}
+.r-loader-paper {
+  height: var(--r-tape-h, 0px);
+  overflow: hidden;
+  background: var(--r-paper-hi);
+  transition: height 0.18s var(--r-ease-feed-3);
+  /* The leading edge is the previous tear. */
+  -webkit-mask:
+    linear-gradient(#000, #000) 0 0 / 100% calc(100% - 4px) no-repeat,
+    conic-gradient(from -45deg at 50% 100%, #000 90deg, #0000 0) 0 100% / 8px 4px repeat-x;
+  mask:
+    linear-gradient(#000, #000) 0 0 / 100% calc(100% - 4px) no-repeat,
+    conic-gradient(from -45deg at 50% 100%, #000 90deg, #0000 0) 0 100% / 8px 4px repeat-x;
+}
+.r-loader-rows { padding: calc(14 * var(--u)) calc(12 * var(--u)) calc(16 * var(--u)); }
+.r-loader-row { display: flex; align-items: baseline; gap: 0.5ch; white-space: nowrap; }
+.r-loader-row[data-printing="1"] { animation: r-loader-print 0.3s steps(8, end) both; }
+.r-loader-row[data-printing="1"] > * { animation: r-loader-heat 0.45s var(--r-ease-pen) both; }
+@keyframes r-loader-print { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0 0 0 0); } }
+@keyframes r-loader-heat { from { color: var(--r-preheat); } to { color: inherit; } }
+.r-loader-k { flex: 0 0 auto; }
+/* Dot leaders, drawn rather than typed, so a line fits whatever the tape width resolves to. */
+.r-loader-lead {
+  flex: 1 1 auto;
+  min-width: 2ch;
+  height: 1em;
+  background: radial-gradient(circle, currentColor 0.55px, transparent 0.9px) 0 calc(100% - 0.18em) / 0.6ch 3px repeat-x;
+  opacity: 0.7;
+}
+.r-loader-v { flex: 0 0 auto; }
+.r-loader-v[data-ok="0"] { color: var(--r-ink-2); }
+/* DotoNum carries its tone inline, so the fallback ink reaches the figure through its variable. */
+.r-loader-v[data-ok="0"] .r-num { --r-num-tone: var(--r-ink-2) !important; }
+.r-loader .r-num { --r-fs: var(--r-fs-label) !important; }
+.r-loader-head-row { margin-bottom: calc(6 * var(--u)); }
+.r-loader-title { font-size: var(--r-fs-caption); line-height: var(--r-bl-doto); display: inline-block; padding-top: 0.25em; }
+.r-loader-rule { height: 1px; margin: calc(8 * var(--u)) 0; background: linear-gradient(90deg, var(--r-ink-3) 55%, transparent 0) 0 0 / 0.6ch 1px repeat-x; }
+.r-loader-foot { margin-top: 0; }
+
+.r-loader-skip {
+  position: fixed;
+  /* Clear of the tractor strip (band 1, the outer 32u) by 16u. */
+  right: calc(48 * var(--u));
+  bottom: calc(28 * var(--u));
+  pointer-events: auto;
+  font-family: var(--r-ff-mono), ui-monospace, monospace;
+  font-variation-settings: "wdth" 100;
+  font-weight: 500;
+  font-size: var(--r-fs-label);
+  letter-spacing: 0.04em;
+}
+.r-loader-skip .r-link { color: var(--r-ink-2); }
+/* Once the tape tears, the window opens and the nav card's own CTA is the way in: the skip link
+   leaves with the printer instead of sitting on the strap's band for the 2.4 s exit. */
+.r-loader-skip { transition: opacity 0.2s var(--r-ease-ink); }
+.r-loader[data-phase="exit"] .r-loader-skip { opacity: 0; pointer-events: none; }
+
+.r-loader[data-phase="gone"] { display: none; }
+
+/* Mobile artboard: the loader is drawn in the mobile unit (it collapsed to 2–3 px of padding in
+   the desktop u at 390), held at its 390 px scale on wider tablets, with its type capped at the
+   430 px values. The skip link is a 44 px target with a 16 px gutter. */
+@media (max-width: 1239.98px) {
+  .r-loader {
+    --u: min(var(--r-um), 1px);
+    --r-fs-label: min(max(calc(11 * var(--r-um)), 11px), 12.1px);
+    --r-fs-caption: min(max(calc(20 * var(--r-um)), 18px), 22.1px);
+  }
+  .r-loader-skip { right: 16px; bottom: 12px; }
+  .r-loader-skip .r-link { display: inline-flex; align-items: center; min-height: 44px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .r-loader-head,
+  .r-loader-led { animation: none; }
+  .r-loader-row[data-printing="1"],
+  .r-loader-row[data-printing="1"] > * { animation: none; }
+  .r-loader-paper { transition: none; }
+}
+
+/* ========================================================================== *
+ * Shared
+ * ========================================================================== */
+
+.r-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
