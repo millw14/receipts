@@ -30,6 +30,7 @@
  */
 import { Profiler, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { PaperButton } from '@/design/PaperButton';
+import { B1, B2, B3, B4, B5, COMPOSER, NAV_COPY, fill, plainText, type BeatCopy } from '@/intro/copy';
 import { configureDirector, disposeDirector, getDirector } from '@/intro/director';
 import {
   createFrameGateMachine, readGate, watchFrameGate, type GateVerdict,
@@ -55,66 +56,53 @@ import type {
 import { useSearch } from '../../_lib/useLocation';
 
 // ---------------------------------------------------------------------------
-// fixture copy — DESIGN §4.5–4.9 verbatim, values from the pinned INTRO_SHOT story
+// fixture copy — read from `COPY` (src/intro/copy.ts, DESIGN §4.5–4.9 verbatim), values
+// from the pinned INTRO_SHOT story
 // ---------------------------------------------------------------------------
 
 const STORY = storyFrom(INTRO_SHOT.solMark, Date.parse(INTRO_SHOT.at));
 const SLOT = INTRO_SHOT.slot.toLocaleString('en-US');
 const p2 = (x: number) => x.toFixed(2);
-const COMPOSER_TEXT = `LONG SOL · TP ${p2(STORY.tp)} · SL ${p2(STORY.sl)} · 24H`;
+const VALUES = { slot: SLOT, mark: p2(STORY.entry), t31: STORY.t31, h31: p2(STORY.h31), tp: p2(STORY.tp), sl: p2(STORY.sl) };
+const COMPOSER_TEXT = fill(COMPOSER.field, VALUES);
+
+/**
+ * One band's props from its §4 beat. Only the strings come from copy.ts; the routing is this
+ * harness's (B2's live receipt resolves through `featuredId`, B3/B5 hand off to `/app`).
+ * `bodyShort` is copy.ts's derived first sentence (ERRATA 2026-12-03 19:03), and the
+ * Auditor's note drops copy.ts's `*em*` marks because `Hand` prints its text raw.
+ */
+function band(
+  b: BeatCopy,
+  side: BeatCardProps['side'],
+  chapterIn: ChapterId,
+  chapterHold: ChapterId,
+  cta: Omit<BeatCardProps['cta'], 'label'>,
+  children?: BeatCardProps['children'],
+): BeatCardProps {
+  const [t1, t2] = b.title as readonly string[];
+  return {
+    n: b.n, side, chapterIn, chapterHold,
+    eyebrow: b.eyebrow,
+    title: [t1, t2],
+    body: b.body,
+    bodyShort: b.short,
+    lines: [
+      { label: b.lines[0].label, value: fill(b.lines[0].value, VALUES) },
+      { label: b.lines[1].label, value: fill(b.lines[1].value, VALUES) },
+    ],
+    cta: { ...cta, label: b.cta.label },
+    marginalia: { text: plainText(b.marginalia.text), anchor: b.marginalia.anchor },
+    children,
+  };
+}
 
 const BEATS: BeatCardProps[] = [
-  {
-    n: 1, side: 'R', chapterIn: '1a', chapterHold: '1b',
-    eyebrow: '① say it once',
-    title: ['Call it.'],
-    body: 'Pick any Phoenix perp: long or short, a target, a stop, a horizon and one line of thesis. Then sign one Solana transaction. That’s the whole ritual.',
-    lines: [{ label: 'MEMO', value: 'RCPT1 · SOL · LONG' }, { label: 'COST', value: 'ONE SIGNATURE' }],
-    cta: { label: 'Write a call', href: '/new' },
-    marginalia: { text: 'anyone can say that.', anchor: 'pad' },
-    children: <MobileComposer text={COMPOSER_TEXT} />,
-  },
-  {
-    n: 2, side: 'L', chapterIn: '2a', chapterHold: '2b',
-    eyebrow: '② no take-backs',
-    title: ['Stamped on', 'Solana.'],
-    body: 'Your call lands in a block, with a slot and a timestamp from Solana’s own clock. Nobody can backdate it, edit it or quietly delete it. Not us, not you.',
-    lines: [{ label: 'SLOT', value: SLOT }, { label: 'CLOCK', value: 'SOLANA SYSVAR' }],
-    cta: { label: 'See a live receipt', featuredId: INTRO_SHOT.featuredId, fallback: { label: 'Open the app', href: '/app' } },
-    marginalia: { text: '…that’s Solana’s clock. not theirs.', anchor: 'audHead' },
-  },
-  {
-    n: 3, side: 'R', chapterIn: '3a', chapterHold: '3b',
-    eyebrow: '③ no cherry-picked fills',
-    title: ['Priced at', 'the mark.'],
-    body: 'Your entry is Phoenix’s mark price at the first moment after your slot. Not your fill, and not the wick you wish you’d caught. Confirm late and you get that minute’s close.',
-    lines: [{ label: 'ENTRY', value: p2(STORY.entry) }, { label: 'SOURCE', value: 'PHOENIX MARK' }],
-    cta: { label: 'Open the app', href: '/app', handoff: true },
-    marginalia: { text: 'says who? — oh. Phoenix.', anchor: 'audHead' },
-  },
-  {
-    n: 4, side: 'L', chapterIn: '4c', chapterHold: '4b',
-    eyebrow: '④ the market grades it',
-    title: ['Scored by', 'candles.'],
-    body: 'Phoenix’s one-minute candles settle every call. The first touch of target or stop decides it, and a candle that hits both counts as the stop. Returns are unlevered, so anyone can rerun the score.',
-    lines: [{ label: 'BAR', value: `${STORY.t31} · HIGH ${p2(STORY.h31)}` }, { label: 'RESULT', value: 'TARGET HIT +8.00%' }],
-    cta: { label: 'See the leaderboard', href: '/leaderboard' },
-    marginalia: { text: 'fine. it hit.', anchor: 'c31top' },
-  },
-  {
-    n: 5, side: 'L', chapterIn: '5c', chapterHold: '5b',
-    eyebrow: '⑤ copy that',
-    title: ['Copy in', 'one tap.'],
-    body: 'Copy any call on Phoenix perps: an isolated-margin market order with the caller’s target and stop attached. Callers registered as Phoenix Flight builders earn a builder fee, 5 bps by default, on every copy.',
-    lines: [{ label: 'ORDER', value: 'ISOLATED · TP/SL ATTACHED' }, { label: 'BUILDER FEE', value: '5 BPS → CALLER' }],
-    cta: { label: 'Open the app', href: '/app', handoff: true },
-    marginalia: { text: '…copying it.', anchor: 'phone' },
-    // The band keeps the body's SECOND sentence, verbatim: B5 is the business model, and
-    // the lead clause the default cut keeps ("Copy any call on Phoenix perps.") only
-    // repeats the title. 97 characters: two lines at 375–430.
-    bodyShort: 'Callers registered as Phoenix Flight builders earn a builder fee, 5 bps by default, on every copy.',
-    children: <MobileTicket />,
-  },
+  band(B1, 'R', '1a', '1b', { href: B1.cta.href }, <MobileComposer text={COMPOSER_TEXT} />),
+  band(B2, 'L', '2a', '2b', { featuredId: INTRO_SHOT.featuredId, fallback: B2.cta.fallback }),
+  band(B3, 'R', '3a', '3b', { href: '/app', handoff: true }),
+  band(B4, 'L', '4c', '4b', { href: B4.cta.href }),
+  band(B5, 'L', '5c', '5b', { href: '/app', handoff: true }, <MobileTicket />),
 ];
 
 // ---------------------------------------------------------------------------
@@ -303,10 +291,10 @@ function NavStandIn() {
       }}
     >
       <span style={{ font: '850 20px/1 var(--r-ff-doto), monospace', fontVariationSettings: '"ROND" 40', color: 'var(--r-ink)' }}>
-        Receipts
+        {NAV_COPY.brand}
       </span>
       <span data-r-pill="" style={{ display: 'inline-flex' }}>
-        <PaperButton label="Open the app" scale="app" href="/app" />
+        <PaperButton label={NAV_COPY.cta} scale="app" href="/app" />
       </span>
     </header>
   );

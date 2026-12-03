@@ -53,6 +53,7 @@ exports[`copy.ts — DESIGN §4 verbatim > pins the whole object 1`] = `
         "MEMO ........ RCPT1 · SOL · LONG",
         "COST ........ ONE SIGNATURE",
       ],
+      "short": "Pick any Phoenix perp: long or short, a target, a stop, a horizon and one line of thesis.",
       "title": [
         "Call it.",
       ],
@@ -87,6 +88,7 @@ exports[`copy.ts — DESIGN §4 verbatim > pins the whole object 1`] = `
         "SLOT ........ {slot}",
         "CLOCK ....... SOLANA SYSVAR",
       ],
+      "short": "Your call lands in a block, with a slot and a timestamp from Solana's own clock.",
       "title": [
         "Stamped on",
         "Solana.",
@@ -118,6 +120,7 @@ exports[`copy.ts — DESIGN §4 verbatim > pins the whole object 1`] = `
         "ENTRY ....... {mark}",
         "SOURCE ...... PHOENIX MARK",
       ],
+      "short": "Your entry is Phoenix's mark price at the first moment after your slot.",
       "title": [
         "Priced at",
         "the mark.",
@@ -149,6 +152,7 @@ exports[`copy.ts — DESIGN §4 verbatim > pins the whole object 1`] = `
         "BAR ......... {t31} · HIGH {h31}",
         "RESULT ...... TARGET HIT +8.00%",
       ],
+      "short": "Phoenix's one-minute candles settle every call.",
       "title": [
         "Scored by",
         "candles.",
@@ -180,6 +184,7 @@ exports[`copy.ts — DESIGN §4 verbatim > pins the whole object 1`] = `
         "ORDER ....... ISOLATED · TP/SL ATTACHED",
         "BUILDER FEE . 5 BPS → CALLER",
       ],
+      "short": "Copy any call on Phoenix perps: an isolated-margin market order with the caller's target and stop attached.",
       "title": [
         "Copy in",
         "one tap.",

@@ -20,7 +20,7 @@
  * printer slot is the `printerSlot` anchor the hero arrow lands on — so the arrow, the hole and
  * the HUD are checked against a world in the right place without paying for a stage.
  *
- * Every user-visible string below is DESIGN §4's, verbatim, except the ones marked PROPOSED,
+ * Every DESIGN §4 string below is read from `COPY` (src/intro/copy.ts), except the ones marked PROPOSED,
  * which DESIGN does not write and the copy ledger should absorb or replace.
  *
  * `window.__rcptDomA` is the measurement handle the acceptance commands evaluate.
@@ -31,12 +31,13 @@ import { createLoadRegistry } from '@/stage/loadRegistry';
 import { startLoop, stopLoop } from '@/stage/loop';
 import { ARTBOARD_BREAKPOINT } from '@/stage/quality';
 import { createLadder } from '@/stage/timeline/ladder';
-import type { AnchorPoint, Insets, Mode, WindowState } from '@/stage/types';
+import type { AnchorPoint, Insets, LoadLine, Mode, WindowState } from '@/stage/types';
 import { BUS_PRIORITY, INTRO_FALLBACK, INTRO_SHOT } from '@/stage/types';
+import { COPY } from '@/intro/copy';
 import { configureDirector, disposeDirector, getDirector } from '@/intro/director';
 import { HudTape, type HudTapeCopy } from '@/intro/HudTape';
 import { Hero, type HeroCopy } from '@/intro/Hero';
-import { Loader, type LoaderCopy, type LoaderCue } from '@/intro/Loader';
+import { FULL_LINES, Loader, type LoaderCopy, type LoaderCue } from '@/intro/Loader';
 import { NavCard, type NavCardCopy, type NavChapter, type NavJump } from '@/intro/NavCard';
 // BUILD-PLAN names both `PaperWindow.tsx` (this component) and `paperWindow.ts` (its engine). On a
 // case-insensitive disk tsc resolves an extensionless `@/intro/PaperWindow` to `.ts` first and lands
@@ -53,67 +54,72 @@ import {
 import { useSearch } from '../../_lib/useLocation';
 
 // ---------------------------------------------------------------------------
-// Copy: DESIGN §4, verbatim
+// Copy: read from `COPY` (src/intro/copy.ts, DESIGN §4 verbatim) — the one source
 // ---------------------------------------------------------------------------
+//
+// Every DESIGN §4 string comes from `COPY`; the few labels the components need in a smaller
+// grain than §4 prints them (the loader's `PAPER` / `OK`, the crosshair's `T` / `P`) are cut
+// out of the §4 string that carries them, so an edit to copy.ts reaches this view. The rest
+// are NOT in DESIGN §4 and so cannot live in copy.ts: the PROPOSED accessible names and chip
+// states, `FALLBACK` (types.ts's term) and `Solana slot unavailable` (§7.13's example). They
+// stay literal here, marked, until DESIGN rules on them.
 
-const HERO: HeroCopy = {
-  title: 'Receipts,',
-  line2: "or it didn't happen.",
-  subline: "Trade calls stamped on Solana at Phoenix's mark price. Scored by candles. Copied in one tap.",
-  cue: 'FOLLOW ONE CALL ↓',
-  annotation: "screenshots don't count.",
-  strap: 'PRICES FROM PHOENIX · SIGNED IN YOUR WALLET · SCORED FROM CHAIN',
-};
+const words = (s: string) => s.split(' ');
+/** `T {hh:mm:ss} · P {price}` → the crosshair's two keys, `T` and `P`. */
+const CROSSHAIR = words(COPY.hud.crosshair);
+
+const HERO: HeroCopy = COPY.hero;
 
 const NAV_COPY: NavCardCopy = {
-  brand: 'Receipts',
-  brandLabel: 'Receipts, back to the top', // PROPOSED
-  navLabel: 'Intro', // PROPOSED
-  how: 'HOW IT WORKS',
-  proofs: 'PROOFS',
-  leaderboard: 'LEADERBOARD',
-  faq: 'FAQ',
-  openApp: 'Open the app',
-  indexLabel: 'Chapters', // PROPOSED
-  menu: 'Menu', // PROPOSED
-  menuClose: 'Close menu', // PROPOSED
+  brand: COPY.nav.brand,
+  brandLabel: `${COPY.nav.brand}, back to the top`, // PROPOSED (not in DESIGN §4)
+  navLabel: 'Intro', // PROPOSED (not in DESIGN §4)
+  how: COPY.nav.links[0],
+  proofs: COPY.nav.links[1],
+  leaderboard: COPY.nav.links[2],
+  faq: COPY.nav.links[3],
+  openApp: COPY.nav.cta,
+  indexLabel: 'Chapters', // PROPOSED (not in DESIGN §4)
+  menu: 'Menu', // PROPOSED (not in DESIGN §4)
+  menuClose: 'Close menu', // PROPOSED (not in DESIGN §4)
 };
 
-const CHAPTERS: readonly NavChapter[] = [
-  { label: '① say it once', v: 3.0 },
-  { label: '② no take-backs', v: 5.9 },
-  { label: '③ no cherry-picked fills', v: 8.0 },
-  { label: '④ the market grades it', v: 9.4 },
-  { label: '⑤ copy that', v: 11.2 },
-];
+const CHAPTERS: readonly NavChapter[] = COPY.nav.index.map(({ label, V }) => ({ label, v: V }));
+
+const SLOT_ABSENT = 'Solana slot unavailable'; // DESIGN §7.13's own example, not §4
+const MARK_ABSENT = `${COPY.hud.market} mark unavailable`; // PROPOSED (not in DESIGN §4)
+const FALLBACK = 'FALLBACK'; // types.ts: "makes the LIVE chip read FALLBACK"; not in DESIGN §4
 
 const HUD: HudTapeCopy = {
-  slot: 'SLOT',
-  mark: 'SOL-PERP',
-  slotAbsent: 'Solana slot unavailable', // §7.13's own example
-  markAbsent: 'SOL-PERP mark unavailable', // PROPOSED
+  slot: COPY.hud.slot,
+  mark: COPY.hud.market,
+  slotAbsent: SLOT_ABSENT,
+  markAbsent: MARK_ABSENT,
   chip: {
-    live: 'LIVE',
-    loading: 'SYNC', // PROPOSED
-    cache: 'CACHED', // PROPOSED
-    fallback: 'FALLBACK', // types.ts: "makes the LIVE chip read FALLBACK"
-    error: 'OFFLINE', // PROPOSED
+    live: COPY.hud.live,
+    loading: 'SYNC', // PROPOSED (not in DESIGN §4)
+    cache: 'CACHED', // PROPOSED (not in DESIGN §4)
+    fallback: FALLBACK,
+    error: 'OFFLINE', // PROPOSED (not in DESIGN §4)
   },
-  locked: 'LOCKED',
-  time: 'T',
-  price: 'P',
+  locked: COPY.hud.locked,
+  time: CROSSHAIR[0],
+  price: CROSSHAIR[3],
 };
 
+/** §4.1's six rows in print order (`FULL_LINES`); each row's label is its first word, `OK` its last. */
 const LOADER: LoaderCopy = {
-  header: 'RECEIPTS',
-  lines: { PAPER: 'PAPER', INK: 'INK', PRINTER: 'PRINTER', PEOPLE: 'PEOPLE', CLOCK: 'CLOCK', MARK: 'MARK' },
-  ok: 'OK',
-  fallback: 'FALLBACK',
-  slot: 'SLOT',
-  skip: 'Skip intro → Open the app',
-  status: 'Printing the receipt', // PROPOSED
-  markAbsent: 'SOL-PERP mark unavailable', // PROPOSED
-  slotAbsent: 'Solana slot unavailable',
+  header: COPY.loader.header,
+  lines: Object.fromEntries(
+    FULL_LINES.map((k, i) => [k, words(COPY.loader.lines[i])[0]]),
+  ) as Record<LoadLine, string>,
+  ok: words(COPY.loader.lines[0]).at(-1) ?? '',
+  fallback: FALLBACK,
+  slot: words(COPY.loader.slot)[0],
+  skip: COPY.loader.skip,
+  status: 'Printing the receipt', // PROPOSED (not in DESIGN §4)
+  markAbsent: MARK_ABSENT,
+  slotAbsent: SLOT_ABSENT,
 };
 
 // ---------------------------------------------------------------------------

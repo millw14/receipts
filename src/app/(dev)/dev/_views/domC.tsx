@@ -17,8 +17,10 @@
  *   - the PAPER WINDOW is a stand-in (domA owns `PaperWindow`): four `--r-paper` panels around
  *     the `textL` hole from `HOLE_CELLS`, and `stage.setHole()` set to the same rect, so
  *     `project('spikeTop').visible` means "inside the hole" exactly as it will in the intro;
- *   - the COPY is DESIGN §4.11 / §4.12 / §4.13 / §4.14 verbatim, passed as props, because
- *     `intro/copy.ts` is `domB`'s file and does not exist on this branch;
+ *   - the COPY is DESIGN §4.11 / §4.12 / §4.13 / §4.14, read from `COPY` (`intro/copy.ts`, the
+ *     one source) and adapted to the components' typed props — copy.ts's inline marks become
+ *     the `{ strong }` / `{ code }` / `{ num }` runs. What §4 does not print stays literal here
+ *     and is marked: the app's leaderboard column heads and 24 of the 25 proof rows;
  *   - the LEADERBOARD rows on `section=plies` are SYNTHETIC rows that exist only in this file;
  *     `?empty=1` shows the empty state the intro ships when `top5` is empty.
  *
@@ -47,87 +49,63 @@ import { LEDGER_LEAN_PATH } from '@/design/tokens';
 import { SpikeCard, type SpikeCardCopy } from '@/intro/SpikeCard';
 import { IntroFooter, type IntroFooterCopy } from '@/intro/IntroFooter';
 import { ManifestoTape } from '@/intro/ManifestoTape';
-import { Plies, type PliesCopy } from '@/intro/Plies';
+import { Plies, type DotoTitleRun, type PliesCopy } from '@/intro/Plies';
+import { COPY, inlineRuns } from '@/intro/copy';
 import type { FaqItem } from '@/intro/Faq';
 import { ProofExplorer } from '@/components/home/ProofExplorer';
 import { SPIKE_SLIP_NAMES } from '@/stage/kit/spike';
 import type { LeaderRow } from '@/stage/types';
 
 // ---------------------------------------------------------------------------
-// DESIGN §4 copy, verbatim
+// DESIGN §4 copy, read from `COPY` (src/intro/copy.ts, the one source)
 // ---------------------------------------------------------------------------
 
+/**
+ * copy.ts keeps DESIGN's inline marks in the string (`**bold**`, `` `code` ``); SpikeCard and
+ * Faq take them as runs. `*em*` occurs in neither the spike body nor any FAQ answer, and these
+ * components have no italic run, so it would fall back to its plain text.
+ */
+function runs(s: string): Array<string | { strong: string } | { code: string }> {
+  return inlineRuns(s).map((r) => (r.t === 'strong' ? { strong: r.s } : r.t === 'code' ? { code: r.s } : r.s));
+}
+
+/** As `runs`, plus a leading numeral split off as `{ num }` for DotoNum ("25 theorems. Zero `sorry`."). */
+function dotoTitle(s: string): DotoTitleRun[] {
+  return inlineRuns(s).flatMap((r): DotoTitleRun[] => {
+    if (r.t === 'code') return [{ code: r.s }];
+    const m = /^(\d+)(\D[\s\S]*)$/.exec(r.s);
+    return m ? [{ num: Number(m[1]) }, m[2]] : [r.s];
+  });
+}
+
 const SPIKE_COPY: SpikeCardCopy = {
-  eyebrow: "don't trust. verify.",
-  title: ['Proven, not', 'promised.'],
-  body: [
-    'Memos already prove what you said and when. The optional ledger can keep your calls in an append-only Solana program written in Lean 4 and compiled to sBPF with lean-svm: 25 machine-checked theorems, zero ',
-    { code: 'sorry' },
-    '. ',
-    { strong: 'Not deployed yet; tested end to end on a local validator.' },
-  ],
-  lines: [
-    { label: 'THEOREMS', value: 25 },
-    { label: 'SORRY', value: 0 },
-  ],
-  cta: 'Read Ledger.lean',
-  marginalia: "ok. that's actually checkable.",
+  eyebrow: COPY.spike.eyebrow,
+  title: COPY.spike.title,
+  body: runs(COPY.spike.body),
+  lines: COPY.spike.lines.map((l) => ({ label: l.label, value: Number(l.value) })),
+  cta: COPY.spike.cta,
+  marginalia: COPY.spike.marginalia,
 };
 
-const FOOTER_COPY: IntroFooterCopy = {
-  title: 'Make the call.',
-  cta: 'Open the app',
-  smallPrint: [
-    'RETURN POLICY: NONE. ALL CALLS ARE FINAL.',
-    'People make the calls. The chain keeps them.',
-    'Built on Phoenix perps · stamped on Solana · ledger in Lean 4 via lean-svm · Solana Foundation Perps & Prediction Markets Hackathon, Dec 2026.',
-    'Calls are opinions, not financial advice. Copies are your own trades on Phoenix, which is not offered to US persons.',
-  ],
-};
+const FOOTER_COPY: IntroFooterCopy = COPY.footer;
 
-const MANIFESTO_LINES: readonly string[] = [
-  'RECEIPTS',
-  '================================',
-  'EVERYONE CALLED THE BOTTOM.',
-  'NOBODY CAN PROVE IT.',
-  '--------------------------------',
-  'Screenshots get cropped.',
-  'Posts get deleted.',
-  "Wins get remembered. Losses don't.",
-  '--------------------------------',
-  'SIGNED .............. by the caller',
-  'TIMED ............... by Solana',
-  'PRICED .............. by Phoenix',
-  'SCORED .............. by the candles',
-  'KEPT ................ for good',
-  '--------------------------------',
-  'ITEMS 1 · EDITS 0 · DELETES 0',
-  "If you were right, you'll have the receipt.",
-  "If you weren't, so will everyone else.",
-  '================================',
-  "RECEIPTS, OR IT DIDN'T HAPPEN.",
-  'x ________________',
-];
+const MANIFESTO_LINES: readonly string[] = COPY.manifesto;
 
-const FAQ: readonly FaqItem[] = [
-  { q: 'Do you hold my funds?', a: ['No. Every transaction is built and simulated for you, and you sign it in your own wallet. A copy is an order on your own Phoenix account. ', { strong: "Works in Solflare's in-app browser on mobile." }] },
-  { q: 'Do I have to trade to post a call?', a: ['No. A call is one signed memo. Trading is optional.'] },
-  { q: 'What happens when my call loses?', a: ["It stays on your scorecard. That's the point."] },
-  { q: 'Can a caller delete a bad call?', a: ['No. The memo stays on Solana and scorecards include every call; ', { code: '/api/verify' }, ' rebuilds any scorecard from the chain.'] },
-  { q: "Can't someone just use ten wallets?", a: [{ strong: "Each wallet's record is complete, losers included. Tying wallets to one human is the next step, and World ID is the way we'd do it. It isn't built yet." }] },
-  { q: "Why Phoenix's mark and not my fill?", a: ["It's one price everyone can check: the mark at your slot is the entry for you and every reader."] },
-  { q: 'How is a call scored?', a: ['Against Phoenix one-minute candles after the call. First touch of target or stop settles it; if one candle hits both, the stop wins. Returns are unlevered.'] },
-  { q: 'What do callers earn?', a: ['Register as a Phoenix Flight builder on your scorecard, and copies of your calls pay you the builder fee, 5 bps by default.'] },
-];
+const FAQ: readonly FaqItem[] = COPY.faq.map(({ q, a }) => ({ q, a: runs(a) }));
+
+/** §4.13's one printed row, `post_append_only .... a call can be added, never edited or removed`. */
+const PROOF_EXAMPLE = COPY.plies.proofs.example.split(/ \.{2,} /);
 
 /**
- * PROOFS rows. DESIGN §4.13 prints ONE row's plain English (`post_append_only`), verbatim
- * below; the other 24 are DEV PLACEHOLDERS paraphrased from each theorem's own docstring in
- * `programs/receipts-ledger/Receipts/Ledger.lean` (`ledgerSize_eq` has none: its statement is
- * read literally). domB's `copy.ts` owns the shipped strings. The ORDER is not ours either:
- * it is `SPIKE_SLIP_NAMES`, the same file order the spike's slips carry.
+ * PROOFS rows. DESIGN §4.13 prints ONE row's plain English (`post_append_only`), read from
+ * `COPY` above; the other 24 are DEV PLACEHOLDERS paraphrased from each theorem's own
+ * docstring in `programs/receipts-ledger/Receipts/Ledger.lean` (`ledgerSize_eq` has none: its
+ * statement is read literally). They are not in DESIGN §4, so they cannot live in copy.ts.
+ * The ORDER is not ours either: it is `SPIKE_SLIP_NAMES`, the same file order the spike's
+ * slips carry.
  */
 const PROOF_PLAIN: Record<string, string> = {
+  [PROOF_EXAMPLE[0]]: PROOF_EXAMPLE[1],
   init_ok: 'a successful init passed every one of its checks',
   init_writes_header: 'init writes a fresh, empty ledger',
   init_frame: 'init touches only the 72-byte header',
@@ -140,7 +118,6 @@ const PROOF_PLAIN: Record<string, string> = {
   post_stamps_clock: "a post is stamped with Solana's Clock sysvar",
   post_copies_call: 'a post records exactly the call that was signed',
   post_frame: 'a post writes nothing else',
-  post_append_only: 'a call can be added, never edited or removed',
   post_keeps_header: 'a post leaves the header alone, except the count',
   post_rejects_unsigned: 'a post fails unless the authority signed',
   post_rejects_not_authority: "a post fails when the signer isn't the authority",
@@ -157,25 +134,26 @@ const PROOF_PLAIN: Record<string, string> = {
 
 const PLIES_COPY: PliesCopy = {
   leaderboard: {
-    stub: 'LEADERBOARD',
-    aside: 'every call counts. losers too.',
-    // Reused from the app's own table head (`components/leaderboard/LeaderTable.tsx`).
+    stub: COPY.plies.tabs[0],
+    aside: COPY.plies.leaderboard.aside,
+    // Not in DESIGN §4: reused from the app's own table head (`components/leaderboard/LeaderTable.tsx`).
     columns: ['#', 'Caller', 'Calls', 'Win rate', 'Avg / call'],
-    empty: 'No settled calls yet. Be the first.',
+    empty: COPY.plies.leaderboard.empty,
     emptyHref: '/new',
-    cta: 'Full leaderboard',
+    cta: COPY.plies.leaderboard.cta,
     ctaHref: '/leaderboard',
   },
   proofs: {
-    stub: 'PROOFS',
-    title: [{ num: 25 }, ' theorems. Zero ', { code: 'sorry' }, '.'],
+    stub: COPY.plies.tabs[1],
+    title: dotoTitle(COPY.plies.proofs.title),
     rows: SPIKE_SLIP_NAMES.map((name) => ({ name, plain: PROOF_PLAIN[name] ?? name })),
-    foot: "25 THEOREMS · 0 SORRY · LEAN'S 3 STANDARD AXIOMS",
-    source: 'Read the source',
+    foot: COPY.plies.proofs.foot,
+    source: COPY.plies.proofs.link,
     sourceHref: LEDGER_LEAN_PATH,
-    sheetTitle: 'Ledger.lean',
+    // The Sheet's accessible name is the file's own name, not copy.
+    sheetTitle: LEDGER_LEAN_PATH.slice(LEDGER_LEAN_PATH.lastIndexOf('/') + 1),
   },
-  questions: { stub: 'QUESTIONS', aside: 'still unsure?', faq: FAQ },
+  questions: { stub: COPY.plies.tabs[2], aside: COPY.plies.questions.aside, faq: FAQ },
 };
 
 /** SYNTHETIC rows for this dev view only. They never ship; `?empty=1` shows the empty state. */

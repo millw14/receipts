@@ -136,9 +136,28 @@ export interface BeatCopy {
   raw: readonly [string, string];
   cta: { label: string; href?: string; handoff?: boolean; fallback?: { label: string; href: string } };
   marginalia: { text: string; anchor: 'pad' | 'audHead' | 'c31top' | 'phone' };
+  /**
+   * The short body: the FIRST SENTENCE of `body`, verbatim — what the mobile band prints
+   * (ERRATA 2026-12-03 19:03). DERIVED by `firstSentence()`, never authored, so it cannot
+   * drift from the body it shortens and no copy exists outside §4.
+   */
+  short: string;
 }
 
-export const B1: BeatCopy = {
+/**
+ * The first sentence of `s`, verbatim: everything up to and including the first `.`, `!` or
+ * `?` that is followed by whitespace and a capital letter (or ends the string). §4's bodies
+ * contain no abbreviation that would end a sentence early; `copy.test.ts` pins all five.
+ */
+export function firstSentence(s: string): string {
+  const m = /^[\s\S]*?[.!?](?=\s+[A-Z]|$)/.exec(s);
+  return m ? m[0] : s;
+}
+
+/** A beat as authored, plus its derived `short`. */
+const beat = (b: Omit<BeatCopy, 'short'>): BeatCopy => ({ ...b, short: firstSentence(b.body) });
+
+export const B1: BeatCopy = beat({
   n: 1,
   eyebrow: '① say it once',
   title: ['Call it.'],
@@ -150,9 +169,9 @@ export const B1: BeatCopy = {
   raw: ['MEMO ........ RCPT1 · SOL · LONG', 'COST ........ ONE SIGNATURE'],
   cta: { label: 'Write a call', href: '/new' },
   marginalia: { text: 'anyone can *say* that.', anchor: 'pad' },
-};
+});
 
-export const B2: BeatCopy = {
+export const B2: BeatCopy = beat({
   n: 2,
   eyebrow: '② no take-backs',
   title: ['Stamped on', 'Solana.'],
@@ -164,9 +183,9 @@ export const B2: BeatCopy = {
   raw: ['SLOT ........ {slot}', 'CLOCK ....... SOLANA SYSVAR'],
   cta: { label: 'See a live receipt', href: '/c/{featuredId}', fallback: { label: 'Open the app', href: '/app' } },
   marginalia: { text: "…that's Solana's clock. not theirs.", anchor: 'audHead' },
-};
+});
 
-export const B3: BeatCopy = {
+export const B3: BeatCopy = beat({
   n: 3,
   eyebrow: '③ no cherry-picked fills',
   title: ['Priced at', 'the mark.'],
@@ -178,9 +197,9 @@ export const B3: BeatCopy = {
   raw: ['ENTRY ....... {mark}', 'SOURCE ...... PHOENIX MARK'],
   cta: { label: 'Open the app', handoff: true },
   marginalia: { text: 'says who? — oh. Phoenix.', anchor: 'audHead' },
-};
+});
 
-export const B4: BeatCopy = {
+export const B4: BeatCopy = beat({
   n: 4,
   eyebrow: '④ the market grades it',
   title: ['Scored by', 'candles.'],
@@ -192,9 +211,9 @@ export const B4: BeatCopy = {
   raw: ['BAR ......... {t31} · HIGH {h31}', 'RESULT ...... TARGET HIT +8.00%'],
   cta: { label: 'See the leaderboard', href: '/leaderboard' },
   marginalia: { text: 'fine. it hit.', anchor: 'c31top' },
-};
+});
 
-export const B5: BeatCopy = {
+export const B5: BeatCopy = beat({
   n: 5,
   eyebrow: '⑤ copy that',
   title: ['Copy in', 'one tap.'],
@@ -206,7 +225,7 @@ export const B5: BeatCopy = {
   raw: ['ORDER ....... ISOLATED · TP/SL ATTACHED', 'BUILDER FEE . 5 BPS → CALLER'],
   cta: { label: 'Open the app', handoff: true },
   marginalia: { text: '…copying it.', anchor: 'phone' },
-};
+});
 
 export const BEATS = [B1, B2, B3, B4, B5] as const;
 

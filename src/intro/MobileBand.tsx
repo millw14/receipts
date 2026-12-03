@@ -62,6 +62,7 @@ import { Glyph } from '@/design/glyphs/Glyph';
 import type { GlyphName } from '@/design/glyphs/Glyph';
 import { EASE, HANDOFF_KEY, STAGGER } from '@/design/tokens';
 import type { ChapterId } from '@/stage/types';
+import { AERIAL, B5, COMPOSER, TICKET, firstSentence } from './copy';
 import { getDirector } from './director';
 import { useReducedMotion } from './gate';
 
@@ -138,12 +139,18 @@ const RECEIPT_LINE: Record<BeatCardProps['n'], 0 | 1> = { 1: 0, 2: 0, 3: 0, 4: 1
  * one of these words is stamped beside the title; it is the one place on the mobile story
  * where the green/red rule fires.
  */
-const OUTCOME: Array<{ re: RegExp; label: string; tone: StampTone; seed: string; aria: string }> = [
-  // seed → −6.00°, the §4.8 angle (StampMark hashes the seed into −8°…+4°).
-  { re: /^TARGET HIT\b/, label: 'TARGET HIT', tone: 'long', seed: 'mobile-b4-610', aria: 'Status: target hit' },
-  { re: /^STOPPED OUT\b/, label: 'STOPPED OUT', tone: 'short', seed: 'mobile-b4-610', aria: 'Status: stopped out' },
-  { re: /^EXPIRED\b/, label: 'EXPIRED', tone: 'void', seed: 'mobile-b4-610', aria: 'Status: expired' },
-];
+// The labels are §4.10's outcome phrases, read from copy.ts (`AERIAL.outcomes`, in its order:
+// TARGET HIT, STOPPED OUT, EXPIRED).
+const OUTCOME: Array<{ re: RegExp; label: string; tone: StampTone; seed: string; aria: string }> = AERIAL.outcomes
+  .slice(0, 3)
+  .map((o) => ({
+    re: new RegExp(`^${o.label}\\b`),
+    label: o.label,
+    tone: o.tone,
+    // seed → −6.00°, the §4.8 angle (StampMark hashes the seed into −8°…+4°).
+    seed: 'mobile-b4-610',
+    aria: `Status: ${o.label.toLowerCase()}`,
+  }));
 
 // ---------------------------------------------------------------------------
 // the hole's bottom inset
@@ -178,27 +185,13 @@ export function readMobileBandInset(): number {
 const CIRCLED = /^[①-⑳❶-❿]\s*/;
 
 /**
- * The band's body: `bodyShort`, else as many WHOLE lead sentences as fit two lines (≈ 100
- * characters of Newsreader at `--r-fs-body`; the role and the column both scale with u_m,
- * so the count holds at 375, 390 and 430). A first sentence longer than that is cut at its
- * colon — the lead clause, closed with a period — rather than ellipsised mid-phrase by the
- * line clamp, which stays only as the last guard.
+ * The band's body: `bodyShort`, else the FIRST SENTENCE of the desktop body, verbatim, as
+ * copy.ts derives it (ERRATA 2026-12-03 19:03: "the band body is the first sentence of the
+ * desktop body, verbatim; no new copy"). No colon cut and no second sentence — both would be
+ * copy §4 does not print. The line clamp stays only as the last guard.
  */
-export function bandBody(beat: Pick<BeatCardProps, 'body' | 'bodyShort'>, budget = 100): string {
-  if (beat.bodyShort) return beat.bodyShort;
-  const sentences = beat.body.split(/(?<=[.!?])\s+(?=[A-Z“"'‘])/);
-  let out = sentences[0] ?? beat.body;
-  if (out.length > budget) {
-    const colon = out.lastIndexOf(':', budget);
-    if (colon > 0) return `${out.slice(0, colon)}.`;
-    return out;
-  }
-  for (let i = 1; i < sentences.length; i += 1) {
-    const next = `${out} ${sentences[i]}`;
-    if (next.length > budget) break;
-    out = next;
-  }
-  return out;
+export function bandBody(beat: Pick<BeatCardProps, 'body' | 'bodyShort'>): string {
+  return beat.bodyShort || firstSentence(beat.body);
 }
 
 /** A cubic-bezier's value at `t` (bisection on x). Build-time only. */
@@ -484,11 +477,16 @@ export function MobileComposer({ text }: { text: string }) {
         ))}
       </span>
       <span className="mb-stamp mb-signed" style={{ '--d': `${(TYPE_AT_S + MOBILE_TYPE_S + 0.1).toFixed(2)}s` } as CSSProperties}>
-        <StampMark label="SIGNED" size="sm" />
+        <StampMark label={COMPOSER.stamp} size="sm" />
       </span>
     </div>
   );
 }
+
+/** §4.9's leverage ruler, `1× · 2× · 3× · 5× · 10×`, as numbers (copy.ts `TICKET.ticks`). */
+const TICKET_RUNGS: readonly number[] = TICKET.ticks.map((t) => Number.parseFloat(t));
+/** B5's fee line, `BUILDER FEE` + `5 BPS → CALLER`: the label, and the value after its number. */
+const FEE = { label: B5.lines[1].label, unit: B5.lines[1].value.replace(/^[\d.]+\s+/, '') };
 
 /**
  * B5's copy ticket (§4.9's anatomy, in the band): a carbon sheet with a perforated top edge
@@ -498,10 +496,10 @@ export function MobileComposer({ text }: { text: string }) {
  * summary row under a dashed rule; then `COPIED` (§4.9: Stencil, `--r-stamp-violet`, −7°).
  */
 export function MobileTicket({
-  presets = [10, 25, 50, 100],
+  presets = TICKET.presets,
   pick = 100,
-  rungs = [1, 2, 3, 5, 10],
-  lev = 3,
+  rungs = TICKET_RUNGS,
+  lev = TICKET.lev,
   feeBps = 5,
 }: {
   presets?: readonly number[];
@@ -525,7 +523,7 @@ export function MobileTicket({
             {p === pick ? <Glyph name="tick" className="mb-tick" /> : null}
           </span>
         ))}
-        <span className="mb-chip-u">USDC</span>
+        <span className="mb-chip-u">{TICKET.unit}</span>
       </span>
       {/* The summary row under §4.9's dashed rule: the leverage ruler, then the fee. */}
       <span className="mb-sum" aria-hidden="true">
@@ -538,13 +536,13 @@ export function MobileTicket({
           <span className="mb-lev-v"><DotoNum value={lev} unit="×" size={11} burn={false} /></span>
         </span>
         <span className="mb-fee">
-          <span className="mb-fee-k">BUILDER FEE</span>
-          <span className="mb-fee-v"><DotoNum value={feeBps} size={11} burn={false} /> BPS → CALLER</span>
+          <span className="mb-fee-k">{FEE.label}</span>
+          <span className="mb-fee-v"><DotoNum value={feeBps} size={11} burn={false} /> {FEE.unit}</span>
         </span>
       </span>
       <span className="mb-stamp mb-copied" style={{ '--d': `${(TYPE_AT_S + MOBILE_TYPE_S + 0.1).toFixed(2)}s` } as CSSProperties}>
         {/* seed → −7.00°, the §4.9 angle. */}
-        <StampMark label="COPIED" size="sm" seed="mobile-b5-5376" />
+        <StampMark label={TICKET.stamp} size="sm" seed="mobile-b5-5376" />
       </span>
     </div>
   );

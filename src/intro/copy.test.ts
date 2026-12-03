@@ -231,6 +231,22 @@ describe('copy.ts against the DESIGN §4 transcript (not a snapshot)', () => {
     expect(AERIAL.outcomes.map((o) => o.label).join(' · ')).toBe(a.line2);
     expect(HERO.strap).toBe(DESIGN_S4.strap);
   });
+
+  it('each beat short body is the first sentence of its DESIGN body, verbatim (ERRATA 12-03 19:03)', () => {
+    const beats = [B1, B2, B3, B4, B5];
+    // Typed from the transcript by hand, not computed, so a broken splitter cannot agree with itself.
+    const firsts = [
+      'Pick any Phoenix perp: long or short, a target, a stop, a horizon and one line of thesis.',
+      "Your call lands in a block, with a slot and a timestamp from Solana's own clock.",
+      "Your entry is Phoenix's mark price at the first moment after your slot.",
+      "Phoenix's one-minute candles settle every call.",
+      "Copy any call on Phoenix perps: an isolated-margin market order with the caller's target and stop attached.",
+    ];
+    DESIGN_S4.beats.forEach((d, i) => {
+      expect([i + 1, beats[i].short]).toEqual([i + 1, firsts[i]]);
+      expect([i + 1, d.body.startsWith(`${firsts[i]} `)]).toEqual([i + 1, true]);
+    });
+  });
 });
 
 describe('ComposerCardProps timing (DESIGN §4.5)', () => {
