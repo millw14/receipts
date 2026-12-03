@@ -165,8 +165,8 @@ export const RIDGE_SKIRT = 200;
  * 54, measured on K0's frame rather than taken as a round third: at the 1b-b shift of 40 the
  * front ridge's top edge met the sky in 0 columns of the K0 frame (the back ring stood above
  * it everywhere), so §1.8's new "ridgeFront vs the sky directly above it" row had no pixels to
- * grade. At 54 (with the front ring at RIDGE_FRONT_SHIFT 100) the front ring crests the back
- * at the left of the frame (CSS x 0 → 349 at 1440 × 900, where the silos leave it bare) and the
+ * grade. At 54 (with the front ring at RIDGE_FRONT_SHIFT 34) the front ring crests the back
+ * at the left of the frame (CSS x 0 → 326 at 1440 × 900, where the silos leave it bare) and the
  * back ring rises behind it from there to the right edge, so both silhouettes meet the sky.
  */
 export const RIDGE_BACK_SHIFT = 54;
@@ -175,12 +175,20 @@ export const RIDGE_BACK_SHIFT = 54;
  * close-to-close run on the front crest within ±1.5° of level for 141 CSS px (1920 × 1080,
  * dolly 0.97: closes 57→58 at 1.42°), and a run that long reads as a ruled line, not a ridge.
  * Every shift 0–119 was projected through K0 at 1280 × 800, 1366 × 768, 1440 × 900 and
- * 1920 × 1080, at dolly 1 and 0.97, with the printer's span taken out of each run. 100 sits
- * in the middle of a clean plateau (99–102): no run over 120 CSS px is within ±1.5° of level,
- * the flattest such run is 2.67° off level, and the front crest still stands above the back
- * ring in at least 308 columns of every frame, so both silhouettes still meet the sky.
+ * 1920 × 1080, at dolly 1 and 0.97, with the printer's span taken out of each run; 24 shifts
+ * leave no close-to-close run over 120 CSS px within ±1.5° of level, 18 of them no level run
+ * at all. Among those 18, 34 was chosen on the rendered frame, not the model alone:
+ *   - it is level-free as DRAWN: the de-deckled crest (median over 21 CSS px) never stays in
+ *     a 3.14 px band (120 px × tan 1.5°) for 120 px at any of the four artboards at dpr 1
+ *     (tightest 4.21 / 4.00 / 4.00 / 3.48 px at 1280 / 1366 / 1440 / 1920), where shift 0
+ *     held such runs at all four and shift 87, clean in the model, held them as drawn;
+ *   - it leaves the K0 hero-hole census where shift 0 had it (paper 57.75 vs 57.99 %, mid
+ *     20.21 vs 19.96 % at 1920 dpr 1). The model's cleanest shift, 100, moved 1.35–1.46 points
+ *     from mid to paper, away from §5.2's paper band, by standing the front ring over the back;
+ *   - the front crest still stands above the back ring in >= 288 columns of every frame, so
+ *     both silhouettes meet the sky and the "sky above ridgeFront" row keeps its pixels.
  */
-export const RIDGE_FRONT_SHIFT = 100;
+export const RIDGE_FRONT_SHIFT = 34;
 
 /**
  * §1.5's word is "ring SEGMENT", so the 120 columns span an ARC and not the whole circle.
@@ -979,7 +987,7 @@ export const createHorizon = ((m: Mats, ridge: number[] | null, seed: number): K
 
   // --- the two ridges -----------------------------------------------------
   // Both rings take the SAME series on their own height bands, each rotated by its own
-  // shift: see RIDGE_FRONT_SHIFT and RIDGE_BACK_SHIFT for why 100 and 54.
+  // shift: see RIDGE_FRONT_SHIFT and RIDGE_BACK_SHIFT for why 34 and 54.
   const frontH = unit.map((_, i) => {
     const u = unit[(i + RIDGE_FRONT_SHIFT) % RIDGE_SAMPLES];
     return RIDGE.front.lo + (RIDGE.front.hi - RIDGE.front.lo) * u;

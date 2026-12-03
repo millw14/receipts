@@ -327,8 +327,8 @@ describe('horizon: the front ring shift (art direction POLISH "RIDGE_FRONT_SHIFT
     expect(longestLevel(0)).toBeGreaterThan(140);
   });
 
-  it('keeps the front crest above the back ring in >= 300 columns of every K0 frame', () => {
-    expect(fewestSkyCols(RIDGE_FRONT_SHIFT)).toBeGreaterThanOrEqual(300);
+  it('keeps the front crest above the back ring in >= 280 columns of every K0 frame', () => {
+    expect(fewestSkyCols(RIDGE_FRONT_SHIFT)).toBeGreaterThanOrEqual(280);
   });
 
   it('POSITIVE CONTROL: reading the back ring\'s own rotation, the front crest meets the sky nowhere', () => {
