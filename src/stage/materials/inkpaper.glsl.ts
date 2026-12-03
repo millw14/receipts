@@ -46,21 +46,80 @@ export const SHADE_LIT_FLOOR = 0.26;
 export const BACKFACE_DROP = 0.38;
 
 /**
- * Stipple: the band width in METRES at a cast shadow's edge. DESIGN §1.7, "Inside the 1.0 m
- * band at a cast shadow's edge".
+ * Cast shadows are CUT-PAPER HARD (ERRATA 2026-12-03 21:24 (a)): three's PCF result s becomes
+ * `smoothstep(SHADOW_HARD_LO, SHADOW_HARD_HI, s)` before anything else reads it. r187's PCF is
+ * five Vogel-disk taps of a hardware 2×2 compare, so s ramps over about two texels; the
+ * smoothstep keeps the middle 30 % of that ramp, under one texel, which is the cut edge of the
+ * style tile — and it is the ONLY place a shadow may be partial. The fringe outside it is
+ * binary ink dots (STIPPLE_FRINGE_CSS), never a grey multiply.
+ */
+export const SHADOW_HARD_LO = 0.35;
+export const SHADOW_HARD_HI = 0.65;
+
+/**
+ * Stipple: the fringe's CAP in metres (ERRATA 21:24 (c), "capped at 1.0 m in world"). It was
+ * DESIGN §1.7's whole band — "Inside the 1.0 m band at a cast shadow's edge" — and a metre of
+ * band is 205 CSS px of K1's ground at 11 m (27 px after its 7.7:1 squeeze): mat2 measured the
+ * grey tail it drew at 31 CSS px there. The band is now STIPPLE_FRINGE_CSS on screen and this
+ * is only its ceiling, which binds past ≈ 386 m of reference depth.
  */
 export const STIPPLE_BAND_M = 1.0;
 
 /**
+ * Stipple: the fringe's width, in CSS px, DEPTH-SCALED (ERRATA 21:24 (c), "about 8 CSS px
+ * wide, depth-scaled"): the ring and the edge taps reach
+ *
+ *     r = min(STIPPLE_BAND_M, STIPPLE_FRINGE_CSS × depth' / GRAIN_F_REF_CSS)   metres
+ *
+ * along the receiver, depth' being the grain's lens-aware depth (vGrainDepth), so r is 8 CSS px
+ * of a surface that faces the lens at this depth on this lens and artboard. A receiver seen
+ * edge-on foreshortens it like any other length on it: on K1's ground (7.7:1) an edge that runs
+ * across the view keeps about one CSS px of fringe, one that runs into depth keeps all eight.
+ */
+export const STIPPLE_FRINGE_CSS = 8;
+
+/**
+ * Stipple: the spray's 0.5 % quantile, measured off `worleyData()` (0.349) and pinned to it by
+ * grain.test.ts. The fringe weight w (1 on the shadow's boundary, 0 at r) is mapped into the
+ * spray's own range, `mix(STIPPLE_SPRAY_LO, 1, w)`, before the binary test `spray < weight`
+ * (ERRATA 21:24 (b)), so ink coverage runs from all of it at the boundary to none at r. On the
+ * raw weight the tile's lowest 0.5 % is 0.349, so no dot could appear past 0.65 r and the
+ * "8 px" fringe would draw 5.
+ */
+export const STIPPLE_SPRAY_LO = 0.349;
+
+/**
+ * Stipple: the GRAZING FADE of the spray, as the squeeze 1 / |N·V| over which it fades toward
+ * 1 — toward no dots, the plain cut edge (ERRATA 21:24 (d), licensed). Object-space dots on a
+ * receiver seen at 10:1 and more are 1.75 CSS px wide and a sixth of a pixel tall: they can only
+ * draw as streaks, and a cut edge is the honest answer there.
+ */
+export const STIPPLE_GRAZE_START = 10;
+export const STIPPLE_GRAZE_END = 24;
+
+/**
+ * Shadow: the DEPTH BIAS, in shadow-map TEXELS along the light (ERRATA 21:24 (e)), replacing
+ * DESIGN §1.6's −0.0004 for every lookup this material makes. A bias in depth-range units is
+ * a length that grows with the shadow camera's near–far span: the lab's 0.5–220 m made it
+ * 8.78 cm along the ray against a 0.80 cm texel, and that is the light seam mat2 measured where
+ * the bench cube meets its own shadow (4 device px; only bias 0 closed it). One texel along the
+ * light is the scale at which depth-map quantisation and the bilinear compare actually err, so
+ * the seam it can open is a texel, not a tenth of a metre. Self-shadow acne is the slope
+ * offset's job (SHADOW_SLOPE_TEXELS), not this one's.
+ */
+export const SHADOW_BIAS_TEXELS = 1.0;
+
+/**
  * Stipple: the edge measure's gain.
  *
- * DERIVATION. `edge` is built from four extra shadow taps at exactly `STIPPLE_BAND_M` in the
- * light's tangent plane, and is the mean absolute disagreement between those taps and the
- * fragment's own shadow value. A fragment sitting ON a straight shadow edge has two of four
- * taps on the far side, so the raw measure is 0.5; a fragment one full metre inside has one
- * of four, so 0.25; a fragment further than one metre from any edge has none, so 0. A gain of
- * 2.0 therefore maps "on the edge" to 1.0 and saturates nothing else, which is exactly
- * §1.7's "visible only within 1.0 m of the shadow edge".
+ * DERIVATION. `edge` is built from four extra shadow taps at the fringe radius r
+ * (STIPPLE_FRINGE_CSS, capped at STIPPLE_BAND_M) in the receiver's tangent plane, and is the
+ * mean absolute disagreement between those taps and the fragment's own shadow value. A
+ * fragment sitting ON a straight shadow edge has two of four taps on the far side, so the raw
+ * measure is 0.5; one just inside r has one of four, so 0.25; one further than r from any edge
+ * has none, so 0. A gain of 2.0 maps "on the edge" to 1.0 and saturates nothing else. Since
+ * ERRATA 21:24 it is only the early-out gate: how much ink a fringe pixel takes is the ring's
+ * distance estimate (w, in the shader), not this.
  */
 export const STIPPLE_EDGE_GAIN = 2.0;
 
@@ -84,10 +143,11 @@ export const STIPPLE_EDGE_GAIN = 2.0;
  * printer shadow the mip averaged it to a flat L* 65 plateau. With the octave pair (and
  * `WORLEY_ANISOTROPY`) K1's fringe reads −0.09 at lag 3 and K0's plateau is speckle.
  *
- * WHAT IT DOES NOT CHANGE: the fringe's WIDTH. The lit side of a cast shadow is lifted over the
- * whole 1.0 m band by §1.7's formula — its mean over the spray is (1 − 0.9 · 0.306 · edge)², the
- * Worley mean being 0.694 — and the scale of the spray does not move its mean. Measured on the
- * 17-column profile aligned on the edge, K1's tail is 31 CSS px before and after, K0's 6.5.
+ * WHAT IT DOES NOT CHANGE: the fringe's WIDTH, which is STIPPLE_FRINGE_CSS's. Under §1.7's old
+ * multiply the lit side was lifted over the whole 1.0 m band whatever the spray's scale (K1's
+ * tail 31 CSS px, K0's 6.5); with ERRATA 21:24's cut edge and binary dots, fringe.mjs reads
+ * K1's tail at 0.5 CSS px (x 300, rows 1000–1250, 1440 d2; mat2's 18 on the same column) and
+ * K0's at 0.5 (x 2100; 6.5 before).
  *
  * IT STILL DOES NOT CRAWL. Inside an octave the tile is a constant of OBJECT space (DESIGN
  * §1.7), exactly as before; only the crossfade weight moves with depth, and over `mat`'s
@@ -139,15 +199,16 @@ export const STIPPLE_SPRAY_MEAN = 0.6943;
  * the big shadow's near boundary and at the tape's foot. Forcing 0 on every draw brings the
  * acne back (8 142 px over 8 L*, all on the tape), so casters keep it.
  *
- * WHAT IT DOES NOT FIX: THE LAB CUBE'S BACK-FACE SEAM. The cube stands on 4 device px of lit
- * ground at its back face (x 1600, 1440 d2, rows 1487–1490: face L* 22, seam 63 / 65 / 61 / 66,
- * shadow 29). The art pass laid it on this offset; it is not this offset. On the lab frame the
- * per-object build and slope 0 on every draw are identical pixel for pixel, slope 1.5 and 12
- * on every draw leave the seam rows at 63 / 65 / 61 / 66, and so does normalBias 0. Setting
- * §1.6's `shadow.bias` to 0 alone closes it (30 / 31 / 32 / 31): the lab's −0.0004 over its
- * 0.5–220 m shadow depth range is 8.78 cm along the light ray, against a 0.80 cm texel, and
- * ground that close behind the cube's own surface compares as lit. §1.6's bias is DESIGN's
- * number, not this file's, so the seam is reported, not tuned away here.
+ * WHAT IT DOES NOT FIX: THE LAB CUBE'S BACK-FACE SEAM — that was §1.6's depth bias, and
+ * SHADOW_BIAS_TEXELS closes it. The cube stood on 4 device px of lit ground at its back face
+ * (x 1600, 1440 d2, rows 1487–1490: face L* 22, seam 63 / 65 / 61 / 66, shadow 29), and no
+ * slope (0, 1.5, 12) or normalBias moved it; §1.6's −0.0004 over the lab's 0.5–220 m depth range
+ * is 8.78 cm along the light against a 0.80 cm texel. With one texel of bias the same rows read
+ * 30 / 31 / 32 / 31, and seam.mjs over x 1150–2100 reads median 0, max 1 device px (median 4,
+ * max 6 before); kitb K3's leg and board post read max 0 and 1 (7 and 5 before). Under the
+ * texel bias, forcing slope 0 on every draw leaves K0's tape at 0.00 % of pixels > 2 L* darker
+ * than the no-shadow control (acnev tapeA / tapeB; tapeB read 2.84 % on the pre-21:24 build),
+ * so this offset is no longer what keeps the tape clean. It stays as shipped: not ruled.
  */
 export const SHADOW_SLOPE_TEXELS = 1.5;
 
@@ -235,21 +296,30 @@ export const GRAIN_F_REF_CSS = (75 / 35) * 1440;
  * finishes fading out, and the squeeze past which the footprint model stops giving variance
  * back (GRAIN_COMP_SQUEEZE_MAX).
  *
- * 6 → 14 (mat2 polish, 2026-12-03), NOT the 10 → 24 this block first shipped with. At 10 → 24
- * the K2 near ground (device rect [300,820,700,1020] at 1440 d2, squeeze ≈ 10–20) sat INSIDE
- * the fade, still at most of its amplitude, and kept the corduroy: its oriented autocorrelation
- * at 0° read 0.67 / 0.05 / −0.31 / −0.36 at lags 1–4, the same ~4 CSS px period as the build
- * the fade was meant to fix, at 0.66× the σ (the 1b-b-r verifier's must-fix; the art pass saw
- * it at 1:1). The fade now STARTS where the footprint model stops restoring variance (6, below),
- * so the two never overlap, and it is gone by 14, before whole tile periods average into column
- * means. The lab's tapeFace (accept 4c's flat paper) sits at 4.8:1 and is untouched.
+ * 5.8 → 6 (mat3, ERRATA 2026-12-03 21:25, "the striation wins"). History: 10 → 24 first, then
+ * 6 → 14 (mat2 polish) because K2's near ground kept the corduroy inside the fade. The ruling
+ * asked for one pair that clears K2's near ground and M0's road of periodic striation (oriented
+ * ACF |r| ≤ 0.15 at lags 2–4) AND keeps K1's desk top at σ 3.2–4.8. No pair does, for two
+ * measured reasons (1440 × 900 d2 unless named; ACF orient2.mjs, σ grainscope `measure`):
  *
- * ITS COST, MEASURED: K1's desk top is horizontal paper seen at 7.9–8.3:1 (the view ray's
- * slope at CSS (600–700, 674–688), 1440 × 900), where 6 → 14 keeps 0.53–0.63 of the grain and
- * 10 → 24 kept all of it. The desk-top rect reads σ 2.90, blob 2.05 CSS px at 1440 d2, against
- * 3.41 / 1.43 for this same tree with 10 → 24 restored — below the 3.2–4.8 band `mat`'s K1
- * accept holds it to. The fade's range came from the art pass and is left as given; the miss is
- * reported, not tuned away.
+ *   - THE DESK CANNOT REACH 3.2 AT ALL. With the fade off (40 → 60) the desk top (device rect
+ *     [1160,1120,1380,1140], squeeze 7.95–8.25 — cam2 moved it) reads σ 2.20, and 1.26 at
+ *     6 → 14. A fade only takes grain away.
+ *   - THE ACF IS AMPLITUDE-FREE, so a fade cannot shrink the lobe, only blank a region. Grain at
+ *     any amplitude on a surface squeezed 3:1 or more reads a 0° lobe of −0.17 to −0.36 at lags
+ *     3–4: K2's rect [300,820,700,1020] (squeeze 9.4–23) −0.36 unfaded and −0.20 at 6 → 14
+ *     (σ 0.20); M0's road (390 × 844 d2, the tape band at squeeze 6.03–7.92, [233,1333,547,1416])
+ *     −0.26 unfaded; and the lab's own flat paper, accept (1)'s tapeFace (4.89–5.76), −0.28.
+ *     Facing paper reads ≤ 0.16 at lags 2–4 in all twelve directions (K2's sheet,
+ *     [1290,880,1550,1010]), so the lobe belongs to the squeeze, not to the fade.
+ *
+ * So the striation wins the only way this metric can be won: both named regions draw NO grain,
+ * σ 0.000 (their ACF is 0 / 0 — undefined, not "≤ 0.15"). The fade ends at 6, below M0's road
+ * band (6.03), and starts at 5.8, above the tapeFace's 5.76, so accept (1)'s σY stays 3.4988
+ * (4.8 → 6 took it to 2.27). With 0.27 of squeeze between those bounds the fade is a STEP:
+ * grain runs at full σ out to 5.8 and stops by 6, and the line is visible — K2's ground goes
+ * from σ 2.4 to 0 over device rows 1235 → 1205 (15 CSS px), M0's tape over CSS y 715 → 707.
+ * The desk top reads σ 0.000; its 3.2–4.8 row is the ruling's recorded exception.
  *
  * WHY THE FADE AT ALL, AND WHY THE MODEL STOPS AT 6. Past a few cells of squeeze a pixel's footprint
  * spans whole TILE PERIODS along depth, and what survives that average is not random: it is the
@@ -259,11 +329,11 @@ export const GRAIN_F_REF_CSS = (75 / 35) * 1440;
  * the rebuilt tile drew K2's road as radial corduroy instead — measured isotropic by its
  * autocorrelation (1.26 × 0.81 CSS px) but plain to the eye in the still. Real paper's tooth
  * is invisible edge-on, so the honest fix is to let it go: the model restores σ only up to a
- * 6:1 squeeze (the lab's tapeFace, the accept's flat paper, is 4.8:1 and keeps all of it), and
- * the grain fades over 6:1 → 14:1.
+ * 6:1 squeeze (the lab's tapeFace, the accept's flat paper, spans 4.89–5.76:1 and keeps all of
+ * it), and the grain is gone by 6:1 (above).
  */
-export const GRAIN_GRAZE_START = 6;
-export const GRAIN_GRAZE_END = 14;
+export const GRAIN_GRAZE_START = 5.8;
+export const GRAIN_GRAZE_END = 6;
 export const GRAIN_COMP_SQUEEZE_MAX = 6;
 
 /**
@@ -510,7 +580,9 @@ float sprayAt(vec3 p, vec3 n, vec3 px, vec3 py) {
 // horizontal signature is not. On K2's near ground (device rect [300,820,700,1020], 1440 d2)
 // the oriented autocorrelation at 0° reads 0.53 / 0.04 / −0.21 / −0.21 at lags 1–4 against
 // 0.67 / 0.05 / −0.31 / −0.36 as built, at σ 0.465 against 1.61 — and that residue is all
-// grain (σ 0 with uGrainK 0 on the same frame). It is weaker, not gone.
+// grain (σ 0 with uGrainK 0 on the same frame). It is weaker, not gone. (mat3: that rect now
+// draws no grain at all, GRAIN_GRAZE_START/END; the same 0° lobe, −0.17 to −0.28 at lags 3–4,
+// is in every squeezed surface that still has grain, the lab's flat tapeFace included.)
 //
 // HOW. The plane is cut into hexagonal patches (a triangle grid, three patches per vertex
 // neighbourhood, ~0.29 tile = 10.7 CSS px across at the reference lens). Each patch reads the
@@ -595,13 +667,34 @@ uniform mat4 directionalShadowMatrix[ NUM_DIR_LIGHT_SHADOWS ];
 // the difference, so the band depends on the shadow's shape and not on how tightly a world
 // fitted its shadow camera. Worlds are free to fit the box to the caster, which is what keeps
 // the texel density in DESIGN §3.1's table.
+//
+// THE BIAS IS OURS, IN TEXELS (SHADOW_BIAS_TEXELS, ERRATA 21:24 (e)): gShadowBias is set once
+// per fragment by shadowBiasDepth() and replaces the light's own shadow.bias in every lookup.
+//
+// AND THE RESULT IS HARD (SHADOW_HARD_LO/HI, ERRATA 21:24 (a)): every tap — the centre, the
+// edge taps and the ring — is the smoothstepped PCF value, so the stipple measures distance to
+// the same cut edge the frame draws. An off-map tap returns the fallback as given (the caller
+// passes the centre's hardened value).
+float gShadowBias = 0.0;
+
+float shadowBiasDepth() {
+  DirectionalLightShadow s = directionalLightShadows[0];
+  mat4 m = directionalShadowMatrix[0];
+  // One texel in metres along the shadow camera's x, and the matrix's depth row: metres to
+  // [0, 1] depth, i.e. 1 / (far - near) for the orthographic sun camera.
+  float texelM = 1.0 / (s.shadowMapSize.x * max(length(vec3(m[0][0], m[1][0], m[2][0])), 1e-6));
+  float depthPerM = length(vec3(m[0][2], m[1][2], m[2][2]));
+  return -${SHADOW_BIAS_TEXELS.toFixed(4)} * texelM * depthPerM;
+}
+
 float shadowAtWorld(vec3 wp, float fallback) {
   DirectionalLightShadow s = directionalLightShadows[0];
   vec4 c = directionalShadowMatrix[0] * vec4(wp, 1.0);
   vec3 q = c.xyz / c.w;
   bool inside = q.x >= 0.0 && q.x <= 1.0 && q.y >= 0.0 && q.y <= 1.0 && q.z <= 1.0;
   if (!inside) return fallback;
-  return getShadow(directionalShadowMap[0], s.shadowMapSize, s.shadowIntensity, s.shadowBias, s.shadowRadius, c);
+  float raw = getShadow(directionalShadowMap[0], s.shadowMapSize, s.shadowIntensity, gShadowBias, s.shadowRadius, c);
+  return smoothstep(${SHADOW_HARD_LO.toFixed(4)}, ${SHADOW_HARD_HI.toFixed(4)}, raw);
 }
 
 // The receiver's offset (SHADOW_SLOPE_TEXELS): §1.6's normalBias plus uSlopeTexels texels
@@ -654,107 +747,107 @@ void main() {
 #if defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS > 0
   // NOT getShadowMask(): that reads the vertex-stage coord, which carries only §1.6's
   // normalBias and acnes on every surface that shadows itself (see SHADOW_SLOPE_TEXELS).
-  // Same getShadow(), same PCF, same receiveShadow gate — taken at the offset point.
+  // Same getShadow(), same PCF, same receiveShadow gate — taken at the offset point, with the
+  // texel bias (SHADOW_BIAS_TEXELS) and hardened (SHADOW_HARD_LO/HI): shadowAtWorld().
+  gShadowBias = shadowBiasDepth();
   vec3 sOff = shadowOffset(N, L);
-  shadow = mix(1.0, receiveShadow ? shadowAtWorld(vWorld + sOff, 1.0) : 1.0, uShadowOn);
+  vec3 sp = vWorld + sOff;
+  float c0 = shadowAtWorld(sp, 1.0);
+  shadow = mix(1.0, receiveShadow ? c0 : 1.0, uShadowOn);
 
   if (uStipple * uStippleOn > 0.5) {
-    // Four taps at exactly STIPPLE_BAND_M in the RECEIVER'S OWN tangent plane. edge is the
-    // mean absolute disagreement with our own value: 0.5 on a straight edge, 0.25 one metre
-    // in, 0 further out. See STIPPLE_EDGE_GAIN's derivation.
+    // CUT EDGE + INK-DOT FRINGE (ERRATA 2026-12-03 21:24). §1.7's
+    //   s' = pow(mix(1.0, s * (0.1 + 0.9 * spray), edge), 2.0)
+    // only ever multiplied toward grey: whatever the spray's scale, its mean lifted the lit
+    // side of every edge by (1 − 0.9 · 0.306 · edge)² over the whole band — mat2's 31 CSS px
+    // grey smear at K1 and 6.5 px at K0. Now a fragment in the fringe is INK or PAPER: ink where
+    // the spray falls under the fringe weight, the hardened shadow value otherwise. The only
+    // partial values left are the cut edge's own sub-texel ramp and the dots' anti-aliased rims.
     //
-    // THE RECEIVER'S PLANE, NOT THE LIGHT'S, and the difference is the whole accept. A metre
-    // in the light's tangent plane is a metre measured in the shadow map, which on a receiver
-    // tilted away from the light is 1/sin(angle) of receiver: §1.6's sun sits 21.7° up, so on
-    // the road the band reached 1/0.370 = 2.70 m down-sun, and the lab measured a p95 of
-    // 4.11 m with a tail to 6.74 m. DESIGN §1.7's metre is a metre of ROAD.
-    //
-    // It also removes a false positive the lab's debug pass made plain: the cube's whole lit
-    // FACE read edgeBand 1. A face lit at the terminator is 82° from the light, so a tap one
-    // metre along the light's plane moves the stored depth by nearly a metre while leaving
-    // the tap's own depth untouched, and the comparison flips - self-shadow acne, in the
-    // difference rather than in the shading. Taps that travel along the receiver move the
-    // sample's depth exactly as they move the stored depth, so the two track and the face
-    // stays quiet.
     // The spray's derivatives, HERE: this branch is uniform (two uniforms), the early-out
     // below is not.
     vec3 sprayDx = dFdx(vObject);
     vec3 sprayDy = dFdy(vObject);
+
+    // THE FRINGE IS SIZED ON SCREEN (STIPPLE_FRINGE_CSS): 8 CSS px of a lens-facing surface at
+    // this depth, capped at STIPPLE_BAND_M. vGrainDepth / GRAIN_F_REF_CSS is metres per CSS px.
+    float r = min(${STIPPLE_BAND_M.toFixed(4)}, ${STIPPLE_FRINGE_CSS.toFixed(4)} * vGrainDepth / ${GRAIN_F_REF_CSS.toFixed(4)});
+
+    // Four taps at r in the RECEIVER'S OWN tangent plane. edge is the mean absolute
+    // disagreement with our own (hardened) value: 0.5 on a straight edge, 0 past r.
+    //
+    // THE RECEIVER'S PLANE, NOT THE LIGHT'S. A length in the light's tangent plane is a length
+    // in the shadow map, which on a receiver tilted away from the light is 1/sin(angle) of
+    // receiver (2.70× on the road at §1.6's 21.7°), and a face lit near the terminator reads its
+    // own depth change as an edge. Taps that travel along the receiver move the sample's depth
+    // exactly as they move the stored depth, so the two track and a lit face stays quiet.
+    //
+    // THE CENTRE IS ITS OWN TAP (c0 above, same offset point), so d is exactly zero wherever the
+    // five agree and the band never measures the bias.
     vec3 t = normalize(abs(N.y) > 0.9 ? cross(N, vec3(1.0, 0.0, 0.0)) : cross(N, vec3(0.0, 1.0, 0.0)));
     vec3 b = normalize(cross(N, t));
-    float r = ${STIPPLE_BAND_M.toFixed(4)};
-    // THE CENTRE IS ITS OWN TAP, not the shadow mask above. That mask comes from the
-    // VERTEX-stage shadow coordinate, which carries normalBias 0.02 along the vertex normal;
-    // these four come from vWorld with no bias at all. Differencing the two measures the bias
-    // as well as the edge, and on a plane seen at a grazing angle it never quite cancels: the
-    // lab's probe found the stipple firing on 3.9 % of the frame, at a mean of 31 m from any
-    // shadow edge. One more tap, and d is exactly zero wherever the five agree.
-    float c0 = shadowAtWorld(vWorld + sOff, 1.0);
     float d =
-      abs(shadowAtWorld(vWorld + sOff + t * r, c0) - c0) +
-      abs(shadowAtWorld(vWorld + sOff - t * r, c0) - c0) +
-      abs(shadowAtWorld(vWorld + sOff + b * r, c0) - c0) +
-      abs(shadowAtWorld(vWorld + sOff - b * r, c0) - c0);
+      abs(shadowAtWorld(sp + t * r, c0) - c0) +
+      abs(shadowAtWorld(sp - t * r, c0) - c0) +
+      abs(shadowAtWorld(sp + b * r, c0) - c0) +
+      abs(shadowAtWorld(sp - b * r, c0) - c0);
     float edgeBand = clamp(0.25 * d * ${STIPPLE_EDGE_GAIN.toFixed(4)}, 0.0, 1.0);
 
-    // DESIGN §1.7's early-out, BEFORE the Worley fetch: it skips about 94 % of pixels.
-    // THE THRESHOLD IS 0.001, verbatim from §1.7's "if (edgeBand < 0.001)" and from §10
-    // item 10, which states it a second time and costs it at that same 94 %. This is the
-    // complement of §1.7's form, so the comparison is >= and the constant is unchanged.
+    // DESIGN §1.7's early-out, BEFORE the Worley fetch, at §1.7's own 0.001 (and §10 item 10's):
+    // it skips about 94 % of pixels. The dots live on the LIT side only — the shadow's side is
+    // solid ink already — so a fragment the hardened map puts fully in shadow skips it too.
     //
-    // RESTORED 2026-12-03 (ERRATA, orchestrator). This line shipped as >= 0.02 — 20× the
-    // spec — with a comment that justified it as "a quarter of one 8-bit step". That
-    // arithmetic was wrong twice over. The deepest the spray can reach at a threshold τ is
-    // 1 − (1 − 0.9 τ)², so at τ = 0.02 it is 0.03568 of the LINEAR value: on §1.8's shaded
-    // road (byte 77, linear 0.0738) that is 9 byte levels, not a quarter of one. At the real
-    // τ = 0.001 it is 0.0017991 linear, which through the sRGB transfer at that luminance
-    // (d encoded / d linear = 2.01) is 0.068 of ONE byte — an epsilon, which is exactly why
-    // §1.7 can afford to put the cut there. 0.02 also shrinks the population mat accept
-    // (4a) grades, so the band percentage it yields is measured on a sample the deviation
-    // itself created. §1.7's tuning licence covers the grain σ targets and the stipple
-    // amplitude within ± 20 %; an early-out threshold is neither.
-    if (edgeBand >= 0.001) {
-      // OBJECT space, per DESIGN §1.7, with the object-space normal picking the triplanar
-      // plane so the spray is isotropic on a rotated receiver as well as on the flat road; the
-      // tile is the lens-aware octave pair of STIPPLE_CELL_CSS.
+    // (History: this threshold shipped as >= 0.02 in 1b with a wrong quarter-byte argument and
+    // was RESTORED to 0.001 by the orchestrator, ERRATA 2026-12-03. It stays §1.7's number.)
+    if (edgeBand >= 0.001 && receiveShadow && uShadowOn > 0.5 && c0 > 0.0005) {
+      // OBJECT space, per DESIGN §1.7, with the object-space normal picking the triplanar plane;
+      // the tile is the lens-aware octave pair of STIPPLE_CELL_CSS.
       float spray = sprayAt(vObject, normalize(vNObject), sprayDx, sprayDy);
 
-      // §1.7's edge, ONE-SIDED (mat2, 2026-12-03). §1.7 writes
-      //   s' = pow(mix(1.0, s * (0.1 + 0.9 * spray), edge), 2.0)
-      // and leaves edge to us. The formula is continuous with the early-out on BOTH sides
-      // only if edge is 1 throughout the shadow's side of the band and falls to 0 across
-      // the lit side: inside the shadow s = 0, so s' = (1 - edge)^2, which must be 0 = s at
-      // the band's inner limit. The 1b build fed it edgeBand itself — 1 on the boundary, a
-      // flat 0.5 for the next metre on EITHER side, then 0 — so every cast shadow carried a
-      // metre-wide strip lifted to (1 - 0.5)^2 = 25 % lit just inside its edge, ending in a
-      // hard step back to full ink at 1 m. At K0 that strip is foreshortened to a 1–2 px
-      // bright stair-stepped line along the printer's shadow; a doll's shadow, which is all
-      // band, never reached ink at all.
-      //
       // THE LIT SIDE'S DISTANCE, from a ring. Eight taps on a circle of radius r: a straight
       // edge at distance x from a lit pixel puts acos(x / r) / pi of the ring in shadow, so
-      // x / r = cos(pi * frac) and the lit-side weight is 1 - x / r — exactly 1 on the
-      // boundary, where frac is 1/2 and the shadow side's 1 begins, and 0 at r. The ring is
-      // turned by the spray (object space, so it does not crawl) to dither the ring's eight
-      // steps into the speckle instead of drawing them as contour lines. The weight is then
-      // re-zeroed at one tap of eight, so a pixel only the diagonals can see — which the
-      // four-tap early-out above skips — gets 0 here as well: no seam at the band's edge.
+      // x / r = cos(pi * frac) and the fringe weight is 1 - x / r — exactly 1 on the boundary
+      // and 0 at r. The ring is turned by the spray (object space, so it does not crawl) to
+      // dither its eight steps into the speckle instead of drawing them as contour lines, and
+      // re-zeroed at one tap of eight, so a pixel only the diagonals can see — which the four-tap
+      // early-out skips — gets 0 here as well: no seam at the fringe's outer limit.
       float ang = spray * 6.2831853;
       vec3 u = t * cos(ang) + b * sin(ang);
       vec3 v = b * cos(ang) - t * sin(ang);
       vec3 p = (u + v) * 0.70710678;
       vec3 q = (u - v) * 0.70710678;
       float ring =
-        abs(shadowAtWorld(vWorld + sOff + u * r, c0) - c0) + abs(shadowAtWorld(vWorld + sOff - u * r, c0) - c0) +
-        abs(shadowAtWorld(vWorld + sOff + v * r, c0) - c0) + abs(shadowAtWorld(vWorld + sOff - v * r, c0) - c0) +
-        abs(shadowAtWorld(vWorld + sOff + p * r, c0) - c0) + abs(shadowAtWorld(vWorld + sOff - p * r, c0) - c0) +
-        abs(shadowAtWorld(vWorld + sOff + q * r, c0) - c0) + abs(shadowAtWorld(vWorld + sOff - q * r, c0) - c0);
+        abs(shadowAtWorld(sp + u * r, c0) - c0) + abs(shadowAtWorld(sp - u * r, c0) - c0) +
+        abs(shadowAtWorld(sp + v * r, c0) - c0) + abs(shadowAtWorld(sp - v * r, c0) - c0) +
+        abs(shadowAtWorld(sp + p * r, c0) - c0) + abs(shadowAtWorld(sp - p * r, c0) - c0) +
+        abs(shadowAtWorld(sp + q * r, c0) - c0) + abs(shadowAtWorld(sp - q * r, c0) - c0);
       float frac = min(ring * 0.125, 0.5);
       const float ONE_TAP = 0.07612047;                 // 1 - cos(pi / 8)
-      float litSide = clamp((1.0 - cos(PI * frac) - ONE_TAP) / (1.0 - ONE_TAP), 0.0, 1.0);
-      float edge = mix(1.0, litSide, c0);              // the shadow's side takes the whole band
+      float w = clamp((1.0 - cos(PI * frac) - ONE_TAP) / (1.0 - ONE_TAP), 0.0, 1.0);
 
-      shadow = pow(mix(1.0, shadow * (0.1 + 0.9 * spray), edge), 2.0);
+      // THE GRAZING FADE (STIPPLE_GRAZE_START/END): toward spray 1, i.e. toward no dots.
+      float ndvS = abs(dot(N, normalize(cameraPosition - vWorld)));
+      float gz = smoothstep(${(1 / STIPPLE_GRAZE_END).toFixed(6)}, ${(1 / STIPPLE_GRAZE_START).toFixed(6)}, ndvS);
+      float sprayG = 1.0 - gz * (1.0 - spray);
+
+      // BINARY: ink where the spray is under the weight (ERRATA 21:24 (b)), the weight mapped
+      // into the spray's range (STIPPLE_SPRAY_LO) so coverage spans the whole fringe. The rim
+      // is anti-aliased over one pixel of the spray's own gradient — a Worley F1 changes by
+      // WORLEY_CELLS / sqrt(2) per tile — so a dot is a dot at dpr 1 and 2, not a jagged
+      // ordered pattern; that rim is the only grey the fringe draws. The gradient is taken on
+      // the footprint's MINOR axis: along the major one the anisotropic fetch has already
+      // averaged the field, so the major axis would overstate it and grey a squeezed dot.
+      float o = log2(max(vGrainDepth, 0.05));
+      float tl = floor(o);
+      float tt = o - tl;
+      float fp = min(length(sprayDx), length(sprayDy)) / (${(WORLEY_CELLS * STIPPLE_CELL_CSS / GRAIN_F_REF_CSS).toFixed(7)} * exp2(tl));
+      float slope = fp * ${(WORLEY_CELLS / Math.SQRT2).toFixed(6)} * ((1.0 - tt) + 0.5 * tt)
+        * inversesqrt((1.0 - tt) * (1.0 - tt) + tt * tt);
+      float aa = clamp(0.5 * slope * gz, 0.002, 0.5);
+      float theta = mix(${STIPPLE_SPRAY_LO.toFixed(4)}, 1.0, w);
+      float ink = (1.0 - smoothstep(theta - aa, theta + aa, sprayG)) * step(0.0001, w);
+
+      shadow = c0 * (1.0 - ink);
     }
   }
 #endif
@@ -845,7 +938,7 @@ void main() {
     float realised = length(w) * sqrt((1.0 - t) * (1.0 - t) * r0 + t * t * r1);
     float g = ((1.0 - t) * n0 + t * n1) * ${Math.sqrt(GRAIN_R_REF).toFixed(6)} / max(realised, 1e-4);
     // The grazing fade (GRAIN_GRAZE_START/END): past a 6:1 squeeze the grain can only be
-    // drawn as streaks and converging column means, so it is faded rather than drawn wrong.
+    // drawn as streaks and converging column means, so it is gone by 6:1 (ERRATA 21:25).
     float graze = smoothstep(${(1 / GRAIN_GRAZE_END).toFixed(6)}, ${(1 / GRAIN_GRAZE_START).toFixed(6)}, ndv);
     color *= max(1.0 + ${GRAIN_AMP.toFixed(4)} * uGrainK * graze * (2.0 * g), 0.0);
   }

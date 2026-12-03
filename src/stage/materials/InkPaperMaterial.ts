@@ -272,7 +272,7 @@ export const createInkPaperMaterial: CreateInkPaperMaterial = (p: InkPaperParams
   // THE SLOPE OFFSET FOLLOWS THE OBJECT, NOT THE MATERIAL (SHADOW_SLOPE_TEXELS). Only a
   // surface that casts can acne on itself, and a receiver that does not cast pays the offset as
   // shadow edges pulled back toward their casters (K0's numbers are in SHADOW_SLOPE_TEXELS; the
-  // lab cube's contact seam is §1.6's bias, not this), so a shared material — one paper on the
+  // lab cube's contact seam was §1.6's bias, closed by SHADOW_BIAS_TEXELS), so a shared material — one paper on the
   // tape and on the ground — must switch per draw. A uniform, not a define: one program (§9.3). three uploads a
   // ShaderMaterial's uniforms only when the material changes between draws or when
   // uniformsNeedUpdate is set, so a change is flagged here, and only a change.
