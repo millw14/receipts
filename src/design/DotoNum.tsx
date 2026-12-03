@@ -27,8 +27,18 @@ export type DotoTone = "ink" | "ink-2" | "ink-3" | "long" | "short" | "violet" |
 export const MINUS = "−";
 
 export interface DotoNumProps {
-  /** Number, or a pre-formatted string of `[+-]?digits[.digits]?`. */
-  value: number | string;
+  /**
+   * Number, a pre-formatted string of `[+-]?digits[.digits]?` (group commas
+   * allowed, because this component's own output must round-trip), or `null`
+   * for the ABSENT state of §7.13.
+   */
+  value: number | string | null;
+  /**
+   * ABSENT STATE ONLY: the whole-part digit count the dashes draw. Default 3,
+   * so `frac={2}` alone gives `———.——` (§4.2's SSR line); the HUD slot passes
+   * `absentWhole={9} group frac={0}` and gets `———,———,———` (§5.8).
+   */
+  absentWhole?: number;
   /**
    * Fraction digits. The default is NOT inferred from what the number "means" —
    * the component cannot know that — it is the mechanical rule on the two inputs
@@ -53,19 +63,30 @@ export interface DotoNumProps {
   group?: boolean;
   /** Re-burn the changed digits on change (§5.6 item 3). Default true. */
   burn?: boolean;
-  /** Overrides the screen-reader string. Default is the formatted value + unit. */
+  /**
+   * Overrides the screen-reader string. Default is the formatted value + unit —
+   * except in the ABSENT state, where the default is the word `unavailable` and
+   * NEVER the row of dashes, which is meaningless read aloud (§7.13).
+   */
   label?: string;
   className?: string;
 }
 
 export interface DotoRun {
-  t: "doto" | "dp" | "mono";
+  t: "doto" | "dp" | "mono" | "dash";
   s: string;
 }
 
-export type SplitOptions = Pick<DotoNumProps, "frac" | "pct" | "sign" | "unit" | "group">;
+export type SplitOptions = Pick<DotoNumProps, "frac" | "pct" | "sign" | "unit" | "group" | "absentWhole">;
 
 const DEV = process.env.NODE_ENV !== "production";
+
+/** §7.13's default whole-part dash count, so `frac={2}` alone gives `———.——`. */
+export const ABSENT_WHOLE_DEFAULT = 3;
+/** The absent state's character. One per absent digit, each a substituted span. */
+export const DASH = "—";
+/** The screen-reader string for the absent state when no `label` is given. */
+export const ABSENT_READING = "unavailable";
 
 /** The units that are a letter run rather than a symbol run. */
 const WORD_UNITS = new Set<string>(["USDC", "SOL", "bps", "bp"]);
@@ -88,7 +109,10 @@ const WORD_UNITS = new Set<string>(["USDC", "SOL", "bps", "bp"]);
  * is printed `10.00USDC` and an integer price is not a different kind of price.
  * The rule is unit-tested as a pure function in `__tests__/doto-no-dot.test.ts`.
  */
-export function defaultFrac(value: number | string, unit: DotoUnit = ""): number {
+export function defaultFrac(value: number | string | null, unit: DotoUnit = ""): number {
+  // The absent state has no value to infer from, so the dash count after the
+  // point defaults to 0 and `frac` is the only way to ask for one (§7.13).
+  if (value === null) return 0;
   if (typeof value === "string") {
     const dot = value.indexOf(".");
     return dot === -1 ? 0 : value.length - dot - 1;
@@ -108,9 +132,43 @@ export function defaultFrac(value: number | string, unit: DotoUnit = ""): number
  * and the 0.06em bearing after a sign are CSS, so `runs.map(r => r.s).join('')`
  * is the bare printed string and is comparable byte for byte.
  */
-export function splitDotoNum(value: number | string, o: SplitOptions = {}): DotoRun[] {
+export function splitDotoNum(value: number | string | null, o: SplitOptions = {}): DotoRun[] {
   const unit = o.unit ?? "";
   const sign = o.sign ?? "auto";
+
+  /*
+   * THE ABSENT STATE (§7.13, added 2026-12-03). `value={null}` and nothing else.
+   *
+   * `value={0}` must keep printing `0` — zero calls and a 0.00 % return are real
+   * numbers — so the state cannot be reached by a sentinel. A consumer maps
+   * §5.8's own sentinel at the call site: `value={data.slot || null}`.
+   *
+   * One run per absent digit, and the GROUP COMMAS ARE THEIR OWN RUNS: a comma
+   * cannot sit inside a dash run, because a dash run is drawn as a substituted
+   * 0.60 x 0.08 em box and not as text. Keeping them separate is what lets
+   * `joinDotoRuns` still spell the printed string byte for byte, which is what
+   * Satori OG and canvas text (call sites 2 and 3) rely on.
+   *
+   * `sign` and `pct` are ignored: an absent value has no sign and no magnitude.
+   * `unit` is still printed, in Martian, unchanged.
+   */
+  if (value === null) {
+    const whole = Math.max(1, Math.trunc(o.absentWhole ?? ABSENT_WHOLE_DEFAULT));
+    const frac = Math.max(0, Math.trunc(o.frac ?? 0));
+    const runs: DotoRun[] = [];
+    for (let i = 0; i < whole; i++) {
+      // Grouped exactly as a number of `whole` digits would be: a separator
+      // falls before every run of three that is not the leading group.
+      if (o.group && i > 0 && (whole - i) % 3 === 0) runs.push({ t: "doto", s: "," });
+      runs.push({ t: "dash", s: DASH });
+    }
+    if (frac > 0) {
+      runs.push({ t: "dp", s: "." });
+      for (let i = 0; i < frac; i++) runs.push({ t: "dash", s: DASH });
+    }
+    if (unit) runs.push({ t: "mono", s: unit });
+    return runs;
+  }
 
   if (o.pct && typeof value === "string") {
     /*
@@ -131,13 +189,37 @@ export function splitDotoNum(value: number | string, o: SplitOptions = {}): Doto
 
   let negative: boolean;
   let body: string;
+  /** True when the input string already carried its group separators. */
+  let hadCommas = false;
 
   if (typeof value === "string") {
+    const raw = value.trim();
+    /*
+     * `'1,234'` IS THIS COMPONENT'S OWN OUTPUT AND MUST ROUND-TRIP, so the group
+     * commas come off before the match. A comma is never part of the number's
+     * grammar — it is a rendering of `group` — and a value that has been through
+     * `joinDotoRuns` and back used to throw on its own output.
+     */
+    hadCommas = raw.includes(",");
+    const bare = hadCommas ? raw.replace(/,/g, "") : raw;
     // The sign class is authored `[-+−]`, with the hyphen FIRST: `[+-−]`
     // is a character RANGE from U+002B to U+2212 and swallows every digit, which
     // printed `7.5` as `0.5` because the `7` was eaten as the sign.
-    const m = /^([-+−]?)(\d*)(?:\.(\d*))?$/.exec(value.trim());
-    if (!m) throw new Error(`splitDotoNum: value string must be [+-]?digits[.digits]?, got ${JSON.stringify(value)}`);
+    const m = /^([-+−]?)(\d*)(?:\.(\d*))?$/.exec(bare);
+    if (!m) {
+      /*
+       * The malformed-string throw STAYS — it is what caught `[+-−]` being a
+       * character range. But a row of em dashes is not an input at all, and the
+       * message has to say so, because the unreachable absent state was reached
+       * by callers passing `'———.——'` and getting this error inside render.
+       */
+      throw new Error(
+        `splitDotoNum: value string must be [+-]?digits[.digits]?, with optional group commas. ` +
+          `Got ${JSON.stringify(value)}. If there is NO number to print, pass value={null} — ` +
+          `§7.13's absent state draws the dash row itself (absentWhole / frac / group), and a ` +
+          `row of dashes is never an input.`,
+      );
+    }
     negative = m[1] === "-" || m[1] === MINUS;
     const whole = m[2] === "" ? "0" : m[2];
     if (o.frac === undefined) {
@@ -145,7 +227,7 @@ export function splitDotoNum(value: number | string, o: SplitOptions = {}): Doto
       body = m[3] === undefined ? whole : `${whole}.${m[3]}`;
     } else {
       // An override re-formats through the number, so it rounds, not truncates.
-      body = Math.abs(Number(value.trim().replace(MINUS, "-"))).toFixed(frac);
+      body = Math.abs(Number(bare.replace(MINUS, "-"))).toFixed(frac);
     }
   } else {
     const n = o.pct ? value * 100 : value;
@@ -158,7 +240,12 @@ export function splitDotoNum(value: number | string, o: SplitOptions = {}): Doto
   let whole = dot === -1 ? body : body.slice(0, dot);
   const dec = dot === -1 ? "" : body.slice(dot + 1);
 
-  const grouped = o.group ?? Number(whole) >= 10000;
+  /*
+   * A string that arrived already grouped stays grouped, whatever its magnitude:
+   * that is the round-trip. `'1,234'` is 1234, which is under the 10000 default,
+   * so inferring from the magnitude alone would print `1234` and break it.
+   */
+  const grouped = o.group ?? (hadCommas || Number(whole) >= 10000);
   if (grouped) whole = whole.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
 
   const runs: DotoRun[] = [];
@@ -258,15 +345,22 @@ function DotoRunSpan({
  * ```
  */
 export function DotoNum(p: DotoNumProps) {
+  const absent = p.value === null;
   const runs = splitDotoNum(p.value, {
     frac: p.frac,
     pct: p.pct,
     sign: p.sign,
     unit: p.unit,
     group: p.group,
+    absentWhole: p.absentWhole,
   });
   const plain = joinDotoRuns(runs);
-  const reading = p.label ?? plain;
+  /*
+   * The sr-only string is `label ?? 'unavailable'` in the absent state and is
+   * NEVER the row of dashes, which is meaningless read aloud (§7.13). Consumers
+   * pass `label="Solana slot unavailable"`.
+   */
+  const reading = absent ? (p.label ?? ABSENT_READING) : (p.label ?? plain);
   const doto = p.size >= DOTO_MIN_PX;
   const burn = (p.burn ?? true) && doto && p.size >= DOTO_ROLL_BELOW_PX;
   const roll = (p.burn ?? true) && doto && p.size < DOTO_ROLL_BELOW_PX;
@@ -300,24 +394,41 @@ export function DotoNum(p: DotoNumProps) {
     "--r-num-tone": TONE_VAR[p.tone ?? "ink"],
   };
 
+  /*
+   * The sub-18px path collapses the whole string into one Martian run — but only
+   * when there IS a string. The absent state always renders its runs, because
+   * §7.13's dash is never a Doto glyph AND never a Martian glyph: it is a
+   * substituted box at both sizes, so collapsing it would print a real em dash
+   * whose advance is not the digit advance.
+   */
+  const collapseToMono = !doto && !absent;
+  const cls = [absent ? "r-num r-num-absent" : "r-num", p.className].filter(Boolean).join(" ");
+
   return (
     <span
-      className={p.className ? `r-num ${p.className}` : "r-num"}
+      className={cls}
       style={style as CSSProperties}
       data-doto-wght={doto ? dotoWeight(p.size) : undefined}
       data-doto={doto ? "1" : "0"}
+      data-absent={absent ? "1" : undefined}
       data-burn={burn || roll ? (lit ? "on" : "pre") : undefined}
     >
       <span className="sr-only">{reading}</span>
-      {doto ? (
+      {collapseToMono ? (
+        <span aria-hidden="true" className="r-num-mono">
+          {plain}
+        </span>
+      ) : (
         runs.map((r, i) =>
           r.t === "dp" ? (
             <span key={i} aria-hidden="true" className="r-dp" />
+          ) : r.t === "dash" ? (
+            <span key={i} aria-hidden="true" className="r-num-dash" />
           ) : r.t === "mono" ? (
             <span key={i} aria-hidden="true" className="r-num-unit">
               {r.s}
             </span>
-          ) : (
+          ) : doto ? (
             <DotoRunSpan
               key={i}
               s={r.s}
@@ -325,12 +436,13 @@ export function DotoNum(p: DotoNumProps) {
               roll={roll && /\d/.test(r.s)}
               sign={r.s === MINUS || r.s === "+"}
             />
+          ) : (
+            // Absent, below 18px: the separators are Martian, the dashes stay boxes.
+            <span key={i} aria-hidden="true" className="r-num-mono">
+              {r.s}
+            </span>
           ),
         )
-      ) : (
-        <span aria-hidden="true" className="r-num-mono">
-          {plain}
-        </span>
       )}
     </span>
   );

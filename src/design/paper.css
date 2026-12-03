@@ -188,6 +188,55 @@
   vertical-align: baseline;
 }
 
+/*
+ * THE ABSENT STATE (§7.13, added 2026-12-03).
+ *
+ * One `.r-num-dash` per absent digit, each a SUBSTITUTED BOX — the same decision,
+ * for the same reason, as `.r-dp` above. Doto's non-digit glyphs are unreliable at
+ * numeral sizes, and an em dash whose advance is not the digit advance would shift
+ * the whole row when the real number lands mid-burn (§8.5 burns the statement
+ * stats out of exactly this state).
+ *
+ * `width: .60em` is ONE DOTO DIGIT ADVANCE, and the measurement confirms DESIGN
+ * exactly. Measured through `ctx.measureText('0').width` at a 100px em on the
+ * LOADED face, at all three of the component's weights (`__dsysDash()` on
+ * /dev/_views/dsys prints it live):
+ *
+ *     wght 850 / 820 / 760  ->  advance 0.59999 em at every one
+ *
+ * so the advance is weight-invariant, as a dot-matrix grid should be.
+ *
+ * `vertical-align` centres the rule on the digits' ink midline. The length is the
+ * element's baseline raise, and an empty inline-block's baseline is its bottom
+ * margin edge, so the rule spans [v, v + .08em] above the baseline and its centre
+ * is at v + .04em. Centring on the midline therefore wants v = midline - .04em.
+ *
+ * MEASURED, and it is NOT DESIGN's .26em. The same three weights give:
+ *
+ *     wght 850  ink ascent .69313 em, descent -.00688  ->  midline .3500 em
+ *     wght 820  ink ascent .69200 em, descent -.00800  ->  midline .3500 em
+ *     wght 760  ink ascent .68975 em, descent -.01025  ->  midline .3500 em
+ *
+ * (the ink descent is NEGATIVE: Doto's bottom dot row stops just above the
+ * baseline, which is why the midline cannot be read off the ascent alone.)
+ *
+ * midline .3500 - .04 = .3100 em. DESIGN §7.13 states .26em as a STARTING value
+ * and asks for it to be measured against the real face; .26em sits .05em low,
+ * which at the 28px specimen is 1.4px and reads as a low strikethrough rather
+ * than a blank slot. .31em is what shipped. One value covers all three weights
+ * because the midline is weight-invariant to four decimal places.
+ */
+.r-num-absent {
+  --r-dash-va: 0.31em;
+}
+.r-num-dash {
+  display: inline-block;
+  width: 0.6em;
+  height: 0.08em;
+  background: currentColor;
+  vertical-align: var(--r-dash-va, 0.31em);
+}
+
 /* Burn-in digits (§5.6 item 3): --r-preheat at wght 120 to the size's target
    over 0.4s. Live ticks re-burn only the changed digits. */
 .r-num-g {

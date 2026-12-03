@@ -237,13 +237,25 @@ describe("DESIGN §7.13 — the mechanical frac rule", () => {
     expect(joinDotoRuns(splitDotoNum(312447901, {}))).toBe("312,447,901");
     expect(joinDotoRuns(splitDotoNum(9999, {}))).toBe("9999");
     expect(joinDotoRuns(splitDotoNum(142.31, {}))).toBe("142.31");
-    // The ABSENT-data slot of §5.8's fallback column is still a number here;
-    // the nine em dashes are the HUD's rendering of it, not DotoNum's.
+    // `0` is a REAL number: zero calls and a 0.00 % return are real values, so
+    // it keeps printing `0`. §5.8's `slot: 0` sentinel is mapped by the CONSUMER
+    // (`value={data.slot || null}`); the dash row itself is DotoNum's, below.
     expect(joinDotoRuns(splitDotoNum(0, {}))).toBe("0");
   });
 
   it("throws on pct with a string value", () => {
     expect(() => splitDotoNum("0.62", { pct: true })).toThrow(/pct is for a FRACTION/);
+  });
+
+  it("reproduces BUILD-PLAN §5's dsys accept (7), the absent state", () => {
+    expect(
+      [
+        splitDotoNum(null, { absentWhole: 9, group: true, frac: 0 }),
+        splitDotoNum(null, { frac: 2 }),
+        splitDotoNum("1,234", {}),
+        splitDotoNum(0, {}),
+      ].map((r) => r.map((x) => x.s).join("")),
+    ).toEqual(["———,———,———", "———.——", "1,234", "0"]);
   });
 
   it("never emits '.' or '%' inside a doto run", () => {
@@ -254,5 +266,51 @@ describe("DESIGN §7.13 — the mechanical frac rule", () => {
         }
       }
     }
+  });
+});
+
+describe("DESIGN §7.13 — the absent state (value={null})", () => {
+  it("draws one `dash` run per absent digit, with the group commas as their own runs", () => {
+    const runs = splitDotoNum(null, { absentWhole: 9, group: true, frac: 0 });
+    expect(runs.filter((r) => r.t === "dash")).toHaveLength(9);
+    // A comma can never sit INSIDE a dash run: a dash run is drawn as a box.
+    expect(runs.filter((r) => r.t === "doto").map((r) => r.s)).toEqual([",", ","]);
+    expect(runs.every((r) => r.t !== "dash" || r.s === "—")).toBe(true);
+    // `joinDotoRuns` still spells the printed string byte for byte.
+    expect(joinDotoRuns(runs)).toBe("———,———,———");
+  });
+
+  it("defaults absentWhole to 3, so frac:2 alone is §4.2's SSR line", () => {
+    expect(joinDotoRuns(splitDotoNum(null, { frac: 2 }))).toBe("———.——");
+    expect(joinDotoRuns(splitDotoNum(null, {}))).toBe("———");
+    expect(splitDotoNum(null, { frac: 2 }).filter((r) => r.t === "dp")).toHaveLength(1);
+  });
+
+  it("ignores sign and pct, and still prints the unit", () => {
+    expect(joinDotoRuns(splitDotoNum(null, { sign: "always" }))).toBe("———");
+    expect(joinDotoRuns(splitDotoNum(null, { pct: true, unit: "%" }))).toBe("———%");
+    expect(joinDotoRuns(splitDotoNum(null, { frac: 2, unit: "USDC" }))).toBe("———.——USDC");
+  });
+
+  it("round-trips its own comma-grouped output instead of throwing on it", () => {
+    for (const n of [1234, 312447901, 9999, 1000000]) {
+      const once = joinDotoRuns(splitDotoNum(n, { group: true }));
+      expect(joinDotoRuns(splitDotoNum(once, {}))).toBe(once);
+    }
+    expect(joinDotoRuns(splitDotoNum("1,234", {}))).toBe("1,234");
+    expect(joinDotoRuns(splitDotoNum("-1,234.50", {}))).toBe("−1,234.50");
+  });
+
+  it("still throws on a malformed string, and says to pass null", () => {
+    // The throw that caught `[+-−]` being a character RANGE stays.
+    expect(() => splitDotoNum("12a4", {})).toThrow(/value string must be/);
+    // A row of em dashes is not an input at all, and the message says so.
+    expect(() => splitDotoNum("———,———,———", {})).toThrow(/value=\{null\}/);
+    expect(() => splitDotoNum("———.——", {})).toThrow(/absent state/);
+  });
+
+  it("defaultFrac of null is 0 — there is no value to infer from", () => {
+    expect(defaultFrac(null)).toBe(0);
+    expect(defaultFrac(null, "%")).toBe(0);
   });
 });
