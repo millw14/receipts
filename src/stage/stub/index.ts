@@ -98,7 +98,13 @@ export {
 } from './world';
 
 // ---- the Director (owner `road`) ----------------------------------------
-export { getDirector, disposeDirector } from './director';
+// NOT A STUB ANY MORE. `road`'s real `src/intro/director.ts` landed in the same Wave 0
+// contract commit as this file, so `src/stage/stub/director.ts` was DELETED at merge time
+// (BUILD-PLAN §1 rule 11) and this barrel forwards to the real module. `getDirector()`
+// attaches itself to `peekStage()`'s bus, so `/dev/stage?dom=director` needs no other change;
+// a harness with no WebGL context calls `configureDirector({ bus })` instead. Keeping the
+// stub would have shadowed the real Director for every Wave 1b DOM owner.
+export { getDirector, disposeDirector } from '@/intro/director';
 
 // ---- shared scaffolding, for a stub an owner writes themselves -----------
 export { createStubMats, lambert, stubProp, stubPropNoAnchors } from './prop';
