@@ -30,14 +30,15 @@ import { createCameraRig, getDirector, disposeDirector } from '@/stage/stub';
 import { createLoadRegistry } from '@/stage/loadRegistry';
 import { storyFrom } from '@/stage/story';
 import { createLadder } from '@/stage/timeline/ladder';
-import { INTRO_FALLBACK } from '@/stage/types';
+import { INTRO_SHOT } from '@/stage/types';
 import type { CameraRig, KeyId, Ladder, Mode, Tier, World } from '@/stage/types';
 import type { WorldOpts } from '../_worlds/test';
 
-// DESIGN §5.8's fallback column, from the contract. NOT a local literal: §5.8 rule 4
-// pins this exact payload under `?shot=1`, so a second copy here would drift the
-// dev harness's stills away from every owner's.
-const FALLBACK = INTRO_FALLBACK;
+// §5.8 rule 4's PINNED `?shot=1` dataset, from the contract. NOT a local literal and
+// NOT `INTRO_FALLBACK`: this is the payload every acceptance still is compared on, so a
+// second copy here would drift this harness's frames away from every owner's. The
+// absent-data state is `INTRO_FALLBACK`; both live in `@/stage/types`.
+const SHOT_DATA = INTRO_SHOT;
 
 interface Q {
   world: string;
@@ -149,7 +150,7 @@ export default function DevStagePage() {
       await world.build({
         registry: createLoadRegistry(),
         story: storyFrom(142.31, Date.UTC(2026, 11, 3)),
-        data: FALLBACK,
+        data: SHOT_DATA,
         tier: stage.tier,
         mode,
         seed: 1,

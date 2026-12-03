@@ -100,6 +100,42 @@ export const INTRO_FALLBACK: IntroData = {
   top5: [],
   ridge: [],
 };
+
+/**
+ * The PINNED `?shot=1` dataset (DESIGN §5.8 rule 4, §9.6).
+ *
+ * NOT `INTRO_FALLBACK`, and this is the distinction people get wrong:
+ *
+ *   INTRO_SHOT      a pinned dataset. `?shot=1` issues no fetch and uses this, so
+ *                   two owners' stills are byte-comparable. The HUD prints a real
+ *                   nine-digit slot, which is the only way an acceptance still
+ *                   exercises `DotoNum`'s comma grouping — §4.1's loader mock
+ *                   (`SLOT {312,447,901}`), §9.4's style tile and §9.6's
+ *                   `?autoplay=1` row all show exactly this number.
+ *   INTRO_FALLBACK  the ABSENT-data state: slot 0, printed `———,———,———`. What a
+ *                   failed poll yields in production, what §5.8 rule 2 reverts to,
+ *                   and what the hook returns before the first poll lands.
+ *
+ * Both carry `source: 'fallback'` (§5.8's table), so the LIVE chip never claims a
+ * mark that was not fetched — the pinned slot is printed beside a chip that says
+ * it is not live, which is what keeps a deterministic still from reading as a
+ * claim about the chain. Rule 2's revert is a runtime double-failure path and does
+ * not apply here, because `?shot=1` fetches nothing to fail.
+ *
+ * `top5: []` is deliberate: it renders §8.4's designed empty row, a state that has
+ * to be verified and the honest one until real calls are posted. `domC` verifies
+ * the five-row layout in its own `/dev/_views/domC` harness, with synthetic rows
+ * that never ship.
+ */
+export const INTRO_SHOT: IntroData = {
+  slot: 312_447_901,
+  solMark: 142.31,
+  at: '2026-12-02T14:40:00.000Z',   // §9.6's fixed clock
+  source: 'fallback',
+  featuredId: null,
+  top5: [],
+  ridge: [],
+};
 export interface Candle { i: number; t: string; o: number; h: number; l: number; c: number; post: boolean } // absolute prices
 export interface StoryValues { entry: number; tp: number; sl: number; candles: Candle[]; firstTouch: 31; t31: string; h31: number; ret: 0.08 }
 /** `storyFrom` — story.ts, pure, tested. Owner `core`. */
