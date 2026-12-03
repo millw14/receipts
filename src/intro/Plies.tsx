@@ -1,0 +1,640 @@
+'use client';
+/**
+ * src/intro/Plies.tsx — the three carbon plies. Owner `domC`. DESIGN §4.13, §7.8.
+ *
+ * Three stacked carbon triplicate forms on one perforation line — white, canary, pink, the
+ * real colours of a triplicate pad — each with a numbered ticket stub seated on its top edge.
+ * The carbon tint is applied once per level below the first, so the copy gets fainter down
+ * the stack: ply 1 ink `--r-ink` on `--r-ply-white`, ply 2 `--r-ink-2` on canary mixed once
+ * with carbon, ply 3 `--r-ink-3` on pink mixed twice.
+ *
+ * IN FLOW, NOT IN V. Each ply owns exactly ONE ScrollTrigger (`ply-1` | `ply-2` | `ply-3`,
+ * §4.13's documented exception): `start 'top 85%'`, `end 'top 45%'`, `scrub: true`, sliding
+ * the form y 100 % → 0 on `feed(8)` with a 2° settle over the last 0.15. All three are killed
+ * on unmount. Under reduced motion no trigger is made and each ply is at rest.
+ *
+ * DATA. The LEADERBOARD ply renders `IntroData.top5` handed in by the parent (`useIntroData`
+ * is domA's); it never fetches. `winRate` and `avgReturn` are FRACTIONS, so every `DotoNum`
+ * that prints one sets `pct`. `null` or `[]` renders the one empty row.
+ *
+ * COPY. Every string is a prop (`intro/copy.ts` is domB's). The PROOFS rows are a prop too, in
+ * the order the parent passes — the same file order the spike's slips carry (§4.11).
+ */
+import { gsap } from 'gsap';
+import ScrollTrigger from 'gsap/ScrollTrigger';
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
+import { DotoNum, assertDotoText } from '@/design/DotoNum';
+import { PaperButton } from '@/design/PaperButton';
+import { PaperLink } from '@/design/PaperLink';
+import { Sheet } from '@/design/Sheet';
+import { Glyph } from '@/design/glyphs/Glyph';
+import { Glyph as Identicon } from '@/components/ui/Glyph';
+import { prefersReducedMotion } from '@/stage/quality';
+import type { LeaderRow } from '@/stage/types';
+import { feedEase } from './eases';
+import { Faq, type FaqItem } from './Faq';
+
+// ---------------------------------------------------------------------------
+// Props
+// ---------------------------------------------------------------------------
+
+/** A Doto title run: words (a "." becomes `.r-dp`), a number (through `DotoNum`), or code. */
+export type DotoTitleRun = string | { num: number } | { code: string };
+
+export interface PliesCopy {
+  leaderboard: {
+    stub: string;
+    /** "every call counts. losers too." */
+    aside: string;
+    /** Optional column heads, left to right: rank, caller, calls, win rate, avg return. */
+    columns?: readonly string[];
+    /** "No settled calls yet. Be the first." */
+    empty: string;
+    emptyHref: string;
+    /** "Full leaderboard" */
+    cta: string;
+    ctaHref: string;
+  };
+  proofs: {
+    stub: string;
+    title: readonly DotoTitleRun[];
+    /** Theorem → plain English, in the spike's file order. */
+    rows: ReadonlyArray<{ name: string; plain: string }>;
+    /** `25 THEOREMS · 0 SORRY · LEAN'S 3 STANDARD AXIOMS` */
+    foot: string;
+    /** "Read the source" */
+    source: string;
+    /** Where "Read the source" goes with no JS: the Lean file. */
+    sourceHref: string;
+    /** The Sheet's accessible name. */
+    sheetTitle: string;
+  };
+  questions: {
+    stub: string;
+    /** "still unsure?" */
+    aside: string;
+    faq: readonly FaqItem[];
+  };
+}
+
+export interface PliesProps {
+  leaderboard: LeaderRow[] | null;
+  copy: PliesCopy;
+  /** The existing `ProofExplorer`, rendered by the parent (its sources are read server-side). */
+  proofExplorer?: ReactNode;
+  /**
+   * Where the Read-the-source Sheet mounts. Default `document.body`, so the Sheet's fixed
+   * backdrop (z 60) stacks over the page and its nav. A host that stacks its own page above
+   * the body — the `/dev` harness does — passes its wrapper instead.
+   */
+  sheetHost?: () => Element | null;
+}
+
+/** The ids §4.13 names; `__rcptLeak()` counts them. */
+export const PLY_TRIGGER_IDS = ['ply-1', 'ply-2', 'ply-3'] as const;
+
+// ---------------------------------------------------------------------------
+// The stub tab: §7.8's explicit path on the 24-cell grid
+// ---------------------------------------------------------------------------
+
+/** 224u × 48u; both top corners 50° chamfers (run 40, rise 48); hole r 7u at (48, 24). */
+export const STUB_PATH = 'M 0 48 L 40 0 L 184 0 L 224 48 Z';
+export const STUB_HOLE = { cx: 48, cy: 24, r: 7 } as const;
+
+function Stub({ n, label, left }: { n: number; label: string; left: string }) {
+  return (
+    <div className="r-ply-stub" style={{ left } as CSSProperties} data-ply-stub={n}>
+      <svg className="r-ply-stub-svg" viewBox="0 0 224 48" preserveAspectRatio="none" aria-hidden="true">
+        <path className="r-ply-stub-body" d={STUB_PATH} />
+        <path className="r-ply-stub-edge" d="M 0 48 L 40 0 L 184 0 L 224 48" />
+      </svg>
+      {/* The punched hole is a true circle at any stub width (the 31 % clamp squeezes the
+          SVG on mobile; a hole drawn inside it would turn into an ellipse). */}
+      <span className="r-ply-stub-hole" aria-hidden="true" />
+      <span className="r-ply-stub-num" aria-hidden="true"><DotoNum value={n} size={20} burn={false} /></span>
+      <span className="r-ply-stub-label" style={{ '--n': label.length } as CSSProperties}>{label}</span>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Pieces
+// ---------------------------------------------------------------------------
+
+function DotoTitle({ runs, className }: { runs: readonly DotoTitleRun[]; className: string }) {
+  const text = runs.map((r) => (typeof r === 'string' ? r : 'num' in r ? String(r.num) : r.code)).join('');
+  const parts: ReactNode[] = [];
+  runs.forEach((r, i) => {
+    if (typeof r === 'string') {
+      r.split(/(\.)/).forEach((seg, j) => {
+        if (seg === '.') parts.push(<span key={`${i}-${j}`} className="r-dp" />);
+        else if (seg) {
+          assertDotoText(seg, 'Plies title');
+          parts.push(<span key={`${i}-${j}`}>{seg}</span>);
+        }
+      });
+    } else if ('num' in r) {
+      parts.push(<DotoNum key={i} value={r.num} frac={0} size={64} className="r-ply-title-num" />);
+    } else {
+      assertDotoText(r.code, 'Plies title code');
+      parts.push(<span key={i} className="r-ply-title-code">{r.code}</span>);
+    }
+  });
+  return (
+    <h3 className={className} aria-label={text}>
+      <span aria-hidden="true">{parts}</span>
+    </h3>
+  );
+}
+
+function shortWallet(w: string): string {
+  return w.length > 12 ? `${w.slice(0, 4)}…${w.slice(-4)}` : w;
+}
+
+function MiniStamp({ r }: { r: 'W' | 'L' }) {
+  return (
+    <span className="r-ply-mini" data-r={r}>
+      <Glyph name={r === 'W' ? 'check' : 'cross'} size="100%" />
+    </span>
+  );
+}
+
+function Leaderboard({ rows, copy }: { rows: LeaderRow[] | null; copy: PliesCopy['leaderboard'] }) {
+  const has = !!rows && rows.length > 0;
+  return (
+    <div className="r-ply-lb">
+      <p className="r-ply-aside r-ply-aside-lb">{copy.aside}</p>
+      <div className="r-ply-table" role="table" aria-label={copy.stub}>
+        {copy.columns && has ? (
+          <div className="r-ply-row r-ply-head" role="row">
+            {copy.columns.map((c, i) => <span key={c || i} role="columnheader" className={`r-ply-c r-ply-c${i}`}>{c}</span>)}
+            <span role="columnheader" className="r-ply-c r-ply-c5" aria-label="last 10" />
+          </div>
+        ) : null}
+        {has ? rows.map((row) => (
+          <div className="r-ply-row" role="row" key={row.wallet}>
+            <span role="cell" className="r-ply-c r-ply-c0"><DotoNum value={row.rank} frac={0} size={28} className="r-ply-rank" /></span>
+            <span role="cell" className="r-ply-c r-ply-c1">
+              <span className="r-ply-seal" aria-hidden="true"><Identicon seed={row.wallet} size={28} /></span>
+              <span className="r-ply-addr" title={row.wallet}>{shortWallet(row.wallet)}</span>
+            </span>
+            <span role="cell" className="r-ply-c r-ply-c2"><DotoNum value={row.calls} frac={0} size={20} /></span>
+            <span role="cell" className="r-ply-c r-ply-c3"><DotoNum value={row.winRate} pct unit="%" frac={0} size={20} /></span>
+            <span role="cell" className="r-ply-c r-ply-c4">
+              <DotoNum value={row.avgReturn} pct sign="always" unit="%" frac={1} size={20} tone={row.avgReturn >= 0 ? 'long' : 'short'} />
+            </span>
+            <span role="cell" className="r-ply-c r-ply-c5" aria-label={row.last10.join(' ')}>
+              {row.last10.map((r, i) => <MiniStamp key={i} r={r} />)}
+            </span>
+          </div>
+        )) : (
+          <div className="r-ply-row r-ply-empty" role="row">
+            <span role="cell"><PaperLink href={copy.emptyHref}>{copy.empty}</PaperLink></span>
+          </div>
+        )}
+      </div>
+      <div className="r-ply-cta">
+        <PaperButton variant="secondary" label={copy.cta} href={copy.ctaHref} />
+      </div>
+    </div>
+  );
+}
+
+function Proofs({ copy, explorer, host }: { copy: PliesCopy['proofs']; explorer?: ReactNode; host?: () => Element | null }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="r-ply-pf">
+      <DotoTitle runs={copy.title} className="r-ply-title" />
+      <ol className="r-ply-proofs">
+        {copy.rows.map((r) => (
+          <li key={r.name} className="r-ply-proof">
+            <code className="r-ply-thm">{r.name}</code>
+            <span className="r-ply-lead" aria-hidden="true" />
+            <span className="r-ply-plain">{r.plain}</span>
+          </li>
+        ))}
+      </ol>
+      <p className="r-ply-foot">{copy.foot}</p>
+      <p className="r-ply-src">
+        <PaperLink
+          href={copy.sourceHref}
+          onClick={explorer ? (e) => { e.preventDefault(); setOpen(true); } : undefined}
+        >
+          {copy.source}
+        </PaperLink>
+      </p>
+      {/* Portalled to <body>: the ply's form carries a transform (its entry) and the ply a
+          clip-path, and either would make the fixed backdrop a box inside this ply. */}
+      {explorer && open ? createPortal(
+        <Sheet open onClose={() => setOpen(false)} title={copy.sheetTitle} size="lg">
+          {/* The Sheet has no height limit of its own and its backdrop does not scroll, so a
+              25-theorem explorer would run off the bottom of the screen. It scrolls in here. */}
+          <div className="r-ply-sheet-body" tabIndex={-1}>{explorer}</div>
+        </Sheet>,
+        host?.() ?? document.body,
+      ) : null}
+    </div>
+  );
+}
+
+/** Re-measure every ScrollTrigger, debounced 100 ms, whenever `el` changes size after mount. */
+function refreshOnResize(el: HTMLElement): () => void {
+  let timer: number | null = null;
+  // The height the triggers were measured against. The observer's first report can already
+  // differ from it (a font that swapped in between the effect and the next frame), so every
+  // report is compared with this, the first one included.
+  let measured = el.getBoundingClientRect().height;
+  const ro = new ResizeObserver(() => {
+    const h = el.getBoundingClientRect().height;
+    if (Math.abs(h - measured) < 0.5) return;
+    measured = h;
+    if (timer !== null) window.clearTimeout(timer);
+    timer = window.setTimeout(() => { timer = null; ScrollTrigger.refresh(); }, 100);
+  });
+  ro.observe(el);
+  return () => {
+    ro.disconnect();
+    if (timer !== null) window.clearTimeout(timer);
+  };
+}
+
+// ---------------------------------------------------------------------------
+// The component
+// ---------------------------------------------------------------------------
+
+export function Plies({ leaderboard, copy, proofExplorer, sheetHost }: PliesProps) {
+  const rootRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const root = rootRef.current;
+    if (!root) return undefined;
+    gsap.registerPlugin(ScrollTrigger);
+    const plies = Array.from(root.querySelectorAll<HTMLElement>('.r-ply'));
+    const forms = plies.map((p) => p.querySelector<HTMLElement>('.r-ply-form'));
+
+    if (prefersReducedMotion()) {
+      for (const f of forms) if (f) gsap.set(f, { clearProps: 'transform' });
+      return undefined;
+    }
+
+    const tls = plies.map((ply, i) => {
+      const form = forms[i];
+      if (!form) return null;
+      // One timeline per ply, length 1, scrubbed by that ply's own trigger: the slide runs the
+      // whole range on feed(8), the 2° settle the last 0.15 of it.
+      const tl = gsap.timeline({
+        scrollTrigger: {
+          id: PLY_TRIGGER_IDS[i],
+          trigger: ply,
+          start: 'top 85%',
+          end: 'top 45%',
+          scrub: true,
+        },
+      });
+      tl.fromTo(form, { yPercent: 100 }, { yPercent: 0, duration: 1, ease: feedEase(8), immediateRender: true }, 0)
+        .fromTo(form, { rotation: 2 }, { rotation: 0, duration: 0.15, ease: 'none', immediateRender: true }, 0.85);
+      return tl;
+    });
+
+    // The triggers measure document offsets once. When this block's height changes after that
+    // (a web font swapping in, the leaderboard arriving, an accordion row opening), everything
+    // below it — the next plies and the footer — has moved, so re-measure, debounced.
+    const remeasure = refreshOnResize(root);
+
+    return () => {
+      remeasure();
+      for (const tl of tls) {
+        tl?.scrollTrigger?.kill();
+        tl?.kill();
+      }
+      for (const f of forms) if (f) gsap.set(f, { clearProps: 'transform' });
+    };
+  }, []);
+
+  const stubs = [copy.leaderboard.stub, copy.proofs.stub, copy.questions.stub];
+  const lefts = ['5%', '35%', '65%'];
+
+  return (
+    <div className="r-plies" ref={rootRef}>
+      <style href="rcpt-domc-plies" precedence="rcpt-intro">{CSS}</style>
+      {[0, 1, 2].map((i) => (
+        <section className="r-ply" data-ply={i + 1} key={i} aria-label={stubs[i]}>
+          <div className="r-ply-form">
+            <Stub n={i + 1} label={stubs[i]} left={lefts[i]} />
+            <div className="r-ply-perf" aria-hidden="true" />
+            <div className="r-ply-field">
+              <div className="r-ply-col">
+                {i === 0 ? <Leaderboard rows={leaderboard} copy={copy.leaderboard} /> : null}
+                {i === 1 ? <Proofs copy={copy.proofs} explorer={proofExplorer} host={sheetHost} /> : null}
+                {i === 2 ? (
+                  <div className="r-ply-qs">
+                    <p className="r-ply-aside r-ply-aside-qs">{copy.questions.aside}</p>
+                    <Faq items={copy.questions.faq} />
+                  </div>
+                ) : null}
+              </div>
+            </div>
+          </div>
+        </section>
+      ))}
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// CSS
+// ---------------------------------------------------------------------------
+
+const CSS = `
+.r-plies {
+  --p-u: var(--r-u);
+  --r-content-w: calc(1280 * var(--p-u));
+  position: relative;
+  isolation: isolate;
+  /* A form waiting below its ply (y 100 %) is clipped from view by the ply's clip-path, but
+     clip-path does not remove it from the document's scrollable overflow: ply 3's form would
+     lengthen the page past the footer until it settled, and every trigger measured meanwhile
+     (the footer's clamped end first) would be measured against that longer page. Clip the
+     block's own bottom; flow-root keeps ply 1's top margin, where stub 1 stands, inside it. */
+  display: flow-root;
+  overflow-y: clip;
+}
+@media (max-width: 1239.98px) { .r-plies { --p-u: var(--r-um); --r-content-w: calc(358 * var(--r-um)); } }
+
+/* Each ply clips its own rising form, but never the stub that stands above its top edge. */
+.r-ply {
+  position: relative;
+  clip-path: inset(calc(-60 * var(--p-u)) 0 0 0);
+  margin-top: calc(48 * var(--p-u));
+}
+.r-ply[data-ply="1"] { z-index: 1; --ply-field: var(--r-ply-white); --ply-ink: var(--r-ink); }
+.r-ply[data-ply="2"] { z-index: 2; --ply-field: color-mix(in srgb, var(--r-canary) 90%, var(--r-carbon) 10%); --ply-ink: var(--r-ink-2); }
+.r-ply[data-ply="3"] {
+  z-index: 3;
+  --ply-field: color-mix(in srgb, color-mix(in srgb, var(--r-pink) 90%, var(--r-carbon) 10%) 90%, var(--r-carbon) 10%);
+  --ply-ink: var(--r-ink-3);
+}
+.r-ply-form { position: relative; transform-origin: 50% 0%; will-change: transform; color: var(--ply-ink); }
+
+/* §7.8 stub: 224u x 48u, path M0 48 L40 0 L184 0 L224 48 Z, hole r 7u at (48, 24). */
+.r-ply-stub {
+  position: absolute;
+  bottom: 100%;
+  width: min(calc(224 * var(--p-u)), 31%);
+  height: calc(48 * var(--p-u));
+  filter: drop-shadow(4px 5px 0 rgb(34 29 43 / .10));
+  color: var(--ply-ink);
+  container-type: inline-size;
+}
+.r-ply-stub-svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.r-ply-stub-body { fill: var(--ply-field); }
+.r-ply-stub-hole {
+  position: absolute;
+  left: calc(${STUB_HOLE.cx} / 224 * 100% - ${STUB_HOLE.r} * var(--p-u));
+  top: calc((${STUB_HOLE.cy} - ${STUB_HOLE.r}) * var(--p-u));
+  width: calc(${2 * STUB_HOLE.r} * var(--p-u));
+  height: calc(${2 * STUB_HOLE.r} * var(--p-u));
+  border-radius: 50%;
+  background: var(--r-paper-lo);
+  box-shadow: 0 0 0 max(calc(1 * var(--p-u)), 1px) var(--r-hair), inset 0 max(calc(1 * var(--p-u)), 1px) 0 rgb(34 29 43 / .16);
+}
+.r-ply-stub-edge { fill: none; stroke: var(--r-hair); stroke-width: 1; vector-effect: non-scaling-stroke; }
+/*
+ * Numeral and label. The label may run from just right of the numeral (or of the hole, where
+ * there is no numeral) to 195u, where the right chamfer crosses the caps' top line (x = 184 +
+ * 40 * 18/48 = 199u, less 4u of paper). "LEADERBOARD" at --r-fs-label is 126u at 1440 in
+ * Martian wdth 100 — wider than that span — so the label is set at wdth 87.5 (§5's range for
+ * machine labels, 0.73em a glyph with the +.08em) and FITTED to its span through the stub's
+ * own container width: never larger than --r-fs-label, never smaller than 9 px.
+ * Below a 166 px stub (every mobile width, where §4.13's 31 % clamp makes it 121 px at 390) the
+ * hole, a numeral and an 11-glyph label cannot share 224u of chamfered paper, so the numeral
+ * yields and the tracking drops to +.06em (the low end of §5's range); the stubs' 5 / 35 /
+ * 65 % stagger and the section labels still carry the order.
+ */
+.r-ply-stub-num {
+  position: absolute;
+  left: calc(61 / 224 * 100%);      /* the hole's ring ends at 56u; Doto's "1" flag needs air */
+  top: 50%;
+  translate: 0 -46%;
+  line-height: 1;
+  display: none;
+}
+.r-ply-stub-num .r-num { font-size: var(--r-fs-rule-dots); }
+.r-ply-stub-label {
+  /* Without a numeral: from 3u past the hole's ring (the hole keeps r 7u however the stub is
+     squeezed) to 195u of the stub's own width. */
+  --l: calc(48 / 224 * 100cqw + 10 * var(--p-u));
+  --span: calc(195 / 224 * 100cqw - var(--l));
+  --em: 0.71;                        /* Martian wdth 87.5, +.06em: one glyph's advance */
+  position: absolute;
+  left: var(--l);
+  width: var(--span);
+  top: 50%;
+  translate: 0 -50%;
+  text-align: center;
+  font-family: var(--r-ff-mono), ui-monospace, monospace;
+  font-variation-settings: "wdth" 87.5;
+  font-size: clamp(9px, var(--span) / (var(--n, 11) * var(--em)), var(--r-fs-label));
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+@container (min-width: 166px) {
+  .r-ply-stub-num { display: block; }
+  /* With the numeral (61u .. 75.4u): from 6u past it. Full +.08em tracking at this size. */
+  .r-ply-stub-label { --l: calc(81.4 / 224 * 100cqw); --em: 0.73; letter-spacing: 0.08em; }
+}
+
+/* §7.8 perforation: 1u dashed --r-rule (3u/3u), punched holes r 0.6u at 6u pitch. */
+.r-ply-perf {
+  position: relative;
+  z-index: 1;
+  height: calc(4 * var(--p-u));
+  margin-bottom: calc(-2 * var(--p-u));
+  translate: 0 calc(-2 * var(--p-u));
+  background-repeat: repeat-x, repeat-x;
+  background-position: 0 50%, 0 50%;
+  background-size: calc(6 * var(--p-u)) max(calc(1 * var(--p-u)), 1px), calc(6 * var(--p-u)) calc(4 * var(--p-u));
+  background-image:
+    repeating-linear-gradient(to right, var(--r-rule) 0 calc(3 * var(--p-u)), transparent calc(3 * var(--p-u)) calc(6 * var(--p-u))),
+    radial-gradient(circle at calc(3 * var(--p-u)) 50%, var(--r-paper-lo) 0 calc(0.6 * var(--p-u)), var(--r-hair-2) calc(0.6 * var(--p-u)) calc(0.6 * var(--p-u) + 1px), transparent calc(0.6 * var(--p-u) + 1px));
+}
+
+.r-ply-field {
+  background: var(--ply-field);
+  padding: calc(72 * var(--p-u)) 0 calc(96 * var(--p-u));
+  box-shadow: 0 calc(-1 * var(--p-u)) 0 var(--r-hair);
+}
+.r-ply-col { width: min(var(--r-content-w), 100% - 32 * var(--p-u)); margin: 0 auto; }
+
+.r-ply-aside {
+  margin: 0 0 calc(28 * var(--p-u));
+  font-family: var(--r-ff-hand), cursive;
+  font-size: var(--r-fs-hand);
+  line-height: 1.05;
+  color: var(--r-violet);
+  -webkit-text-stroke: 0.012em currentColor;
+  width: max-content;
+  max-width: 100%;
+}
+.r-ply-aside-lb { rotate: -2.5deg; }
+.r-ply-aside-qs { rotate: -3deg; }
+
+/* ---- LEADERBOARD ------------------------------------------------------------------------- */
+/* Every row is its own grid, so no column may size to its content: an 'auto' track would be
+   ten stamps wide in a data row and empty in the header, and the headers would drift right of
+   their numbers. The last-ten column is its exact stamp run instead. */
+.r-ply-table {
+  --mini: max(calc(18 * var(--p-u)), 14px);
+  --mini-gap: calc(4 * var(--p-u));
+  border-top: 1px dashed var(--r-rule);
+}
+.r-ply-row {
+  display: grid;
+  grid-template-columns: calc(72 * var(--p-u)) minmax(0, 1.5fr) minmax(0, .7fr) minmax(0, .8fr) minmax(0, .9fr) calc(10 * var(--mini) + 9 * var(--mini-gap));
+  align-items: center;
+  column-gap: calc(16 * var(--p-u));
+  min-height: max(40px, calc(64 * var(--p-u)));
+  border-bottom: 1px dashed var(--r-rule);
+}
+.r-ply-head {
+  min-height: 32px;
+  font-family: var(--r-ff-mono), ui-monospace, monospace;
+  font-size: var(--r-fs-label);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--r-ink-3);
+}
+.r-ply-c { display: flex; align-items: center; min-width: 0; }
+.r-ply-c2, .r-ply-c3, .r-ply-c4 { justify-content: flex-end; }
+.r-ply-c5 { justify-content: flex-end; gap: var(--mini-gap); }
+.r-ply-rank .r-num, .r-ply-c0 .r-num { font-size: var(--r-fs-caption); }
+.r-ply-c2 .r-num, .r-ply-c3 .r-num, .r-ply-c4 .r-num { font-size: var(--r-fs-rule-dots); }
+.r-ply-c1 { gap: calc(12 * var(--p-u)); }
+.r-ply-seal { display: inline-flex; flex: 0 0 auto; padding: 2px; background: var(--r-paper-lo); box-shadow: inset 0 0 0 1px var(--r-hair); }
+/* §7: the identicon keeps its dots — --r-violet on --r-paper-lo, accent --r-hi. Scoped here only. */
+.r-ply-seal svg { background: var(--r-paper-lo) !important; display: block; }
+.r-ply-seal svg circle[fill="var(--color-bone-2)"] { fill: var(--r-violet); }
+.r-ply-seal svg circle[fill="var(--color-hi)"] { fill: var(--r-hi); }
+.r-ply-addr {
+  font-family: var(--r-ff-mono), ui-monospace, monospace;
+  font-variation-settings: "wdth" 100;
+  font-size: var(--r-fs-label);
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.r-ply-mini {
+  display: inline-block;
+  width: var(--mini);
+  height: var(--mini);
+  padding: 2px;
+  box-sizing: border-box;
+  border: 1.5px solid currentColor;
+  border-radius: 2px;
+  -webkit-mask-image: var(--r-speckle-sm);
+  mask-image: var(--r-speckle-sm);
+  -webkit-mask-size: 90px 90px;
+  mask-size: 90px 90px;
+}
+.r-ply-mini svg { display: block; width: 100%; height: 100%; }
+.r-ply-mini[data-r="W"] { color: var(--r-stamp-long, var(--r-long)); rotate: -4deg; }
+.r-ply-mini[data-r="L"] { color: var(--r-stamp-short, var(--r-short)); rotate: 3deg; }
+.r-ply-empty { grid-template-columns: 1fr; font-family: var(--r-ff-news), Georgia, serif; font-size: var(--r-fs-body); }
+/* PaperButton's geometry is on --r-k, which is --r-u (vw/1920) unless set: 10 px tall at 390.
+   Here it follows the ply's own unit (--r-um on mobile) with the 40 px floor of §4.14's CTA. */
+.r-ply-cta { margin-top: calc(40 * var(--p-u)); --r-k: max(var(--p-u), 40px / 48); }
+
+/* ---- PROOFS ------------------------------------------------------------------------------ */
+.r-ply-title {
+  margin: 0 0 calc(40 * var(--p-u));
+  font-family: var(--r-ff-doto), ui-monospace, monospace;
+  font-variation-settings: "ROND" 0;
+  font-weight: 760;
+  font-size: var(--r-fs-card-title);
+  line-height: 0.96;
+  color: var(--ply-ink);
+}
+.r-ply-title .r-num { font-size: inherit; color: inherit; }
+.r-ply-title-code { padding: 0 0.08em; background: rgb(255 255 255 / .45); box-shadow: inset 0 -0.06em 0 var(--r-hair); }
+@media (max-width: 1239.98px) { .r-ply-title { font-weight: 820; } }
+
+/*
+ * §4.13: dashed rows of theorem -> plain English, ALL in Martian at the receipt role, joined by
+ * dotted leaders (1.5u dots at 4u pitch, --r-rule). One row is one line on desktop — the way a
+ * receipt sets an item against its price — so the list is one column, capped at 1040u, where
+ * the longest name plus the longest line still leaves a leader. On mobile the plain line drops
+ * under its name, right-aligned, and the leader runs from the name to the edge.
+ */
+.r-ply-proofs {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-width: calc(1040 * var(--p-u));
+  font-family: var(--r-ff-mono), ui-monospace, monospace;
+  font-variation-settings: "wdth" 100;
+  font-size: var(--r-fs-receipt);
+  line-height: 1.71;
+  color: var(--ply-ink);
+}
+.r-ply-proof {
+  display: flex;
+  align-items: baseline;
+  border-bottom: 1px dashed var(--r-rule);
+  padding: calc(4 * var(--p-u)) 0;
+}
+.r-ply-thm { font: inherit; font-weight: 500; color: inherit; flex: none; }
+.r-ply-lead {
+  --dot: max(calc(1.5 * var(--p-u)), 1.5px);
+  --pitch: max(calc(4 * var(--p-u)), 4px);
+  flex: 1 1 0;
+  min-width: calc(24 * var(--p-u));
+  height: var(--dot);
+  margin: 0 0.7em;
+  align-self: baseline;          /* an empty item's baseline is its bottom edge: dots sit on the line */
+  background: radial-gradient(circle closest-side, var(--r-rule) 96%, #0000) 0 0 / var(--pitch) var(--dot) repeat-x;
+}
+.r-ply-plain { flex: none; text-align: right; }
+@media (max-width: 1239.98px) {
+  .r-ply-proof { flex-wrap: wrap; }
+  .r-ply-lead { margin-right: 0; }
+  .r-ply-plain { flex-basis: 100%; line-height: 1.45; padding-bottom: 2px; }
+}
+.r-ply-foot {
+  margin: calc(32 * var(--p-u)) 0 0;
+  font-family: var(--r-ff-mono), ui-monospace, monospace;
+  font-size: var(--r-fs-label);
+  letter-spacing: 0.08em;
+  color: var(--r-ink-3);
+}
+.r-ply-src { margin: calc(16 * var(--p-u)) 0 0; font-family: var(--r-ff-news), Georgia, serif; font-size: var(--r-fs-body); }
+
+.r-ply-sheet-body {
+  max-height: calc(100dvh - 120px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  outline: none;
+}
+
+/* ---- QUESTIONS --------------------------------------------------------------------------- */
+.r-ply-qs { max-width: calc(1040 * var(--p-u)); }
+
+@media (max-width: 1239.98px) {
+  .r-ply-row {
+    grid-template-columns: calc(40 * var(--p-u)) minmax(0, 1fr) calc(52 * var(--p-u)) calc(68 * var(--p-u));
+    grid-template-areas: "rank who win avg" "rank last last last";
+    row-gap: 6px;
+    padding: 10px 0;
+  }
+  .r-ply-c0 { grid-area: rank; }
+  .r-ply-c1 { grid-area: who; }
+  .r-ply-c2 { display: none; }
+  .r-ply-c3 { grid-area: win; }
+  .r-ply-c4 { grid-area: avg; }
+  .r-ply-c5 { grid-area: last; justify-content: flex-start; }
+  .r-ply-head { display: none; }
+}
+`;
