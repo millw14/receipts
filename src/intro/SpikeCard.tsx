@@ -197,6 +197,34 @@ function bodyRun(r: SpikeBodyRun, i: number): ReactNode {
   return <code key={i}>{r.code}</code>;
 }
 
+/**
+ * The Auditor's note in two hand-set lines. It must stay on the paper, left of the hole, and
+ * the paper there is narrower than the note (§4.11 starts it at 360u; the hole starts at 640u),
+ * so it breaks once, at the word boundary that leaves the shorter longest line — ties break
+ * LATER, so the punchline ends the note ("…actually / checkable."). Each line is its own block,
+ * so the note's box hugs its longest line and each line writes on in turn, the way a pencil
+ * does. The first line keeps its trailing space, so the text content is the copy verbatim.
+ */
+export function noteLines(text: string): [string, string] | [string] {
+  const words = text.split(' ');
+  if (words.length < 2) return [text];
+  let best = 1;
+  let bestMax = Number.POSITIVE_INFINITY;
+  for (let k = 1; k < words.length; k += 1) {
+    const m = Math.max(words.slice(0, k).join(' ').length, words.slice(k).join(' ').length);
+    if (m <= bestMax) { bestMax = m; best = k; }
+  }
+  return [`${words.slice(0, best).join(' ')} `, words.slice(best).join(' ')];
+}
+
+function Note({ text }: { text: string }) {
+  return (
+    <span className="r-spike-margin-text">
+      {noteLines(text).map((l, i) => <span key={i} className="r-spike-note-line">{l}</span>)}
+    </span>
+  );
+}
+
 // ---------------------------------------------------------------------------
 // The component
 // ---------------------------------------------------------------------------
@@ -210,7 +238,7 @@ export function SpikeCard({ leanPath, copy, flow = false }: SpikeCardProps) {
         <style href="rcpt-domc-spike" precedence="rcpt-intro">{CSS}</style>
         <SpikeSheet copy={copy} leanPath={leanPath} titleText={titleText} />
         <p className="r-spike-margin r-spike-margin-flow">
-          <span className="r-spike-margin-text">{copy.marginalia}</span>
+          <Note text={copy.marginalia} />
         </p>
       </section>
     );
@@ -256,7 +284,10 @@ function SpikeOverlay({ copy, leanPath, titleText }: { copy: SpikeCardCopy; lean
   const draw = useCallback((svg: SVGSVGElement, p: AnchorPoint) => {
     lastPoint.current = p;
     const root = rootRef.current;
-    const text = root?.querySelector<HTMLElement>('.r-spike-margin-text');
+    const lines = root ? Array.from(root.querySelectorAll<HTMLElement>('.r-spike-margin .r-spike-note-line')) : [];
+    // The pencil leaves the note from the end of its TOP line, the one nearest the spike, so
+    // the leader climbs away from the writing and never crosses it.
+    const text = lines[0];
     const path = svg.querySelector<SVGPathElement>('.r-spike-leader-path');
     const halo = svg.querySelector<SVGPathElement>('.r-spike-leader-halo');
     const group = root?.querySelector<HTMLElement>('.r-spike-margin');
@@ -269,7 +300,7 @@ function SpikeOverlay({ copy, leanPath, titleText }: { copy: SpikeCardCopy; lean
 
     const u = root.offsetWidth / 1920 || 1;
     const rest = restOffset(text, root);
-    const s = { x: rest.x + text.offsetWidth + 12 * u, y: rest.y + text.offsetHeight * 0.46 };
+    const s = { x: rest.x + text.offsetWidth + 10 * u, y: rest.y + text.offsetHeight * 0.5 };
     const d = leaderPath(s, { x: p.x, y: p.y }, unitPx(root));
     path.setAttribute('d', d);
     halo?.setAttribute('d', d);
@@ -282,7 +313,7 @@ function SpikeOverlay({ copy, leanPath, titleText }: { copy: SpikeCardCopy; lean
   // A font swap or a reflow moves the note without moving the anchor: redraw from the last point.
   useEffect(() => {
     const root = rootRef.current;
-    const text = root?.querySelector<HTMLElement>('.r-spike-margin-text');
+    const text = root?.querySelector<HTMLElement>('.r-spike-margin .r-spike-margin-text');
     if (!text || typeof ResizeObserver !== 'function') return undefined;
     const ro = new ResizeObserver(() => {
       const svg = leaderRef.current;
@@ -311,8 +342,7 @@ function SpikeOverlay({ copy, leanPath, titleText }: { copy: SpikeCardCopy; lean
           <div className="r-spike-group">
             <SpikeSheet copy={copy} leanPath={leanPath} titleText={titleText} />
             <p className="r-spike-margin">
-              <span className="r-spike-margin-text">{copy.marginalia}</span>
-              <span className="r-spike-tip" aria-hidden="true" />
+              <Note text={copy.marginalia} />
             </p>
           </div>
         </div>
@@ -374,6 +404,7 @@ function buildTimeline(root: HTMLDivElement): gsap.core.Timeline {
   const sheet = q('.r-spike-sheet');
   const clip = q('.r-spike-clip');
   const stub = q('.r-spike-stub');
+  const slot = q('.r-spike-slot');
   const numPath = q<SVGPathElement>('.r-spike-num path');
   const phrase = q('.r-spike-phrase');
   const glyphs = qa('.r-spike-g');
@@ -382,8 +413,7 @@ function buildTimeline(root: HTMLDivElement): gsap.core.Timeline {
   const cta = q('.r-spike-cta');
   const ctaIco = q('.r-spike-cta .btn-ico');
   const ctaLabel = q('.r-spike-cta .btn-label');
-  const note = q('.r-spike-margin-text');
-  const tip = q('.r-spike-tip');
+  const noteLines = qa('.r-spike-margin .r-spike-note-line');
   const leaderPathEl = q<SVGPathElement>('.r-spike-leader-path');
   const leader = leaderPathEl ? [leaderPathEl, ...qa<SVGPathElement>('.r-spike-leader-halo')] : null;
 
@@ -391,17 +421,26 @@ function buildTimeline(root: HTMLDivElement): gsap.core.Timeline {
   // Length 1, so the timeline's time is the chapter's p and every position below reads as p.
   tl.set({}, {}, 1);
 
-  if (!group || !sheet || !clip || !stub || !numPath || !phrase || !body || !note || !tip || !leader) return tl;
+  if (!group || !sheet || !clip || !stub || !slot || !numPath || !phrase || !body || !noteLines.length || !leader) return tl;
+
+  // CHAPTER GATE. The printer furniture exists only inside `7b`: before the chapter (the
+  // timeline never entered, or parked at 0) the slot bar, the sheet and the stub are
+  // `visibility: hidden` — out of paint AND hit-testing — and after it (parked at 1) the same.
+  // The slot fades up over the chapter's first ~1.2 % (about 17 px of scroll at 900 high),
+  // because the window has just opened on `textL` and the bar must already be in it.
+  const GATE = 0.012;
+  const fadeOut0 = B.out0 + 0.6 * (B.out1 - B.out0);
 
   if (prefersReducedMotion()) {
     // §9.2: no transform. The sheet crossfades in and out at the same beats; the leader and
-    // the note are simply present for the hold.
-    gsap.set(group, { opacity: 0 });
+    // the note are simply present for the hold. The slot bar crossfades with the sheet.
+    gsap.set([group, slot], { autoAlpha: 0 });
     gsap.set(leader, { strokeDasharray: 1, strokeDashoffset: 0, opacity: 0 });
-    gsap.set(stub, { opacity: 0 });
-    tl.fromTo(group, { opacity: 0 }, { opacity: 1, duration: B.in1 - B.in0, ease: 'none' }, B.in0)
+    gsap.set(stub, { autoAlpha: 0 });
+    tl.fromTo([group, slot], { autoAlpha: 0 }, { autoAlpha: 1, duration: B.in1 - B.in0, ease: 'none' }, B.in0)
       .fromTo(leader, { opacity: 0 }, { opacity: 1, duration: 0.01, ease: 'none' }, B.write0)
-      .to([group, ...leader], { opacity: 0, duration: B.out1 - B.out0, ease: 'none' }, B.out0);
+      .to([group, slot], { autoAlpha: 0, duration: B.out1 - B.out0, ease: 'none' }, B.out0)
+      .to(leader, { opacity: 0, duration: B.out1 - B.out0, ease: 'none' }, B.out0);
     return tl;
   }
 
@@ -412,7 +451,8 @@ function buildTimeline(root: HTMLDivElement): gsap.core.Timeline {
   const inkDur = B.ink1 - B.ink0;
 
   // ---- pre-state: what every element is before the chapter starts -------------------------
-  gsap.set(group, { yPercent: -100, rotation: 2, transformOrigin: '50% 0%' });
+  gsap.set(group, { yPercent: -100, rotation: 2, transformOrigin: '50% 0%', autoAlpha: 0 });
+  gsap.set(slot, { autoAlpha: 0 });
   gsap.set(stub, { autoAlpha: 0 });
   gsap.set(sheet, { '--torn': 0 });
   gsap.set(numPath, { strokeDasharray: 1, strokeDashoffset: 1 });
@@ -423,9 +463,11 @@ function buildTimeline(root: HTMLDivElement): gsap.core.Timeline {
   if (cta) gsap.set(cta, { clipPath: 'inset(-12px 100% -16px -4px)' });
   if (ctaIco) gsap.set(ctaIco, { scaleX: 0, transformOrigin: '0% 50%' });
   if (ctaLabel) gsap.set(ctaLabel, { x: '-0.6em' });
-  gsap.set(note, { clipPath: 'inset(-30% 100% -30% 0%)' });
-  gsap.set(tip, { left: '0%', autoAlpha: 0 });
+  gsap.set(noteLines, { clipPath: NOTE_SHUT });
   gsap.set(leader, { strokeDasharray: 1, strokeDashoffset: 1 });
+
+  // ---- the chapter gate opens ---------------------------------------------------------------
+  tl.fromTo([slot, group], { autoAlpha: 0 }, { autoAlpha: 1, duration: GATE, ease: 'none' }, 0);
 
   // ---- IN: the sheet feeds down out of the slot on feed(8), then settles 2° → 0 -----------
   tl.fromTo(group, { yPercent: -100 }, { yPercent: 0, duration: inDur, ease: feedEase(8) }, B.in0)
@@ -464,27 +506,43 @@ function buildTimeline(root: HTMLDivElement): gsap.core.Timeline {
       .set(cta, { clipPath: 'none' }, at(0.96) + 0.12 * inkDur + 0.001);
   }
 
-  // ---- the Auditor writes, then draws the leader to the live anchor ------------------------
+  // ---- the Auditor writes, line by line, then draws the leader to the live anchor ----------
+  // Each line takes its share of the write by its length, so the hand keeps one speed.
   const wDur = LEADER0 + 0.04 - B.write0;
-  tl.fromTo(note, { clipPath: 'inset(-30% 100% -30% 0%)' }, { clipPath: 'inset(-30% 0% -30% 0%)', duration: wDur, ease: 'none' }, B.write0)
-    .fromTo(tip, { left: '0%' }, { left: '100%', duration: wDur, ease: 'none' }, B.write0)
-    .fromTo(tip, { autoAlpha: 0 }, { autoAlpha: 1, duration: 0.005, ease: 'none' }, B.write0)
-    .to(tip, { autoAlpha: 0, duration: 0.03, ease: 'none' }, B.write0 + wDur)
-    .fromTo(leader, { strokeDashoffset: 1 }, { strokeDashoffset: 0, autoRound: false, duration: B.write1 - LEADER0, ease: pen }, LEADER0);
+  const lens = noteLines.map((l) => Math.max((l.textContent ?? '').trim().length, 1));
+  const total = lens.reduce((a, b) => a + b, 0);
+  let wAt = B.write0;
+  noteLines.forEach((line, i) => {
+    const d = (wDur * lens[i]) / total;
+    tl.fromTo(line, { clipPath: NOTE_SHUT }, { clipPath: NOTE_OPEN, duration: d, ease: 'none' }, wAt);
+    wAt += d;
+  });
+  tl.fromTo(leader, { strokeDashoffset: 1 }, { strokeDashoffset: 0, autoRound: false, duration: B.write1 - LEADER0, ease: pen }, LEADER0);
 
   // ---- OUT: erase the pencil, then tear the sheet off upward ------------------------------
+  // The slot bar stays ABOVE the sheet for the whole tear (it is the printer's lip, and the
+  // paper is pulled out from behind it); only the slot's clip is released, so the sheet can
+  // rise past the line it fed from. The stub it leaves fades with the bar as the chapter ends.
   tl.to(leader, { strokeDashoffset: 1, autoRound: false, duration: ERASE1 - B.out0, ease: 'none' }, B.out0)
-    .to(note, { clipPath: 'inset(-30% 0% -30% 100%)', duration: ERASE1 - B.out0, ease: 'none' }, B.out0)
-    .set(clip, { clipPath: 'none', zIndex: 3 }, B.out0)
+    .fromTo(noteLines, { clipPath: NOTE_OPEN }, { clipPath: NOTE_ERASED, duration: ERASE1 - B.out0, ease: 'none' }, B.out0)
+    .set(clip, { clipPath: 'none' }, B.out0)
     .set(stub, { autoAlpha: 1 }, B.out0)
     .set(sheet, { '--torn': 1 }, B.out0)
     .set(group, { transformOrigin: '0% 0%' }, B.out0)
     .fromTo(group, { rotation: 0, yPercent: 0 }, {
       rotation: 4, yPercent: -118, duration: B.out1 - B.out0, ease: toss,
-    }, B.out0);
+    }, B.out0)
+    // ---- the chapter gate closes: nothing of the printer survives V 17.0 -------------------
+    .to([slot, stub], { autoAlpha: 0, duration: B.out1 - fadeOut0, ease: 'none' }, fadeOut0)
+    .to(group, { autoAlpha: 0, duration: 0.004, ease: 'none' }, B.out1 - 0.004);
 
   return tl;
 }
+
+/** The note's per-line write-on clip: shut, written, and erased (the pencil lifts left to right). */
+const NOTE_SHUT = 'inset(-30% 100% -30% -4%)';
+const NOTE_OPEN = 'inset(-30% -4% -30% -4%)';
+const NOTE_ERASED = 'inset(-30% -4% -30% 104%)';
 
 /** Martian's advance at this element's size, measured, so the type-on steps one glyph at a time. */
 function chPx(el: HTMLElement): number {
@@ -561,6 +619,9 @@ const CSS = String.raw`
   clip-path: inset(0 -100vw -100vh -100vw);
 }
 .r-spike-group { position: relative; will-change: transform; }
+/* Hidden until the chapter gate opens them (the timeline's autoAlpha), so nothing of the
+   printer paints before hydration or outside 7b. */
+.r-spike-group, .r-spike-slot { visibility: hidden; }
 
 /* A filter runs BEFORE the mask, so a shadow on the masked sheet would be cut away by its own
    teeth: the hard --r-sh-3 shadow lives on this wrapper, and the marginalia casts none. */
@@ -706,31 +767,26 @@ const CSS = String.raw`
 .r-spike-cta-row { display: flex; }
 .r-spike-cta .btn-label { will-change: clip-path; }
 
-/* The Auditor's pencil (§6): graphite, +2°, 0.92 x the hand role, no stroke, from x 360u. */
+/* The Auditor's pencil (§6): graphite, +2°, 0.92 x the hand role, no stroke, two lines
+   (noteLines). Graphite is ink on PAPER, so the note may never run into the hole: its box
+   spans the column up to the hole's left edge (40 hole cells) less 16u, and the two lines are
+   set flush to that edge. Their left edge lands near §4.4's 360u (343u at the authored copy)
+   and the longer line always ends 16u short of the hole, whatever the copy or the width. */
 .r-spike-margin {
   position: relative;
-  margin: calc(28 * var(--c-u)) 0 0 calc(360 * var(--c-u));
-  width: max-content;
+  display: flex;
+  justify-content: flex-end;
+  margin: calc(28 * var(--c-u)) 0 0;
+  width: calc(40 * var(--r-hole-cell) - 16 * var(--c-u));
   font-family: var(--r-ff-hand), cursive;
   font-size: calc(0.92 * var(--r-fs-hand));
-  line-height: 1.1;
+  line-height: 1.06;
   color: var(--r-graphite);
-  rotate: 2deg;
-  transform-origin: 0 50%;
-  white-space: nowrap;
 }
-.r-spike-margin-text { display: inline-block; padding: 0 0.08em; }
-.r-spike-tip {
-  position: absolute;
-  top: 56%;
-  left: 100%;
-  width: 3px;
-  height: 3px;
-  margin-left: -1.5px;
-  border-radius: 999px;
-  background: currentColor;
-  visibility: hidden;
-}
+.r-spike-margin-text { display: block; width: max-content; rotate: 2deg; transform-origin: 0 50%; }
+.r-spike-note-line { display: block; width: max-content; padding: 0 0.08em; white-space: nowrap; }
+/* The second line starts a little in from the first, the way a hand drifts. */
+.r-spike-note-line + .r-spike-note-line { margin-left: 0.6em; }
 
 /* The leader: the Auditor's pencil, arrow-hook head, tip = project('spikeTop'). */
 .r-spike-leader {
@@ -768,5 +824,5 @@ const CSS = String.raw`
 .r-spike-flow .r-spike-sheet { padding: calc(40 * var(--c-u)) calc(24 * var(--c-u)) calc(48 * var(--c-u)); }
 /* PaperButton's geometry is on --r-k (= --r-u, 0.2 px at 390): follow the card's own unit. */
 .r-spike-flow .r-spike-cta { --r-k: max(var(--c-u), 40px / 48); }
-.r-spike-margin-flow { margin: calc(20 * var(--c-u)) calc(16 * var(--c-u)) 0 auto; white-space: normal; max-width: 80%; }
+.r-spike-margin-flow { margin: calc(20 * var(--c-u)) calc(16 * var(--c-u)) 0 auto; width: max-content; max-width: 80%; }
 `;
