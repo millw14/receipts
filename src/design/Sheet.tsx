@@ -28,6 +28,12 @@ export interface SheetProps {
   hideTitle?: boolean;
   /** `'sm'` is max-width 560px, `'lg'` 640px (§7.10). */
   size?: "sm" | "lg";
+  /**
+   * Move focus into the sheet on open. Default true, which is what the focus
+   * trap requires of a real modal. A SPECIMEN sets it false: focusing a control
+   * scrolls it into view, which would move the page under every gate shot.
+   */
+  autoFocus?: boolean;
   children?: ReactNode;
   className?: string;
 }
@@ -36,7 +42,16 @@ export interface SheetProps {
 const FOCUSABLE =
   'a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])';
 
-export function Sheet({ open, onClose, title, hideTitle = false, size = "lg", children, className }: SheetProps) {
+export function Sheet({
+  open,
+  onClose,
+  title,
+  hideTitle = false,
+  size = "lg",
+  autoFocus = true,
+  children,
+  className,
+}: SheetProps) {
   const panel = useRef<HTMLDivElement | null>(null);
   const restore = useRef<HTMLElement | null>(null);
   /**
@@ -54,8 +69,10 @@ export function Sheet({ open, onClose, title, hideTitle = false, size = "lg", ch
       return;
     }
     restore.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    const first = panel.current?.querySelector<HTMLElement>(FOCUSABLE) ?? panel.current;
-    first?.focus();
+    if (autoFocus) {
+      const first = panel.current?.querySelector<HTMLElement>(FOCUSABLE) ?? panel.current;
+      first?.focus();
+    }
 
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
@@ -75,9 +92,9 @@ export function Sheet({ open, onClose, title, hideTitle = false, size = "lg", ch
     document.addEventListener("keydown", onKey);
     return () => {
       document.removeEventListener("keydown", onKey);
-      restore.current?.focus();
+      if (autoFocus) restore.current?.focus();
     };
-  }, [open, begin]);
+  }, [open, begin, autoFocus]);
 
   if (!open) return null;
 
