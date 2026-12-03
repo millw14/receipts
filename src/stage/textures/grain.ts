@@ -178,6 +178,24 @@ export function createGrainTexture(opts: GrainOpts = {}): THREE.DataTexture {
   tex.magFilter = THREE.LinearFilter;
   tex.minFilter = THREE.LinearMipmapLinearFilter;
   tex.generateMipmaps = true;
+  /**
+   * ANISOTROPY, AND IT IS NOT A POLISH SETTING.
+   *
+   * DESIGN §1.7 asks for blobs of 1–1.5 CSS px "from 96 m to 1.5 m", and `GRAIN_TILE0_M`
+   * holds the tile at that size by doubling it with view depth. On a surface facing the lens
+   * that works. On the ROAD it does not: a floor seen at 10° of depression is minified about
+   * six times harder along the depth axis than across it, trilinear filtering picks its level
+   * from the larger derivative, and the blobs are averaged away down that axis. Measured in
+   * the lab: σ_L* on lit tape came out 1.59 where the analytic figure for the same amplitude
+   * is 3.69 — and on the caller's card, which faces the lens, 4.32 against 7.16. One
+   * amplitude cannot then put `tapeFace` in 3–5 and `callerFigure` in 6–8 at once, because
+   * the measured ratio 2.73 is outside the 2.67 the two bands allow.
+   *
+   * Four samples cost one extra fetch per plane on the grazing surfaces only (the hardware
+   * takes one on the rest) and bring the ratio back toward the 1.94 the intensities imply.
+   * three clamps this to `capabilities.getMaxAnisotropy()`, so 4 is safe everywhere.
+   */
+  tex.anisotropy = 4;
   tex.colorSpace = THREE.NoColorSpace;    // a mask, never a colour: no sRGB decode
   tex.needsUpdate = true;
   return tex;

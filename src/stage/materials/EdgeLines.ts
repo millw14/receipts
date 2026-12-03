@@ -85,6 +85,18 @@ export function outlineMaterial(widthPx: number, color: THREE.ColorRepresentatio
     transparent: false,
     depthTest: true,
     depthWrite: true,
+    /**
+     * COPLANAR OUTLINES NEED THE OFFSET. `LineSegments2` draws its segments as instanced
+     * screen-space quads whose depth is interpolated from the segment's own endpoints — and
+     * an outline's endpoints lie exactly ON the surface it bounds, so half the quad's pixels
+     * lose the depth test by an epsilon. Measured on the caller's card, whose edge is in the
+     * plane of the card: 0.94 device px of ink where `WIDTH.figure` asks for 1.2, a 22 %
+     * loss. One depth unit toward the lens is far less than the shallowest surface the stage
+     * draws and restores the full width.
+     */
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
   });
   if (dash) {
     m.dashed = true;

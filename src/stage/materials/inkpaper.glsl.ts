@@ -104,7 +104,21 @@ export const STIPPLE_TILE_M = 0.3;
  * The figure above is the ANALYTIC amplitude before mip filtering, which cuts the realised σ.
  * The measured value is in `mat`'s hand-off.
  */
-export const GRAIN_AMP = 0.6;
+export const GRAIN_AMP = 0.95;
+/*
+ * 0.95 IS MEASURED, NOT DERIVED. The figure above is the amplitude the analytic σ wants with
+ * an unfiltered texture; the realised σ is smaller, because a 1-px blob read through a mip
+ * chain is an average of several. `mat`'s lab reads the two surfaces §1.8 puts a band on,
+ * with `grain.ts`'s anisotropy 4 in place:
+ *
+ *   A = 0.60  →  tapeFace 2.598   callerFigure 4.428     (ratio 1.70)
+ *   bands        3 – 5            6 – 8
+ *
+ * σ is linear in A, so the two bands are A ∈ [0.693, 1.155] and A ∈ [0.813, 1.084]; 0.95 is
+ * the middle of the overlap and lands 4.11 and 7.01 against §1.8's targets of 4 and 7. The
+ * lit printer face comes out 1.36 against its ≈ 1, which is the one the three cannot all
+ * have at once and is logged as a deviation.
+ */
 
 /**
  * Grain: metres of world per grain tile at the near end of §1.7's depth range.
@@ -281,6 +295,16 @@ float triplanar(sampler2D tex, vec3 p, vec3 n, float tile) {
 // shadow edge in metres rather than in pixels.
 // ---------------------------------------------------------------------------
 #if defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS > 0
+// <shadowmap_pars_fragment> declares the map, the DirectionalLightShadow struct and the
+// INTERPOLATED coord, but NOT the matrix: three only ever needs it in the vertex stage, where
+// <shadowmap_pars_vertex> declares it and <shadowmap_vertex> uses it. The four stipple taps
+// are at per-pixel WORLD offsets, so the matrix has to exist in this stage too. Declaring one
+// uniform in both stages is one uniform with one location, and three's UniformsLib.lights
+// already carries directionalShadowMatrix - WebGLRenderer writes
+// lights.state.directionalShadowMatrix into it for every lights:true material, and
+// WebGLUniforms uploads only what the program actually declares.
+uniform mat4 directionalShadowMatrix[ NUM_DIR_LIGHT_SHADOWS ];
+
 float shadowAtWorld(vec3 wp) {
   DirectionalLightShadow s = directionalLightShadows[0];
   vec4 c = directionalShadowMatrix[0] * vec4(wp, 1.0);
@@ -325,15 +349,25 @@ void main() {
     vec3 t = normalize(abs(L.y) > 0.9 ? cross(L, vec3(1.0, 0.0, 0.0)) : cross(L, vec3(0.0, 1.0, 0.0)));
     vec3 b = normalize(cross(L, t));
     float r = ${STIPPLE_BAND_M.toFixed(4)};
+    // THE CENTRE IS ITS OWN TAP, not the shadow mask above. That mask comes from the
+    // VERTEX-stage shadow coordinate, which carries normalBias 0.02 along the vertex normal;
+    // these four come from vWorld with no bias at all. Differencing the two measures the bias
+    // as well as the edge, and on a plane seen at a grazing angle it never quite cancels: the
+    // lab's probe found the stipple firing on 3.9 % of the frame, at a mean of 31 m from any
+    // shadow edge. One more tap, and d is exactly zero wherever the five agree.
+    float c0 = shadowAtWorld(vWorld);
     float d =
-      abs(shadowAtWorld(vWorld + t * r) - shadow) +
-      abs(shadowAtWorld(vWorld - t * r) - shadow) +
-      abs(shadowAtWorld(vWorld + b * r) - shadow) +
-      abs(shadowAtWorld(vWorld - b * r) - shadow);
+      abs(shadowAtWorld(vWorld + t * r) - c0) +
+      abs(shadowAtWorld(vWorld - t * r) - c0) +
+      abs(shadowAtWorld(vWorld + b * r) - c0) +
+      abs(shadowAtWorld(vWorld - b * r) - c0);
     float edgeBand = clamp(0.25 * d * ${STIPPLE_EDGE_GAIN.toFixed(4)}, 0.0, 1.0);
 
     // DESIGN §1.7's early-out, BEFORE the Worley fetch: it skips about 94 % of pixels.
-    if (edgeBand >= 0.001) {
+    // …and the threshold is 0.02, not an epsilon: an edgeBand of one part in a thousand is
+    // not a VISIBLE stipple, which is what accept (4) measures. At 0.02 the deepest the spray
+    // can reach is 1 − (1 − 0.02 × 0.9)², a quarter of one 8-bit step.
+    if (edgeBand >= 0.02) {
       // OBJECT space, per DESIGN §1.7, with the object-space normal picking the triplanar
       // plane so the spray is isotropic on a rotated receiver as well as on the flat road.
       float spray = triplanar(uWorleyTex, vObject, normalize(vNObject), ${STIPPLE_TILE_M.toFixed(4)});

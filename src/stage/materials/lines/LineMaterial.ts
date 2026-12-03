@@ -280,9 +280,19 @@ export class LineMaterial extends ShaderMaterial {
     else c.set(value);
   }
 
-  /** DEVICE pixels — see change 1 in the header. */
-  get linewidth(): number { return this.uniforms.linewidth.value as number; }
-  set linewidth(value: number) { this.uniforms.linewidth.value = value; }
+  /**
+   * DEVICE pixels — see change 1 in the header.
+   *
+   * The guard is UPSTREAM'S and must stay. `ShaderMaterial`'s own constructor runs
+   * `this.uniforms = {}` and then `this.linewidth = 1` — before `setValues` has installed the
+   * real uniform set — so without it this setter writes `.value` on `undefined` and every
+   * `new LineMaterial()` throws before it has a chance to be wrong about anything else.
+   */
+  get linewidth(): number { return (this.uniforms?.linewidth?.value as number) ?? 1; }
+  set linewidth(value: number) {
+    if (!this.uniforms?.linewidth) return;
+    this.uniforms.linewidth.value = value;
+  }
 
   /** The DRAWING BUFFER size in device px, not the CSS viewport. */
   get resolution(): Vector2 { return this.uniforms.resolution.value as Vector2; }
