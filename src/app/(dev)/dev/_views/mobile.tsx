@@ -109,6 +109,10 @@ const BEATS: BeatCardProps[] = [
     lines: [{ label: 'ORDER', value: 'ISOLATED · TP/SL ATTACHED' }, { label: 'BUILDER FEE', value: '5 BPS → CALLER' }],
     cta: { label: 'Open the app', href: '/app', handoff: true },
     marginalia: { text: '…copying it.', anchor: 'phone' },
+    // The band keeps the body's SECOND sentence, verbatim: B5 is the business model, and
+    // the lead clause the default cut keeps ("Copy any call on Phoenix perps.") only
+    // repeats the title. 97 characters: two lines at 375–430.
+    bodyShort: 'Callers registered as Phoenix Flight builders earn a builder fee, 5 bps by default, on every copy.',
     children: <MobileTicket />,
   },
 ];

@@ -1,21 +1,47 @@
 'use client';
 /**
  * src/intro/MobileBand.tsx — the beat band of the mobile artboard. Owner `mobile`.
- * DESIGN §9.1 "Beat bands", §4.5–4.9 (copy), §5.9 (mobile type roles), §3.6 (Director).
+ * DESIGN §9.1 "Beat bands", §4.4–4.9 (anatomy and copy), §5.9 (mobile type roles), §3.6
+ * (Director), §6 (handwriting), §7.12 (stamp), §7.13 (DotoNum).
  *
  * WHAT IT IS. A full-width `--r-paper-hi` band pinned flush to the bottom of the viewport,
  * with a 1 px `--r-hair` top edge serrated at an 8 px period and 4 px depth. It carries one
  * beat: eyebrow, a two-line Doto title, at most two body lines, ONE receipt line (or, in
  * B1 and B5, the composer field / copy ticket that stands in for it) and one CTA, with the
- * marginalia reduced to one line of Nanum Pen in `--r-graphite`. Height ≤ 40 % of the
- * viewport.
+ * marginalia reduced to one line of the Auditor's pencil in `--r-graphite`. Height ≤ 40 %
+ * of the viewport — at EVERY mobile-artboard size, not only on a phone held upright (see
+ * THE UNIT below).
  *
  * HOW IT FIRES. `Director.toggle(trigger, on, off)` — on chapter ENTER, never on a scroll
  * threshold (§9.1: a "band top crosses 100 %" threshold cannot fire on a pinned element).
  * `on` and `off` flip ONE attribute, `data-open`, on the band's own element; every
- * movement is a CSS transition keyed off it, time-based, 1.4 s, and `off` runs the same
- * transitions back. Nothing here sets React state: a band costs 0 React commits to open or
+ * movement is a CSS transition or animation keyed off it, time-based, and `off` runs the
+ * reveal backwards. Nothing here sets React state: a band costs 0 React commits to open or
  * close, which is what keeps §3.6's budget (≤ 14 per mobile pass, ≤ 8 reduced).
+ *
+ * THE REVEAL IS A PRINTER, NOT A SHEET (1.4 s). The paper feeds up on `feed(8)` — eight
+ * advances of the platen, `ink` quantised, the same ease that deals the desktop card out of
+ * its slot (§4.4) — and it comes out ALREADY PRINTED: the title is thermal type burning
+ * from `--r-preheat` to ink as it emerges, the body and the CTA ride up with the paper. The
+ * hand comes after the machine: the Caller's eyebrow is written on once the paper is out,
+ * the receipt line types on at §5.5's 0.03 s per glyph, and the Auditor's note writes at
+ * §6's 0.06 s per glyph with the pen tip riding the wipe, starting when the reveal ends
+ * (as the desktop marginalia writes on after its card, §4.4). Closing reverses it: the
+ * note un-writes, the CTA lifts, the receipt and body un-burn, the title un-burns, and the
+ * paper feeds down last on the time-reversed `feed(8)`.
+ *
+ * THE UNIT. §9.1's `u_m` is `100vw / 390`, authored for a phone held upright. Below 1240 px
+ * the mobile artboard also covers a desktop window narrowed to 1100 × 720, a phone held
+ * sideways (844 × 390) and an iPad upright (820 × 1180) — where `100vw / 390` is 2.1–2.8 px
+ * and the band would cover 50–125 % of the height. So the band bounds the unit LOCALLY:
+ * `min(100vw / 390, 100lvh / 844)` — identical to `u_m` on any phone held upright (390 ×
+ * 844 is 1.000 both ways, 375 × 812 0.9615 / 0.9621, 430 × 932 1.1026 / 1.1043) — and
+ * redeclares the §9.1 type roles it uses so they resolve against the bounded unit (a
+ * custom property computes where it is DECLARED, so `:root`'s roles would ignore it).
+ * `lvh`, not `dvh`: the unit must not re-flow the band every time Safari's toolbar slides.
+ * The 40 % cap itself is then held three ways: the bounded unit, the short-height tiers at
+ * the bottom of the sheet, and a last guard (`max-height: 40dvh`, overflowing at the TOP so
+ * the CTA can never be the thing that is cut).
  *
  * THE HOLE. The live band height IS the mobile hole's bottom inset (§9.1's table, "read
  * from the element each frame"). `readMobileBandInset()` is that read: the PaperWindow
@@ -28,12 +54,13 @@
  */
 import { useEffect, useId, useRef, type CSSProperties, type MouseEvent, type ReactNode } from 'react';
 import { Burn } from '@/design/Burn';
-import { Hand } from '@/design/Hand';
+import { DotoNum } from '@/design/DotoNum';
+import { Hand, HAND_MS_PER_GLYPH } from '@/design/Hand';
 import { PaperButton } from '@/design/PaperButton';
-import { StampMark } from '@/design/StampMark';
+import { StampMark, type StampTone } from '@/design/StampMark';
 import { Glyph } from '@/design/glyphs/Glyph';
 import type { GlyphName } from '@/design/glyphs/Glyph';
-import { HANDOFF_KEY } from '@/design/tokens';
+import { EASE, HANDOFF_KEY, STAGGER } from '@/design/tokens';
 import type { ChapterId } from '@/stage/types';
 import { getDirector } from './director';
 import { useReducedMotion } from './gate';
@@ -83,8 +110,40 @@ export interface MobileBandProps {
 export const MOBILE_BAND_REVEAL_S = 1.4;
 /** §9.1: the composer and the copy ticket type over 2.0 s. */
 export const MOBILE_TYPE_S = 2.0;
-/** When the typing starts, inside the reveal: on the receipt slot's own entrance. */
+/** When the typing starts, inside the reveal: once the paper is out and the title is burning. */
 const TYPE_AT_S = 0.75;
+/** The paper's feed: `feed(8)`, eight 70 ms advances. */
+const FEED_S = 0.56;
+/** The Caller's eyebrow words start once the paper is out (§6's write-on, capped to the reveal). */
+const EYEBROW_AT_S = 0.5;
+/** The receipt line types on from here, at §5.5's typed-glyph stagger. */
+const RCPT_AT_S = 0.6;
+
+/*
+ * The Auditor's note writes after the reveal, at §6's 0.06 s per glyph. The desktop
+ * marginalia writes on at hold p 0.55–0.80, after its card is in (§4.4), and §6's rate is
+ * what makes it read as written rather than as a font snapping in.
+ */
+const HAND_AT_S = MOBILE_BAND_REVEAL_S;
+
+/**
+ * Which of the beat's two receipt lines is the band's ONE line (§9.1). Each beat keeps the
+ * line that carries its proof: B2 the slot, B3 the mark, B4 the result. B1 and B5 pass the
+ * composer / the ticket as `children`, which take the slot instead.
+ */
+const RECEIPT_LINE: Record<BeatCardProps['n'], 0 | 1> = { 1: 0, 2: 0, 3: 0, 4: 1, 5: 1, 6: 0 };
+
+/**
+ * The outcome stamps (§4.8, §7.12, §8.0) and their tones. A RESULT value that opens with
+ * one of these words is stamped beside the title; it is the one place on the mobile story
+ * where the green/red rule fires.
+ */
+const OUTCOME: Array<{ re: RegExp; label: string; tone: StampTone; seed: string; aria: string }> = [
+  // seed → −6.00°, the §4.8 angle (StampMark hashes the seed into −8°…+4°).
+  { re: /^TARGET HIT\b/, label: 'TARGET HIT', tone: 'long', seed: 'mobile-b4-610', aria: 'Status: target hit' },
+  { re: /^STOPPED OUT\b/, label: 'STOPPED OUT', tone: 'short', seed: 'mobile-b4-610', aria: 'Status: stopped out' },
+  { re: /^EXPIRED\b/, label: 'EXPIRED', tone: 'void', seed: 'mobile-b4-610', aria: 'Status: expired' },
+];
 
 // ---------------------------------------------------------------------------
 // the hole's bottom inset
@@ -93,8 +152,8 @@ const TYPE_AT_S = 0.75;
 /**
  * The live bottom inset of the mobile hole, in CSS px: how far the highest band's top
  * edge (its serration peaks) sits above the viewport bottom. 0 with every band closed.
- * Transforms included — a band halfway through its 1.4 s reveal reports half its height,
- * so the hole and the camera framing follow the paper as it feeds up.
+ * Transforms included — a band partway through its feed reports what has fed out, so the
+ * hole and the camera framing follow the paper as it comes up.
  */
 export function readMobileBandInset(): number {
   if (typeof document === 'undefined') return 0;
@@ -142,6 +201,43 @@ export function bandBody(beat: Pick<BeatCardProps, 'body' | 'bodyShort'>, budget
   return out;
 }
 
+/** A cubic-bezier's value at `t` (bisection on x). Build-time only. */
+function bezierAt(p: readonly number[], t: number): number {
+  if (t <= 0) return 0;
+  if (t >= 1) return 1;
+  const [x1, y1, x2, y2] = p;
+  let lo = 0;
+  let hi = 1;
+  let s = t;
+  for (let i = 0; i < 50; i += 1) {
+    s = (lo + hi) / 2;
+    const u = 1 - s;
+    const x = 3 * u * u * s * x1 + 3 * u * s * s * x2 + s * s * s;
+    if (x < t) lo = s;
+    else hi = s;
+  }
+  const u = 1 - s;
+  return 3 * u * u * s * y1 + 3 * u * s * s * y2 + s * s * s;
+}
+
+/**
+ * `feed(n)` as a CSS `linear()` easing: `ink` quantised to n treads with an 8 % riser,
+ * the same staircase `src/intro/eases.ts` builds for GSAP (the plateaus sit exactly on
+ * `ink`, so the two agree at every tread). `reverse` is the time-reversed curve,
+ * 1 − f(1 − t), so `off` runs the reveal backwards instead of a second animation.
+ */
+export function feedLinear(n: number, reverse = false): string {
+  const RISER = 0.08;
+  const tread = 1 / n;
+  let pts: Array<[number, number]> = [[0, 0]];
+  for (let i = 0; i < n; i += 1) {
+    const y = bezierAt(EASE.ink, (i + 1) / n);
+    pts.push([i * tread + tread * RISER, y], [(i + 1) * tread, y]);
+  }
+  if (reverse) pts = pts.map(([x, y]) => [1 - x, 1 - y] as [number, number]).reverse();
+  return `linear(${pts.map(([x, y]) => `${y.toFixed(4)} ${(x * 100).toFixed(2)}%`).join(', ')})`;
+}
+
 /** A title line through `Burn`, with a final period composed as `.r-dp` (§7.13, §4.4). */
 function TitleLine({ text, delay }: { text: string; delay: number }) {
   const stop = text.endsWith('.');
@@ -153,10 +249,45 @@ function TitleLine({ text, delay }: { text: string; delay: number }) {
         <span
           className="r-dp"
           aria-hidden="true"
-          style={{ '--dp-d': `${(delay + [...body].length * 0.05).toFixed(2)}s` } as CSSProperties}
+          style={{ '--dp-d': `${(delay + [...body].length * STAGGER.glyphBurn).toFixed(2)}s` } as CSSProperties}
         />
       ) : null}
     </span>
+  );
+}
+
+/**
+ * A receipt value: every numeral through `DotoNum` (§7.13 — "the only component that
+ * renders a numeral, anywhere"), the words around them as Martian text. At the band's
+ * receipt role (`max(13u_m, 12px)`) DotoNum is under §7.13's 18 px Doto floor, so it renders
+ * the numeral in Martian Mono 500 tabular — the policy, not a fallback. A signed percentage
+ * is an OUTCOME and takes its colour (`--r-long` / `--r-short`, §5.1).
+ */
+const NUMERAL = /([+−-]?\d[\d,]*(?:\.\d+)?%?)/;
+function ReceiptValue({ value, size }: { value: string; size: number }) {
+  const parts = value.split(NUMERAL).filter((s) => s !== '');
+  return (
+    <>
+      {parts.map((s, i) => {
+        if (!NUMERAL.test(s) || !/^[+−-]?\d/.test(s)) return <span key={i}>{s}</span>;
+        const pct = s.endsWith('%');
+        const num = pct ? s.slice(0, -1) : s;
+        const signed = /^[+−-]/.test(num);
+        const neg = /^[−-]/.test(num);
+        return (
+          <DotoNum
+            key={i}
+            value={num}
+            unit={pct ? '%' : ''}
+            sign={signed && !neg ? 'always' : 'auto'}
+            tone={pct && signed ? (neg ? 'short' : 'long') : undefined}
+            size={size}
+            burn={false}
+            className="mb-num-v"
+          />
+        );
+      })}
+    </>
   );
 }
 
@@ -173,6 +304,8 @@ function markHandoff(e: MouseEvent<HTMLElement>): void {
   void e;
   try { window.sessionStorage.setItem(HANDOFF_KEY, '1'); } catch { /* private mode: the app just deals normally */ }
 }
+
+const glyphCount = (s: string) => [...s].length;
 
 // ---------------------------------------------------------------------------
 // the band
@@ -201,8 +334,21 @@ export function MobileBand({ beat, trigger }: MobileBandProps) {
   const eyebrow = beat.eyebrow.replace(CIRCLED, '');
   const [l1, l2] = beat.title;
   const cta = resolveCta(beat.cta);
-  const line = beat.lines[1];
+  const line = beat.lines[RECEIPT_LINE[beat.n]];
+  const outcome = beat.children ? null : OUTCOME.find((o) => o.re.test(line.value)) ?? null;
   const titleId = `mb-${uid}-t`;
+  const ebGlyphs = glyphCount(eyebrow);
+  const rcptGlyphs = glyphCount(line.label) + glyphCount(line.value) + 6;
+  const handText = beat.marginalia?.text ?? '';
+  const handMs = glyphCount(handText) * HAND_MS_PER_GLYPH;
+
+  const vars = {
+    // §6's 0.06 s per glyph, capped so the Caller's eyebrow is written inside the 1.4 s reveal.
+    '--mb-eb-dur': `${Math.min(ebGlyphs * 0.06, MOBILE_BAND_REVEAL_S - EYEBROW_AT_S - 0.05).toFixed(2)}s`,
+    '--mb-rcpt-n': `${rcptGlyphs}`,
+    '--mb-rcpt-dur': `${Math.min(rcptGlyphs * STAGGER.typedGlyph, MOBILE_BAND_REVEAL_S - RCPT_AT_S).toFixed(2)}s`,
+    '--mb-hand-end': `${(HAND_AT_S + handMs / 1000).toFixed(2)}s`,
+  } as CSSProperties;
 
   return (
     <section
@@ -214,55 +360,72 @@ export function MobileBand({ beat, trigger }: MobileBandProps) {
       data-open="0"
       data-motion={reduced ? 'reduced' : 'full'}
       aria-labelledby={titleId}
+      style={vars}
       inert
     >
       <style href="rcpt-mobile-band" precedence="medium">{BAND_CSS}</style>
       <Serration id={`mb-${uid}-s`} />
       <div className="mb-sheet">
-        <p className="mb-eyebrow">
-          <Glyph name={`num-${beat.n}` as GlyphName} className="mb-num" />
-          <span className="mb-eyebrow-t">{eyebrow}</span>
-        </p>
-        <h2 className="mb-title" id={titleId}>
-          <span className="mb-sr">{[l1, l2].filter(Boolean).join(' ')}</span>
-          <span aria-hidden="true">
-            <TitleLine text={l1} delay={0.35} />
-            {l2 ? <TitleLine text={l2} delay={0.45} /> : null}
-          </span>
-        </h2>
-        <p className="mb-body">{bandBody(beat)}</p>
-        {beat.children ?? (
-          <p className="mb-rcpt">
-            <span className="mb-rcpt-l">{line.label}</span>
-            <span className="mb-rcpt-lead" aria-hidden="true" />
-            <span className="mb-rcpt-v">{line.value}</span>
+        <div className="mb-col">
+          <p className="mb-eyebrow">
+            <Glyph name={`num-${beat.n}` as GlyphName} className="mb-num" />
+            <span className="mb-eyebrow-t">{eyebrow}</span>
           </p>
-        )}
-        <div className="mb-cta">
-          <PaperButton
-            label={cta.label}
-            variant={beat.n === 1 ? 'primary' : 'secondary'}
-            href={cta.href}
-            onClick={cta.handoff ? markHandoff : undefined}
-            className="mb-btn"
-          />
-          {beat.marginalia ? (
-            <Hand voice="caller" reveal={false} durMs={400} className="mb-hand">
-              {beat.marginalia.text}
-            </Hand>
-          ) : null}
+          <h2 className="mb-title" id={titleId} data-stamped={outcome ? '1' : undefined}>
+            <span className="mb-sr">{[l1, l2].filter(Boolean).join(' ')}</span>
+            <span aria-hidden="true">
+              <TitleLine text={l1} delay={0.1} />
+              {l2 ? <TitleLine text={l2} delay={0.2} /> : null}
+            </span>
+            {outcome ? (
+              <span
+                className="mb-stamp mb-outcome"
+                role="img"
+                aria-label={outcome.aria}
+                style={{ '--d': `${MOBILE_BAND_REVEAL_S.toFixed(2)}s` } as CSSProperties}
+              >
+                <StampMark label={outcome.label} tone={outcome.tone} size="sm" seed={outcome.seed} />
+              </span>
+            ) : null}
+          </h2>
+          <p className="mb-body">{bandBody(beat)}</p>
+          {beat.children ?? (
+            <p className="mb-rcpt">
+              <span className="mb-rcpt-l">{line.label}</span>
+              <span className="mb-rcpt-lead" aria-hidden="true" />
+              <span className="mb-rcpt-v"><ReceiptValue value={line.value} size={13} /></span>
+            </p>
+          )}
+          <div className="mb-cta">
+            <PaperButton
+              label={cta.label}
+              variant={beat.n === 1 ? 'primary' : 'secondary'}
+              href={cta.href}
+              onClick={cta.handoff ? markHandoff : undefined}
+              className="mb-btn"
+            />
+            {beat.marginalia ? (
+              <Hand voice="auditor" reveal={false} durMs={handMs} className="mb-hand">
+                {handText}
+              </Hand>
+            ) : null}
+          </div>
         </div>
       </div>
     </section>
   );
 }
 
-/** The serrated top edge: 8 px period, 4 px depth, a 1 px hair riding the teeth. */
+/**
+ * The serrated top edge: 8 px period, 4 px depth, a 1 px hair riding the teeth. The tile
+ * is anchored at the band's centre (`x="50%"`), so the teeth meet the two side edges
+ * symmetrically at any width instead of ending on a stub at the right.
+ */
 function Serration({ id }: { id: string }) {
   return (
     <svg className="mb-serr" aria-hidden="true" focusable="false" width="100%" height="5">
       <defs>
-        <pattern id={id} width="8" height="5" patternUnits="userSpaceOnUse">
+        <pattern id={id} x="50%" width="8" height="5" patternUnits="userSpaceOnUse">
           <path d="M0 4.5 L4 0.5 L8 4.5 V5 H0 Z" style={{ fill: 'var(--r-paper-hi)' }} />
           <path d="M0 4.5 L4 0.5 L8 4.5" style={{ fill: 'none', stroke: 'var(--r-hair)', strokeWidth: 1 }} />
         </pattern>
@@ -277,7 +440,9 @@ function Serration({ id }: { id: string }) {
 // ---------------------------------------------------------------------------
 
 /**
- * B1's composer field, typed over 2.0 s once the band opens, then `SIGNED`. Pass it as
+ * B1's composer field (§4.5's field, in the band): a `--r-paper-lo` well with a 1.5u
+ * `--r-ink` border and a 2u radius, a 2u `--r-violet` caret, the call typed over 2.0 s once
+ * the band opens, then `SIGNED` (§4.5: Stencil, `--r-stamp-violet`, rot −8°). Pass it as
  * B1's `children`: it takes the receipt line's slot, because the call IS B1's receipt and
  * both cannot fit under 40 % of 812 px. Text e.g. `LONG SOL · TP 153.70 · SL 136.62 · 24H`.
  */
@@ -292,73 +457,94 @@ export function MobileComposer({ text }: { text: string }) {
     groups.slice(cut).join(' · '),
   ].filter(Boolean);
   const lens = lines.map((l) => [...l].length);
+  const total = lens.reduce((a, b) => a + b, 0);
   const starts = lens.map((_, i) => lens.slice(0, i).reduce((a, b) => a + b, 0));
-  const step = MOBILE_TYPE_S / Math.max(lens.reduce((a, b) => a + b, 0), 1);
+  const step = MOBILE_TYPE_S / Math.max(total, 1);
   return (
-    <div className="mb-field" role="group" aria-label="Example call">
+    <div
+      className="mb-field"
+      role="group"
+      aria-label="Example call"
+      style={{ '--mb-step': `${step.toFixed(4)}s`, '--mb-type-at': `${TYPE_AT_S}s` } as CSSProperties}
+    >
       <span className="mb-sr">{text}</span>
       <span className="mb-field-t" aria-hidden="true">
         {lines.map((l, li) => (
           <span key={li} className="mb-field-l">
-            {[...l].map((g, i) => (
-              <span key={i} className="mb-ty" style={{ '--d': `${(TYPE_AT_S + (starts[li] + i) * step).toFixed(3)}s` } as CSSProperties}>
-                {g}
-              </span>
-            ))}
+            {[...l].map((g, i) => {
+              const k = starts[li] + i;
+              const cls = k === 0 ? 'mb-ty mb-ty-first' : k === total - 1 ? 'mb-ty mb-ty-last' : 'mb-ty';
+              return (
+                <span key={i} className={cls} style={{ '--d': `${(TYPE_AT_S + k * step).toFixed(3)}s` } as CSSProperties}>
+                  {g}
+                </span>
+              );
+            })}
           </span>
         ))}
       </span>
-      <span className="mb-stamp" style={{ '--d': `${(TYPE_AT_S + MOBILE_TYPE_S + 0.1).toFixed(2)}s` } as CSSProperties}>
-        <StampMark label="SIGNED" size="sm" seed="mobile-b1" />
+      <span className="mb-stamp mb-signed" style={{ '--d': `${(TYPE_AT_S + MOBILE_TYPE_S + 0.1).toFixed(2)}s` } as CSSProperties}>
+        <StampMark label="SIGNED" size="sm" />
       </span>
     </div>
   );
 }
 
 /**
- * B5's copy ticket: `10 · 25 · 50 · 100 USDC` with 100 taken, and the leverage thumb at 3×
- * on the `1× · 2× · 3× · 5× · 10×` ruler (§4.9, TakePanel's constants), then `COPIED`.
+ * B5's copy ticket (§4.9's anatomy, in the band): a carbon sheet with a perforated top edge
+ * and a `--r-canary` under-ply peeking 6u at the bottom-right; `10 · 25 · 50 · 100 USDC`
+ * with 100 taken by a hand tick; the leverage thumb sliding to 3× on the
+ * `1× · 2× · 3× · 5× · 10×` ruler (TakePanel's constants); the `BUILDER FEE · 5 BPS → CALLER`
+ * summary row under a dashed rule; then `COPIED` (§4.9: Stencil, `--r-stamp-violet`, −7°).
  */
 export function MobileTicket({
   presets = [10, 25, 50, 100],
   pick = 100,
   rungs = [1, 2, 3, 5, 10],
   lev = 3,
-}: { presets?: readonly number[]; pick?: number; rungs?: readonly number[]; lev?: number }) {
-  const step = MOBILE_TYPE_S / (presets.length + 2);
+  feeBps = 5,
+}: {
+  presets?: readonly number[];
+  pick?: number;
+  rungs?: readonly number[];
+  lev?: number;
+  feeBps?: number;
+}) {
   const at = rungs.indexOf(lev);
   return (
-    <div className="mb-ticket" role="group" aria-label={`Copy order: ${pick} USDC at ${lev}×`}>
+    <div
+      className="mb-ticket"
+      role="group"
+      aria-label={`Copy order: ${pick} USDC at ${lev}×. Builder fee ${feeBps} bps to the caller.`}
+    >
+      <span className="perf mb-perf" aria-hidden="true" />
       <span className="mb-chips" aria-hidden="true">
-        {presets.map((p, i) => (
-          <span
-            key={p}
-            className="mb-chip"
-            data-pick={p === pick ? '1' : undefined}
-            style={{ '--d': `${(TYPE_AT_S + i * step).toFixed(3)}s` } as CSSProperties}
-          >
-            {p}
+        {presets.map((p) => (
+          <span key={p} className="mb-chip" data-pick={p === pick ? '1' : undefined}>
+            <DotoNum value={p} size={11} burn={false} />
+            {p === pick ? <Glyph name="tick" className="mb-tick" /> : null}
           </span>
         ))}
         <span className="mb-chip-u">USDC</span>
       </span>
-      <span
-        className="mb-lev"
-        aria-hidden="true"
-        style={{
-          '--d': `${(TYPE_AT_S + presets.length * step).toFixed(3)}s`,
-          '--at': `${at / Math.max(rungs.length - 1, 1)}`,
-        } as CSSProperties}
-      >
-        <span className="mb-lev-k">LEV</span>
-        <span className="mb-lev-rail">
-          {rungs.map((r) => <span key={r} className="mb-lev-tick" />)}
-          <span className="mb-lev-thumb" />
+      {/* The summary row under §4.9's dashed rule: the leverage ruler, then the fee. */}
+      <span className="mb-sum" aria-hidden="true">
+        <span className="mb-lev" style={{ '--at': `${at / Math.max(rungs.length - 1, 1)}` } as CSSProperties}>
+          <span className="mb-lev-k">LEV</span>
+          <span className="mb-lev-rail">
+            {rungs.map((r) => <span key={r} className="mb-lev-tick" />)}
+            <span className="mb-lev-thumb" />
+          </span>
+          <span className="mb-lev-v"><DotoNum value={lev} unit="×" size={11} burn={false} /></span>
         </span>
-        <span className="mb-lev-v">{`${lev}×`}</span>
+        <span className="mb-fee">
+          <span className="mb-fee-k">BUILDER FEE</span>
+          <span className="mb-fee-v"><DotoNum value={feeBps} size={11} burn={false} /> BPS → CALLER</span>
+        </span>
       </span>
-      <span className="mb-stamp" style={{ '--d': `${(TYPE_AT_S + MOBILE_TYPE_S + 0.1).toFixed(2)}s` } as CSSProperties}>
-        <StampMark label="COPIED" size="sm" seed="mobile-b5" />
+      <span className="mb-stamp mb-copied" style={{ '--d': `${(TYPE_AT_S + MOBILE_TYPE_S + 0.1).toFixed(2)}s` } as CSSProperties}>
+        {/* seed → −7.00°, the §4.9 angle. */}
+        <StampMark label="COPIED" size="sm" seed="mobile-b5-5376" />
       </span>
     </div>
   );
@@ -368,24 +554,52 @@ export function MobileTicket({
 // styles — one sheet, hoisted and de-duplicated by React 19 (`href` + `precedence`)
 // ---------------------------------------------------------------------------
 
+const FEED_IN = feedLinear(8);
+const FEED_OUT = feedLinear(8, true);
+/** Close: the content leaves first (0 – 0.5 s), then the paper feeds down. */
+const CLOSE_FEED_AT_S = 0.5;
+const CLOSE_FEED_S = 0.5;
+
 /*
- * Timeline of the 1.4 s reveal (open). `off` runs every transition back; the closing
- * delays are mirrored (1.4 − delay − duration) so the content leaves first and the paper
- * feeds down last, which is the reveal reversed rather than a second animation.
+ * Timeline, open (data-open 0 → 1):
  *
- *   paper feeds up     0.00 – 0.50   ink
- *   eyebrow            0.25 – 0.55   pen
- *   title burns        0.35 – 1.25   Burn's own 0.4 s per glyph on a 0.05 s stagger
- *   body               0.55 – 0.90   pen
- *   receipt prints     0.75 – 1.15   pen, left to right
- *   CTA                0.90 – 1.20   pen
- *   marginalia         1.00 – 1.40   the Hand wipe
- *   typing (B1, B5)    0.75 – 2.75   2.0 s, then the stamp at 2.85
+ *   paper feeds up        0.00 – 0.56   feed(8), already printed: body + CTA ride up
+ *   title burns           0.10 – 0.95   Burn's 0.4 s per glyph on a 0.05 s stagger
+ *   eyebrow numeral       0.45 – 0.80   drawn on (dashoffset), pen
+ *   eyebrow words         0.50 – ≤1.35  the Caller's wipe, 0.06 s/glyph, capped to the reveal
+ *   receipt line          0.60 – ≤1.40  typed on, 0.03 s/glyph, stepped
+ *   B4 outcome stamp      1.40          slam (§4.8: after the result has printed)
+ *   Auditor's note        1.40 – …      0.06 s/glyph with the pen tip (§6)
+ *   typing (B1, B5)       0.75 – 2.75   2.0 s, then the stamp at 2.85
+ *
+ * Close (1 → 0): note un-writes 0–0.2, stamps lift 0–0.15, CTA 0.1–0.3, receipt and
+ * body un-burn 0.15–0.4, title un-burns 0.2–0.5, eyebrow 0.25–0.45, paper feeds down
+ * 0.5–1.0 on the time-reversed feed(8); hidden at 1.0.
  */
 const BAND_CSS = `
 .mb {
-  --r-k: var(--r-um);
-  --mb-x: calc(16 * var(--r-um));
+  /* THE UNIT, bounded locally (see the header) and the §9.1 roles redeclared on it. */
+  --r-um: min(calc(100vw / 390), calc(100lvh / 844));
+  --r-k: max(var(--r-um), calc(44px / 48));
+  --r-fs-eyebrow-num: max(calc(28 * var(--r-um)), 24px);
+  --r-fs-beat-title: max(calc(40 * var(--r-um)), 34px);
+  --r-fs-body: max(calc(16 * var(--r-um)), 15px);
+  --r-fs-receipt: max(calc(13 * var(--r-um)), 12px);
+  --r-fs-label: max(calc(11 * var(--r-um)), 11px);
+  --r-fs-field: max(calc(15 * var(--r-um)), 14px);
+  --r-fs-eyebrow: max(calc(24 * var(--r-um)), 22px);
+  --r-fs-hand: max(calc(27 * var(--r-um)), 26px);
+  --r-fs-stamp: max(calc(26 * var(--r-um)), 24px);
+  --r-fs-stamp-sm: max(calc(22 * var(--r-um)), 20px);
+  /* §5.4's space scale in u_m. */
+  --s1: calc(4 * var(--r-um));
+  --s2: calc(8 * var(--r-um));
+  --s3: calc(12 * var(--r-um));
+  --s4: calc(16 * var(--r-um));
+  --s5: calc(24 * var(--r-um));
+  /* Every beat lands its serrated edge on the same line (the tallest beat, measured). */
+  --mb-minh: calc(318 * var(--r-um));
+
   position: fixed;
   left: 0;
   right: 0;
@@ -393,49 +607,65 @@ const BAND_CSS = `
   z-index: 40;
   display: flex;
   flex-direction: column;
+  max-height: 40dvh;
   color: var(--r-ink);
   transform: translate3d(0, calc(100% + 2px), 0);
   visibility: hidden;
   transition:
-    transform 0.5s var(--r-ease-toss) 0.9s,
-    visibility 0s linear 1.4s;
+    transform ${CLOSE_FEED_S}s ${FEED_OUT} ${CLOSE_FEED_AT_S}s,
+    visibility 0s linear ${CLOSE_FEED_AT_S + CLOSE_FEED_S}s;
 }
 .mb[data-open="1"] {
   transform: translate3d(0, 0, 0);
   visibility: visible;
   transition:
-    transform 0.5s var(--r-ease-ink) 0s,
+    transform ${FEED_S}s ${FEED_IN} 0s,
     visibility 0s linear 0s;
 }
 .mb-serr { display: block; flex: none; width: 100%; height: 5px; margin-bottom: -1px; }
 .mb-sheet {
+  flex: 0 1 auto;
+  min-height: min(var(--mb-minh), calc(40dvh - 4px));
+  display: flex;
+  flex-direction: column;
+  /* The last guard: if the content ever exceeds the cap, it overflows at the TOP, so the
+     CTA is never what is cut. */
+  justify-content: flex-end;
+  overflow: clip;
   background: var(--r-paper-hi);
-  padding: 10px var(--mb-x) max(14px, env(safe-area-inset-bottom));
-  padding-left: max(var(--mb-x), env(safe-area-inset-left));
-  padding-right: max(var(--mb-x), env(safe-area-inset-right));
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  row-gap: 0;
+  padding: var(--s2) var(--s4) max(var(--s3), env(safe-area-inset-bottom));
+  padding-left: max(var(--s4), env(safe-area-inset-left));
+  padding-right: max(var(--s4), env(safe-area-inset-right));
+}
+.mb-col {
+  flex: 1 0 auto;
+  display: flex;
+  flex-direction: column;
+  width: min(100%, max(calc(358 * var(--r-um)), 560px));
+  margin-inline: auto;
 }
 .mb-sr {
   position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; border: 0;
   overflow: hidden; clip-path: inset(50%); white-space: nowrap;
 }
 
-/* eyebrow */
+/* eyebrow — the circled numeral (a hand MARK) and the Caller's ballpoint phrase (§4.4) */
 .mb-eyebrow {
-  margin: 0 0 6px;
+  margin: 0 0 var(--s1);
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--s2);
   color: var(--r-violet);
-  min-height: calc(var(--r-fs-eyebrow-num) * 1.0);
+  min-height: var(--r-fs-eyebrow-num);
 }
 .mb-num { flex: none; width: var(--r-fs-eyebrow-num); height: var(--r-fs-eyebrow-num); color: var(--r-violet); }
+.mb-num path { stroke-dasharray: 1; }
 .mb-eyebrow-t {
+  display: inline-block;
   font-family: var(--r-ff-hand), cursive;
   font-size: var(--r-fs-eyebrow);
   line-height: 1.05;
+  rotate: -2deg;
   -webkit-text-stroke: 0.012em currentColor;
 }
 
@@ -444,6 +674,7 @@ const BAND_CSS = `
   --r-content-w: calc(358 * var(--r-um));
   --n: 10;
   --r-title-fit: calc(var(--r-content-w) / (0.62 * var(--n)));
+  position: relative;
   margin: 0;
   font-weight: inherit;
   font-size: max(min(var(--r-fs-beat-title), var(--r-title-fit)), 34px);
@@ -452,10 +683,17 @@ const BAND_CSS = `
 }
 .mb-tl { display: block; white-space: nowrap; }
 .mb-tl .r-burn { line-height: inherit; }
+/* B4's outcome stamp, seated right of the title's second line (§4.8). */
+.mb-outcome {
+  position: absolute;
+  right: 0;
+  bottom: 0.08em;
+  line-height: 1;
+}
 
 /* body — Newsreader, two lines at most */
 .mb-body {
-  margin: 8px 0 0;
+  margin: var(--s2) 0 0;
   font-family: var(--r-ff-news), Georgia, serif;
   font-size: var(--r-fs-body);
   line-height: 1.30;
@@ -468,12 +706,12 @@ const BAND_CSS = `
   max-width: 34em;
 }
 
-/* the one receipt line — Martian, a dotted leader between label and value */
+/* the one receipt line — Martian, a dotted leader between label and value (§4.4) */
 .mb-rcpt {
-  margin: 8px 0 0;
+  margin: var(--s2) 0 0;
   display: flex;
   align-items: baseline;
-  gap: 6px;
+  gap: var(--s2);
   font-family: var(--r-ff-mono), ui-monospace, monospace;
   font-size: var(--r-fs-receipt);
   line-height: 1.71;
@@ -485,45 +723,50 @@ const BAND_CSS = `
 .mb-rcpt-l, .mb-rcpt-v { flex: none; }
 .mb-rcpt-lead {
   flex: 1 1 auto;
-  min-width: 12px;
-  height: 1px;
+  min-width: var(--s3);
+  height: 2px;
   align-self: center;
   margin-top: 0.35em;
-  background-image: radial-gradient(circle, var(--r-ink-3) 0.6px, transparent 0.9px);
-  background-size: 4px 1px;
+  /* r-lead: 1.5u dots at a 4u pitch, --r-rule (§4.4) */
+  background-image: radial-gradient(circle, var(--r-ink-3) 0.75px, transparent 1.05px);
+  background-size: max(calc(4 * var(--r-um)), 4px) 2px;
   background-repeat: repeat-x;
 }
+.mb .mb-num-v, .mb .mb-ticket .r-num { font-size: inherit; letter-spacing: inherit; }
 
-/* CTA row: the button, and the one line of marginalia beside it (above it when it
-   cannot fit beside — wrap-reverse — never on a second line of its own text) */
+/* CTA row: the button, and the Auditor's one line right-aligned on the same margin on every
+   beat — beside the button when it fits, above it when it cannot (wrap-reverse) */
 .mb-cta {
-  margin: 10px 0 0;
+  margin-top: auto;
+  padding-top: var(--s2);
   display: flex;
   flex-wrap: wrap-reverse;
   align-items: center;
-  column-gap: 14px;
-  row-gap: 2px;
+  column-gap: var(--s3);
+  row-gap: var(--s3);
 }
 .mb-btn { flex: none; }
 .mb .r-hand.mb-hand {
-  color: var(--r-graphite);
+  /* §9.1: never below max(27u_m, 26px) on a phone, so the Auditor's 0.92× is not applied
+     here; his other three differences (graphite, +2°, no stroke) are the voice. */
   font-size: var(--r-fs-hand);
   line-height: 1.1;
   white-space: nowrap;
-  rotate: -2deg;
+  margin-left: auto;
   max-width: 100%;
 }
 
-/* B1 composer field / B5 ticket: the receipt slot's stand-ins */
-.mb-field, .mb-ticket {
+/* B1 composer field — §4.5's well */
+.mb-field {
   position: relative;
-  margin: 8px 0 0;
-  min-height: calc(var(--r-fs-field) * 1.3 + 14px);
+  margin: var(--s2) 0 0;
   display: flex;
   align-items: center;
-  border: 1px solid var(--r-ink);
-  background: var(--r-paper);
-  padding: 6px 10px;
+  min-height: calc(var(--r-fs-field) * 1.3 * 2 + 2 * var(--s2));
+  padding: var(--s2) var(--s3);
+  background: var(--r-paper-lo);
+  border: calc(1.5 * var(--r-um)) solid var(--r-ink);
+  border-radius: calc(2 * var(--r-um));
   font-family: var(--r-ff-mono), ui-monospace, monospace;
   color: var(--r-ink);
 }
@@ -533,103 +776,174 @@ const BAND_CSS = `
   white-space: pre;
 }
 .mb-field-l { display: block; }
+.mb-ty { position: relative; }
+/* The caret: a 2u --r-violet bar (§4.5) after the glyph just typed; blinking at 1.0 s wall
+   clock before the first glyph and after the last (§5.5 allows the caret). */
+.mb-ty::after, .mb-ty-first::before {
+  content: '';
+  position: absolute;
+  top: 0.12em;
+  bottom: 0.08em;
+  width: calc(2 * var(--r-um));
+  background: var(--r-violet);
+  opacity: 0;
+  pointer-events: none;
+}
+.mb-ty::after { right: calc(-1.5 * var(--r-um)); }
+.mb-ty-first::before { left: calc(-1.5 * var(--r-um)); }
+
+/* B5 copy ticket — §4.9's carbon sheet */
 .mb-ticket {
+  position: relative;
+  margin: var(--s2) calc(6 * var(--r-um)) var(--s1) 0;
+  display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 6px;
-  padding-top: 8px;
-  padding-bottom: 8px;
+  gap: var(--s2);
+  padding: var(--s2) var(--s3);
+  background: color-mix(in srgb, var(--r-ply-white) 90%, var(--r-carbon) 10%);
+  border: 1px solid var(--r-hair-2);
+  border-top: 0;
+  /* the canary under-ply, peeking 6u at the bottom-right */
+  box-shadow:
+    calc(6 * var(--r-um)) calc(6 * var(--r-um)) 0 -1px var(--r-canary),
+    calc(6 * var(--r-um)) calc(6 * var(--r-um)) 0 0 var(--r-hair-2);
+  font-family: var(--r-ff-mono), ui-monospace, monospace;
   font-size: var(--r-fs-label);
+  line-height: 1.45;
+  color: var(--r-ink);
 }
-.mb-chips { display: flex; align-items: center; gap: 4px; }
+.mb-perf { position: absolute; left: 0; right: 0; top: calc(-2px); }
+.mb-chips { display: flex; align-items: center; gap: var(--s1); }
 .mb-chip {
-  min-width: 30px;
-  padding: 3px 5px;
+  position: relative;
+  min-width: calc(34 * var(--r-um));
+  padding: calc(3 * var(--r-um)) var(--s1);
   text-align: center;
   border: 1px solid var(--r-rule);
-  line-height: 1.45;
+  background: var(--r-paper-hi);
 }
-.mb-chip[data-pick="1"] { border-color: var(--r-ink); }
-.mb-chip-u { margin-left: 4px; color: var(--r-ink-3); }
-.mb-lev { display: flex; align-items: center; gap: 8px; min-height: 22px; }
+.mb-chip[data-pick="1"] { border: calc(1.5 * var(--r-um)) solid var(--r-ink); }
+.mb-tick {
+  position: absolute;
+  right: calc(-0.4 * max(calc(22 * var(--r-um)), 18px));
+  top: calc(-0.5 * max(calc(22 * var(--r-um)), 18px));
+  width: max(calc(22 * var(--r-um)), 18px);
+  height: max(calc(22 * var(--r-um)), 18px);
+  color: var(--r-violet);
+}
+.mb-tick path { stroke-dasharray: 1; stroke-width: 2.2; }
+.mb-chip-u { margin-left: var(--s1); color: var(--r-ink-3); }
+.mb-sum {
+  align-self: stretch;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s3);
+  padding-top: var(--s1);
+  /* §4.9: the summary row sits under a dashed --r-rule */
+  background: repeating-linear-gradient(to right, var(--r-rule) 0 3px, transparent 3px 6px) top / 100% 1px no-repeat;
+}
+.mb-lev { --mb-rail: calc(52 * var(--r-um)); display: flex; align-items: center; gap: calc(6 * var(--r-um)); min-height: calc(18 * var(--r-um)); white-space: nowrap; }
 .mb-lev-k { color: var(--r-ink-3); }
 .mb-lev-rail {
   position: relative;
-  width: 64px;
-  height: 10px;
+  width: var(--mb-rail);
+  height: calc(10 * var(--r-um));
   display: flex;
   justify-content: space-between;
   align-items: center;
   background: linear-gradient(var(--r-ink-3), var(--r-ink-3)) center / 100% 1px no-repeat;
 }
-.mb-lev-tick { width: 1px; height: 7px; background: var(--r-ink-3); }
+.mb-lev-tick { width: 1px; height: max(calc(7 * var(--r-um)), 6px); background: var(--r-ink-3); }
 .mb-lev-thumb {
   position: absolute;
   top: 50%;
   left: 0;
-  width: 12px;
-  height: 12px;
-  margin: -6px 0 0 -6px;
+  --mb-th: max(calc(12 * var(--r-um)), 10px);
+  width: var(--mb-th);
+  height: var(--mb-th);
+  margin: calc(-0.5 * var(--mb-th)) 0 0 calc(-0.5 * var(--mb-th));
   border: 1.5px solid var(--r-ink);
   border-radius: 999px;
   background: var(--r-paper-hi);
 }
-.mb-lev-v { min-width: 2.2em; }
-.mb-stamp {
-  position: absolute;
-  right: 10px;
-  bottom: 6px;
-}
+.mb-lev-v { min-width: 1.6em; }
+.mb-fee { display: flex; gap: calc(6 * var(--r-um)); white-space: nowrap; }
+.mb-fee-k { color: var(--r-ink-3); }
+.mb-fee-v { color: var(--r-ink); }
+.mb-stamp { position: absolute; line-height: 1; }
+.mb-signed { right: var(--s3); top: 50%; translate: 0 -50%; }
+.mb-copied { right: var(--s3); top: var(--s2); }
 
 
-/* ---- the reveal: closed state, then the open transitions ------------------------ */
-.mb .mb-eyebrow,
-.mb .mb-body,
-.mb .mb-cta { opacity: 0; }
-.mb .mb-body { translate: 0 6px; }
-.mb .mb-rcpt { clip-path: inset(0 100% 0 0); }
+/* ---- the reveal: closed state, with the CLOSING transitions ------------------------- */
 .mb[data-open="0"] .r-burn-g { font-weight: 120; color: var(--r-preheat); }
+.mb[data-open="0"] .mb-tl .r-burn-g { transition-duration: 0.3s; transition-delay: 0.2s !important; }
 .mb .mb-tl .r-dp { transition: background-color 0.4s var(--r-ease-pen) var(--dp-d, 0s); }
-.mb[data-open="0"] .mb-tl .r-dp { background-color: var(--r-preheat); }
-.mb[data-open="0"] .r-hand.mb-hand .r-hand-wipe { clip-path: inset(0 100% 0 0); }
-.mb .mb-ty, .mb .mb-chip, .mb .mb-chip-u { opacity: 0; }
-.mb .mb-lev { opacity: 0; }
-.mb .mb-lev-thumb { translate: 0 0; }
-.mb .mb-chip[data-pick="1"] { background: transparent; color: var(--r-ink); }
-.mb .mb-stamp { opacity: 0; scale: 1.35; }
+.mb[data-open="0"] .mb-tl .r-dp { background-color: var(--r-preheat); transition-delay: 0.2s; }
 
-.mb .mb-eyebrow { transition: opacity 0.3s var(--r-ease-pen) 0.85s; }
-.mb .mb-body { transition: opacity 0.35s var(--r-ease-pen) 0.5s, translate 0.35s var(--r-ease-pen) 0.5s; }
-.mb .mb-rcpt { transition: clip-path 0.4s var(--r-ease-pen) 0.25s; }
-.mb .mb-cta { transition: opacity 0.3s var(--r-ease-pen) 0.2s; }
-.mb .r-hand.mb-hand .r-hand-wipe { transition: clip-path 0.4s var(--r-ease-pen) 0s; }
-.mb .mb-ty, .mb .mb-chip, .mb .mb-chip-u, .mb .mb-lev, .mb .mb-stamp { transition: opacity 0.15s linear 0s, scale 0.15s linear 0s; }
-.mb .mb-chip[data-pick="1"] { transition: background-color 0.15s linear 0s, color 0.15s linear 0s; }
+.mb .mb-num path { stroke-dashoffset: 1.06; transition: stroke-dashoffset 0.2s var(--r-ease-pen) 0.25s; }
+.mb .mb-eyebrow-t { clip-path: inset(-0.2em 100% -0.3em -0.1em); transition: clip-path 0.2s var(--r-ease-pen) 0.25s; }
+.mb .mb-body { color: var(--r-preheat); transition: color 0.25s var(--r-ease-pen) 0.15s; }
+.mb .mb-rcpt { clip-path: inset(-2px 100% -2px 0); transition: clip-path 0.25s var(--r-ease-pen) 0.15s; }
+.mb .mb-cta { opacity: 0; transition: opacity 0.2s var(--r-ease-pen) 0.1s; }
+.mb[data-open="0"] .r-hand.mb-hand .r-hand-wipe { clip-path: inset(-0.3em 100% -0.3em -0.3em); transition: clip-path 0.2s var(--r-ease-pen) 0s; }
+.mb[data-open="0"] .r-hand.mb-hand .r-hand-tip { left: 0; transition: none; }
+.mb .mb-stamp { opacity: 0; scale: 1.35; transition: opacity 0.15s linear 0s, scale 0.15s linear 0s; }
+.mb .mb-ty { opacity: 0; transition: opacity 0.15s linear 0.1s; }
+.mb .mb-chip[data-pick="1"] .mb-tick path { stroke-dashoffset: 1.06; transition: stroke-dashoffset 0.15s linear 0s; }
+.mb .mb-lev-thumb { translate: 0 0; transition: translate 0.2s var(--r-ease-pen) 0s; }
 
-.mb[data-open="1"] .mb-eyebrow { opacity: 1; transition-delay: 0.25s; }
-.mb[data-open="1"] .mb-body { opacity: 1; translate: 0 0; transition-delay: 0.55s; }
-.mb[data-open="1"] .mb-rcpt { clip-path: inset(0 0 0 0); transition-delay: 0.75s; }
-.mb[data-open="1"] .mb-cta { opacity: 1; transition-delay: 0.9s; }
-.mb[data-open="1"] .r-hand.mb-hand .r-hand-wipe { transition-delay: 1.0s; }
-.mb[data-open="1"] .mb-ty,
-.mb[data-open="1"] .mb-chip,
-.mb[data-open="1"] .mb-chip-u { opacity: 1; transition: opacity 0s linear var(--d, 0s); }
-.mb[data-open="1"] .mb-chip-u { transition-delay: calc(0.75s + 4 * 0.333s); }
-.mb[data-open="1"] .mb-chip[data-pick="1"] {
-  background: var(--r-ink);
-  color: var(--r-paper-hi);
-  transition: opacity 0s linear var(--d, 0s), background-color 0.12s linear 2.6s, color 0.12s linear 2.6s;
+/* ---- open ---------------------------------------------------------------------------- */
+.mb[data-open="1"] .mb-num path { stroke-dashoffset: 0; transition: stroke-dashoffset 0.35s var(--r-ease-pen) 0.45s; }
+.mb[data-open="1"] .mb-eyebrow-t {
+  clip-path: inset(-0.2em -0.2em -0.3em -0.1em);
+  transition: clip-path var(--mb-eb-dur) var(--r-ease-pen) ${EYEBROW_AT_S}s;
 }
-.mb[data-open="1"] .mb-lev { opacity: 1; transition: opacity 0.2s linear var(--d, 0s); }
-.mb[data-open="1"] .mb-lev-thumb {
-  translate: calc(var(--at, 0) * 64px) 0;
-  transition: translate 0.6s var(--r-ease-pen) 2.05s;
+/* body and CTA are printed on the paper and ride up with it */
+.mb[data-open="1"] .mb-body { color: var(--r-ink-2); transition: color 0s linear 0s; }
+.mb[data-open="1"] .mb-cta { opacity: 1; transition: opacity 0s linear 0s; }
+.mb[data-open="1"] .mb-rcpt {
+  clip-path: inset(-2px 0 -2px 0);
+  transition: clip-path var(--mb-rcpt-dur) steps(var(--mb-rcpt-n), end) ${RCPT_AT_S}s;
+}
+.mb[data-open="1"] .r-hand.mb-hand .r-hand-wipe {
+  clip-path: inset(-0.3em -0.3em -0.3em -0.3em);
+  transition: clip-path var(--r-hand-dur) var(--r-ease-pen) ${HAND_AT_S}s;
+}
+.mb[data-open="1"] .r-hand.mb-hand .r-hand-tip {
+  left: 100%;
+  transition: left var(--r-hand-dur) var(--r-ease-pen) ${HAND_AT_S}s;
+  animation:
+    mb-on var(--r-hand-dur) linear ${HAND_AT_S}s 1,
+    mb-fade 0.2s linear var(--mb-hand-end) 1;
 }
 .mb[data-open="1"] .mb-stamp {
   opacity: 1;
   scale: 1;
   transition: opacity 0.06s linear var(--d, 0s), scale 0.18s var(--r-ease-slam) var(--d, 0s);
 }
+.mb[data-open="1"] .mb-ty { opacity: 1; transition: opacity 0s linear var(--d, 0s); }
+.mb[data-open="1"] .mb-ty::after { animation: mb-on var(--mb-step) linear var(--d) 1; }
+.mb[data-open="1"] .mb-ty-first::before { animation: mb-blink var(--mb-type-at) steps(1, end) 0s 1; }
+.mb[data-open="1"] .mb-ty-last::after {
+  animation:
+    mb-on var(--mb-step) linear var(--d) 1,
+    mb-blink 1s steps(1, end) calc(var(--d) + var(--mb-step)) infinite;
+}
+/* B5: the reader's choices land on the printed ticket — 100 ticked, the thumb to 3× */
+.mb[data-open="1"] .mb-chip[data-pick="1"] .mb-tick path {
+  stroke-dashoffset: 0;
+  transition: stroke-dashoffset 0.35s var(--r-ease-pen) ${(TYPE_AT_S + 0.3).toFixed(2)}s;
+}
+.mb[data-open="1"] .mb-lev-thumb {
+  translate: calc(var(--at, 0) * var(--mb-rail)) 0;
+  transition: translate 0.6s var(--r-ease-pen) ${(TYPE_AT_S + 0.9).toFixed(2)}s;
+}
+@keyframes mb-on { from { opacity: 1; } to { opacity: 1; } }
+@keyframes mb-fade { from { opacity: 1; } to { opacity: 0; } }
+@keyframes mb-blink { 0% { opacity: 1; } 50% { opacity: 0; } }
 
 /* ---- reduced motion (§9.2): a 0.2 s fade, everything already in its end state ------ */
 .mb[data-motion="reduced"] {
@@ -643,20 +957,20 @@ const BAND_CSS = `
 }
 .mb[data-motion="reduced"] *,
 .mb[data-motion="reduced"] *::before,
-.mb[data-motion="reduced"] *::after { transition: none !important; }
-.mb[data-motion="reduced"] .mb-eyebrow,
-.mb[data-motion="reduced"] .mb-body,
+.mb[data-motion="reduced"] *::after { transition: none !important; animation: none !important; }
 .mb[data-motion="reduced"] .mb-cta,
 .mb[data-motion="reduced"] .mb-ty,
-.mb[data-motion="reduced"] .mb-chip,
-.mb[data-motion="reduced"] .mb-chip-u,
-.mb[data-motion="reduced"] .mb-lev,
-.mb[data-motion="reduced"] .mb-stamp { opacity: 1; translate: none; scale: 1; }
+.mb[data-motion="reduced"] .mb-stamp { opacity: 1; scale: 1; }
+.mb[data-motion="reduced"] .mb-body { color: var(--r-ink-2); }
 .mb[data-motion="reduced"] .mb-rcpt,
+.mb[data-motion="reduced"] .mb-eyebrow-t,
 .mb[data-motion="reduced"] .r-hand.mb-hand .r-hand-wipe { clip-path: none; }
+.mb[data-motion="reduced"] .r-hand.mb-hand .r-hand-tip { opacity: 0; }
+.mb[data-motion="reduced"] .mb-num path,
+.mb[data-motion="reduced"] .mb-tick path { stroke-dashoffset: 0; }
 .mb[data-motion="reduced"] .r-burn-g { font-weight: inherit; color: inherit; }
-.mb[data-motion="reduced"] .mb-chip[data-pick="1"] { background: var(--r-ink); color: var(--r-paper-hi); }
-.mb[data-motion="reduced"] .mb-lev-thumb { translate: calc(var(--at, 0) * 64px) 0; }
+.mb[data-motion="reduced"] .mb-tl .r-dp { background-color: currentColor; }
+.mb[data-motion="reduced"] .mb-lev-thumb { translate: calc(var(--at, 0) * var(--mb-rail)) 0; }
 @media (prefers-reduced-motion: reduce) {
   .mb { transform: none; opacity: 0; transition: opacity 0.2s linear 0s, visibility 0s linear 0.2s; }
   .mb[data-open="1"] { opacity: 1; transition: opacity 0.2s linear 0s, visibility 0s linear 0s; }
@@ -668,13 +982,44 @@ const BAND_CSS = `
    ≤ 700 px (toolbars showing, ~664): no body — §9.1's "two lines maximum" admits zero,
    and the title, receipt line and CTA still carry the beat. ---------------------------- */
 @media (max-height: 760px) {
-  .mb-sheet { padding-top: 8px; }
-  .mb-body { -webkit-line-clamp: 1; line-clamp: 1; margin-top: 6px; }
-  .mb-eyebrow { margin-bottom: 4px; }
-  .mb-rcpt, .mb-field, .mb-ticket { margin-top: 6px; }
-  .mb-cta { margin-top: 8px; }
+  .mb { --mb-minh: calc(303 * var(--r-um)); }
+  .mb-sheet { padding-top: var(--s2); }
+  .mb-body { -webkit-line-clamp: 1; line-clamp: 1; }
+  .mb-eyebrow { margin-bottom: var(--s1); }
 }
 @media (max-height: 700px) {
+  .mb { --mb-minh: calc(294 * var(--r-um)); }
   .mb-body { display: none; }
+}
+
+/* ---- a phone held sideways (≤ 500 px tall): 40 % is ~156 px. The eyebrow, the body and
+   the note go; the title and the CTA share one row, the receipt line (or the composer /
+   ticket, flattened to one line) runs under them. ------------------------------------- */
+@media (orientation: landscape) and (max-height: 500px) {
+  .mb { --mb-minh: 0px; }
+  /* u_m is ~0.46 px here, so the gaps take px floors: the scale's 8 / 12 / 24. */
+  .mb-sheet { padding-top: 8px; padding-bottom: max(12px, env(safe-area-inset-bottom)); }
+  .mb-col {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: "ti ct" "rc rc";
+    column-gap: 24px;
+    row-gap: 4px;
+    align-items: center;
+    width: min(100%, 720px);
+  }
+  .mb-eyebrow, .mb-body, .mb .r-hand.mb-hand { display: none; }
+  .mb-title { grid-area: ti; }
+  .mb-cta { grid-area: ct; margin: 0; padding: 0; }
+  .mb-rcpt, .mb-field, .mb-ticket { grid-area: rc; }
+  .mb-field { min-height: 0; margin-top: 4px; padding: 4px 12px; border-width: 1.5px; border-radius: 2px; }
+  .mb-field-l { display: inline; }
+  .mb-field-l + .mb-field-l::before { content: ' '; }
+  .mb-ticket { flex-direction: row; flex-wrap: wrap; align-items: center; column-gap: 24px; margin: 4px 6px 6px 0; padding: 8px 12px; box-shadow: 6px 6px 0 -1px var(--r-canary), 6px 6px 0 0 var(--r-hair-2); }
+  .mb-sum { align-self: auto; padding-top: 0; background: none; gap: 24px; }
+  .mb-chips, .mb-fee { gap: 4px; }
+  .mb-chip { min-width: 34px; padding: 2px 4px; }
+  .mb-lev { --mb-rail: 52px; gap: 6px; }
+  .mb-copied { top: 50%; translate: 0 -50%; }
 }
 `;
