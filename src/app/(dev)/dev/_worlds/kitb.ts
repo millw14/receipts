@@ -101,6 +101,28 @@ export default function createWorld(opts: WorldOpts): World {
   const parkedKey = q.get('key');
   const parked = parkedKey && parkedKey in KEYS ? (parkedKey as keyof typeof KEYS) : null;
 
+  /**
+   * `?T=` IS PINNED HERE, for the same reason `?key=` is read here: the page does not make it
+   * stick. `/dev/stage` applies the query T once, at build time, and then subscribes its
+   * ladder stand-in to `raf` at priority 0. That subscriber's `lastV` starts as `NaN`, so its
+   * FIRST tick always passes the `V === lastV` early-out, reads `window.scrollY` (0 on a
+   * freshly loaded shot page), and calls `world.setTime(ladder.at(0).T)` — which is T 0. The
+   * one-shot `?T=` is therefore overwritten before the first rendered frame, for every world,
+   * not only this one. Measured: `?world=kitb&key=K7&T=48.6` posed the props at T 0 (gate
+   * flat, candles unpopped, ribbons down) while the HUD read `T 0.00`.
+   *
+   * Every acceptance shot in BUILD-PLAN §5's kitB row is a `&key=…&T=…` pair, so without this
+   * pin they would all photograph T 0. `page.tsx` is `core`'s file and this one is mine, so
+   * the pin lives here and the finding goes to REQUESTS rather than into an edit across the
+   * line. With no `T` in the query `setTime` behaves normally and the scroll drives the world.
+   */
+  const pinnedT = ((): number | null => {
+    const raw = q.get('T');
+    if (raw === null) return null;
+    const v = Number(raw);
+    return Number.isFinite(v) ? v : null;
+  })();
+
   const m = createMats();
   attachInkTextures();
 
@@ -227,8 +249,34 @@ export default function createWorld(opts: WorldOpts): World {
     gate.setRaise(p.gateRaise);
     board.setRaise(p.boardRaise);
     board.setLock(p.lock);
+    /**
+     * CLEARING THE FRAME MEANS CLEARING IT. §4.8 asserts that folding the gate and the board
+     * flat at T 27.0–27.6 leaves "no gate and no board pixels anywhere in the K4 or M4 hole".
+     * Folding alone does not do that: §1.3 says the flat state renders as 4 cm die-cut card,
+     * and K4 looks down the road from x −175, so a card lying at z 26 (gate) or z 28.8
+     * (board) lands at fx .26 and fx .29 — inside the hole, where its 1.1 px outline and a
+     * sliver of its face are visible. Measured in this harness's own K4 shot before this line
+     * existed. The two sentences only agree if the props are HIDDEN after the second fold, so
+     * that is what this world does, from T 27.0 on and only while the raise is back at 0.
+     * Before beat 2 the same props are flat and must stay VISIBLE — that card is §1.3's hero
+     * reading — so the rule is gated on T, not on the raise alone.
+     */
+    const cleared = T >= 27.0;
+    gate.root.visible = !(cleared && p.gateRaise <= 0);
+    board.root.visible = !(cleared && p.boardRaise <= 0);
     stamp.setDrop(p.drop);
     stamp.setSquash(p.squash);
+    /**
+     * THE STAMP GOES WHERE THE BEAM GOES. §1.3: the stamp "hangs from the beam on a
+     * telescoping rod"; §4.8 folds the gate flat at T 27.0–27.6 so "no gate pixels appear at
+     * K4 or M4". Nothing in §1.3 or §4.8 says what becomes of the thing hanging off the beam,
+     * and the frozen `StampProp` is `setDrop`/`setSquash` only — it has no raise and no
+     * visibility channel. Shot and looked at: with the gate flat at T 31.8 the stamp was still
+     * in the K4 hole at fx .26, its die at y 5.5 and its rod climbing to a beam 15 m up that
+     * was no longer there. A prop's composition is the WORLD's call, so this world hides it
+     * with the gate; the contract gap goes to REQUESTS rather than into another owner's file.
+     */
+    stamp.root.visible = p.gateRaise > 0;
     plumb.setDrop(p.plumbK, p.swing);
     finishTapes.setRaise(p.ribbonRaise);
     finishTapes.setSnap(p.snap);
@@ -279,7 +327,7 @@ export default function createWorld(opts: WorldOpts): World {
 
       fitShadow();
       if (parked) rig.setKey(parked);
-      applyPose(poseT);
+      applyPose(pinnedT ?? poseT);
 
       if (typeof window !== 'undefined') {
         globalThis.THREE = THREE;
@@ -289,9 +337,10 @@ export default function createWorld(opts: WorldOpts): World {
 
     /** Pure in T. With `?key=` the rig stays parked and only the props move. */
     setTime(T: number) {
-      applyPose(T);
+      const t = pinnedT ?? T;
+      applyPose(t);
       if (parked) rig.setKey(parked);
-      else rig.setTime(T, mode);
+      else rig.setTime(t, mode);
       fitShadow();
     },
 
