@@ -1,0 +1,828 @@
+'use client';
+/**
+ * src/intro/SpikeCard.tsx — the proof card at the receipt spike. Owner `domC`. DESIGN §4.11.
+ *
+ * A `--r-paper-hi` receipt that feeds DOWN out of a `--r-violet-deep` slot bar at the top edge
+ * of the 40-cell `textL` panel, carries the proof copy, and is torn off UPWARD at the end of
+ * chapter `7b`. Below it the Auditor writes "ok. that's actually checkable." in graphite and
+ * draws a pencil leader whose arrow-hook tip is the LIVE projection of `spikeTop`.
+ *
+ * ONE PAUSED TIMELINE, SCRUBBED BY `7b`'s p (DESIGN §3.6, §4.4 "Binding"). Every motion on this
+ * card — the feed, the settle, the ink developing, the write-on, the leader, the tear — is a
+ * position on that timeline, which runs 0 → 1 over the chapter, so the timeline's time IS the
+ * chapter's p. The V numbers DESIGN §4.11 prints are desktop V; `p7b()` converts them through
+ * the ladder's own `7b` row, so on the mobile ladder (1.2 V instead of 1.6 V) the same beats land
+ * at the same p and nothing here repeats a ladder number.
+ *
+ * THE LEADER IS NEVER REACT STATE. `useAnchor('spikeTop', …)` writes the path's `d` directly
+ * (§3.6 rule 3). `spikeTop` is the alias of `spike.slipTop`, the middle of slip 24's leading
+ * top edge, re-read by `Stage.project` every frame — so the tip follows a flicked slip as it
+ * swings on its springs and rises as slips are added (§4.11 AMENDED 12-03, ERRATA 15:10).
+ * Nothing in this file caches the point: each callback rewrites the path from the point it is
+ * handed, and the start of the line is re-measured from LAYOUT (`offset*`), which a transform
+ * cannot move, so a card mid-feed cannot drag the line's tail.
+ *
+ * COPY. Every string arrives through `copy` (BUILD-PLAN §1: `intro/copy.ts` is `domB`'s file).
+ * The component adds no words of its own; it only decides which run is Doto, which is a `.r-dp`
+ * and which is code. A title line ending in "." has that period rendered as §7.13's `.r-dp`
+ * span, because Doto draws a trailing period as a sub-baseline cluster.
+ *
+ * `featuredId` is in the props because BUILD-PLAN §4 declares it there; §4.11 prints nothing
+ * from it, so it is accepted and not read.
+ */
+import { gsap } from 'gsap';
+import { useCallback, useEffect, useRef, type CSSProperties, type ReactNode } from 'react';
+import { DotoNum, assertDotoText } from '@/design/DotoNum';
+import { PaperButton } from '@/design/PaperButton';
+import { Glyph } from '@/design/glyphs/Glyph';
+import { HOLE_CELLS } from '@/stage/camera/keys';
+import { prefersReducedMotion } from '@/stage/quality';
+import { createLadder } from '@/stage/timeline/ladder';
+import type { AnchorPoint } from '@/stage/types';
+import { easeOf, feedEase } from './eases';
+import { useAnchor, useIntroTrack } from './useDirector';
+
+// ---------------------------------------------------------------------------
+// Props
+// ---------------------------------------------------------------------------
+
+/** A run of the body: plain text, a bold run, or a code run (Martian, on a paper-lo well). */
+export type SpikeBodyRun = string | { strong: string } | { code: string };
+
+export interface SpikeCardCopy {
+  /** The ballpoint phrase beside the circled ⑥: "don't trust. verify." */
+  eyebrow: string;
+  /** Two authored lines (§5.9: `Proven, not` n 11 / `promised.` n 9). A trailing "." becomes `.r-dp`. */
+  title: readonly [string, string];
+  body: readonly SpikeBodyRun[];
+  /** `THEOREMS .... 25` / `SORRY ....... 0`. Values print through `DotoNum`. */
+  lines: ReadonlyArray<{ label: string; value: number }>;
+  /** "Read Ledger.lean". */
+  cta: string;
+  /** The Auditor's pencil: "ok. that's actually checkable." */
+  marginalia: string;
+}
+
+export interface SpikeCardProps {
+  /** BUILD-PLAN §4. §4.11 prints nothing from it. */
+  featuredId: string | null;
+  /** `LEDGER_LEAN_PATH` from `design/tokens.ts`: a full https URL, opened in a new tab. */
+  leanPath: string;
+  copy: SpikeCardCopy;
+  /**
+   * The mobile artboard (§9.1): the proof card sits in normal flow after the story, with no
+   * 3D behind it, so it renders as a still sheet — no slot, no scrub, no leader.
+   */
+  flow?: boolean;
+}
+
+// ---------------------------------------------------------------------------
+// The beats, in 7b's p
+// ---------------------------------------------------------------------------
+
+const DESKTOP = createLadder('desktop');
+const CH_7B = DESKTOP.chapters.find((c) => c.id === '7b');
+
+/** DESIGN §4.11 quotes desktop V; this is that V as `7b`'s p, read from the ladder. */
+function p7b(V: number): number {
+  if (!CH_7B) return 0;
+  return (V - CH_7B.v0) / (CH_7B.v1 - CH_7B.v0);
+}
+
+/** §4.11: in over V 15.4–15.7, out over V 16.9–17.0, marginalia at hold p 0.55–0.80. */
+export const SPIKE_BEATS = {
+  in0: p7b(15.4),
+  in1: p7b(15.7),
+  /** §4.4: the 2° settle is the last 0.15 of the in range. */
+  settle: p7b(15.7) - 0.15 * (p7b(15.7) - p7b(15.4)),
+  /**
+   * The ink develops in reading order as the sheet clears the slot. Its top (the eyebrow) is
+   * the LAST part out, because the sheet descends — so the burn starts on the in's final
+   * fifth and finishes 0.15 V after the sheet seats, inside the hold's first tenth.
+   */
+  ink0: p7b(15.62),
+  ink1: p7b(15.85),
+  write0: 0.55,
+  write1: 0.8,
+  out0: p7b(16.9),
+  out1: p7b(17.0),
+} as const;
+
+/** The leader draws after most of the line is written, and finishes with the write-on. */
+const LEADER0 = 0.69;
+/** The pencil is erased over the tear's first fifth, before the sheet has moved far. */
+const ERASE1 = SPIKE_BEATS.out0 + 0.2 * (SPIKE_BEATS.out1 - SPIKE_BEATS.out0);
+
+// ---------------------------------------------------------------------------
+// The leader's geometry
+// ---------------------------------------------------------------------------
+
+/**
+ * Head of the arrow-hook glyph (`design/glyphs/paths.ts`, `arrow-hook`, second stroke): from
+ * (16.2, 3.3) to the tip (19.3, 6.2) and back to (16.2, 9.3) — a 3.1-unit chevron opening at
+ * ±43° about the stroke. Scaled to `HEAD_U` here so the head is the glyph's own shape.
+ */
+const HEAD_DEG = 40;
+const HEAD_U = 19;
+
+/**
+ * The approach the glyph makes into its tip: it rises, then turns to run in nearly level
+ * (tangent at the tip ≈ 8° above horizontal). The leader keeps that hook at any length.
+ */
+const APPROACH = { x: 1, y: -0.14 };
+
+interface Pt { x: number; y: number }
+
+function leaderPath(s: Pt, p: Pt, u: number): string {
+  const dx = p.x - s.x;
+  const dy = p.y - s.y;
+  const len = Math.hypot(dx, dy);
+  if (len < 1) return '';
+  const side = dx >= 0 ? 1 : -1;
+  const an = Math.hypot(APPROACH.x, APPROACH.y);
+  const ex = (APPROACH.x / an) * side;
+  const ey = APPROACH.y / an;
+
+  // Rise steeply from the note, then bend in level to the tip: the arrow-hook's own curve.
+  const c1 = { x: s.x + dx * 0.1, y: s.y + dy * 0.62 };
+  const c2 = { x: p.x - ex * len * 0.34, y: p.y - ey * len * 0.34 };
+
+  const h = HEAD_U * u;
+  const a = (HEAD_DEG * Math.PI) / 180;
+  const bx = -ex;
+  const by = -ey;
+  const l = { x: p.x + h * (bx * Math.cos(a) - by * Math.sin(a)), y: p.y + h * (bx * Math.sin(a) + by * Math.cos(a)) };
+  const r = { x: p.x + h * (bx * Math.cos(-a) - by * Math.sin(-a)), y: p.y + h * (bx * Math.sin(-a) + by * Math.cos(-a)) };
+
+  const f = (n: number) => n.toFixed(2);
+  return `M${f(s.x)} ${f(s.y)}C${f(c1.x)} ${f(c1.y)} ${f(c2.x)} ${f(c2.y)} ${f(p.x)} ${f(p.y)}`
+    + `M${f(l.x)} ${f(l.y)}L${f(p.x)} ${f(p.y)}L${f(r.x)} ${f(r.y)}`;
+}
+
+/** Sum of `offsetLeft/Top` up to `stop`: the element's REST position, which no transform moves. */
+function restOffset(el: HTMLElement, stop: HTMLElement): Pt {
+  let x = 0;
+  let y = 0;
+  let n: HTMLElement | null = el;
+  while (n && n !== stop) {
+    x += n.offsetLeft;
+    y += n.offsetTop;
+    n = n.offsetParent as HTMLElement | null;
+  }
+  return { x, y };
+}
+
+// ---------------------------------------------------------------------------
+// Doto lines
+// ---------------------------------------------------------------------------
+
+/** A Doto line, one span per glyph so the burn can run glyph by glyph; a final "." is a `.r-dp`. */
+function DotoLine({ text }: { text: string }) {
+  const stop = text.endsWith('.');
+  const body = stop ? text.slice(0, -1) : text;
+  assertDotoText(body, 'SpikeCard title');
+  return (
+    <span className="r-spike-tl">
+      {[...body].map((ch, i) => (
+        <span key={`${i}-${ch}`} className="r-spike-g">{ch}</span>
+      ))}
+      {stop ? <span className="r-dp r-spike-g" aria-hidden="true" /> : null}
+    </span>
+  );
+}
+
+function bodyRun(r: SpikeBodyRun, i: number): ReactNode {
+  if (typeof r === 'string') return r;
+  if ('strong' in r) return <strong key={i}>{r.strong}</strong>;
+  return <code key={i}>{r.code}</code>;
+}
+
+/**
+ * The Auditor's note in two hand-set lines. It must stay on the paper, left of the hole, and
+ * the paper there is narrower than the note (§4.11 starts it at 360u; the hole starts at 640u),
+ * so it breaks once, at the word boundary that leaves the shorter longest line — ties break
+ * LATER, so the punchline ends the note ("…actually / checkable."). Each line is its own block,
+ * so the note's box hugs its longest line and each line writes on in turn, the way a pencil
+ * does. The first line keeps its trailing space, so the text content is the copy verbatim.
+ */
+export function noteLines(text: string): [string, string] | [string] {
+  const words = text.split(' ');
+  if (words.length < 2) return [text];
+  let best = 1;
+  let bestMax = Number.POSITIVE_INFINITY;
+  for (let k = 1; k < words.length; k += 1) {
+    const m = Math.max(words.slice(0, k).join(' ').length, words.slice(k).join(' ').length);
+    if (m <= bestMax) { bestMax = m; best = k; }
+  }
+  return [`${words.slice(0, best).join(' ')} `, words.slice(best).join(' ')];
+}
+
+function Note({ text }: { text: string }) {
+  return (
+    <span className="r-spike-margin-text">
+      {noteLines(text).map((l, i) => <span key={i} className="r-spike-note-line">{l}</span>)}
+    </span>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// The component
+// ---------------------------------------------------------------------------
+
+export function SpikeCard({ leanPath, copy, flow = false }: SpikeCardProps) {
+  const titleText = `${copy.title[0]} ${copy.title[1]}`;
+
+  if (flow) {
+    return (
+      <section className="r-spike r-spike-flow" aria-labelledby="r-spike-title">
+        <style href="rcpt-domc-spike" precedence="rcpt-intro">{CSS}</style>
+        <SpikeSheet copy={copy} leanPath={leanPath} titleText={titleText} />
+        <p className="r-spike-margin r-spike-margin-flow">
+          <Note text={copy.marginalia} />
+        </p>
+      </section>
+    );
+  }
+  return <SpikeOverlay copy={copy} leanPath={leanPath} titleText={titleText} />;
+}
+
+function SpikeSheet({ copy, leanPath, titleText }: { copy: SpikeCardCopy; leanPath: string; titleText: string }) {
+  return (
+    <div className="r-spike-sheet-wrap"><article className="r-spike-sheet">
+      <p className="r-spike-eyebrow">
+        <span className="r-spike-num" aria-hidden="true"><Glyph name="num-6" size="100%" /></span>
+        <span className="r-spike-phrase">{copy.eyebrow}</span>
+      </p>
+      <h2 id="r-spike-title" className="r-spike-title" aria-label={titleText}>
+        <span aria-hidden="true">
+          <DotoLine text={copy.title[0]} />
+          <DotoLine text={copy.title[1]} />
+        </span>
+      </h2>
+      <p className="r-spike-body">{copy.body.map(bodyRun)}</p>
+      <dl className="r-spike-lines">
+        {copy.lines.map((l) => (
+          <div key={l.label} className="r-spike-line">
+            <dt>{l.label}</dt>
+            <span className="r-spike-lead" aria-hidden="true" />
+            <dd><DotoNum value={l.value} frac={0} size={14} burn={false} /></dd>
+          </div>
+        ))}
+      </dl>
+      <div className="r-spike-cta-row">
+        <PaperButton variant="secondary" label={copy.cta} href={leanPath} external className="r-spike-cta" />
+      </div>
+    </article></div>
+  );
+}
+
+function SpikeOverlay({ copy, leanPath, titleText }: { copy: SpikeCardCopy; leanPath: string; titleText: string }) {
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const lastPoint = useRef<AnchorPoint | null>(null);
+
+  /** Rewrite the leader from a projected point. Imperative; never React state (§3.6 rule 3). */
+  const draw = useCallback((svg: SVGSVGElement, p: AnchorPoint) => {
+    lastPoint.current = p;
+    const root = rootRef.current;
+    const lines = root ? Array.from(root.querySelectorAll<HTMLElement>('.r-spike-margin .r-spike-note-line')) : [];
+    // The pencil leaves the note from the end of its TOP line, the one nearest the spike, so
+    // the leader climbs away from the writing and never crosses it.
+    const text = lines[0];
+    const path = svg.querySelector<SVGPathElement>('.r-spike-leader-path');
+    const halo = svg.querySelector<SVGPathElement>('.r-spike-leader-halo');
+    const group = root?.querySelector<HTMLElement>('.r-spike-margin');
+    if (!root || !text || !path || !group) return;
+
+    // §4.4: hidden (opacity 0, no pointer events) whenever the anchor is off-hole.
+    const off = !p.visible;
+    root.toggleAttribute('data-anchor-off', off);
+    if (off) return;
+
+    const u = root.offsetWidth / 1920 || 1;
+    const rest = restOffset(text, root);
+    const s = { x: rest.x + text.offsetWidth + 10 * u, y: rest.y + text.offsetHeight * 0.5 };
+    const d = leaderPath(s, { x: p.x, y: p.y }, unitPx(root));
+    path.setAttribute('d', d);
+    halo?.setAttribute('d', d);
+    path.dataset.tipX = p.x.toFixed(2);
+    path.dataset.tipY = p.y.toFixed(2);
+  }, []);
+
+  const leaderRef = useAnchor<SVGSVGElement>('spikeTop', draw);
+
+  // A font swap or a reflow moves the note without moving the anchor: redraw from the last point.
+  useEffect(() => {
+    const root = rootRef.current;
+    const text = root?.querySelector<HTMLElement>('.r-spike-margin .r-spike-margin-text');
+    if (!text || typeof ResizeObserver !== 'function') return undefined;
+    const ro = new ResizeObserver(() => {
+      const svg = leaderRef.current;
+      if (svg && lastPoint.current) draw(svg, lastPoint.current);
+    });
+    ro.observe(text);
+    return () => ro.disconnect();
+  }, [draw, leaderRef]);
+
+  const trackRef = useIntroTrack<HTMLDivElement>('7b', buildTimeline);
+
+  const setRoot = useCallback((el: HTMLDivElement | null) => {
+    rootRef.current = el;
+    trackRef.current = el;
+  }, [trackRef]);
+
+  const style = {
+    '--c-slot-top': `calc(${HOLE_CELLS.textL.top ?? 7} * var(--r-hole-cell))`,
+  } as CSSProperties;
+
+  return (
+    <div className="r-spike" ref={setRoot} style={style}>
+      <style href="rcpt-domc-spike" precedence="rcpt-intro">{CSS}</style>
+      <section className="r-spike-col" aria-labelledby="r-spike-title">
+        <div className="r-spike-clip">
+          <div className="r-spike-group">
+            <SpikeSheet copy={copy} leanPath={leanPath} titleText={titleText} />
+            <p className="r-spike-margin">
+              <Note text={copy.marginalia} />
+            </p>
+          </div>
+        </div>
+        <div className="r-spike-stub" aria-hidden="true" />
+        <SlotBar />
+      </section>
+      <svg className="r-spike-leader" ref={leaderRef} aria-hidden="true">
+        <defs>
+          {/* A pencil, not a vector: a hair of displacement and a broken graphite edge. */}
+          <filter id="r-spike-pencil" x="-2%" y="-2%" width="104%" height="104%">
+            <feTurbulence type="fractalNoise" baseFrequency="0.85" numOctaves="2" seed="7" result="n" />
+            <feDisplacementMap in="SourceGraphic" in2="n" scale="1.4" xChannelSelector="R" yChannelSelector="G" />
+          </filter>
+        </defs>
+        <path className="r-spike-leader-halo" pathLength={1} d="" />
+        <path className="r-spike-leader-path" pathLength={1} d="" />
+      </svg>
+    </div>
+  );
+}
+
+/**
+ * The `--r-violet-deep` slot bar: 10u of bar and a 6-tooth tear lip below it (§4.11, §4.4).
+ * Drawn, not masked, so the six teeth span the bar exactly and stay crisp at any dpr.
+ */
+function SlotBar() {
+  const teeth = 6;
+  const w = 600;
+  const pts: string[] = [`0,0`, `${w},0`, `${w},10`];
+  for (let i = teeth - 1; i >= 0; i -= 1) {
+    const x0 = (i * w) / teeth;
+    const x1 = ((i + 1) * w) / teeth;
+    pts.push(`${((x0 + x1) / 2).toFixed(2)},16`, `${x0.toFixed(2)},10`);
+  }
+  return (
+    <svg className="r-spike-slot" viewBox={`0 0 ${w} 16`} preserveAspectRatio="none" aria-hidden="true">
+      <polygon points={pts.join(' ')} />
+      <rect className="r-spike-slot-mouth" x="0" y="8.4" width={w} height="1.6" />
+    </svg>
+  );
+}
+
+/** 1u in CSS px, from the layer's own width (the layer is the viewport). */
+function unitPx(root: HTMLElement): number {
+  const w = root.offsetWidth || (typeof window === 'undefined' ? 1920 : window.innerWidth);
+  return w / 1920;
+}
+
+// ---------------------------------------------------------------------------
+// The timeline
+// ---------------------------------------------------------------------------
+
+function buildTimeline(root: HTMLDivElement): gsap.core.Timeline {
+  const B = SPIKE_BEATS;
+  const q = <E extends Element = HTMLElement>(s: string) => root.querySelector<E>(s);
+  const qa = <E extends Element = HTMLElement>(s: string) => Array.from(root.querySelectorAll<E>(s));
+
+  const group = q('.r-spike-group');
+  const sheet = q('.r-spike-sheet');
+  const clip = q('.r-spike-clip');
+  const stub = q('.r-spike-stub');
+  const slot = q('.r-spike-slot');
+  const numPath = q<SVGPathElement>('.r-spike-num path');
+  const phrase = q('.r-spike-phrase');
+  const glyphs = qa('.r-spike-g');
+  const body = q('.r-spike-body');
+  const lines = qa('.r-spike-line');
+  const cta = q('.r-spike-cta');
+  const ctaIco = q('.r-spike-cta .btn-ico');
+  const ctaLabel = q('.r-spike-cta .btn-label');
+  const noteLines = qa('.r-spike-margin .r-spike-note-line');
+  const leaderPathEl = q<SVGPathElement>('.r-spike-leader-path');
+  const leader = leaderPathEl ? [leaderPathEl, ...qa<SVGPathElement>('.r-spike-leader-halo')] : null;
+
+  const tl = gsap.timeline({ paused: true, defaults: { immediateRender: false } });
+  // Length 1, so the timeline's time is the chapter's p and every position below reads as p.
+  tl.set({}, {}, 1);
+
+  if (!group || !sheet || !clip || !stub || !slot || !numPath || !phrase || !body || !noteLines.length || !leader) return tl;
+
+  // CHAPTER GATE. The printer furniture exists only inside `7b`: before the chapter (the
+  // timeline never entered, or parked at 0) the slot bar, the sheet and the stub are
+  // `visibility: hidden` — out of paint AND hit-testing — and after it (parked at 1) the same.
+  // The slot fades up over the chapter's first ~1.2 % (about 17 px of scroll at 900 high),
+  // because the window has just opened on `textL` and the bar must already be in it.
+  const GATE = 0.012;
+  const fadeOut0 = B.out0 + 0.6 * (B.out1 - B.out0);
+
+  if (prefersReducedMotion()) {
+    // §9.2: no transform. The sheet crossfades in and out at the same beats; the leader and
+    // the note are simply present for the hold. The slot bar crossfades with the sheet.
+    gsap.set([group, slot], { autoAlpha: 0 });
+    gsap.set(leader, { strokeDasharray: 1, strokeDashoffset: 0, opacity: 0 });
+    gsap.set(stub, { autoAlpha: 0 });
+    tl.fromTo([group, slot], { autoAlpha: 0 }, { autoAlpha: 1, duration: B.in1 - B.in0, ease: 'none' }, B.in0)
+      .fromTo(leader, { opacity: 0 }, { opacity: 1, duration: 0.01, ease: 'none' }, B.write0)
+      .to([group, slot], { autoAlpha: 0, duration: B.out1 - B.out0, ease: 'none' }, B.out0)
+      .to(leader, { opacity: 0, duration: B.out1 - B.out0, ease: 'none' }, B.out0);
+    return tl;
+  }
+
+  const pen = easeOf('pen');
+  const ink = easeOf('ink');
+  const toss = easeOf('toss');
+  const inDur = B.in1 - B.in0;
+  const inkDur = B.ink1 - B.ink0;
+
+  // ---- pre-state: what every element is before the chapter starts -------------------------
+  gsap.set(group, { yPercent: -100, rotation: 2, transformOrigin: '50% 0%', autoAlpha: 0 });
+  gsap.set(slot, { autoAlpha: 0 });
+  gsap.set(stub, { autoAlpha: 0 });
+  gsap.set(sheet, { '--torn': 0 });
+  gsap.set(numPath, { strokeDasharray: 1, strokeDashoffset: 1 });
+  gsap.set(phrase, { clipPath: 'inset(-20% 100% -20% 0%)' });
+  gsap.set(glyphs, { '--b': 0 });
+  gsap.set(body, { '--k': 0 });
+  gsap.set(lines, { '--t': 0 });
+  if (cta) gsap.set(cta, { clipPath: 'inset(-12px 100% -16px -4px)' });
+  if (ctaIco) gsap.set(ctaIco, { scaleX: 0, transformOrigin: '0% 50%' });
+  if (ctaLabel) gsap.set(ctaLabel, { x: '-0.6em' });
+  gsap.set(noteLines, { clipPath: NOTE_SHUT });
+  gsap.set(leader, { strokeDasharray: 1, strokeDashoffset: 1 });
+
+  // ---- the chapter gate opens ---------------------------------------------------------------
+  tl.fromTo([slot, group], { autoAlpha: 0 }, { autoAlpha: 1, duration: GATE, ease: 'none' }, 0);
+
+  // ---- IN: the sheet feeds down out of the slot on feed(8), then settles 2° → 0 -----------
+  tl.fromTo(group, { yPercent: -100 }, { yPercent: 0, duration: inDur, ease: feedEase(8) }, B.in0)
+    .fromTo(group, { rotation: 2 }, { rotation: 0, duration: B.in1 - B.settle, ease: ink }, B.settle);
+
+  // ---- the ink develops, in reading order ---------------------------------------------------
+  const at = (f: number) => B.ink0 + f * inkDur;
+  // Every dashoffset tween here runs on pathLength=1, so its whole range is "1px" → "0px":
+  // GSAP rounds px CSS values by default, which would snap each draw at its half-way point.
+  tl.fromTo(numPath, { strokeDashoffset: 1 }, { strokeDashoffset: 0, autoRound: false, duration: 0.16 * inkDur, ease: pen }, at(0))
+    .fromTo(phrase, { clipPath: 'inset(-20% 100% -20% 0%)' }, { clipPath: 'inset(-20% 0% -20% 0%)', duration: 0.22 * inkDur, ease: pen }, at(0.06))
+    // §5.6 item 3: preheat → burn, glyph by glyph (0.05 stagger of the in range per glyph).
+    .fromTo(glyphs, { '--b': 0 }, {
+      '--b': 1, duration: 0.14 * inkDur, ease: pen, stagger: { each: (0.3 * inkDur) / Math.max(glyphs.length, 1) },
+    }, at(0.14))
+    // Body: each line develops in turn (`--k` counts lines; the mask feathers the newest one).
+    .fromTo(body, { '--k': 0 }, { '--k': 9, duration: 0.42 * inkDur, ease: 'none' }, at(0.34));
+
+  // Receipt lines type on, one glyph per step (§4.4: 0.03 per glyph).
+  lines.forEach((line, i) => {
+    const n = Math.max(8, Math.round(line.offsetWidth / Math.max(chPx(line), 1)));
+    tl.fromTo(line, { '--t': 0 }, { '--t': 1, duration: 0.16 * inkDur, ease: `steps(${n})` }, at(0.66 + i * 0.1));
+  });
+  // CTA stub unfurl: the icon square opens, then the label counter-slides out of it. The
+  // button's own frame is clipped with them, so no empty outline rides in on the feed.
+  if (cta && ctaIco && ctaLabel) {
+    const icoFrac = Math.min(1, ctaIco.offsetWidth / Math.max(cta.offsetWidth, 1));
+    const shut = 'inset(-12px 100% -16px -4px)';
+    const icoOnly = `inset(-12px ${((1 - icoFrac) * 100).toFixed(2)}% -16px -4px)`;
+    const open = 'inset(-12px -12px -16px -4px)';
+    tl.fromTo(cta, { clipPath: shut }, { clipPath: icoOnly, duration: 0.1 * inkDur, ease: pen }, at(0.86))
+      .fromTo(ctaIco, { scaleX: 0 }, { scaleX: 1, duration: 0.1 * inkDur, ease: pen }, at(0.86))
+      .fromTo(cta, { clipPath: icoOnly }, { clipPath: open, duration: 0.12 * inkDur, ease: pen, immediateRender: false }, at(0.96))
+      .fromTo(ctaLabel, { x: '-0.6em' }, { x: '0em', duration: 0.12 * inkDur, ease: pen }, at(0.96))
+      // At rest the button is unclipped, so its hover stub and press shadow are never cut.
+      .set(cta, { clipPath: 'none' }, at(0.96) + 0.12 * inkDur + 0.001);
+  }
+
+  // ---- the Auditor writes, line by line, then draws the leader to the live anchor ----------
+  // Each line takes its share of the write by its length, so the hand keeps one speed.
+  const wDur = LEADER0 + 0.04 - B.write0;
+  const lens = noteLines.map((l) => Math.max((l.textContent ?? '').trim().length, 1));
+  const total = lens.reduce((a, b) => a + b, 0);
+  let wAt = B.write0;
+  noteLines.forEach((line, i) => {
+    const d = (wDur * lens[i]) / total;
+    tl.fromTo(line, { clipPath: NOTE_SHUT }, { clipPath: NOTE_OPEN, duration: d, ease: 'none' }, wAt);
+    wAt += d;
+  });
+  tl.fromTo(leader, { strokeDashoffset: 1 }, { strokeDashoffset: 0, autoRound: false, duration: B.write1 - LEADER0, ease: pen }, LEADER0);
+
+  // ---- OUT: erase the pencil, then tear the sheet off upward ------------------------------
+  // The slot bar stays ABOVE the sheet for the whole tear (it is the printer's lip, and the
+  // paper is pulled out from behind it); only the slot's clip is released, so the sheet can
+  // rise past the line it fed from. The stub it leaves fades with the bar as the chapter ends.
+  tl.to(leader, { strokeDashoffset: 1, autoRound: false, duration: ERASE1 - B.out0, ease: 'none' }, B.out0)
+    .fromTo(noteLines, { clipPath: NOTE_OPEN }, { clipPath: NOTE_ERASED, duration: ERASE1 - B.out0, ease: 'none' }, B.out0)
+    .set(clip, { clipPath: 'none' }, B.out0)
+    .set(stub, { autoAlpha: 1 }, B.out0)
+    .set(sheet, { '--torn': 1 }, B.out0)
+    .set(group, { transformOrigin: '0% 0%' }, B.out0)
+    .fromTo(group, { rotation: 0, yPercent: 0 }, {
+      rotation: 4, yPercent: -118, duration: B.out1 - B.out0, ease: toss,
+    }, B.out0)
+    // ---- the chapter gate closes: nothing of the printer survives V 17.0 -------------------
+    .to([slot, stub], { autoAlpha: 0, duration: B.out1 - fadeOut0, ease: 'none' }, fadeOut0)
+    .to(group, { autoAlpha: 0, duration: 0.004, ease: 'none' }, B.out1 - 0.004);
+
+  return tl;
+}
+
+/** The note's per-line write-on clip: shut, written, and erased (the pencil lifts left to right). */
+const NOTE_SHUT = 'inset(-30% 100% -30% -4%)';
+const NOTE_OPEN = 'inset(-30% -4% -30% -4%)';
+const NOTE_ERASED = 'inset(-30% -4% -30% 104%)';
+
+/** Martian's advance at this element's size, measured, so the type-on steps one glyph at a time. */
+function chPx(el: HTMLElement): number {
+  const probe = document.createElement('span');
+  probe.textContent = '0000000000';
+  probe.style.cssText = 'position:absolute;visibility:hidden;white-space:pre;font:inherit;letter-spacing:inherit';
+  el.appendChild(probe);
+  const w = probe.getBoundingClientRect().width / 10;
+  probe.remove();
+  return w;
+}
+
+// ---------------------------------------------------------------------------
+// CSS (hoisted and de-duplicated by React 19's <style href precedence>)
+// ---------------------------------------------------------------------------
+
+const CSS = String.raw`
+.r-spike {
+  --c-u: var(--r-u);
+  --c-w: calc(560 * var(--c-u));            /* the sheet: content 512u plus 24u each side */
+  --c-x: calc(40 * var(--c-u));             /* sheet x 40u → 600u; content 64u → 576u (§4.4) */
+  --r-content-w: calc(512 * var(--c-u));
+  position: fixed;
+  inset: 0;
+  /* Above the paper window it rides on (§4.4: "a fixed layer over that panel"). */
+  z-index: var(--r-z-card, 3);
+  pointer-events: none;
+  color: var(--r-ink);
+}
+.r-spike-col { position: absolute; left: 0; top: 0; width: calc(640 * var(--c-u)); height: 100%; }
+
+/* The slot bar: --r-violet-deep, 10u, a 6-tooth tear lip on its lower edge (§4.11, §4.4). */
+.r-spike-slot {
+  position: absolute;
+  z-index: 2;
+  display: block;
+  left: calc(var(--c-x) - 16 * var(--c-u));
+  width: calc(var(--c-w) + 32 * var(--c-u));
+  top: calc(var(--c-slot-top) - 10 * var(--c-u));
+  height: calc(16 * var(--c-u));
+  overflow: visible;
+  fill: var(--r-violet-deep);
+  filter: drop-shadow(0 calc(2 * var(--c-u)) 0 rgb(34 29 43 / .16));
+}
+/* The mouth: a hairline of shadow where the paper leaves the bar. */
+.r-spike-slot-mouth { fill: rgb(0 0 0 / .28); }
+/* The serrated stub a tear leaves in the slot (§4.4 "Out"): 6u of paper and 8u of
+   down-pointing teeth, the exact complement of the sheet's torn top edge. */
+.r-spike-stub {
+  position: absolute;
+  z-index: 1;
+  left: var(--c-x);
+  width: var(--c-w);
+  top: var(--c-slot-top);
+  height: calc(14 * var(--c-u));
+  background: var(--r-paper-hi);
+  -webkit-mask:
+    linear-gradient(#000 0 0) top / 100% calc(6 * var(--c-u)) no-repeat,
+    conic-gradient(from -45deg at 50% 100%, #000 90deg, #0000 0) 0 calc(6 * var(--c-u)) / calc(16 * var(--c-u)) calc(8 * var(--c-u)) repeat-x;
+  mask:
+    linear-gradient(#000 0 0) top / 100% calc(6 * var(--c-u)) no-repeat,
+    conic-gradient(from -45deg at 50% 100%, #000 90deg, #0000 0) 0 calc(6 * var(--c-u)) / calc(16 * var(--c-u)) calc(8 * var(--c-u)) repeat-x;
+  visibility: hidden;
+}
+
+/* Everything above the slot line is inside the printer. */
+.r-spike-clip {
+  position: absolute;
+  z-index: 1;
+  left: 0;
+  top: var(--c-slot-top);
+  width: 100%;
+  height: calc(100% - var(--c-slot-top));
+  clip-path: inset(0 -100vw -100vh -100vw);
+}
+.r-spike-group { position: relative; will-change: transform; }
+/* Hidden until the chapter gate opens them (the timeline's autoAlpha), so nothing of the
+   printer paints before hydration or outside 7b. */
+.r-spike-group, .r-spike-slot { visibility: hidden; }
+
+/* A filter runs BEFORE the mask, so a shadow on the masked sheet would be cut away by its own
+   teeth: the hard --r-sh-3 shadow lives on this wrapper, and the marginalia casts none. */
+.r-spike-sheet-wrap {
+  margin-left: var(--c-x);
+  width: var(--c-w);
+  filter: drop-shadow(calc(5 * var(--c-u)) calc(6 * var(--c-u)) 0 rgb(34 29 43 / .12));
+}
+
+/* The sheet. Hard shadow --r-sh-3 in u; the leading (bottom) edge carries the last tear. */
+.r-spike-sheet {
+  position: relative;
+  width: 100%;
+  box-sizing: border-box;
+  /* Blank lead under the slot: the authored 288u eyebrow line, less the slot top, never so
+     tall that the floors of §5.9 push the CTA out of a 720 px viewport. */
+  /* --c-slot-top carries a fallback: an unresolved var() inside a shorthand voids ALL of it,
+     and the flow card (no slot) would lose its side padding with it. */
+  padding: clamp(calc(40 * var(--c-u)), calc(100vh - 640px), calc(288 * var(--c-u) - var(--c-slot-top, 0px))) calc(24 * var(--c-u)) calc(40 * var(--c-u));
+  background: var(--r-paper-hi);
+  pointer-events: auto;
+  /*
+   * The two torn edges. The LEADING (bottom) edge is the last tear: 8u teeth at 16u.
+   * The TOP edge is whole until the tear at out0 sets --torn to 1. Then the first 6u and an
+   * 8u band of up-pointing teeth are cut away, offset half a period, so they interlock
+   * EXACTLY with the stub left in the slot (6u of paper and 8u of down-pointing teeth): at
+   * the instant of the tear the two pieces tile the original sheet, and as the sheet lifts
+   * the matching serrations separate.
+   */
+  --torn: 0;
+  --zz: calc(16 * var(--c-u));
+  --ts: calc(var(--torn) * 6 * var(--c-u));
+  --tt: calc(var(--torn) * 8 * var(--c-u));
+  -webkit-mask:
+    linear-gradient(#000 0 0) 0 calc(var(--ts) + var(--tt)) / 100% calc(100% - 8 * var(--c-u) - var(--ts) - var(--tt)) no-repeat,
+    conic-gradient(from 135deg at 50% 0, #000 90deg, #0000 0) calc(8 * var(--c-u)) var(--ts) / var(--zz) var(--tt) repeat-x,
+    conic-gradient(from -45deg at 50% 100%, #000 90deg, #0000 0) bottom / var(--zz) calc(8 * var(--c-u)) repeat-x;
+  mask:
+    linear-gradient(#000 0 0) 0 calc(var(--ts) + var(--tt)) / 100% calc(100% - 8 * var(--c-u) - var(--ts) - var(--tt)) no-repeat,
+    conic-gradient(from 135deg at 50% 0, #000 90deg, #0000 0) calc(8 * var(--c-u)) var(--ts) / var(--zz) var(--tt) repeat-x,
+    conic-gradient(from -45deg at 50% 100%, #000 90deg, #0000 0) bottom / var(--zz) calc(8 * var(--c-u)) repeat-x;
+}
+
+.r-spike-eyebrow {
+  display: flex;
+  align-items: center;
+  gap: calc(12 * var(--c-u));
+  margin: 0 0 calc(16 * var(--c-u));
+  color: var(--r-violet);
+}
+.r-spike-num {
+  display: block;
+  flex: 0 0 auto;
+  width: var(--r-fs-eyebrow-num);
+  height: var(--r-fs-eyebrow-num);
+}
+.r-spike-num svg { width: 100%; height: 100%; }
+.r-spike-phrase {
+  font-family: var(--r-ff-hand), cursive;
+  font-size: var(--r-fs-eyebrow);
+  line-height: calc(1.05 * var(--r-fs-eyebrow));
+  rotate: -2deg;
+  -webkit-text-stroke: 0.012em currentColor;
+  white-space: nowrap;
+  padding: 0 0.1em;
+}
+
+/* Title: Doto through the fit rule (§5.9), n 11 for "Proven, not". */
+.r-spike-title {
+  --n: 11;
+  --r-title-fit: calc(var(--r-content-w) / (0.62 * var(--n)));
+  --w: 820;
+  margin: 0 0 calc(28 * var(--c-u));
+  font-family: var(--r-ff-doto), ui-monospace, monospace;
+  font-variation-settings: "ROND" 0;
+  font-weight: var(--w);
+  font-size: max(min(var(--r-fs-beat-title), var(--r-title-fit)), 44px);
+  line-height: 0.96;
+  letter-spacing: 0;
+  color: var(--r-ink);
+}
+/* §5.3 weight by size: the fit rule crosses 64 px at 75.1u ≥ 64 px, i.e. 1637 px wide. */
+@media (min-width: 1637px) { .r-spike-title { --w: 760; } }
+.r-spike-tl { display: block; white-space: nowrap; }
+.r-spike-g {
+  --b: 1;
+  font-weight: calc(120 + var(--b) * (var(--w) - 120));
+  color: color-mix(in srgb, var(--r-ink) calc(var(--b) * 100%), var(--r-preheat));
+}
+.r-spike-title .r-dp { background: color-mix(in srgb, var(--r-ink) calc(var(--b) * 100%), var(--r-preheat)); }
+
+.r-spike-body {
+  --k: 99;
+  margin: 0 0 calc(24 * var(--c-u));
+  font-family: var(--r-ff-news), Georgia, serif;
+  font-size: var(--r-fs-body);
+  line-height: 1.3;
+  color: var(--r-ink-2);
+  text-wrap: pretty;
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(var(--k) * 1lh - 0.6lh), #0000 calc(var(--k) * 1lh));
+  mask-image: linear-gradient(to bottom, #000 calc(var(--k) * 1lh - 0.6lh), #0000 calc(var(--k) * 1lh));
+}
+.r-spike-body strong { font-weight: 600; color: var(--r-ink); }
+.r-spike-body code {
+  font-family: var(--r-ff-mono), ui-monospace, monospace;
+  font-variation-settings: "wdth" 100;
+  font-size: 0.8em;
+  padding: 0.05em 0.3em 0.1em;
+  background: var(--r-paper-lo);
+  box-shadow: inset 0 0 0 1px var(--r-hair);
+  color: var(--r-ink);
+}
+
+.r-spike-lines {
+  margin: 0 0 calc(32 * var(--c-u));
+  font-family: var(--r-ff-mono), ui-monospace, monospace;
+  font-variation-settings: "wdth" 100;
+  font-size: var(--r-fs-receipt);
+  line-height: 1.71;
+  letter-spacing: 0.04em;
+  color: var(--r-ink);
+}
+.r-spike-line {
+  --t: 1;
+  display: flex;
+  align-items: baseline;
+  clip-path: inset(-10% calc((1 - var(--t)) * 100%) -10% 0);
+}
+.r-spike-line dt { flex: 0 0 auto; text-transform: uppercase; }
+.r-spike-line dd { flex: 0 0 auto; margin: 0; font-variant-numeric: tabular-nums; }
+.r-spike-line .r-num { font-size: inherit; }
+/* §4.4: dotted leaders, 1.5u dots at 4u pitch, --r-rule, sitting on the baseline. */
+.r-spike-lead {
+  flex: 1 1 auto;
+  align-self: stretch;
+  margin: 0 0.6em;
+  background-image: radial-gradient(circle, var(--r-rule) calc(0.75 * var(--c-u) + 0.25px), #0000 calc(0.75 * var(--c-u) + 0.75px));
+  background-size: calc(4 * var(--c-u) + 1px) calc(4 * var(--c-u) + 1px);
+  background-repeat: repeat-x;
+  background-position: 0 calc(50% + 0.28em);
+}
+
+.r-spike-cta-row { display: flex; }
+.r-spike-cta .btn-label { will-change: clip-path; }
+
+/* The Auditor's pencil (§6): graphite, +2°, 0.92 x the hand role, no stroke, two lines
+   (noteLines). Graphite is ink on PAPER, so the note may never run into the hole: its box
+   spans the column up to the hole's left edge (40 hole cells) less 16u, and the two lines are
+   set flush to that edge. Their left edge lands near §4.4's 360u (343u at the authored copy)
+   and the longer line always ends 16u short of the hole, whatever the copy or the width. */
+.r-spike-margin {
+  position: relative;
+  display: flex;
+  justify-content: flex-end;
+  margin: calc(28 * var(--c-u)) 0 0;
+  width: calc(40 * var(--r-hole-cell) - 16 * var(--c-u));
+  font-family: var(--r-ff-hand), cursive;
+  font-size: calc(0.92 * var(--r-fs-hand));
+  line-height: 1.06;
+  color: var(--r-graphite);
+}
+.r-spike-margin-text { display: block; width: max-content; rotate: 2deg; transform-origin: 0 50%; }
+.r-spike-note-line { display: block; width: max-content; padding: 0 0.08em; white-space: nowrap; }
+/* The second line starts a little in from the first, the way a hand drifts. */
+.r-spike-note-line + .r-spike-note-line { margin-left: 0.6em; }
+
+/* The leader: the Auditor's pencil, arrow-hook head, tip = project('spikeTop'). */
+.r-spike-leader {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  z-index: 4;
+}
+.r-spike-leader-path,
+.r-spike-leader-halo {
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.r-spike-leader-path {
+  stroke: var(--r-graphite);
+  stroke-width: calc(2 * var(--c-u) + 0.5px);
+  filter: url(#r-spike-pencil);
+}
+/* A paper knock-out under the graphite, so the line reads over the slips' violet. */
+.r-spike-leader-halo {
+  stroke: var(--r-paper-hi);
+  stroke-opacity: 0.78;
+  stroke-width: calc(6 * var(--c-u) + 1px);
+}
+.r-spike[data-anchor-off] .r-spike-leader,
+.r-spike[data-anchor-off] .r-spike-margin { opacity: 0; pointer-events: none; }
+
+/* Mobile artboard (§9.1): a still sheet in normal flow. */
+@media (max-width: 1239.98px) { .r-spike { --c-u: var(--r-um); } }
+.r-spike-flow { position: relative; inset: auto; pointer-events: auto; padding: calc(24 * var(--c-u)) 0; }
+.r-spike-flow .r-spike-sheet-wrap { margin: 0 auto; width: min(100% - 32 * var(--c-u), var(--c-w)); }
+.r-spike-flow .r-spike-sheet { padding: calc(40 * var(--c-u)) calc(24 * var(--c-u)) calc(48 * var(--c-u)); }
+/* PaperButton's geometry is on --r-k (= --r-u, 0.2 px at 390): follow the card's own unit. */
+.r-spike-flow .r-spike-cta { --r-k: max(var(--c-u), 40px / 48); }
+.r-spike-margin-flow { margin: calc(20 * var(--c-u)) calc(16 * var(--c-u)) 0 auto; width: max-content; max-width: 80%; }
+`;
