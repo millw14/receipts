@@ -70,21 +70,22 @@ export const GRAIN = {
    * printer body and candles: "so the massing reads clean" — DESIGN §1.8's σ_L* ≈ 1 on
    * `printerFace`, which BUILD-PLAN §5 mat accept (4c) grades at 0.8–1.2.
    *
-   * 0.44 AND NOT §1.7's LITERAL .25, raised 2026-12-03 on the orchestrator's ruling. At .25
-   * the lab's `printerFace` patch measured σ_L* **0.5711** — 43 % under the target, outside
-   * §1.7's ± 20 % tuning band, and visible as a printer body with less tooth than the tape
-   * beside it. σ_L* is linear in this intensity (see GRAIN_AMP's derivation: the perturbation
-   * is `c · (1 + A · uGrain · d)`), so the target sets the number: 0.25 × 1.0 / 0.5711 =
-   * 0.4378, taken as **0.44**, which predicts 1.005 and measures **1.0047**.
+   * NOT §1.7's LITERAL .25. At .25 the 1b lab's `printerFace` patch measured σ_L* **0.5711**
+   * — 43 % under the target, outside §1.7's ± 20 % tuning band, and visible as a printer body
+   * with less tooth than the tape beside it. σ_L* is linear in this intensity (see GRAIN_AMP's
+   * derivation: the perturbation is `c · (1 + A · uGrain · d)`), so the target sets the number.
+   * On the 1b tile that was 0.44 (measured 1.0047). On the rebuilt Worley tile at GRAIN_AMP
+   * 0.765 (mat2, 2026-12-03) 0.44 read 1.15–1.2, at the band's top, so it is **0.36**:
+   * `printerFace` 0.989 at 1440 × 900 DPR 1.8, 1.026 at 1920 × 1080 DPR 1.42, 1.008 and
+   * 1.014 at DPR 1 — all inside (4c)'s 0.8–1.2.
    *
    * It is the PRINTER ROW's number and moves nothing else graded: `tapeFace` and
-   * `callerFigure` are on GRAIN.paper and GRAIN.figure and re-measure unchanged at 3.8990
-   * and 6.8289 against the C1a build's 3.899 and 6.829, every digit the gate quoted. The two readings §1.7 and §1.8 give for this row cannot both be literal —
+   * `callerFigure` are on GRAIN.paper and GRAIN.figure. The two readings §1.7 and §1.8 give for this row cannot both be literal —
    * §1.7's "σ_Y targets: ≈ 4 … ≈ 7 … and .25 on the printer body" reads .25 as a σ target in
    * a list of σ targets, while §1.8 states σ ≈ 1 for the same patch — and §1.8 is the one
    * with an acceptance on it. Logged for the integrator, not resolved here.
    */
-  clean: 0.44,
+  clean: 0.36,
   /** paper surfaces (σ_L* ≈ 4) */
   paper: 0.5,
   /** figures (σ_L* ≈ 7) */
@@ -116,6 +117,20 @@ export const inkUniforms: InkUniforms = {
   uWorleyTex: { value: null },
   /** Global stipple gate. DESIGN §9.3: off on the Low and Mobile tiers. */
   uStipple: { value: 1 },
+};
+
+/**
+ * The CSS-px viewport height, shared BY REFERENCE like `inkUniforms`. The grain's vertex stage
+ * reads it to turn view depth into depth on the reference lens (inkpaper.glsl.ts,
+ * GRAIN_F_REF_CSS). `setLineResolution(w, h, dpr)` writes it with `h`, so every world that
+ * already sizes its outlines sizes its grain too.
+ *
+ * NOT a field of BUILD-PLAN §4's `InkUniforms`: that interface is in `types.ts`, the frozen
+ * seam, so this is a separate object re-pointed onto every material the same way. 0 means
+ * "never sized", and the shader then falls back to §5.7's rule on the raw view depth.
+ */
+export const grainFrame: { uCssHeight: { value: number } } = {
+  uCssHeight: { value: 0 },
 };
 
 /**
@@ -234,6 +249,7 @@ export const createInkPaperMaterial: CreateInkPaperMaterial = (p: InkPaperParams
   uniforms.uGrainTex = inkUniforms.uGrainTex;
   uniforms.uWorleyTex = inkUniforms.uWorleyTex;
   uniforms.uStipple = inkUniforms.uStipple;
+  uniforms.uCssHeight = grainFrame.uCssHeight;
   if (decal) uniforms.uPrintFront = p.decal!.printFront;
   if (outcome) uniforms.uOutcomeInk = p.outcome!.uOutcomeInk;
 

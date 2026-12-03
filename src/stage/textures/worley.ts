@@ -78,6 +78,22 @@ export function lcg(seed: number): () => number {
  * without a browser.
  */
 export function worleyData(opts: WorleyOpts = {}): Uint8Array {
+  const v = worleyField(opts);
+  const out = new Uint8Array(v.length);
+  for (let i = 0; i < v.length; i += 1) out[i] = Math.round(Math.max(0, Math.min(1, v[i])) * 255);
+  return out;
+}
+
+/**
+ * The same field as `worleyData`, UNQUANTISED: one double per texel, the metric before the
+ * byte rounding. `worleyData` is exactly `round(clamp(worleyField(o)) * 255)`, so the
+ * stipple's texture is byte-identical to the one every 1b accept was measured on.
+ *
+ * Exported for `grain.ts` (mat2, 2026-12-03), which builds DESIGN §5.7's grain — "Worley F1
+ * 256², levelled to mean 0.5" — from the same lattice code at its own cell count, and needs
+ * the field at full precision to level it before it quantises.
+ */
+export function worleyField(opts: WorleyOpts = {}): Float64Array {
   const size = opts.size ?? WORLEY_SIZE;
   const cells = opts.cells ?? WORLEY_CELLS;
   const metric = opts.metric ?? 'f1';
@@ -98,7 +114,7 @@ export function worleyData(opts: WorleyOpts = {}): Uint8Array {
   // Normaliser: the farthest a texel can be from the feature point of its own cell when the
   // search covers the 3 x 3 neighbourhood is one cell diagonal.
   const norm = step * Math.SQRT2;
-  const out = new Uint8Array(size * size);
+  const out = new Float64Array(size * size);
 
   for (let y = 0; y < size; y += 1) {
     const cy0 = Math.floor(y / step);
@@ -126,7 +142,7 @@ export function worleyData(opts: WorleyOpts = {}): Uint8Array {
       const v = metric === 'f2f1'
         ? Math.min((f2 - f1) / norm, 1)
         : 1 - Math.min(f1 / norm, 1);
-      out[y * size + x] = Math.round(Math.max(0, Math.min(1, v)) * 255);
+      out[y * size + x] = v;
     }
   }
 

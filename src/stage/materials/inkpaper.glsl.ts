@@ -75,6 +75,31 @@ export const STIPPLE_EDGE_GAIN = 2.0;
 export const STIPPLE_TILE_M = 0.3;
 
 /**
+ * Shadow: the RECEIVER'S SLOPE OFFSET, in shadow-map texels. Every shadow lookup this material
+ * makes is taken at `vWorld + N · (normalBias + SHADOW_SLOPE_TEXELS · texel · sin θ)`, θ the
+ * angle between the receiver's normal and the sun, `texel` the shadow map's texel in metres
+ * (read off the shadow matrix, so it follows every world's fit).
+ *
+ * WHY. DESIGN §1.6's bias pair (−0.0004, normalBias 0.02) is a constant, and self-shadowing is
+ * not: a surface that casts AND receives compares its own depth against itself, and across the
+ * PCF footprint (radius 1 + the bilinear half texel, ≈ 1.5 texels) a face lit at elevation e
+ * changes light depth by 1.5 · texel · cot e. kitC's K0 fit is 6.34 cm texels at e 10°
+ * (measured: 129.9 m box over 2048, sun elevation 10.000°), so the tape's own top face needs
+ * ≈ 0.54 m of slack and §1.6's pair gives 0.084 + 0.0035. The result was shadow acne on the
+ * hero tape — rows of 1-px ink dashes that beat into a ladder of arcs one PCF period apart —
+ * and the stipple, which differences shadow taps, read every dash as a shadow edge and
+ * sprayed it. Proved by elimination on the K0 frame: arcs with grain at 0, arcs with the
+ * stipple off, NO arcs with the shadow lookup off.
+ *
+ * A normal offset of δ clears a lateral reach Δ when δ ≥ Δ · sin θ (the offset point sits δ
+ * above the plane, δ / sin e along the ray; the plane rises Δ · cot e across the reach), so
+ * 1.5 texels of reach needs 1.5 · texel · sin θ, and the shipped 1.5 is that and no more. Its
+ * cost is the usual one: a shadow cast onto a receiver starts δ · cot e short of the contact
+ * line, which on a 10 m printer's 57 m shadow at e 10° is the last 0.53 m of the tip.
+ */
+export const SHADOW_SLOPE_TEXELS = 1.5;
+
+/**
  * Grain: the overlay amplitude.
  *
  * DERIVATION, and it is the one tuned number in this file (§1.7: "Only the grain σ targets
@@ -94,7 +119,7 @@ export const STIPPLE_TILE_M = 0.3;
  *
  *   tape  Y 0.8720, dL* per dY 42.35, uGrain 0.5  →  σ_L* =  6.16 · A   (§1.8 target 4, band 3–5)
  *   skin  Y 0.7911, dL* per dY 45.22, uGrain 1.0  →  σ_L* = 11.93 · A   (§1.8 target 7, band 6–8)
- *   printer Y 0.6555, dL* per dY 51.20, uGrain .44 →  σ_L* =  4.93 · A  (§1.8 target 1)
+ *   printer Y 0.6555, dL* per dY 51.20, uGrain .36 →  σ_L* =  4.03 · A  (§1.8 target 1)
  *
  * A = 0.60 puts the two GATED targets inside their bands simultaneously — tape 3.69 and
  * skin 7.16 — which no single amplitude does for all three, because §1.8's 4 / 7 / 1 are not
@@ -103,47 +128,110 @@ export const STIPPLE_TILE_M = 0.3;
  * the lab's anchor both sit on the printer's BACK face, which the shade law takes to
  * Y ≈ 0.0173 and dL* per dY · Y to 10.0 rather than 33.6 — a third of the lit figure — so the
  * same intensity realises about a third of the σ there. That is why the row read 0.5711 at
- * uGrain .25 and why raising it to .44 lands §1.8's ≈ 1 exactly (measured 1.0047) while the
- * lit face stays well inside "the massing reads clean". The 1.7 this comment used to predict
+ * uGrain .25 and why raising it lands §1.8's ≈ 1 (.44 on the 1b tile, measured 1.0047; .36 on
+ * the rebuilt one, measured 0.989) while the lit face stays well inside "the massing reads
+ * clean". The 1.7 this comment used to predict
  * was the lit-face figure measured against a back-face target; it was never a deviation, it
  * was two different surfaces. See GRAIN.clean.
  *
  * The figure above is the ANALYTIC amplitude before mip filtering, which cuts the realised σ.
- * The measured value is in `mat`'s hand-off.
+ * The shipped value is MEASURED on the lab (accept 4c), see the note under it.
  */
-export const GRAIN_AMP = 0.95;
+export const GRAIN_AMP = 0.765;
 /*
- * 0.95 IS MEASURED, NOT DERIVED. The figure above is the amplitude the analytic σ wants with
- * an unfiltered texture; the realised σ is smaller, because a 1-px blob read through a mip
- * chain is an average of several. `mat`'s lab reads the two surfaces §1.8 puts a band on,
- * with `grain.ts`'s anisotropy 4 in place:
- *
- *   A = 0.60  →  tapeFace 2.598   callerFigure 4.428     (ratio 1.70)
- *   bands        3 – 5            6 – 8
- *
- * σ is linear in A, so the two bands are A ∈ [0.693, 1.155] and A ∈ [0.813, 1.084]; 0.95 is
- * the middle of the overlap and lands 4.11 and 7.01 against §1.8's targets of 4 and 7. The
- * lit printer face comes out 1.36 against its ≈ 1, which is the one the three cannot all
- * have at once and is logged as a deviation.
+ * GRAIN_AMP IS MEASURED, NOT DERIVED (re-measured by mat2, 2026-12-03, on the rebuilt Worley
+ * tile with the footprint model below). The analytic 0.60 above assumes an unfiltered texture
+ * and the 1b value-noise tile; the rebuilt tile's 1-px blob loses more of its σ to the mip
+ * chain, MSAA and the footprint, so the amplitude that lands §1.8's targets is larger. At 0.765,
+ * with GRAIN.clean 0.36, the lab's patches (tapeFace / printerFace / callerFigure σ_L*) read:
+ *   1440 × 900  DPR 1.8   3.537 / 0.989 / 7.690
+ *   1920 × 1080 DPR 1.42  3.523 / 1.026 / 7.651
+ *   1440 × 900  DPR 1     3.174 / 1.008 / 7.590
+ *   1920 × 1080 DPR 1     3.250 / 1.014 / 7.745
+ * every one inside accept (4c)'s 3–5 / 0.8–1.2 / 6–8. callerFigure is the binding row: 0.80
+ * took it past 8 at 1920 DPR 1.
  */
 
 /**
- * Grain: metres of world per grain tile at the near end of §1.7's depth range.
+ * Grain: DESIGN §5.7's world scale, verbatim — `s = 2^floor(log2(viewDepth)) × 0.012 m`, the
+ * tile edge of the finer of the two octaves; the coarser is 2s.
  *
- * DERIVATION. §1.7 wants blobs 1–1.5 CSS px "from 96 m to 1.5 m". `grain.ts`'s finest octave
- * has a 1-texel feature, so the smallest resolvable blob is 2 texels = tile/192. At the hero
- * key (f 75 at 1440 CSS px, hFOV 23.3°) one CSS px subtends 2·tan(11.65°)/1440 = 2.865e-4
- * radians, so at the near end of the range, 1.5 m, one px is 4.30e-4 m and a 1.25 px blob is
- * 5.37e-4 m. Tile = 192 × 5.37e-4 = 0.103 m → 0.10 m, one tile per 10 cm at 1.5 m.
- *
- * The tile then DOUBLES with every doubling of view depth (`o = log2(viewDepth / GRAIN_D0)`),
- * so the blob stays in the 0.9–1.8 px band across the whole range and the two octaves either
- * side of `o` are crossfaded by `fract(o)` to make it continuous — §1.7's mechanism exactly.
+ * It replaces the 1b file's GRAIN_TILE0_M 0.1 m at GRAIN_D0_M 1.5 m, which is
+ * s = 0.0667·depth at the start of an octave against §5.7's 0.012·depth — a tile 5.5× too
+ * large, and with the 1b tile's 8-texel dominant lattice it drew 4 CSS px blobs at K0.
  */
-export const GRAIN_TILE0_M = 0.1;
+export const GRAIN_S0_M = 0.012;
 
-/** The depth the tile scale is anchored at: the near end of §1.7's 1.5 m – 96 m range. */
-export const GRAIN_D0_M = 1.5;
+/**
+ * Grain: the lens §5.7's depth rule is written for, in CSS px per radian — K0's f 75 on
+ * `cam`'s 35 mm gauge at the 1440 CSS px reference artboard: 75 / 35 × 1440 = 3085.714.
+ *
+ * WHY THE SHADER NEEDS IT. §1.7's goal is "blobs stay 1–1.5 CSS px", and a rule written in
+ * view depth alone holds that for ONE lens on ONE artboard: `setFocalLength` fixes the
+ * horizontal field, so the same world blob is 1.33× larger in CSS px at 1920 than at 1440,
+ * 3.7× smaller at 390, and K2's f 38 draws it at half K0's size. The vertex stage therefore
+ * hands the fragment the depth AT WHICH THE REFERENCE LENS WOULD DRAW THIS FRAGMENT AT THE
+ * SIZE THIS LENS DRAWS IT — `viewDepth × GRAIN_F_REF_CSS / focalCss` — and §5.7's rule runs on
+ * that. At K0 on 1440 the factor is exactly 1 and the rule is §5.7's to the digit; everywhere
+ * else it is §5.7's rule plus one per-frame constant inside the log2, which is still "picked
+ * by o = log2(viewDepth)" and is what keeps the blob in §1.7's band.
+ */
+export const GRAIN_F_REF_CSS = (75 / 35) * 1440;
+
+/**
+ * Grain: the grazing fade, as the projected squeeze (1 / |N·V|) at which the grain starts and
+ * finishes fading out, and the squeeze past which the footprint model stops giving variance
+ * back (GRAIN_COMP_SQUEEZE_MAX).
+ *
+ * WHY 10 → 24, AND WHY THE MODEL STOPS AT 6. Past a few cells of squeeze a pixel's footprint
+ * spans whole TILE PERIODS along depth, and what survives that average is not random: it is the
+ * tile's column means, the same in every tile, which draw as fine lines converging on the
+ * vanishing point. The 1b build drew the K0 road as 15-px horizontal streaks (aniso 4 blurring
+ * across); with aniso 16 and the footprint model giving variance back up to a 16:1 squeeze,
+ * the rebuilt tile drew K2's road as radial corduroy instead — measured isotropic by its
+ * autocorrelation (1.26 × 0.81 CSS px) but plain to the eye in the still. Real paper's tooth
+ * is invisible edge-on, so the honest fix is to let it go: the model restores σ only up to a
+ * 6:1 squeeze (the lab's tapeFace, the accept's flat paper, is 4.8:1 and keeps all of it), and
+ * the grain fades over 10:1 → 24:1. Beyond GRAIN_ANISOTROPY (16) the hardware would blur across
+ * the surface as well, so nothing past 24 is drawable as grain at all.
+ */
+export const GRAIN_GRAZE_START = 10;
+export const GRAIN_GRAZE_END = 24;
+export const GRAIN_COMP_SQUEEZE_MAX = 6;
+
+/**
+ * Grain: the FOOTPRINT MODEL — what keeps §1.8's "σ ≈ 4 on paper" true of paper seen at 12°,
+ * at DPR 1, at 1920, and mid-octave, not only of the one surface GRAIN_AMP was measured on.
+ *
+ * A pixel integrates the grain over its own footprint, and each octave arrives already
+ * averaged. Noise of correlation length ℓ averaged over a length L keeps about ℓ / (ℓ + L) of
+ * its variance per axis; the footprint is 1 device px across and `squeeze` = 1 / |N·V| deep,
+ * and an octave whose blob is b CSS px has ℓ = ρ · b · DPR device px, so it keeps
+ *
+ *     r = 1 / ((1 + κ)(1 + κ · squeeze)),   κ = 1 / (ρ · b · DPR)
+ *
+ * The finer octave's blob is GRAIN_BLOB0_CSS · 2^−t and the coarser one's twice that (§5.7's
+ * s and 2s at fract(log2 depth) = t). The shader divides the blend by its own realised σ and
+ * multiplies by the reference case's: a facing surface, at the start of an octave, at the
+ * stage's DPR 1.8 on 1440 × 900 (GRAIN_R_REF), which is where GRAIN_AMP is measured.
+ *
+ * GRAIN_BLOB0_CSS IS DERIVED: the tile's autocorrelation FWHM (8.49 texels of 256, measured
+ * off grainData() with the high-pass) times §5.7's tile at the reference lens, 0.012 m ×
+ * GRAIN_F_REF_CSS = 37.03 CSS px: 1.228 CSS px.
+ *
+ * GRAIN_RHO IS FITTED, on the lab's callerFigure, a facing card at view depth 49.99 m (t 0.091
+ * on 1440, 0.676 on 1920). With a single-octave model and no ρ, σ read 2.65 on tapeFace
+ * against 8.37 on the card (a ratio of 3.16 where intensities and luminances predict ~1.9),
+ * and the card read 7.45 at DPR 1 against 7.52 at DPR 1.8 only after a boost of 1.375 — so
+ * the true DPR 1 : 1.8 retention is 0.7207. Solving (1 + κ/1.8) / (1 + κ) = 0.7207 for the
+ * card's octave gives ρ = 0.5126. CHECK, not fit: the same ρ predicts the card at 1920 × 1080
+ * (DPR 1.426, t 0.676) keeps 0.970 of its 1440 σ; measured 0.966.
+ */
+export const GRAIN_BLOB0_CSS = 1.228;
+export const GRAIN_RHO = 0.5126;
+export const GRAIN_REF_DPR = 1.8;
+/** The reference case's retained variance: facing, t = 0, DPR 1.8. */
+export const GRAIN_R_REF = 1 / (1 + 1 / (GRAIN_RHO * GRAIN_BLOB0_CSS * GRAIN_REF_DPR)) ** 2;
 
 /**
  * The vertex shader.
@@ -170,6 +258,10 @@ varying float vViewDepth;
 // by the same section, which is why both frames are carried.
 varying vec3 vObject;
 varying vec3 vNObject;
+// The grain's octave depth: view depth rescaled to the reference lens (GRAIN_F_REF_CSS), so
+// §5.7's depth rule draws the same CSS-px blob on every lens and artboard.
+uniform float uCssHeight;
+varying float vGrainDepth;
 
 void main() {
   #include <beginnormal_vertex>
@@ -199,6 +291,14 @@ void main() {
   vObject = transformed;
   vNObject = objectNormal;
   vViewDepth = -mvPosition.z;
+  // CSS px per unit of tan(angle) for this lens: P[1][1] is cot(vFov / 2), and half the CSS
+  // height spans that. Linear in view depth, so the interpolated varying is exact per pixel.
+  // An orthographic camera, or a world that never called setLineResolution (uCssHeight 0),
+  // falls back to the raw view depth, i.e. §5.7's rule unscaled.
+  float focalCss = projectionMatrix[1][1] * 0.5 * uCssHeight;
+  vGrainDepth = (isOrthographic || uCssHeight < 2.0)
+    ? -mvPosition.z
+    : -mvPosition.z * ${GRAIN_F_REF_CSS.toFixed(4)} / focalCss;
 
   #include <shadowmap_vertex>
 }
@@ -238,6 +338,7 @@ uniform float uDither;           // 1 opaque; 0.35 post-exit candles
 uniform vec3  uSunDir;           // WORLD space, pointing TOWARD the sun
 uniform vec2  uResolution;       // device px (CSS size x DPR)
 uniform sampler2D uGrainTex;
+uniform float uCssHeight;        // CSS px (grainFrame); uResolution.y / uCssHeight is the DPR
 uniform sampler2D uWorleyTex;
 uniform float uStipple;          // global gate: 0 on the Low and Mobile tiers
 
@@ -260,6 +361,7 @@ varying vec3 vWorld;
 varying float vViewDepth;
 varying vec3 vObject;    // stipple: DESIGN §1.7's object-space Worley
 varying vec3 vNObject;
+varying float vGrainDepth;
 
 // ---------------------------------------------------------------------------
 // 4 x 4 ordered Bayer threshold, arithmetic: no array, no dynamic index, no fetch.
@@ -294,6 +396,24 @@ float triplanar(sampler2D tex, vec3 p, vec3 n, float tile) {
   float y = texture2D(tex, q.xz).r;
   float z = texture2D(tex, q.xy).r;
   return x * w.x + y * w.y + z * w.z;
+}
+
+// The grain's triplanar weights, the same |N|^4 as above. Returned so the caller can
+// normalise the blend's sigma: three independent planes mixed with weights w have
+// sigma |w| times one plane's, so a 45-degree facet would otherwise carry 0.71 of the grain a
+// flat face carries.
+vec3 triWeights(vec3 n) {
+  vec3 w = abs(n);
+  w = w * w * w * w;
+  return w / max(w.x + w.y + w.z, 1e-5);
+}
+
+// One grain octave: the triplanar blend of (g - 0.5), signed, NOT normalised.
+float grainOctave(vec3 p, vec3 w, float tile) {
+  vec3 q = p / tile;
+  return (texture2D(uGrainTex, q.zy).r - 0.5) * w.x
+       + (texture2D(uGrainTex, q.xz).r - 0.5) * w.y
+       + (texture2D(uGrainTex, q.xy).r - 0.5) * w.z;
 }
 
 // ---------------------------------------------------------------------------
@@ -335,6 +455,17 @@ float shadowAtWorld(vec3 wp, float fallback) {
   if (!inside) return fallback;
   return getShadow(directionalShadowMap[0], s.shadowMapSize, s.shadowIntensity, s.shadowBias, s.shadowRadius, c);
 }
+
+// The receiver's offset (SHADOW_SLOPE_TEXELS): §1.6's normalBias plus 1.5 texels times sin of
+// the angle to the sun. The texel is one map texel in metres along the shadow camera's x, read
+// off the matrix's first row, so it follows whatever box the world fitted.
+vec3 shadowOffset(vec3 n, vec3 l) {
+  DirectionalLightShadow s = directionalLightShadows[0];
+  mat4 m = directionalShadowMatrix[0];
+  float texelM = 1.0 / (s.shadowMapSize.x * max(length(vec3(m[0][0], m[1][0], m[2][0])), 1e-6));
+  float c = clamp(dot(n, l), 0.0, 1.0);
+  return n * (s.shadowNormalBias + ${SHADOW_SLOPE_TEXELS.toFixed(4)} * texelM * sqrt(1.0 - c * c));
+}
 #endif
 
 void main() {
@@ -372,7 +503,11 @@ void main() {
   // --- shadow, then the cast-shadow stipple -------------------------------
   float shadow = 1.0;
 #if defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS > 0
-  shadow = mix(1.0, getShadowMask(), uShadowOn);
+  // NOT getShadowMask(): that reads the vertex-stage coord, which carries only §1.6's
+  // normalBias and acnes on every surface that shadows itself (see SHADOW_SLOPE_TEXELS).
+  // Same getShadow(), same PCF, same receiveShadow gate — taken at the offset point.
+  vec3 sOff = shadowOffset(N, L);
+  shadow = mix(1.0, receiveShadow ? shadowAtWorld(vWorld + sOff, 1.0) : 1.0, uShadowOn);
 
   if (uStipple * uStippleOn > 0.5) {
     // Four taps at exactly STIPPLE_BAND_M in the RECEIVER'S OWN tangent plane. edge is the
@@ -401,12 +536,12 @@ void main() {
     // as well as the edge, and on a plane seen at a grazing angle it never quite cancels: the
     // lab's probe found the stipple firing on 3.9 % of the frame, at a mean of 31 m from any
     // shadow edge. One more tap, and d is exactly zero wherever the five agree.
-    float c0 = shadowAtWorld(vWorld, 1.0);
+    float c0 = shadowAtWorld(vWorld + sOff, 1.0);
     float d =
-      abs(shadowAtWorld(vWorld + t * r, c0) - c0) +
-      abs(shadowAtWorld(vWorld - t * r, c0) - c0) +
-      abs(shadowAtWorld(vWorld + b * r, c0) - c0) +
-      abs(shadowAtWorld(vWorld - b * r, c0) - c0);
+      abs(shadowAtWorld(vWorld + sOff + t * r, c0) - c0) +
+      abs(shadowAtWorld(vWorld + sOff - t * r, c0) - c0) +
+      abs(shadowAtWorld(vWorld + sOff + b * r, c0) - c0) +
+      abs(shadowAtWorld(vWorld + sOff - b * r, c0) - c0);
     float edgeBand = clamp(0.25 * d * ${STIPPLE_EDGE_GAIN.toFixed(4)}, 0.0, 1.0);
 
     // DESIGN §1.7's early-out, BEFORE the Worley fetch: it skips about 94 % of pixels.
@@ -429,7 +564,43 @@ void main() {
       // OBJECT space, per DESIGN §1.7, with the object-space normal picking the triplanar
       // plane so the spray is isotropic on a rotated receiver as well as on the flat road.
       float spray = triplanar(uWorleyTex, vObject, normalize(vNObject), ${STIPPLE_TILE_M.toFixed(4)});
-      shadow = pow(mix(1.0, shadow * (0.1 + 0.9 * spray), edgeBand), 2.0);
+
+      // §1.7's edge, ONE-SIDED (mat2, 2026-12-03). §1.7 writes
+      //   s' = pow(mix(1.0, s * (0.1 + 0.9 * spray), edge), 2.0)
+      // and leaves edge to us. The formula is continuous with the early-out on BOTH sides
+      // only if edge is 1 throughout the shadow's side of the band and falls to 0 across
+      // the lit side: inside the shadow s = 0, so s' = (1 - edge)^2, which must be 0 = s at
+      // the band's inner limit. The 1b build fed it edgeBand itself — 1 on the boundary, a
+      // flat 0.5 for the next metre on EITHER side, then 0 — so every cast shadow carried a
+      // metre-wide strip lifted to (1 - 0.5)^2 = 25 % lit just inside its edge, ending in a
+      // hard step back to full ink at 1 m. At K0 that strip is foreshortened to a 1–2 px
+      // bright stair-stepped line along the printer's shadow; a doll's shadow, which is all
+      // band, never reached ink at all.
+      //
+      // THE LIT SIDE'S DISTANCE, from a ring. Eight taps on a circle of radius r: a straight
+      // edge at distance x from a lit pixel puts acos(x / r) / pi of the ring in shadow, so
+      // x / r = cos(pi * frac) and the lit-side weight is 1 - x / r — exactly 1 on the
+      // boundary, where frac is 1/2 and the shadow side's 1 begins, and 0 at r. The ring is
+      // turned by the spray (object space, so it does not crawl) to dither the ring's eight
+      // steps into the speckle instead of drawing them as contour lines. The weight is then
+      // re-zeroed at one tap of eight, so a pixel only the diagonals can see — which the
+      // four-tap early-out above skips — gets 0 here as well: no seam at the band's edge.
+      float ang = spray * 6.2831853;
+      vec3 u = t * cos(ang) + b * sin(ang);
+      vec3 v = b * cos(ang) - t * sin(ang);
+      vec3 p = (u + v) * 0.70710678;
+      vec3 q = (u - v) * 0.70710678;
+      float ring =
+        abs(shadowAtWorld(vWorld + sOff + u * r, c0) - c0) + abs(shadowAtWorld(vWorld + sOff - u * r, c0) - c0) +
+        abs(shadowAtWorld(vWorld + sOff + v * r, c0) - c0) + abs(shadowAtWorld(vWorld + sOff - v * r, c0) - c0) +
+        abs(shadowAtWorld(vWorld + sOff + p * r, c0) - c0) + abs(shadowAtWorld(vWorld + sOff - p * r, c0) - c0) +
+        abs(shadowAtWorld(vWorld + sOff + q * r, c0) - c0) + abs(shadowAtWorld(vWorld + sOff - q * r, c0) - c0);
+      float frac = min(ring * 0.125, 0.5);
+      const float ONE_TAP = 0.07612047;                 // 1 - cos(pi / 8)
+      float litSide = clamp((1.0 - cos(PI * frac) - ONE_TAP) / (1.0 - ONE_TAP), 0.0, 1.0);
+      float edge = mix(1.0, litSide, c0);              // the shadow's side takes the whole band
+
+      shadow = pow(mix(1.0, shadow * (0.1 + 0.9 * spray), edge), 2.0);
     }
   }
 #endif
@@ -489,17 +660,37 @@ void main() {
   color = mix(color, lit_lin, uUnlit);
 
   // --- Grain. DESIGN §1.7: mono, mean 0.5, overlay in LINEAR space, two triplanar octaves in
-  // world space picked by log2(viewDepth) and crossfaded by fract(o). See GRAIN_AMP.
+  // world space picked by log2(viewDepth) and crossfaded by fract(o); DESIGN §5.7's scale,
+  // s = 2^floor(log2 depth) x 0.012 m. vGrainDepth is that depth on the reference lens (see
+  // GRAIN_F_REF_CSS), so the blob is the same CSS-px size on every key and artboard.
   if (uGrainK > 0.001) {
-    float o = log2(max(vViewDepth, 0.25) / ${GRAIN_D0_M.toFixed(4)});
+    float o = log2(max(vGrainDepth, 0.05));
     float lo = floor(o);
-    float s0 = ${GRAIN_TILE0_M.toFixed(4)} * exp2(lo);
-    float g = mix(
-      triplanar(uGrainTex, vWorld, N, s0),
-      triplanar(uGrainTex, vWorld, N, s0 * 2.0),
-      o - lo
-    );
-    color *= 1.0 + ${GRAIN_AMP.toFixed(4)} * uGrainK * (2.0 * (g - 0.5));
+    float t = o - lo;
+    float s0 = ${GRAIN_S0_M.toFixed(4)} * exp2(lo);
+    vec3 w = triWeights(N);
+    float n0 = grainOctave(vWorld, w, s0);
+    float n1 = grainOctave(vWorld, w, s0 * 2.0);
+    // SIGMA-PRESERVING BLENDS, PER OCTAVE, AFTER THE FOOTPRINT (GRAIN_RHO). Each octave reaches
+    // the screen already averaged by the pixel's footprint, and by how much depends on that
+    // octave's own blob: r0 / r1 below are the variance each keeps. Dividing the mixed signal
+    // by its own realised sigma — sqrt((1-t)^2 r0 + t^2 r1), with |w| for the three planes —
+    // and multiplying by the reference case's makes sigma a property of uGrainK alone: the
+    // same at DPR 1 and 2, at 1440 and 1920, at the start of an octave and its middle, and on
+    // paper seen face-on or at 12 degrees.
+    float ndv = abs(dot(N, normalize(cameraPosition - vWorld)));
+    float dpr = uCssHeight > 1.0 ? uResolution.y / uCssHeight : ${GRAIN_REF_DPR.toFixed(4)};
+    float squeeze = min(1.0 / max(ndv, 1e-3), ${GRAIN_COMP_SQUEEZE_MAX.toFixed(1)});
+    float k0 = 1.0 / (${(GRAIN_RHO * GRAIN_BLOB0_CSS).toFixed(6)} * exp2(-t) * dpr);
+    float k1 = 0.5 * k0;
+    float r0 = 1.0 / ((1.0 + k0) * (1.0 + k0 * squeeze));
+    float r1 = 1.0 / ((1.0 + k1) * (1.0 + k1 * squeeze));
+    float realised = length(w) * sqrt((1.0 - t) * (1.0 - t) * r0 + t * t * r1);
+    float g = ((1.0 - t) * n0 + t * n1) * ${Math.sqrt(GRAIN_R_REF).toFixed(6)} / max(realised, 1e-4);
+    // The grazing fade (GRAIN_GRAZE_START/END): past a 10:1 squeeze the grain
+    // can only be drawn as streaks, so it is faded rather than drawn wrong.
+    float graze = smoothstep(${(1 / GRAIN_GRAZE_END).toFixed(6)}, ${(1 / GRAIN_GRAZE_START).toFixed(6)}, ndv);
+    color *= max(1.0 + ${GRAIN_AMP.toFixed(4)} * uGrainK * graze * (2.0 * g), 0.0);
   }
 
   gl_FragColor = vec4(max(color, 0.0), 1.0);
