@@ -13,8 +13,15 @@ export { createDoll, dollProfile, DOLL_HEIGHT, DOLL_TRIS } from './dolls';
 export { travelTime, callerMoves, auditorMoves, CASCADE_CAP, HEAD_OFFSET, WRITE_LEAN_DEG } from './moves';
 export { solveTwoBone, solveArmToTip, maxTipReach, penTipWorld, POLE_OFFSET } from './ik';
 export { penTrack, padToWorld, padLines, penSchedule, PAD_LINES_V, HOVER_H } from './pen';
+/**
+ * `REST_OFFSET` and `PELVIS_SEATED_Y` are here because `src/stage/stub/figure.ts` exports
+ * them and `src/stage/stub/index.ts:77` re-exports `REST_OFFSET` from `./figure`: without
+ * them the rule-11 re-point at the landing merge does not resolve. Those two plus the eleven
+ * names above are exactly the stub's surface — compared name by name at Wave 1b-b.
+ */
 export {
-  AUDITOR, AUDITOR_REST, CALLER, CALLER_REST, HH, SLOTS, SLOT_BITE, SLOT_SHADE, restFor,
+  AUDITOR, AUDITOR_REST, CALLER, CALLER_REST, HH, PELVIS_SEATED_Y, REST_OFFSET,
+  SLOTS, SLOT_BITE, SLOT_SHADE, restFor,
 } from './cast';
 export type { Slot } from './cast';
 export { createRig, PEN_TIP_LOCAL, WRIST_X_DEG } from './rig';

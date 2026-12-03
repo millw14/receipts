@@ -84,6 +84,15 @@ export interface PaperFigure extends Figure {
   driftOffset(): [number, number];
   /** min and max measured dihedral on the hex tubes, degrees. §1.7's 60° crease. */
   creaseRange(): [number, number];
+  /**
+   * The world y the WRITING wrist must stay above — the paper's own plane. `seatedRest` sets
+   * it from the pad matrix it is already given; `null` turns the constraint off and restores
+   * §2.6's pole-only solve, which puts her hand inside the desk (see `ik.ts`).
+   */
+  setWritePlane(y: number | null): void;
+  readonly writePlaneY: number | null;
+  /** Degrees of swivel the constraint added at the current T. 0 when it was not needed. */
+  readonly wristSwivelDeg: number;
 }
 
 const slotMaterial = (m: Mats, spec: FigureSpec, slot: Slot): THREE.ShaderMaterial => m.make({
@@ -190,9 +199,24 @@ export function seatedRest(fig: PaperFigure, padMatrix: THREE.Matrix4): Pose {
   fig.setRest(base);
   const rig = fig.rig;
 
+  // THE PAPER PLANE, read out of the matrix the caller already hands us: the pad's own origin
+  // in world space is `(0, 0, 0)` in pad space, and its h = 0 IS the writing surface, so this
+  // is `PAD_TOP_Y` without `figure/*` importing `kit/desk.ts` for it.
+  //
+  // The floor is that plane EXACTLY, which is the constraint as it was filed: the wrist ORIGIN
+  // stays above the paper. The hand is a tube around that origin, §2.3's `handR` ring radius
+  // 0.026–0.034 m, so on the bare plane its lower surface can still sit up to 34 mm under the
+  // paper. Raising the floor by that radius does work and costs 17° more swivel (max |swivel|
+  // 69.895° instead of 53.312°, elbow y 0.873 instead of 0.838) — measured, not guessed — but
+  // whether the hand should REST on the paper or hover at the origin is a §2.6 question and
+  // wants an eye on the frame, so it is reported rather than chosen here. One `+ handR` on
+  // this line is the whole change if the answer is yes.
+  const planeY = new THREE.Vector3(0, 0, 0).applyMatrix4(padMatrix).y;
+  fig.setWritePlane(planeY);
+
   const track = penTrack(padLines(), 0, padMatrix);
   const hover = track.target(-1);        // before the first stroke: above line 1's start
-  const right = solveArmToTip(rig, 'R', hover);
+  const right = solveArmToTip(rig, 'R', hover, undefined, planeY);
   const left = solveArmToWrist(rig, 'L', new THREE.Vector3(-8.20, 0.77, 8.92));
 
   const deg = (b: BoneName): [number, number, number] => {
@@ -217,17 +241,23 @@ export function seatedRest(fig: PaperFigure, padMatrix: THREE.Matrix4): Pose {
 /** What `seatedRest` achieved, for the record. Re-solves; it does not cache a claim. */
 export function seatedRestSolve(fig: PaperFigure, padMatrix: THREE.Matrix4): {
   rightResidual: number; leftResidual: number; leftShort: number; hoverH: number;
+  rightWristY: number; rightSwivelDeg: number; rightWristShort: number; planeY: number;
 } {
   const base = restFor(fig.spec);
   fig.setRest(base);
+  const planeY = new THREE.Vector3(0, 0, 0).applyMatrix4(padMatrix).y;
   const track = penTrack(padLines(), 0, padMatrix);
-  const right = solveArmToTip(fig.rig, 'R', track.target(-1));
+  const right = solveArmToTip(fig.rig, 'R', track.target(-1), undefined, planeY);
   const left = solveArmToWrist(fig.rig, 'L', new THREE.Vector3(-8.20, 0.77, 8.92));
   return {
     rightResidual: right.residual,
     leftResidual: left.residual,
     leftShort: left.reachShort,
     hoverH: HOVER_H,
+    rightWristY: right.wristY,
+    rightSwivelDeg: right.swivelDeg,
+    rightWristShort: right.wristShort,
+    planeY,
   };
 }
 
@@ -361,6 +391,9 @@ export const createFigure: CreateFigure = (spec: FigureSpec, m: Mats): Figure =>
   let lod: 0 | 1 | 2 = 0;
   let doll: ReturnType<typeof createDoll> | null = null;
   let ikResidual = 0;
+  /** The paper plane the writing wrist must stay above. `null` until `setWritePlane`. */
+  let writePlaneY: number | null = null;
+  let wristSwivelDeg = 0;
 
   // §2.2's standing note "feet 0.22 apart" is NOT applied as a pose change: §2.2's own thigh
   // offset ±0.085 scaled by his 1.19 already puts his feet 0.2023 m apart, and moving a bone
@@ -393,8 +426,11 @@ export const createFigure: CreateFigure = (spec: FigureSpec, m: Mats): Figure =>
     for (const { chain, move, t } of ev.ik) {
       const side = chain === 'armL' ? 'L' : 'R';
       const target = move.ik!.target(t);
-      const res = solveArmToTip(rig, side, target);
-      if (chain === 'armR') ikResidual = res.residual;
+      // The writing arm carries the paper plane; the mug arm (armL) does not — its target is
+      // the wrist's own point, 22 cm above the desk, and it has no hand frame to swivel.
+      const res = solveArmToTip(rig, side, target, undefined,
+        chain === 'armR' ? writePlaneY ?? undefined : undefined);
+      if (chain === 'armR') { ikResidual = res.residual; wristSwivelDeg = res.swivelDeg; }
       // A later euler move on one of the chain's bones wins over the solve (the pen-to-rest).
       for (const b of ev.ikOverride) {
         const e = ev.bones.get(b);
@@ -422,6 +458,10 @@ export const createFigure: CreateFigure = (spec: FigureSpec, m: Mats): Figure =>
     get ikResidual() { return ikResidual; },
     /** The crease-angle range the 65° edge pass measured — §1.7's "a hex crease is 60°". */
     creaseRange() { return [creaseMin, creaseMax] as [number, number]; },
+
+    setWritePlane(y) { writePlaneY = y; apply(); },
+    get writePlaneY() { return writePlaneY; },
+    get wristSwivelDeg() { return wristSwivelDeg; },
 
     setRest(p) { rest = p; apply(); },
 

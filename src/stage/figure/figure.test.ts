@@ -23,7 +23,9 @@ import {
   auditorMoves, axisOverlaps, callerMoves, CASCADE_CAP, retargets, sameBoneOverlaps, travelTime,
 } from './moves';
 import { PAD_LINES_V, padLines, penSchedule, penTrack, padToWorld } from './pen';
-import { FIGURE_EDGE_DEG } from './lines';
+import { FIGURE_EDGE_DEG, hardEdges } from './lines';
+import { CHAIN_NAMES, createRig, type ChainName } from './rig';
+import { chainGeometry, thumbGeometry } from './skin';
 import type { Slot } from './cast';
 
 const mats = createMats();
@@ -168,6 +170,40 @@ describe('bite', () => {
     expect(shadeOf({ lit: CALLER.palette.accent, shade: '#9C9A3A', bite: BITE.highlighter }))
       .toEqual([...new THREE.Color('#9C9A3A').toArray()]);
   });
+
+  /**
+   * ERRATA 2026-12-03 08:40 assigned this check to `fig` and nothing on the branch performed
+   * it: the Auditor's visor and the Caller's paper cuffs take bite 0.55, and their shade is
+   * DERIVED, so §2's re-ruled `#615B89` / L* 40.8 (back `#4D486E` / L* 32.4) has to be what
+   * `mat`'s law returns rather than a hex copied from §2's old 0.74 die-cut row. Added at the
+   * Wave 1b-b merge; without it a drift in the law lands silently on both figures.
+   */
+  it('derives §2\'s re-ruled visor/cuff shade from mat\'s law: #615B89 / 40.814, back #4D486E / 32.446', () => {
+    const lStar = (Y: number) => (Y <= 0.008856 ? 903.2963 * Y : 116 * Math.cbrt(Y) - 16);
+    const lumOf = (lin: readonly [number, number, number]) =>
+      0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2];
+    const hexOf = (lin: readonly [number, number, number]) => `#${new THREE.Color()
+      .setRGB(lin[0], lin[1], lin[2], THREE.LinearSRGBColorSpace)
+      .getHexString(THREE.SRGBColorSpace).toUpperCase()}`;
+
+    // Both slots carry §2's one worn albedo at §1.7's cloth bite, and NEITHER is explicit.
+    expect(AUDITOR.palette.visor).toBe('#E6E1EC');
+    expect(CALLER.palette.cuff).toBe('#E6E1EC');
+    expect(SLOT_BITE.auditor.visor).toBe(BITE.cloth);
+    expect(SLOT_BITE.caller.cuff).toBe(BITE.cloth);
+    expect(SLOT_SHADE.auditor.visor).toBeUndefined();
+    expect(SLOT_SHADE.caller.cuff).toBeUndefined();
+
+    const front = shadeOf({ lit: '#E6E1EC', bite: BITE.cloth }, 0) as [number, number, number];
+    const back = shadeOf({ lit: '#E6E1EC', bite: BITE.cloth }, 1) as [number, number, number];
+    expect(hexOf(front)).toBe('#615B89');
+    expect(lStar(lumOf(front))).toBeCloseTo(40.814279456920474, 10);
+    expect(hexOf(back)).toBe('#4D486E');
+    expect(lStar(lumOf(back))).toBeCloseTo(32.445643945062656, 10);
+    // And it is NOT the 0.74 die-cut pair §2 used to print, which is the error ERRATA fixed.
+    expect(hexOf(shadeOf({ lit: '#E6E1EC', bite: BITE.diecut }, 0) as [number, number, number]))
+      .toBe('#544C8B');
+  });
 });
 
 // ---- DESIGN §2.4: the motion law ------------------------------------------------------------
@@ -307,6 +343,64 @@ describe('ik', () => {
     expect([...PAD_LINES_V]).toEqual([...DESK_LINES_V]);
     expect(padLines().map((l) => l.v)).toEqual([...PAD_LINES_V]);
   });
+
+  /**
+   * THE WRIST STAYS ABOVE THE PAPER — the Wave 1b-b finding, with its own positive control.
+   * §2.6's pole alone put `handR`'s origin up to 100.4807 mm UNDER the pad and ran the forearm
+   * axis through `kit/desk.ts`'s top slab in every frame of the write; the pen's forward reach
+   * hid it from every tip-only accept. `minWristY` fixes it by the least swivel about the
+   * shoulder→tip axis, which cannot move the tip.
+   */
+  it('keeps the writing wrist above the paper, and still lands the tip exactly', () => {
+    const SLAB = { min: [-9.05, 0.71, 8.675], max: [-7.75, 0.75, 9.325] } as const;
+    const f = caller();
+    const track = penTrack(padLines(), 7.4, PAD);
+    expect(f.writePlaneY).toBe(PAD_TOP_Y);
+
+    const wrist = new THREE.Vector3();
+    const elbow = new THREE.Vector3();
+    const tip = new THREE.Vector3();
+    const inSlab = () => {
+      let n = 0;
+      for (let i = 0; i <= 40; i += 1) {
+        const p = elbow.clone().lerp(wrist, i / 40);
+        if (p.x >= SLAB.min[0] && p.x <= SLAB.max[0] && p.y >= SLAB.min[1] && p.y <= SLAB.max[1]
+          && p.z >= SLAB.min[2] && p.z <= SLAB.max[2]) n += 1;
+      }
+      return n;
+    };
+    const sweep = () => {
+      let worstClear = Infinity;
+      let worstResidual = 0;
+      let slabFrames = 0;
+      let frames = 0;
+      for (let T = 7.4; T <= 12.02 + 1e-9; T += 0.02) {
+        f.setTime(T);
+        f.root.updateMatrixWorld(true);
+        wrist.setFromMatrixPosition(f.rig.bones.handR.matrixWorld);
+        elbow.setFromMatrixPosition(f.rig.bones.forearmR.matrixWorld);
+        worstClear = Math.min(worstClear, wrist.y - PAD_TOP_Y);
+        worstResidual = Math.max(worstResidual, f.penTip(tip).distanceTo(track.target(T)));
+        if (inSlab() > 0) slabFrames += 1;
+        frames += 1;
+      }
+      return { worstClear, worstResidual, slabFrames, frames };
+    };
+
+    const on = sweep();
+    expect(on.worstClear).toBeGreaterThanOrEqual(-1e-9);          // the wrist never dips
+    expect(on.slabFrames).toBe(0);                                 // and the forearm clears the desk
+    expect(on.worstResidual * 1000).toBeLessThan(1e-9);            // tip still exact (4.0e-15 mm)
+    expect(Math.abs(f.wristSwivelDeg)).toBeLessThanOrEqual(53.4);
+
+    // POSITIVE CONTROL: the same sweep with the floor removed must see the original defect.
+    f.setWritePlane(null);
+    const off = sweep();
+    expect(off.worstClear * 1000).toBeLessThan(-100);              // −100.4807 mm
+    expect(off.slabFrames).toBe(off.frames);                       // every frame, not some
+    expect(off.worstResidual * 1000).toBeLessThan(1e-9);           // the tip was never the bug
+    f.dispose();
+  });
 });
 
 // ---- DESIGN §2.3 and §2.7: the budgets ------------------------------------------------------
@@ -317,10 +411,27 @@ describe('triangles', () => {
     const a = createFigure(AUDITOR, mats) as PaperFigure;
     expect(c.triangles).toBeLessThanOrEqual(3500);
     expect(a.triangles).toBeLessThanOrEqual(3800);
-    // The silhouette hull shares the mesh's own geometry, so it doubles the count on the GPU
-    // without adding a vertex. Both figures are inside their budget even counted that way.
-    expect(c.trianglesWithHull).toBe(c.triangles * 2);
-    expect(a.trianglesWithHull).toBe(a.triangles * 2);
+    // REPLACES A NO-OP (Wave 1b-b): `trianglesWithHull` IS `triangles * 2` at
+    // `buildPaper.ts:419`, so asserting the product only restated the getter. The claim worth
+    // checking is the one the doubling rests on — every hull SHARES its source mesh's
+    // geometry object, so the hull costs no vertex. Checked by identity below rather than by
+    // `geometry.id`: ids are process-wide allocation counters (this pair reads 16-26 and
+    // 29-40 here), not an invariant of the build.
+    for (const [fig, hulls] of [[c, 11], [a, 12]] as const) {
+      const sources = new Map<string, THREE.Mesh>();
+      const sil: THREE.Mesh[] = [];
+      fig.root.traverse((o) => {
+        const m = o as THREE.Mesh;
+        if (!m.isMesh) return;
+        if (m.name.endsWith('.silhouette')) sil.push(m); else sources.set(m.name, m);
+      });
+      expect(sil, `${fig.spec.id} hulls`).toHaveLength(hulls);
+      for (const h of sil) {
+        const src = sources.get(h.name.replace(/\.silhouette$/, ''));
+        expect(src, h.name).toBeDefined();
+        expect(h.geometry, h.name).toBe(src!.geometry);
+      }
+    }
     expect(c.trianglesWithHull).toBeLessThanOrEqual(3500);
     expect(a.trianglesWithHull).toBeLessThanOrEqual(3800);
     c.dispose();
@@ -351,15 +462,40 @@ describe('outlines', () => {
     a.dispose();
   });
 
-  it('draws edge lines at 65°, above the hex tube\'s own 60° crease', () => {
+  /**
+   * REPLACES A NO-OP (Wave 1b-b). This case used to assert `min > 0 && max < 90` on
+   * `creaseRange()`, which cannot fail: `buildPaper.ts:324` only records a dihedral when
+   * `d > 1 && d < 85`, so the span is clamped inside the assertion before the test sees it.
+   * What is actually checkable is the SPLIT the 65° threshold produces, measured here off the
+   * Caller's seven own meshes (five chains + two thumbs) with `hardEdges` at §1.7's threshold.
+   */
+  it('draws edge lines at 65°, leaving the hex tube\'s own ~60° crease undrawn', () => {
     expect(FIGURE_EDGE_DEG).toBe(65);
+    const rig = createRig(CALLER);
+    const dihedrals: number[] = [];
+    for (const chain of CHAIN_NAMES) {
+      dihedrals.push(...hardEdges(chainGeometry(rig, CALLER, chain as ChainName).geometry,
+        FIGURE_EDGE_DEG).stats.dihedrals);
+    }
+    for (const side of ['L', 'R'] as const) {
+      dihedrals.push(...hardEdges(thumbGeometry(rig, side).geometry, FIGURE_EDGE_DEG).stats.dihedrals);
+    }
+    // The measured population, to the figure: 1248 shared edges, of which 316 sit in the
+    // hex-crease band (55°, 65°) and are NOT drawn, and the lowest edge that IS drawn is
+    // 65.42392552406797° — above the threshold, so the hex's own crease never reads as a line.
+    expect(dihedrals).toHaveLength(1248);
+    const band = dihedrals.filter((d) => d > 55 && d < 65);
+    expect(band).toHaveLength(316);
+    expect(Math.max(...band)).toBeLessThan(FIGURE_EDGE_DEG);
+    const drawn = dihedrals.filter((d) => d > FIGURE_EDGE_DEG);
+    expect(drawn).toHaveLength(176);
+    expect(Math.min(...drawn)).toBeCloseTo(65.42392552406797, 10);
+    // The prism crease is NEAR 60 and not AT it — the rings taper, so no dihedral lands within
+    // 0.01° of 60 (closest 59.96°). The threshold is 65 for that band, not for an exact value.
+    expect(dihedrals.filter((d) => Math.abs(d - 60) < 0.01)).toHaveLength(0);
+    expect(dihedrals.filter((d) => Math.abs(d - 60) < 1).length).toBe(288);
+
     const c = createFigure(CALLER, mats) as PaperFigure;
-    const [min, max] = c.creaseRange();
-    // The flat-top hex prism's longitudinal crease is 60° exactly, which is why the threshold
-    // is 65 and not 45. `creaseRange` spans every measured dihedral on the tubes, joint
-    // fillets and radius steps included, so the span is wider than the one prism value.
-    expect(min).toBeGreaterThan(0);
-    expect(max).toBeLessThan(90);
     expect(c.edgeSegments).toBeGreaterThan(0);
     c.dispose();
   });

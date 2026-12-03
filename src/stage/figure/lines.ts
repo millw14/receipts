@@ -22,9 +22,15 @@
  *
  * THE 65° THRESHOLD IS COMPUTED, NOT TRUSTED. `hardEdges()` welds by POSITION (the hex tube
  * duplicates every vertex per face so the faces can be flat), measures each shared edge's real
- * dihedral angle, and keeps only the ones above the threshold. A hex crease is 60°, so at 65°
- * none of the six is kept — which is §1.7's whole reason for the figure threshold, and
- * `figure.test.ts` asserts the measured crease angle is 60° ± 0.01 rather than assuming it.
+ * dihedral angle, and keeps only the ones above the threshold. A hex crease is ~60°, so at 65°
+ * none of the six is kept — which is §1.7's whole reason for the figure threshold.
+ *
+ * WHAT `figure.test.ts` ACTUALLY ASSERTS (corrected at the Wave 1b-b merge; this header used
+ * to claim an assertion of "60° ± 0.01" that does not exist and would not hold). Measured over
+ * the Caller's seven meshes: 1248 shared edges, 316 of them in the hex-crease band (55°, 65°)
+ * and undrawn, 176 drawn, lowest drawn 65.42392552406797°. The rings TAPER, so no dihedral
+ * lands within 0.01° of 60 at all — the closest is 59.96° and 288 sit within 1°. The threshold
+ * answers that band, not an exact value.
  */
 import * as THREE from 'three';
 import { LineMaterial } from '../materials/lines/LineMaterial';

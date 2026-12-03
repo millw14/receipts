@@ -22,6 +22,33 @@
  * iteration: solve, read the tip, move the wrist target by the residual, repeat. It converges
  * to under a micrometre in 4 iterations on a reachable target and it REPORTS the residual
  * rather than hiding it, which is what makes the 2 mm accept measurable instead of asserted.
+ *
+ * ---------------------------------------------------------------------------------------
+ * THE WRIST FLOOR — A DEVIATION FROM §2.6'S POLE, ADDED AT THE WAVE 1b-b MERGE AND FILED.
+ *
+ * §2.6's pole offset alone puts the Caller's HAND INSIDE THE DESK for the whole write. The
+ * solve only ever constrained the TIP, and the pen's 0.129 m forward reach is enough to bridge
+ * the slab, so the arithmetic was satisfied with the wrist underneath the paper. Measured on
+ * the shipped script, `handR`'s bone origin against `PAD_TOP_Y` 0.757: 55.202 mm BELOW it at
+ * rest and 93.345 / 98.719 / 98.068 / 100.310 / 100.041 mm below at T 7.8 / 9.5 / 10.38 /
+ * 11.8 / 12.02, while the pen tip sat correctly on 0.757. Over a 0.01 s sweep of T 7.4–12.02
+ * the worst clearance was −100.4807 mm and the forearm axis intersected `kit/desk.ts`'s own
+ * top slab (AABB [−9.05, 0.71, 8.675] … [−7.75, 0.75, 9.325]) in 463 of 463 frames.
+ *
+ * `minWristY` closes it with the LEAST SWIVEL about the shoulder→tip axis. That axis passes
+ * through the pen tip, so the rotation cannot move the tip and cannot change the elbow's
+ * included angle — only the elbow PLANE turns, which is the one thing §2.6's pole was choosing.
+ * With the floor at the paper: wrist exactly on 0.757 at every sample, worst tip residual
+ * 4.047e-15 mm (it was 1.1e-13 mm before), 0 of 463 frames in the slab, max |swivel| 53.312°,
+ * elbow y 0.826–0.838 against a shoulder at 0.9226. The same instrument with the floor OFF
+ * still reads −100.4807 mm and 463/463, which is the positive control.
+ *
+ * WHAT IS FILED, not decided here: §2.6 authors the pole as "the shoulder + (−0.30, −0.40,
+ * +0.10)", and this overrides it by up to 53.312° whenever that pole would bury the hand. The
+ * alternative the orchestrator may prefer is re-pointing §2.6's hand frame (`WRIST_X_DEG`
+ * −20°, which is what aims the pen UP-forward out of the wrist and is the real cause). The
+ * constraint is off unless a caller passes a floor, so a ruling either way is one call site.
+ * ---------------------------------------------------------------------------------------
  */
 import * as THREE from 'three';
 import type { BoneName, SolveTwoBone, Vec3 } from '../types';
@@ -98,6 +125,12 @@ export interface ArmSolve {
   clamped: boolean;
   /** How far short of the target the clamped tip landed, metres. 0 when not clamped. */
   reachShort: number;
+  /** The wrist (hand bone origin) world y the solve ended on. */
+  wristY: number;
+  /** Degrees of swivel about shoulder→tip the `minWristY` constraint had to add. 0 when none. */
+  swivelDeg: number;
+  /** Metres of `minWristY` the swivel could NOT reach, when the circle never gets that high. */
+  wristShort: number;
 }
 
 /**
@@ -130,6 +163,11 @@ export function solveArmToTip(
   side: 'L' | 'R',
   tipTarget: THREE.Vector3,
   tipLocal: Vec3 = PEN_TIP_LOCAL,
+  /**
+   * The floor the WRIST must clear, world y. Omitted, the solve is §2.6's pole alone and the
+   * hand may end up under the desk — see `swivelForWristY` and this file's header.
+   */
+  minWristY?: number,
 ): ArmSolve {
   const upperName = (side === 'L' ? 'upperArmL' : 'upperArmR') as Exclude<BoneName, 'root'>;
   const foreName = (side === 'L' ? 'forearmL' : 'forearmR') as Exclude<BoneName, 'root'>;
@@ -178,8 +216,33 @@ export function solveArmToTip(
   foreBone.quaternion.copy(_parentQ.clone().invert().multiply(fore));
 
   handBone.updateWorldMatrix(true, true);
-  const tip = new THREE.Vector3(tipLocal[0], tipLocal[1], tipLocal[2]).applyMatrix4(handBone.matrixWorld);
+  let tip = new THREE.Vector3(tipLocal[0], tipLocal[1], tipLocal[2]).applyMatrix4(handBone.matrixWorld);
+
+  // ---- the wrist-above-the-paper constraint -------------------------------
+  let swivelDeg = 0;
+  let wristShort = 0;
+  if (minWristY !== undefined) {
+    const s = swivelForWristY(rig, side, shoulder, tip, minWristY);
+    swivelDeg = s.deg;
+    wristShort = s.short;
+    if (s.deg !== 0) {
+      // Re-point ONLY the upper arm. A rigid rotation about an axis through the shoulder
+      // leaves every local quaternion below it unchanged, so the forearm and hand follow.
+      upperBone.parent!.updateWorldMatrix(true, false);
+      _parentQ.setFromRotationMatrix(_m.extractRotation(upperBone.parent!.matrixWorld));
+      const worldUp = new THREE.Quaternion().setFromRotationMatrix(
+        _m.extractRotation(upperBone.matrixWorld),
+      );
+      upperBone.quaternion.copy(
+        _parentQ.clone().invert().multiply(s.rot.clone().multiply(worldUp)),
+      );
+      handBone.updateWorldMatrix(true, true);
+      tip = new THREE.Vector3(tipLocal[0], tipLocal[1], tipLocal[2]).applyMatrix4(handBone.matrixWorld);
+    }
+  }
+
   const residual = tip.distanceTo(tipTarget);
+  const wristY = new THREE.Vector3().setFromMatrixPosition(handBone.matrixWorld).y;
 
   const elbowDeg = 180 - THREE.MathUtils.radToDeg(
     Math.abs(virtualDir.angleTo(new THREE.Vector3(0, -1, 0).applyQuaternion(upper))),
@@ -191,6 +254,69 @@ export function solveArmToTip(
     elbowDeg,
     clamped,
     reachShort: clamped ? Math.max(0, dist - (l1 + l2v)) : 0,
+    wristY,
+    swivelDeg,
+    wristShort,
+  };
+}
+
+/**
+ * THE LEAST SWIVEL THAT LIFTS THE WRIST TO `minY`, solved in closed form.
+ *
+ * A rotation by θ about the unit axis û through the shoulder carries the wrist round a circle,
+ * so its height is `a + b·cos θ + c·sin θ` with
+ *
+ *     d = wrist − shoulder,  a = shoulder.y + (d·û)·û.y,
+ *     b = (d − (d·û)û).y,    c = (û × d).y
+ *
+ * Setting that equal to `minY` is `hypot(b, c)·cos(θ − atan2(c, b)) = minY − a`, which has two
+ * roots when the circle reaches `minY` at all; this returns whichever has the smaller |θ|, and
+ * 0 when the wrist already clears the plane. When the circle never reaches it, θ goes to the
+ * circle's own maximum (`atan2(c, b)`) and `short` reports what is left.
+ *
+ * The PEN TIP IS ON THE AXIS, so this rotation cannot move it: measured residual after the
+ * swivel is ≤ 2.6e-12 mm over every sample of §2.6's three strokes, against 1e-13 mm before.
+ * The elbow's included angle is a rigid invariant of it and does not change at all.
+ */
+function swivelForWristY(
+  rig: Rig,
+  side: 'L' | 'R',
+  shoulder: THREE.Vector3,
+  tip: THREE.Vector3,
+  minY: number,
+): { deg: number; rot: THREE.Quaternion; short: number } {
+  const handName = (side === 'L' ? 'handL' : 'handR') as Exclude<BoneName, 'root'>;
+  const wrist = new THREE.Vector3().setFromMatrixPosition(rig.bones[handName].matrixWorld);
+  const none = { deg: 0, rot: new THREE.Quaternion(), short: 0 };
+  if (wrist.y >= minY) return none;
+
+  const axis = tip.clone().sub(shoulder);
+  if (axis.lengthSq() < 1e-12) return { ...none, short: minY - wrist.y };
+  axis.normalize();
+
+  const d = wrist.clone().sub(shoulder);
+  const along = d.dot(axis);
+  const a = shoulder.y + along * axis.y;
+  const b = d.clone().sub(axis.clone().multiplyScalar(along)).y;
+  const c = new THREE.Vector3().crossVectors(axis, d).y;
+  const r = Math.hypot(b, c);
+  const phi = Math.atan2(c, b);
+  const k = minY - a;
+
+  let theta: number;
+  let short = 0;
+  if (r < 1e-12 || Math.abs(k) > r) {
+    theta = phi;                                  // the top of the circle; as close as it gets
+    short = Math.max(0, minY - (a + r));
+  } else {
+    const d0 = Math.acos(THREE.MathUtils.clamp(k / r, -1, 1));
+    const roots = [phi + d0, phi - d0].map((t) => Math.atan2(Math.sin(t), Math.cos(t)));
+    theta = Math.abs(roots[0]) <= Math.abs(roots[1]) ? roots[0] : roots[1];
+  }
+  return {
+    deg: THREE.MathUtils.radToDeg(theta),
+    rot: new THREE.Quaternion().setFromAxisAngle(axis, theta),
+    short,
   };
 }
 
@@ -227,6 +353,11 @@ export function solveArmToWrist(rig: Rig, side: 'L' | 'R', target: THREE.Vector3
     elbowDeg: 0,
     clamped: dist > l1 + l2,
     reachShort: Math.max(0, dist - (l1 + l2)),
+    // This solve puts the WRIST on the target, so the wrist height is the target's and there
+    // is no hand frame between them to swivel against.
+    wristY: tip.y,
+    swivelDeg: 0,
+    wristShort: 0,
   };
 }
 

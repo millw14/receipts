@@ -21,8 +21,11 @@
  *
  *   3. `SLOT_SHADE` carries ONLY the four explicit shades of §2.1. Every other slot derives
  *      its shade from `mix(lit × 0.26, INK, uBite)` in the shader, and `shadeOf()` reproduces
- *      it exactly — `cast.test` checks the derived ones against §2.1's printed hexes rather
- *      than restating them, so a drift in `mat`'s law is caught here instead of on screen.
+ *      it exactly — `figure.test.ts` checks the visor/cuff pair against §2's RE-RULED hexes
+ *      (ERRATA 2026-12-03 08:40: `#615B89` / L* 40.814279456920474 front, `#4D486E` /
+ *      32.445643945062656 back, at bite 0.55) rather than restating them, so a drift in
+ *      `mat`'s law is caught there instead of on screen. (That assertion was missing until the
+ *      Wave 1b-b merge, and the file cited a `cast.test` that has never existed.)
  *
  * THREE CONFLICTS IN THE SPEC, RECORDED RATHER THAN SMOOTHED OVER (all three measured, see
  * `figure.test.ts`'s `spec conflicts` block, which asserts the arithmetic of each):
@@ -58,8 +61,11 @@ export type Slot = (typeof SLOTS)[number];
 
 /**
  * DESIGN §2.2's rest offsets, metres, for the CALLER. `boneScale` scales each per bone.
- * Identical to `stub/figure.ts`'s table by construction: `rig.test` compares them element by
- * element, so the real rig cannot drift away from the transforms Wave 0 published.
+ * Identical to `stub/figure.ts`'s table: compared element by element against that file at the
+ * Wave 1b-b merge — same 19 bone keys, 0 differing components, `PELVIS_SEATED_Y` 0.52 on both.
+ * NOTE: this docblock used to cite a `rig.test` that compares them
+ * "element by element"; no such file exists and nothing on the branch performs that
+ * comparison. It is named here as the gap it is rather than as a check that runs.
  */
 export const REST_OFFSET: Record<Exclude<BoneName, 'root'>, Vec3> = {
   pelvis: [0, 0.92, 0],
@@ -302,17 +308,31 @@ export const AUDITOR: FigureSpec = {
  * The forward lean added to §2.2's `spine X +8`, degrees — A MEASURED DEVIATION FROM §2.2,
  * reported as one.
  *
- * At §2.2's own +8 the Caller's right shoulder sits **646.3 mm** from the farthest of §2.6's
- * pen points, against a maximum tip reach of **530.2 mm** (`maxTipReach`, the exact bound of
- * the analytic solve). The pad is 116 mm out of reach at rest, so no solver puts the pen on
- * the paper and §2.5's own first row — "0 → 7.4 … pen hovering 4.5 cm above the pad" — cannot
- * be posed either. §2.5's authored `spine X +8 → +11` closes 3° of it.
+ * EVERY FIGURE BELOW WAS RE-MEASURED AT THE WAVE 1b-b MERGE and six of them replaced; the
+ * instrument is `createRig(CALLER)` posed to `CALLER_REST` with `spine X` overridden, the
+ * shoulder read off `upperArmR.matrixWorld`, and 41 samples per stroke of `penTrack`'s own
+ * three strokes (123 points; identical at 201/stroke). Fix values here are SEATED_LEAN_FIX_DEG,
+ * so "+22" is `spine X 30`.
+ *
+ * At §2.2's own `spine X +8` the Caller's right shoulder sits **647.211 mm** from the farthest
+ * of §2.6's pen points, against a maximum tip reach of **530.158 mm** (`maxTipReach`, the exact
+ * bound of the analytic solve). The pad is **117.053 mm** out of reach at rest — all 123
+ * samples clamp, worst residual 117.053 mm — so no solver puts the pen on the paper and §2.5's
+ * own first row ("0 → 7.4 … pen hovering 4.5 cm above the pad") cannot be posed either. §2.5's
+ * authored `spine X +8 → +11` closes 3° of it and leaves 98.407 mm.
  *
  * +22 is the smallest even value that puts EVERY pen point inside the reach with margin:
- * measured, the farthest point goes from 533.2 mm at +18 (3.0 mm over, still clamped) to
- * **508.6 mm at +22**, which is 21.5 mm inside the bound, with the elbow at 147° rather than
- * locked at 179.8°. At +26 the margin is 45 mm and the elbow 132°, but her eye height falls to
- * 0.951 m; +22 is the least lean that works.
+ * measured, the farthest point goes from **534.841 mm at +18** (4.683 mm over, 26 of 123
+ * samples still clamped) to **510.275 mm at +22**, which is **19.883 mm** inside the bound,
+ * with 0 of 123 clamped, worst residual 2.5e-12 mm, and the elbow spanning **127.800°–148.466°**
+ * rather than locked at 179.806°–179.815°. At +26 the margin is 43.961 mm and the elbow spans
+ * 116.876°–132.927°, but her eye height falls to **0.9677 m**; +22 is the least lean that works.
+ *
+ * WHAT +22 COSTS §2.1'S EYE HEIGHT, and what §2.2 costs it anyway. `head.eyes` world y is
+ * 0.994498235100138 at the shipped rest and 0.974569835691472 while `caller.lean` holds
+ * `spine X 33`, against §2.1's stated seated 1.16 m — missed by ~0.17 m. The lean is not the
+ * whole of that gap: at §2.2's OWN +8 the socket is already at 1.1061971901008065 m, so §2.1's
+ * 1.16 is unreachable from §2.2's offset chain before any lean is added.
  *
  * THE CAUSE IS NOT IN THIS FILE. It is the combination of §2.2's seated root at z 8.36,
  * `kit/desk.ts`'s pad centre at z 8.95 with a 0.30 m pad, and §2.6's baselines at v 0.060 to
