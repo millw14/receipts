@@ -272,7 +272,11 @@ const AUDIT_TABLE: Record<'desktop' | 'mobile', Array<[ChapterId, number, number
   // unchanged), because K1's look took §3.1's look-only re-aim (-8.07, 1.28, 9.23) ->
   // (-8.0708, 1.0163, 9.2474). Same independent windowing ($SCR/cam2p/move-indep.mjs), which
   // reproduces the OLD 27.7998 on the old key; 2a moves 24.2552 -> 24.2063, inside its 24.2.
-  desktop: [['1a', 3.60, 28.1], ['2a', 3.79, 24.2], ['3a', 3.03, 53.0], ['6', 3.29, 85.2]],
+  // 2a deg/V 24.2 -> 24.4 (24.4394) and 3a deg/V 53.0 -> 52.2 (52.2454) RE-MEASURED 2026-12-03
+  // (cam2 polish; dbl/V 3.7859 / 3.0224, unchanged), because K2's look took §3.1's look-only
+  // re-aim (-4.42, 4.66, 24.08) -> (-4.6895, 5.5067, 23.9489). Same independent windowing,
+  // which reproduces the OLD 24.2063 / 53.0339 on the old key.
+  desktop: [['1a', 3.60, 28.1], ['2a', 3.79, 24.4], ['3a', 3.03, 52.2], ['6', 3.29, 85.2]],
   mobile: [['1a', 3.97, 24.9], ['2a', 3.90, 23.6], ['3a', 2.01, 73.2], ['6', 3.95, 44.1]],
 };
 

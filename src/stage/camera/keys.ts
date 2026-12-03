@@ -64,7 +64,17 @@ export const KEYS: Keys = {
   // the bottom of the hole. It now reads fy −.548 (was −.389); filed as design-level.
   // Previous look: (−8.07, 1.28, 9.23).
   K1: { id: 'K1', pos: [-11.82, 1.40, 12.90], look: [-8.0708, 1.0163, 9.2474], f: 55, hole: 'textR', far: 160, shadowBox: [[-14, 0, -2],  [6, 10, 15]] },
-  K2: { id: 'K2', pos: [-16.06, 9.19, 74.18], look: [-4.42, 4.66, 24.08], f: 38, hole: 'textL', far: 300, shadowBox: [[-11, 0, 14],  [13, 16.5, 44]] },
+  // K2: LOOK-ONLY re-aim by the `cam2` polisher, 2026-12-03 (art-direction MAJOR: the gate's
+  // beam top sat 7.4 px under the hole's top edge at 1440×900, a tangent; every fy short).
+  // pos, f and the distance to the lookAt (51.6335) are DESIGN's; the aim pitches 0.94° up and
+  // yaws 0.33° left. At T 19.2, 1440×900: stamp rest/fall/contact (.4234, .4325 / .5377 /
+  // .6418) → (.4332, .4651 / .5703 / .6748), Auditor head (.6332, .5985) → (.6438, .6316),
+  // printer.top (.1862, .1821) → (.1962, .2152); the beam top now clears the hole top by 4.35 %
+  // at 1440×900 and 3.12 % at 1920×1080 with K2's 16:9 dfy (was 0.94 % / 2.30 %; the 2b end
+  // reads the same to 0.03 %). Worst |err| over §3.1's five anchors 0.0679 → 0.0348
+  // (printer.top fy against stamp.contact fy: the floor of any look-only aim, since the vertical
+  // spread of the two is a property of pos and f). Previous look: (−4.42, 4.66, 24.08).
+  K2: { id: 'K2', pos: [-16.06, 9.19, 74.18], look: [-4.6895, 5.5067, 23.9489], f: 38, hole: 'textL', far: 300, shadowBox: [[-11, 0, 14],  [13, 16.5, 44]] },
   // K3 and K4: LOOK-ONLY nudges (DESIGN §3.1: "may nudge `look` only — never `f`, and never
   // `pos.y` below 1.35"), made by `cam2` on 2026-12-03 against the shipped kit at 1440×900, the
   // distance to the lookAt held. K3 was 0.0981 (every fy long by +0.058…+0.097, one aim error)
@@ -231,9 +241,11 @@ export const ASPECT_END_16_9 = { dfy: 0.0322, k: 1.095 } as const;
  *   K1 −0.0295   0.0791 → 0.0496 over pad / Caller head / phone (cam2 polish, after K1's
  *                look-only re-aim; 1440 × 900 reads 0.0516, so the 16:9 frame now holds the
  *                16:10 one). K1 still FAILS its row on the unreachable hanging face (see K1).
+ *   K2 −0.0269   0.0689 → 0.0420 (cam2 polish, after K2's look-only re-aim; still over ± 0.03:
+ *                stamp.contact fy against printer.top fy, the same spread as at 1440 × 900).
  * K4 takes none: its worst is `candles.c39` fx, which no dfy moves.
  */
-export const KEY_DFY_16_9: Partial<Record<KeyId, number>> = { K1: -0.0295, K3: -0.0338, K6: -0.0303, K7: -0.029 };
+export const KEY_DFY_16_9: Partial<Record<KeyId, number>> = { K1: -0.0295, K2: -0.0269, K3: -0.0338, K6: -0.0303, K7: -0.029 };
 
 export interface AspectAdaptation {
   /** Hole-fraction aim offset (+ = content down). */
