@@ -2017,6 +2017,16 @@ export default async function createWorld(opts: WorldOpts): Promise<World> {
    * same rendered shadow, and a pixel is in the band if it is near EITHER. Both components
    * are still returned whole — `frameOnly` and `hull` — so the two can be read apart, and
    * `far[].ideal` carries `sunLit`'s ray-marched distance as a third, independent opinion.
+   *
+   * THE CITATION, so this is not re-opened a third time. DESIGN.md:225 (§1.7, cast-shadow
+   * stipple) reads "Inside the 1.0 m band at a cast shadow's edge" — A cast shadow's edge,
+   * i.e. the NEAREST one, not the ideal one. The rendered frame has real shadow edges the
+   * ideal convex hull omits, and they are enumerated in this file rather than argued: the
+   * cube's own detached FOOTPRINT (:727, :732) and the second hull-invisible edge (:1895),
+   * both forced by §1.6's depth bias. So `min(frameOnly, hull)` IS §1.7's quantity, and
+   * grading against `hull` alone measures a shadow this renderer does not draw — it put
+   * `ground.shade` at L* 32.48 where §1.8 wants 28.9. RULED CORRECT by the orchestrator
+   * on 2026-12-03.
    */
   function stippleBand(): {
     withinPct: number; p50M: number; p90M: number; p95M: number;

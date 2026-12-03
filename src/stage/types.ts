@@ -268,7 +268,7 @@ export interface InkPaperParams {
   bite?: number;                              // uBite 0..1, DESIGN §1.7 table; default 0.60
   terminator?: number;                        // 0.105
   terminatorWidth?: number;                   // 0.020  → smoothstep(0.105, 0.125)
-  grain?: number;                             // 0.25 printer/candles, 0.5 paper, 1.0 figures, 0.6 dolls
+  grain?: number;                             // 0.44 printer/candles, 0.5 paper, 1.0 figures, 0.6 dolls — GRAIN.clean ships at 0.44, not §1.7's .25: §1.8 tables σ_L* ≈ 1 and carries the acceptance, .25 was read as a σ target in §1.7's list of σ targets, and 0.25 × 1.0/0.5711 = 0.4378
   stipple?: boolean;                          // forced off on low/mobile
   receiveShadow?: boolean;                    // default true; figures false
   decal?: { map: THREE.Texture; printFront: { value: number }; s0: number; s1: number }; // PRINT_DECAL
