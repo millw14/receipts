@@ -1,0 +1,768 @@
+/*
+ * src/design/paper.css — the paper component layer. Owner `dsys`, Wave 1a.
+ *
+ * The NINE CSS ALIASES of DESIGN §8.0 that `dsys` owns and `app1` re-exports
+ * from `globals.css` in the Wave 3 alias flip:
+ *
+ *   .btn        PaperButton (§7.3)          .ico      inline UI-glyph wrapper
+ *   .stamp      StampMark (§7.12)           .ticket   ticket stub
+ *   .stamp-sub  the stamp's sub-line        .deboss   the non-text wordmark
+ *   .r-num      DotoNum's wrapper           .perf     a perforation line
+ *   .r-num-doto DotoNum's digit run
+ *
+ * Plus the structural classes those components need and nobody else owns:
+ * `.r-dp` (§7.13's substituted decimal point), `.r-num-mono` (the sub-18px
+ * path), `.r-stamp`, `.r-link`, `.r-sheet*`, `.r-hand`, `.r-burn*`, `.r-tape`.
+ *
+ * It declares no `--r-*` token and no legacy `--color-*` name: the token
+ * namespace is `src/design/tokens.css` (owner `found`) and the alias layer is
+ * `src/app/globals.css` (owner `app1`). Everything here reads `--r-*`.
+ *
+ * It is imported by every public component in `src/design/**`, so a Wave 1b
+ * owner who imports `DotoNum` gets `.r-num` with it and does not wait for the
+ * Wave 3 flip. Next dedupes the repeated global import.
+ */
+
+/* ========================================================================== *
+ * Measured constants this file needs and the token files do not carry.
+ * ========================================================================== */
+
+:root {
+  /*
+   * BASELINE-AT-THE-BOX-BOTTOM, per family.
+   *
+   * §7.13's substituted decimal point is an EMPTY inline-block, so CSS 2.1
+   * gives it the bottom margin edge as its baseline: `.r-dp`'s bottom edge
+   * literally IS the text baseline, which is the whole point of the dot. For
+   * the acceptance "the `.r-dp`'s bottom equals the digit run's baseline
+   * within 1 px" to be measurable on the digit run's own client rect, the digit
+   * run's box bottom must land on the baseline too.
+   *
+   * For an inline-block with line-height L and font ascent a / descent d, the
+   * internal baseline sits (L - (a + d)) / 2 + a below the box top. Setting that
+   * equal to L solves to L = a - d, independent of (a + d). So each family's
+   * token below is its MEASURED (a - d), in em.
+   *
+   * Measured in Chromium at font-size 100px with the real faces loaded
+   * (`document.fonts.load` awaited first, then `document.fonts.ready`), by
+   * reading the bottom of a zero-size `vertical-align: baseline` inline-block
+   * against the line box top: baseline offsets 85 / 90 / 74 / 80 / 89 px, so
+   * a - d = 2 x (offset - 50) = 70 / 80 / 48 / 60 / 78 px.
+   *
+   * Doto's advance measured 0.60000 em in the same run, flat across wght
+   * 400/850 x ROND 0/40 — i.e. the real face, not the 0.74853 em metric
+   * fallback. ERRATA 2026-12-03 02:51 already records that number.
+   */
+  --r-bl-doto: 0.7em;
+  --r-bl-mono: 0.8em;
+  --r-bl-news: 0.48em;
+  --r-bl-hand: 0.6em;
+  --r-bl-stencil: 0.78em;
+
+  /*
+   * `feed(n)` as a CSS easing function (§5.5: "ink quantised to n steps").
+   *
+   * `src/intro/eases.ts` registers the GSAP CustomEase; `src/design/**` may not
+   * import gsap at all (BUILD-PLAN §1 rule 5), so the same curve is expressed
+   * with `linear()`. Each plateau is the `ink` curve `cubic-bezier(.12,.55,.25,1)`
+   * sampled at k/n — so the plateaus sit exactly on `ink`, as ERRATA records for
+   * road's stepped path — joined by a riser 8 % of one tread wide. A riser,
+   * rather than a true vertical, for road's measured reason: a zero-width step
+   * defeats the lookup, and `linear()` cannot express one either.
+   */
+  --r-ease-feed-4: linear(0 0%, 0.6881 2%, 0.6881 25%, 0.9006 27%, 0.9006 50%, 0.9802 52%, 0.9802 75%, 1 77%, 1 100%);
+  --r-ease-feed-6: linear(
+    0 0%, 0.5486 1.333%, 0.5486 16.667%, 0.7835 18%, 0.7835 33.333%, 0.9006 34.667%,
+    0.9006 50%, 0.9623 51.333%, 0.9623 66.667%, 0.9917 68%, 0.9917 83.333%, 1 84.667%, 1 100%
+  );
+  --r-ease-feed-8: linear(
+    0 0%, 0.453 1%, 0.453 12.5%, 0.6881 13.5%, 0.6881 25%, 0.8202 26%, 0.8202 37.5%,
+    0.9006 38.5%, 0.9006 50%, 0.9505 51%, 0.9505 62.5%, 0.9802 63.5%, 0.9802 75%,
+    0.9955 76%, 0.9955 87.5%, 1 88.5%, 1 100%
+  );
+
+  /*
+   * The two speckle masks of DESIGN §5.6 item 2, as self-contained alpha masks.
+   *
+   * speckle    — the full mask, >= 24px type: feTurbulence baseFrequency .9,
+   *              2 octaves, threshold cut .55. The cut is a 20-bucket discrete
+   *              transfer with its first eleven buckets at 0, i.e. a step at .55.
+   * speckle-sm — below ~24px, and every side tag, mini stamp and `.stamp.sm`:
+   *              baseFrequency 1.6, ONE octave, alpha = -14R + 9.6 and NO
+   *              threshold cut, because the .55 cut destroys letterforms at
+   *              small sizes. `feFuncA type="linear" slope="-14" intercept="9.6"`
+   *              is that law exactly, so the band is R in [.614, .686].
+   *
+   * The turbulence's R channel is moved into A by the colour matrix first, so
+   * the transfer applies to the law's R.
+   */
+  --r-speckle: url('data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg" width="180" height="180"%3E%3Cfilter id="s" x="0" y="0" width="100%25" height="100%25" color-interpolation-filters="sRGB"%3E%3CfeTurbulence type="fractalNoise" baseFrequency="0.9" numOctaves="2" seed="7" stitchTiles="stitch"/%3E%3CfeColorMatrix type="matrix" values="0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 1 0 0 0 0"/%3E%3CfeComponentTransfer%3E%3CfeFuncA type="discrete" tableValues="0 0 0 0 0 0 0 0 0 0 0 1 1 1 1 1 1 1 1 1"/%3E%3C/feComponentTransfer%3E%3C/filter%3E%3Crect width="180" height="180" filter="url(%23s)"/%3E%3C/svg%3E');
+  --r-speckle-sm: url('data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg" width="180" height="180"%3E%3Cfilter id="t" x="0" y="0" width="100%25" height="100%25" color-interpolation-filters="sRGB"%3E%3CfeTurbulence type="fractalNoise" baseFrequency="1.6" numOctaves="1" seed="3" stitchTiles="stitch"/%3E%3CfeColorMatrix type="matrix" values="0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 1 0 0 0 0"/%3E%3CfeComponentTransfer%3E%3CfeFuncA type="linear" slope="-14" intercept="9.6"/%3E%3C/feComponentTransfer%3E%3C/filter%3E%3Crect width="180" height="180" filter="url(%23t)"/%3E%3C/svg%3E');
+}
+
+/* ========================================================================== *
+ * .r-num / .r-num-doto / .r-dp — DotoNum (§7.13). ALIASES 4 and 5.
+ * `DotoNum` is their only exporter; `doto-no-dot.test.ts` asserts it.
+ * ========================================================================== */
+
+.r-num {
+  font-size: var(--r-fs);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: var(--r-num-tone, var(--r-ink));
+  line-height: 1;
+}
+
+/*
+ * The digit run. Doto, `ROND` 0 hard-coded (§5.3: a numeral can never pick up
+ * the brand rounding — `ROND` 40 has exactly two authored call sites in the
+ * whole design, the nav wordmark and the hero title, and neither is a number).
+ *
+ * `display: inline-block` with `line-height: var(--r-bl-doto)` puts this box's
+ * bottom edge exactly on its own text baseline (see --r-bl-* above), and
+ * `vertical-align: baseline` then lands that edge on the parent's baseline —
+ * the same line `.r-dp`'s bottom edge sits on. `overflow` stays VISIBLE so a
+ * line-height below 1em never clips a numeral.
+ */
+.r-num-doto {
+  display: inline-block;
+  vertical-align: baseline;
+  line-height: var(--r-bl-doto);
+  font-family: var(--r-ff-doto), ui-monospace, monospace;
+  font-variation-settings: "ROND" 0;
+  /* Weight by size (§5.3), set from the component's `size` on `.r-num`. */
+  font-weight: 850;
+}
+.r-num[data-doto-wght="820"] .r-num-doto { font-weight: 820; }
+.r-num[data-doto-wght="760"] .r-num-doto { font-weight: 760; }
+
+/* The sub-18px path: the WHOLE string in Martian Mono 500, tabular (§7.13). */
+.r-num-mono {
+  display: inline-block;
+  vertical-align: baseline;
+  line-height: var(--r-bl-mono);
+  font-family: var(--r-ff-mono), ui-monospace, monospace;
+  font-variation-settings: "wdth" 100;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+/* `%` `x` `/` `:` `$` and every letter: Martian Mono 500 at 0.62em, baseline
+   aligned, preceded by a 0.08em space that is CSS and not a character — so
+   `splitDotoNum(...).map(r => r.s).join('')` is still the bare string. */
+.r-num-unit {
+  display: inline-block;
+  vertical-align: baseline;
+  line-height: var(--r-bl-mono);
+  font-family: var(--r-ff-mono), ui-monospace, monospace;
+  font-variation-settings: "wdth" 100;
+  font-weight: 500;
+  font-size: 0.62em;
+  margin-left: 0.08em;
+}
+
+/* `+` and U+2212 are Doto, with 0.06em extra right bearing (§7.13). */
+.r-num-sign { margin-right: 0.06em; }
+
+/*
+ * §7.13's substituted decimal point, verbatim.
+ *
+ * 0.16em is ONE DOTO DOT CELL: Doto's matrix is 5 x 7 dots across the em-square's
+ * drawing area, so a dot's diameter at size S is S x 0.16. The point therefore
+ * has exactly the size and colour of the dots the digits are built from, sits ON
+ * the baseline rather than below it, and cannot be read as a comma — which in
+ * Doto is a two-dot descending pair.
+ */
+.r-dp {
+  display: inline-block;
+  width: 0.16em;
+  height: 0.16em;
+  margin: 0 0.1em; /* total advance .36em */
+  background: currentColor;
+  vertical-align: baseline;
+}
+
+/* Burn-in digits (§5.6 item 3): --r-preheat at wght 120 to the size's target
+   over 0.4s. Live ticks re-burn only the changed digits. */
+.r-num-g {
+  transition:
+    font-weight 0.4s var(--r-ease-pen),
+    color 0.4s var(--r-ease-pen);
+}
+.r-num-g[data-burn="pre"] {
+  font-weight: 120;
+  color: var(--r-preheat);
+}
+/* Below 24px the burn is too subtle, so changed digits roll as an odometer
+   (y -100%, 0.3s `pen`) — §5.6 item 3. The roll is run by WAAPI in `Burn.tsx`;
+   this is only the clip it rolls inside. */
+.r-num-roll {
+  display: inline-block;
+  overflow: hidden;
+  vertical-align: baseline;
+}
+
+/* The one readable string for assistive technology. `.sr-only` itself is
+   `app1`'s (§8.0, kept not replaced); this scoped copy is what keeps the split
+   runs hidden before the Wave 3 flip lands and is inert afterwards. */
+.r-num .sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border-width: 0;
+}
+
+/* ========================================================================== *
+ * .btn — PaperButton (§7.3). ALIAS 1.
+ * ========================================================================== */
+
+.btn {
+  /* Intro geometry is authored in `--r-k`, which resolves to `--r-u` unless an
+     ancestor overrides it; the mobile nav strip sets `--r-k: 0.7px`, giving a
+     48 x 0.7 = 33.6px control inside a 48px bar (§7.3, §9.1). */
+  --r-btn-h: calc(48 * var(--r-k));
+  --r-btn-pad: calc(20 * var(--r-k));
+  --r-btn-bd: calc(1.5 * var(--r-k));
+  --r-btn-fs: var(--r-fs-label);
+
+  position: relative;
+  display: inline-flex;
+  align-items: stretch;
+  gap: 0;
+  height: var(--r-btn-h);
+  padding: 0;
+  border: var(--r-btn-bd) solid var(--r-ink);
+  border-radius: 0;
+  background: var(--r-paper-hi);
+  color: var(--r-ink);
+  box-shadow: var(--r-sh-2);
+  cursor: pointer;
+  text-decoration: none;
+  transition:
+    box-shadow 0.45s var(--r-ease-pen),
+    transform 0.12s var(--r-ease-slam),
+    background-color 0.45s var(--r-ease-pen);
+}
+
+/* The app variant: 40px tall, 12px caps (§7.3). */
+.btn[data-scale="app"] {
+  --r-btn-h: 40px;
+  --r-btn-pad: 20px;
+  --r-btn-bd: 1.5px;
+  --r-btn-fs: 12px;
+}
+
+.btn-ico {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  /* The icon square is height x height (§7.3). */
+  width: var(--r-btn-h);
+  flex: 0 0 var(--r-btn-h);
+  align-self: stretch;
+  background: var(--r-hi);
+  color: var(--r-hi-ink);
+  border-right: var(--r-btn-bd) solid var(--r-ink);
+  font-size: calc(var(--r-btn-h) * 0.42);
+}
+
+.btn-label {
+  display: flex;
+  align-items: center;
+  padding: 0 var(--r-btn-pad);
+  font-family: var(--r-ff-mono), ui-monospace, monospace;
+  font-variation-settings: "wdth" 100;
+  font-weight: 600;
+  font-size: var(--r-btn-fs);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  /* The label rolls to its duplicate on hover, 0.45s `pen` (§7.3). */
+  overflow: hidden;
+  position: relative;
+}
+.btn-roll {
+  display: block;
+  transition: transform 0.45s var(--r-ease-pen);
+}
+.btn-roll > span { display: block; }
+.btn:hover .btn-roll,
+.btn[data-force~="hover"] .btn-roll {
+  transform: translateY(-50%);
+}
+
+/* Print-on-hover: the icon square feeds out a 3-row mini tape, `feed(4)` 0.4s.
+   On leave the tape tears: rot 8deg, drop 30%, `toss` 0.35s (§5.6 item 1). */
+.btn-tape {
+  position: absolute;
+  top: calc(100% + var(--r-btn-bd));
+  left: calc(-1 * var(--r-btn-bd));
+  width: var(--r-btn-h);
+  height: calc(var(--r-btn-h) * 0.62);
+  background:
+    repeating-linear-gradient(
+      to bottom,
+      var(--r-print-ink) 0 calc(1 * var(--r-k)),
+      transparent calc(1 * var(--r-k)) calc(6 * var(--r-k))
+    ),
+    var(--r-paper-hi);
+  border: var(--r-btn-bd) solid var(--r-ink);
+  transform-origin: 100% 0;
+  transform: translateY(-100%) rotate(8deg);
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    transform 0.35s var(--r-ease-toss),
+    opacity 0.35s var(--r-ease-toss);
+}
+.btn:hover .btn-tape,
+.btn[data-force~="hover"] .btn-tape {
+  transform: translateY(0) rotate(0deg);
+  opacity: 1;
+  transition:
+    transform 0.4s var(--r-ease-feed-4),
+    opacity 0.12s linear;
+}
+
+/* Press: `--r-sh-press` (none) with translate(3px, 3px) — §5.4, §7.3. */
+.btn:active,
+.btn[data-force~="press"] {
+  box-shadow: var(--r-sh-press);
+  transform: translate(3px, 3px);
+}
+
+/*
+ * Focus: a 2px --r-ink outline at 2px offset PLUS the --r-hi fill. On inverse
+ * surfaces the outline is --r-hi instead, because an ink outline on violet is
+ * 1.56:1 and invisible (§7.3).
+ */
+.btn:focus-visible,
+.btn[data-force~="focus"] {
+  outline: 2px solid var(--r-ink);
+  outline-offset: 2px;
+  background: var(--r-hi);
+  color: var(--r-hi-ink);
+}
+.btn[data-variant="inverse"]:focus-visible,
+.btn[data-variant="inverse"][data-force~="focus"] {
+  outline-color: var(--r-hi);
+}
+
+.btn[data-variant="secondary"] .btn-ico { background: transparent; color: var(--r-ink); }
+/* The secondary's 36u tear-off stub, behind a perforation, hinging 14deg down to
+   reveal an arrow, 0.6s `pen` (§7.3). */
+.btn-stub {
+  position: absolute;
+  right: calc(8 * var(--r-k));
+  top: calc(100% - var(--r-btn-bd));
+  width: calc(36 * var(--r-k));
+  height: calc(18 * var(--r-k));
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--r-paper-lo);
+  border: var(--r-btn-bd) solid var(--r-ink);
+  border-top: 0;
+  transform-origin: 50% 0;
+  transform: rotateX(90deg);
+  transition: transform 0.6s var(--r-ease-pen);
+  font-size: calc(10 * var(--r-k));
+}
+.btn[data-variant="secondary"]:hover .btn-stub,
+.btn[data-variant="secondary"][data-force~="hover"] .btn-stub {
+  transform: rotateX(14deg);
+}
+
+.btn[data-variant="inverse"] {
+  background: var(--r-violet);
+  color: var(--r-paper-hi);
+  border-color: var(--r-violet-night);
+}
+.btn[data-variant="inverse"] .btn-ico {
+  background: var(--r-hi);
+  color: var(--r-hi-ink);
+  border-right-color: var(--r-violet-night);
+}
+
+.btn[data-variant="ghost"] {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+}
+.btn[data-variant="ghost"] .btn-ico { background: transparent; color: var(--r-ink-2); }
+
+/* Commit: the stamp press of §5.6 item 2 — sink 3px over 0.12s, then the
+   Stencil stamp lands with `slam`. The stamp itself is `.stamp`. */
+.btn[data-stamped="1"] {
+  box-shadow: var(--r-sh-press);
+  transform: translate(3px, 3px);
+}
+.btn[disabled] { cursor: default; opacity: 0.45; box-shadow: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  .btn,
+  .btn-roll,
+  .btn-tape,
+  .btn-stub { transition-duration: 0.01ms; }
+}
+
+/* ========================================================================== *
+ * .stamp / .stamp-sub — the shared stamp (§7.12). ALIASES 2 and 3.
+ * ========================================================================== */
+
+/* The unrotated host. `.stamp` and `.stamp-sub` are siblings inside it, so the
+   sub-line's 4px baseline offset is a plain layout fact and the id-hash rotation
+   is applied ONCE, to both together, which is what keeps them parallel. */
+.r-stamp {
+  display: inline-block;
+  rotate: var(--r-stamp-rot, -8deg);
+  text-align: center;
+}
+
+.stamp {
+  display: inline-block;
+  /* Stencil caps in a double-rule box with 2px corners (§7.12). */
+  font-family: var(--r-ff-stencil), Impact, "Arial Narrow", sans-serif;
+  font-weight: 800;
+  font-size: var(--r-fs-stamp);
+  line-height: var(--r-bl-stencil);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  padding: 0.18em 0.34em;
+  border: 4px double currentColor;
+  border-radius: 2px;
+  color: var(--r-stamp-tone, var(--r-stamp-violet));
+  background: transparent;
+  /* The full speckle mask, >= 24px type. */
+  -webkit-mask-image: var(--r-speckle);
+  mask-image: var(--r-speckle);
+  -webkit-mask-size: 180px 180px;
+  mask-size: 180px 180px;
+  -webkit-mask-repeat: repeat;
+  mask-repeat: repeat;
+  mask-mode: alpha;
+}
+
+.stamp[data-tone="violet"] { --r-stamp-tone: var(--r-stamp-violet); }
+.stamp[data-tone="long"] { --r-stamp-tone: var(--r-stamp-long); }
+.stamp[data-tone="short"] { --r-stamp-tone: var(--r-stamp-short); }
+.stamp[data-tone="void"] { --r-stamp-tone: var(--r-stamp-void); }
+
+/* Below 24px, and for every side tag and mini stamp: speckle-sm, because the
+   full mask's .55 cut destroys letterforms at small sizes (§5.6, §8.0). */
+.stamp.sm {
+  font-size: var(--r-fs-stamp-sm);
+  border-width: 3px;
+  -webkit-mask-image: var(--r-speckle-sm);
+  mask-image: var(--r-speckle-sm);
+}
+
+/*
+ * The sub-line under a stamp (§8.0). Martian Mono 9px caps, tracking +.10em,
+ * --r-ink-2, one line, `white-space: nowrap`, with its BASELINE 4px below the
+ * stamp box's bottom rule, and the speckle-sm mask at the stamp's own opacity so
+ * the two weather together. It is never the only label for a state: the stamp
+ * above it always carries the word.
+ *
+ * `line-height: var(--r-bl-mono)` makes this box's bottom edge its own baseline
+ * (see --r-bl-* above), so `margin-top: calc(4px - 1lh)` places that baseline
+ * exactly 4px below the stamp's border box — no font metric at the call site.
+ */
+.stamp-sub {
+  display: block;
+  font-family: var(--r-ff-mono), ui-monospace, monospace;
+  font-variation-settings: "wdth" 100;
+  font-weight: 500;
+  font-size: 9px;
+  line-height: var(--r-bl-mono);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  color: var(--r-ink-2);
+  margin-top: calc(4px - 1lh);
+  -webkit-mask-image: var(--r-speckle-sm);
+  mask-image: var(--r-speckle-sm);
+  -webkit-mask-size: 180px 180px;
+  mask-size: 180px 180px;
+  -webkit-mask-repeat: repeat;
+  mask-repeat: repeat;
+  mask-mode: alpha;
+}
+
+/* ========================================================================== *
+ * .perf — a perforation line (§8.0). ALIAS 6.
+ * A 1px --r-rule dashed rule, dash 3px / gap 3px, with a centred row of punched
+ * holes r 0.6px at 6px pitch, filled --r-paper-lo with a 1px --r-hair ring.
+ * ========================================================================== */
+
+.perf {
+  display: block;
+  width: 100%;
+  height: 4px;
+  border: 0;
+  background-repeat: repeat-x, repeat-x;
+  background-position:
+    center center,
+    center center;
+  background-size:
+    6px 1px,
+    6px 4px;
+  background-image:
+    repeating-linear-gradient(to right, var(--r-rule) 0 3px, transparent 3px 6px),
+    radial-gradient(
+      circle at 3px center,
+      var(--r-paper-lo) 0 0.6px,
+      var(--r-hair) 0.6px 1.6px,
+      transparent 1.6px
+    );
+}
+
+/* ========================================================================== *
+ * .ico — the inline UI-glyph wrapper (§8.0). ALIAS 7.
+ * The only way a `design/glyphs/Glyph.tsx` mark enters app markup.
+ * ========================================================================== */
+
+.ico {
+  display: inline-block;
+  width: 1em;
+  height: 1em;
+  vertical-align: -0.125em;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  fill: none;
+  /* DESIGN §6.1 rule 1: square caps, mitred joins, miterlimit 4. */
+  stroke-linecap: butt;
+  stroke-linejoin: miter;
+  stroke-miterlimit: 4;
+}
+.ico > svg { width: 100%; height: 100%; display: block; }
+
+/* ========================================================================== *
+ * .ticket — the ticket stub (§8.0). ALIAS 8.
+ * 1px --r-hair on --r-paper-hi, one 50deg chamfer on the leading corner (run
+ * 10px, rise 12px), a punched r 5px --r-paper-lo hole 14px from the leading edge
+ * with a 1px --r-hair ring, and --r-sh-1.
+ * ========================================================================== */
+
+.ticket {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
+  padding: 0 12px 0 26px;
+  background-color: var(--r-paper-hi);
+  background-image: radial-gradient(
+    circle at 14px center,
+    var(--r-paper-lo) 0 4.5px,
+    var(--r-hair) 4.5px 5.5px,
+    transparent 5.5px
+  );
+  /* The hairline is an inset shadow so the chamfer reads as a die-cut edge
+     rather than a stroked corner; the clip removes the corner, border and all. */
+  box-shadow: inset 0 0 0 1px var(--r-hair);
+  clip-path: polygon(10px 0, 100% 0, 100% 100%, 0 100%, 0 12px);
+  font-family: var(--r-ff-mono), ui-monospace, monospace;
+  font-variation-settings: "wdth" 100;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--r-ink-2);
+}
+/*
+ * `clip-path` is applied AFTER `filter` in the CSS rendering model, so a hard
+ * shadow declared on `.ticket` itself would be clipped away with the corner.
+ * The lift therefore lives on an unclipped wrapper, which is what `--r-sh-1`'s
+ * offsets reproduce as a drop-shadow.
+ */
+.ticket-lift {
+  display: inline-block;
+  filter: drop-shadow(2px 2px 0 rgb(34 29 43 / 0.1));
+}
+
+/* ========================================================================== *
+ * .deboss — the non-text debossed wordmark (§8.0). ALIAS 9.
+ * The ONE sanctioned --r-ink-4 use on glyph shapes: >= 80px, decorative, and
+ * duplicated as real text in the footer's small print. Any other use is a
+ * defect, and the element is always `aria-hidden`.
+ * ========================================================================== */
+
+.deboss {
+  color: var(--r-ink-4);
+  text-shadow: 1px 1px 0 var(--r-paper-hi);
+  background: none;
+}
+
+/* ========================================================================== *
+ * Supporting classes for the rest of `src/design/**`.
+ * ========================================================================== */
+
+/* PaperLink (§7.4): --r-ink text with a dotted underline, 1.5u dots at 4u.
+   Hover: the highlighter swipe plus the label roll. */
+.r-link {
+  position: relative;
+  display: inline-block;
+  color: var(--r-ink);
+  text-decoration: none;
+  background-image: radial-gradient(
+    circle at calc(2 * var(--r-k)) 50%,
+    currentColor 0 calc(0.75 * var(--r-k)),
+    transparent calc(0.75 * var(--r-k))
+  );
+  background-repeat: repeat-x;
+  background-size: calc(4 * var(--r-k)) calc(1.5 * var(--r-k));
+  background-position: left calc(100% - 1px);
+  padding-bottom: calc(3 * var(--r-k));
+}
+/* The swipe: scaleX 0 -> 1 from the left, 0.35s `pen`, -1deg, multiply. */
+.r-link::before {
+  content: "";
+  position: absolute;
+  inset: 0.08em -0.12em 0.02em -0.12em;
+  background: var(--r-hi);
+  mix-blend-mode: multiply;
+  transform-origin: 0 50%;
+  transform: scaleX(0) rotate(-1deg);
+  transition: transform 0.35s var(--r-ease-pen);
+  z-index: -1;
+}
+.r-link:hover::before,
+.r-link[data-force~="hover"]::before { transform: scaleX(1) rotate(-1deg); }
+.r-link:focus-visible { outline: 2px solid var(--r-ink); outline-offset: 2px; }
+.r-link-ico { margin-left: 0.3em; }
+
+/* Sheet (§7.10). --r-paper-hi, max-width 560 / 640px, --r-sh-3, a
+   --r-violet-night 30% backdrop with a 3px blur. It feeds UP from a bottom slot
+   bar: y 100% -> 0 on `feed(6)`, 0.55s. Exit is a tear-off: rot +5deg,
+   y +115%, `toss` 0.45s. */
+.r-sheet-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgb(23 16 56 / 0.3);
+  backdrop-filter: blur(3px);
+  display: grid;
+  place-items: end center;
+  z-index: 60;
+}
+.r-sheet {
+  position: relative;
+  width: min(640px, 100%);
+  max-width: 640px;
+  background: var(--r-paper-hi);
+  color: var(--r-ink);
+  border-radius: 2px;
+  box-shadow: var(--r-sh-3);
+  padding: 24px;
+  transform-origin: 50% 100%;
+  animation: r-sheet-in 0.55s var(--r-ease-feed-6) both;
+}
+.r-sheet[data-size="sm"] { max-width: 560px; }
+.r-sheet[data-leaving="1"] { animation: r-sheet-out 0.45s var(--r-ease-toss) both; }
+/* The bottom slot bar it feeds out of: --r-violet-deep with a tear lip. */
+.r-sheet-slot {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 10px;
+  background: var(--r-violet-deep);
+  z-index: 61;
+}
+@keyframes r-sheet-in {
+  from { transform: translateY(100%); }
+  to { transform: translateY(0); }
+}
+@keyframes r-sheet-out {
+  from { transform: translateY(0) rotate(0deg); }
+  to { transform: translateY(115%) rotate(5deg); }
+}
+/* Mobile: a fixed 420px clips labels at 390 (§7.10). */
+@media (max-width: 480px) {
+  .r-sheet { width: min(420px, 100% - 32px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .r-sheet,
+  .r-sheet[data-leaving="1"] { animation-duration: 0.01ms; }
+}
+
+/*
+ * The hand (§5.3, §6). ONE family, two voices, and no `--r-ff-hand-2`: the
+ * Auditor is four measurable differences, not a second font.
+ */
+.r-hand {
+  font-family: var(--r-ff-hand), cursive;
+  font-weight: 400;
+  font-size: var(--r-fs-hand);
+  line-height: 1.1;
+  display: inline-block;
+}
+.r-hand[data-voice="caller"] {
+  color: var(--r-violet);
+  rotate: -3deg;
+  font-size: var(--r-fs-hand);
+  -webkit-text-stroke: 0.012em currentColor;
+}
+.r-hand[data-voice="auditor"] {
+  color: var(--r-graphite);
+  rotate: 2deg;
+  /* 0.92x the role size, and no text-stroke: a pencil that skates. */
+  font-size: calc(0.92 * var(--r-fs-hand));
+  -webkit-text-stroke: 0;
+}
+/* Words are revealed by clip-path, 0.06s per glyph on `pen`, with a 3px ink dot
+   riding the wipe edge that fades 0.2s after the line ends (§6). */
+.r-hand-wipe {
+  display: inline-block;
+  clip-path: inset(0 100% 0 0);
+  transition: clip-path var(--r-hand-dur, 0.6s) var(--r-ease-pen);
+}
+.r-hand[data-revealed="1"] .r-hand-wipe { clip-path: inset(0 0 0 0); }
+.r-hand-tip {
+  position: absolute;
+  width: 3px;
+  height: 3px;
+  border-radius: 999px;
+  background: currentColor;
+  opacity: 0;
+  transition: opacity 0.2s linear;
+}
+.r-hand[data-revealed="1"] .r-hand-tip { opacity: 0; }
+.r-hand[data-writing="1"] .r-hand-tip { opacity: 1; }
+@media (prefers-reduced-motion: reduce) {
+  .r-hand-wipe { transition-duration: 0.01ms; }
+}
+
+/* Burn (§5.6 item 3), for Doto text that is not a number. `DotoNum` burns its
+   own digit spans with the same two declarations. */
+.r-burn {
+  font-family: var(--r-ff-doto), ui-monospace, monospace;
+  font-variation-settings: "ROND" 0;
+  line-height: var(--r-bl-doto);
+}
+.r-burn-g {
+  transition:
+    font-weight 0.4s var(--r-ease-pen),
+    color 0.4s var(--r-ease-pen);
+}
+.r-burn-g[data-burn="pre"] {
+  font-weight: 120;
+  color: var(--r-preheat);
+}
+@media (prefers-reduced-motion: reduce) {
+  .r-num-g,
+  .r-burn-g { transition-duration: 0.01ms; }
+}
+
+/*
+ * `#r-grain` carries NO rule here on purpose. The root layout renders the
+ * element and `src/design/grain.ts` sets its `position`, blob `background` and
+ * `pointer-events: none` when it attaches, so an unmounted grain layer is inert
+ * rather than a stray full-viewport overlay (§5.7, and the `[to-dsys]` REQUESTS
+ * line that fixes the contract). A `position: fixed; inset: 0` rule in this file
+ * would make the element a page-wide overlay before any JS ran, which is the
+ * exact state that line exists to prevent.
+ */
