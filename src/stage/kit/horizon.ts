@@ -165,11 +165,22 @@ export const RIDGE_SKIRT = 200;
  * 54, measured on K0's frame rather than taken as a round third: at the 1b-b shift of 40 the
  * front ridge's top edge met the sky in 0 columns of the K0 frame (the back ring stood above
  * it everywhere), so §1.8's new "ridgeFront vs the sky directly above it" row had no pixels to
- * grade. At 54 the front ring crests the back at the left of the frame (CSS x 0 → 144 at
- * 1440 × 900, where the silos leave it bare) and the back ring rises behind it from there to
- * the right edge, so both silhouettes meet the sky.
+ * grade. At 54 (with the front ring at RIDGE_FRONT_SHIFT 100) the front ring crests the back
+ * at the left of the frame (CSS x 0 → 349 at 1440 × 900, where the silos leave it bare) and the
+ * back ring rises behind it from there to the right edge, so both silhouettes meet the sky.
  */
 export const RIDGE_BACK_SHIFT = 54;
+/**
+ * The front ring reads the series rotated by this many closes too. At 0 the K0 hole held a
+ * close-to-close run on the front crest within ±1.5° of level for 141 CSS px (1920 × 1080,
+ * dolly 0.97: closes 57→58 at 1.42°), and a run that long reads as a ruled line, not a ridge.
+ * Every shift 0–119 was projected through K0 at 1280 × 800, 1366 × 768, 1440 × 900 and
+ * 1920 × 1080, at dolly 1 and 0.97, with the printer's span taken out of each run. 100 sits
+ * in the middle of a clean plateau (99–102): no run over 120 CSS px is within ±1.5° of level,
+ * the flattest such run is 2.67° off level, and the front crest still stands above the back
+ * ring in at least 308 columns of every frame, so both silhouettes still meet the sky.
+ */
+export const RIDGE_FRONT_SHIFT = 100;
 
 /**
  * §1.5's word is "ring SEGMENT", so the 120 columns span an ARC and not the whole circle.
@@ -892,9 +903,12 @@ export const createHorizon = ((m: Mats, ridge: number[] | null, seed: number): K
   disposables.push(sky);
 
   // --- the two ridges -----------------------------------------------------
-  const frontH = unit.map((u) => RIDGE.front.lo + (RIDGE.front.hi - RIDGE.front.lo) * u);
-  // The back ring takes the SAME series on its own height band, rotated RIDGE_BACK_SHIFT
-  // closes: see that constant for why 54 and not a round third.
+  // Both rings take the SAME series on their own height bands, each rotated by its own
+  // shift: see RIDGE_FRONT_SHIFT and RIDGE_BACK_SHIFT for why 100 and 54.
+  const frontH = unit.map((_, i) => {
+    const u = unit[(i + RIDGE_FRONT_SHIFT) % RIDGE_SAMPLES];
+    return RIDGE.front.lo + (RIDGE.front.hi - RIDGE.front.lo) * u;
+  });
   const backH = unit.map((_, i) => {
     const u = unit[(i + RIDGE_BACK_SHIFT) % RIDGE_SAMPLES];
     return RIDGE.back.lo + (RIDGE.back.hi - RIDGE.back.lo) * u;

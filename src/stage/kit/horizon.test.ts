@@ -9,8 +9,8 @@ import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import {
   CLOUD, CLOUD_DRIFT, CLOUD_SHADE, CLOUD_TEAR, CLOUD_WRAP, DAY_T0, DAY_T1, HORIZON_SEED, RIDGE,
-  RIDGE_DECKLE_GAP_SEP_M, RIDGE_DECKLE_M, RIDGE_DECKLE_MIN_M, RIDGE_DECKLE_STEP_M, RIDGE_HAZE_STRENGTH,
-  RIDGE_HAZE_TARGET,
+  RIDGE_BACK_SHIFT, RIDGE_DECKLE_GAP_SEP_M, RIDGE_DECKLE_M, RIDGE_DECKLE_MIN_M, RIDGE_DECKLE_STEP_M,
+  RIDGE_FRONT_SHIFT, RIDGE_HAZE_STRENGTH, RIDGE_HAZE_TARGET,
   RIDGE_SAMPLES, RIDGE_SEED,
   closeTheta, cloudOutline, cloudWrapT, cloudX, hazedRidgeColor, normaliseRidge, ridgeContrast,
   ridgeEdge, ridgeHaze, ridgeHazeLaw,
@@ -241,6 +241,98 @@ describe('horizon: the ridge edge is a LINE chart with a torn deckle (ERRATA 18:
   it('is deterministic in its seed and differs across seeds', () => {
     expect(ridgeEdge(700, heights, 7)).toEqual(ridgeEdge(700, heights, 7));
     expect(ridgeEdge(700, heights, 7).y).not.toEqual(ridgeEdge(700, heights, 8).y);
+  });
+});
+
+describe('horizon: the front ring shift (art direction POLISH "RIDGE_FRONT_SHIFT")', () => {
+  const ARTS: Array<[number, number]> = [[1280, 800], [1366, 768], [1440, 900], [1920, 1080]];
+  const k0 = (w: number, h: number, dolly: number): THREE.PerspectiveCamera => {
+    const k = KEYS.K0;
+    const cam = new THREE.PerspectiveCamera(50, w / h, 1, 5000);
+    cam.filmGauge = FILM_GAUGE;
+    cam.setFocalLength(k.f);
+    const look = new THREE.Vector3(...k.look);
+    cam.position.copy(new THREE.Vector3(...k.pos).sub(look).multiplyScalar(dolly).add(look));
+    cam.lookAt(look);
+    cam.updateMatrixWorld(true);
+    cam.updateProjectionMatrix();
+    return cam;
+  };
+  const ringH = (band: { lo: number; hi: number }, shift: number): number[] => {
+    const unit = normaliseRidge(RIDGE_SEED);
+    return unit.map((_, i) => band.lo + (band.hi - band.lo) * unit[(i + shift) % RIDGE_SAMPLES]);
+  };
+  const screen = (cam: THREE.PerspectiveCamera, w: number, h: number, R: number, ys: number[]): number[][] =>
+    ys.map((y, i) => {
+      const t = closeTheta(i);
+      const v = new THREE.Vector3(R * Math.sin(t), y, R * Math.cos(t)).project(cam);
+      return [((v.x + 1) / 2) * w, ((1 - v.y) / 2) * h, v.z];
+    });
+  /** The printer's CSS-x span at this frame (DESIGN §2: 14.5 wide, 19 deep, 12.5 tall). */
+  const printerSpan = (cam: THREE.PerspectiveCamera, w: number, h: number): [number, number] => {
+    const xs: number[] = [];
+    for (const x of [-7.25, 7.25]) for (const z of [-19, 0]) for (const y of [0, 12.5]) {
+      xs.push(((new THREE.Vector3(x, y, z).project(cam).x + 1) / 2) * w);
+    }
+    return [Math.min(...xs), Math.max(...xs)];
+  };
+  /** Longest in-frame close-to-close front segment within ±1.5° of level, printer span removed. */
+  const longestLevel = (shift: number): number => {
+    let worst = 0;
+    for (const [w, h] of ARTS) for (const d of [1, 0.97]) {
+      const cam = k0(w, h, d);
+      const P = screen(cam, w, h, RIDGE.front.R, ringH(RIDGE.front, shift));
+      const [p0, p1] = printerSpan(cam, w, h);
+      for (let i = 0; i < RIDGE_SAMPLES - 1; i += 1) {
+        const a = P[i]; const b = P[i + 1];
+        if (Math.abs(a[2]) > 1 || Math.abs(b[2]) > 1) continue;
+        const x0 = Math.max(0, Math.min(a[0], b[0])); const x1 = Math.min(w, Math.max(a[0], b[0]));
+        if (x1 <= x0) continue;
+        const deg = (Math.atan2(Math.abs(b[1] - a[1]), Math.abs(b[0] - a[0])) * 180) / Math.PI;
+        const lap = Math.max(0, Math.min(x1, p1) - Math.max(x0, p0));
+        if (deg <= 1.5) worst = Math.max(worst, x1 - x0 - lap);
+      }
+    }
+    return worst;
+  };
+  /** Fewest CSS columns, over every frame, where the front crest stands above the back ring. */
+  const fewestSkyCols = (shift: number): number => {
+    let fewest = Infinity;
+    for (const [w, h] of ARTS) for (const d of [1, 0.97]) {
+      const cam = k0(w, h, d);
+      const F = screen(cam, w, h, RIDGE.front.R, ringH(RIDGE.front, shift));
+      const B = screen(cam, w, h, RIDGE.back.R, ringH(RIDGE.back, RIDGE_BACK_SHIFT));
+      const yAt = (Q: number[][], x: number): number => {
+        for (let i = 0; i < Q.length - 1; i += 1) {
+          const a = Q[i]; const b = Q[i + 1];
+          if (Math.abs(a[2]) > 1 || Math.abs(b[2]) > 1) continue;
+          if (x >= Math.min(a[0], b[0]) && x <= Math.max(a[0], b[0]) && a[0] !== b[0]) {
+            return a[1] + ((b[1] - a[1]) * (x - a[0])) / (b[0] - a[0]);
+          }
+        }
+        return NaN;
+      };
+      let n = 0;
+      for (let x = 0; x < w; x += 1) if (yAt(F, x) < yAt(B, x) - 1) n += 1;
+      fewest = Math.min(fewest, n);
+    }
+    return fewest;
+  };
+
+  it('leaves no front run over 120 CSS px within ±1.5° of level in the K0 hole, 1280–1920 × dolly 1/0.97', () => {
+    expect(longestLevel(RIDGE_FRONT_SHIFT)).toBeLessThanOrEqual(120);
+  });
+
+  it('POSITIVE CONTROL: the unshifted front ring held a 141 px level run', () => {
+    expect(longestLevel(0)).toBeGreaterThan(140);
+  });
+
+  it('keeps the front crest above the back ring in >= 300 columns of every K0 frame', () => {
+    expect(fewestSkyCols(RIDGE_FRONT_SHIFT)).toBeGreaterThanOrEqual(300);
+  });
+
+  it('POSITIVE CONTROL: reading the back ring\'s own rotation, the front crest meets the sky nowhere', () => {
+    expect(fewestSkyCols(RIDGE_BACK_SHIFT)).toBe(0);
   });
 });
 
