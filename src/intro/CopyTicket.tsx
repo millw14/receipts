@@ -17,11 +17,18 @@
  *
  *   hold p 0.00 – 0.04   prints up into the hole
  *   hold p 0.05 – 0.45   values type on
- *   hold p 0.50 (T 35.4) the button sinks and `COPIED` slams (−7°), on the Auditor's tap
+ *   hold p 0.50 (T 35.4) the button sinks and `COPIED` slams (−7°), on the Auditor's tap,
+ *                        struck in the top-right corner clear of every glyph (`seatStamp`)
  *   hold p 0.90 – 1.00   the ticket tears: rot +5°, y +115 %, on toss
  *
  * Docked at hole fy .70 → .96, right of the Auditor (fx .45 → .85), through
  * `useDock('phone')`.
+ *
+ * Geometry is set in `--r-cu` = max(u, 0.75 px): exactly u at ≥ 1440, held at the 1440 size
+ * below it, where the floored type (11 px labels, 12 px values, the 28 px button) stops
+ * shrinking — a ticket that kept shrinking in u ran its type into the stamp and the button at
+ * 1280 (ERRATA 19:00). The stubs are 46u (not 52u) with 6u gaps, so the amounts row ends
+ * short of the header's end and the corner seat stays paper.
  */
 import { useMemo, type CSSProperties, type ReactNode } from 'react';
 import { gsap } from 'gsap';
@@ -31,7 +38,7 @@ import { StampMark } from '@/design/StampMark';
 import type { ChapterId } from '@/stage/types';
 import { TICKET, fill } from './copy';
 import { feedEase } from './eases';
-import { HoleLayer, clamp, useCard, useChapterTrack, useDock, useLayoutKey } from './Marginalia';
+import { HoleLayer, clamp, seatStamp, useCard, useChapterTrack, useDock, useLayoutKey } from './Marginalia';
 
 /** BUILD-PLAN's `CopyTicketProps`, verbatim. */
 export interface CopyTicketProps {
@@ -47,53 +54,56 @@ export interface CopyTicketProps {
 const LEV_TICKS = [1, 2, 3, 5, 10] as const;
 
 const CSS = `
-.r-ct-dock{position:absolute;left:0;top:0;width:calc(460 * var(--r-u));will-change:translate}
+.r-ct-dock{position:absolute;left:0;top:0;--r-cu:max(var(--r-u),.75px);width:calc(460 * var(--r-cu));will-change:translate}
 .r-ct{position:relative;transform-origin:0 0;visibility:hidden}
 .r-ct-shadow{filter:drop-shadow(4px 4px 0 rgb(34 29 43 / .10))}
-.r-ct-under{position:absolute;left:calc(6 * var(--r-u));top:calc(6 * var(--r-u));right:calc(-6 * var(--r-u));bottom:calc(-6 * var(--r-u));
+.r-ct-under{position:absolute;left:calc(6 * var(--r-cu));top:calc(6 * var(--r-cu));right:calc(-6 * var(--r-cu));bottom:calc(-6 * var(--r-cu));
   background:var(--r-canary)}
-.r-ct-sheet{position:relative;box-sizing:border-box;width:100%;min-height:calc(220 * var(--r-u));
+.r-ct-sheet{position:relative;box-sizing:border-box;width:100%;min-height:calc(220 * var(--r-cu));
   background:color-mix(in srgb, var(--r-ply-white) 90%, var(--r-carbon) 10%);
-  padding:calc(16 * var(--r-u)) calc(20 * var(--r-u)) calc(12 * var(--r-u));
-  display:flex;flex-direction:column;gap:calc(5 * var(--r-u));
-  -webkit-mask:radial-gradient(circle at 50% calc(5 * var(--r-u)),#0000 calc(0.6 * var(--r-u) + .4px),#000 calc(0.6 * var(--r-u) + .9px)) top left/calc(6 * var(--r-u)) 100% repeat-x;
-  mask:radial-gradient(circle at 50% calc(5 * var(--r-u)),#0000 calc(0.6 * var(--r-u) + .4px),#000 calc(0.6 * var(--r-u) + .9px)) top left/calc(6 * var(--r-u)) 100% repeat-x}
-.r-ct-sheet::before{content:"";position:absolute;left:0;right:0;top:calc(5 * var(--r-u));height:0;
-  border-top:max(var(--r-u),1px) dashed var(--r-rule);opacity:.9}
+  padding:calc(16 * var(--r-cu)) calc(20 * var(--r-cu)) calc(12 * var(--r-cu));
+  display:flex;flex-direction:column;gap:calc(5 * var(--r-cu));
+  -webkit-mask:radial-gradient(circle at 50% calc(5 * var(--r-cu)),#0000 calc(0.6 * var(--r-cu) + .4px),#000 calc(0.6 * var(--r-cu) + .9px)) top left/calc(6 * var(--r-cu)) 100% repeat-x;
+  mask:radial-gradient(circle at 50% calc(5 * var(--r-cu)),#0000 calc(0.6 * var(--r-cu) + .4px),#000 calc(0.6 * var(--r-cu) + .9px)) top left/calc(6 * var(--r-cu)) 100% repeat-x}
+.r-ct-sheet::before{content:"";position:absolute;left:0;right:0;top:calc(5 * var(--r-cu));height:0;
+  border-top:max(var(--r-cu),1px) dashed var(--r-rule);opacity:.9}
 .r-ct-lab{font-family:var(--r-ff-mono),ui-monospace,monospace;font-size:var(--r-fs-label);letter-spacing:.06em;
   color:var(--r-ink-3);white-space:nowrap;font-variant-numeric:tabular-nums;line-height:1.35}
-.r-ct-head{display:flex;justify-content:space-between;margin-top:calc(2 * var(--r-u))}
-.r-ct-amts{display:flex;align-items:center;gap:calc(8 * var(--r-u))}
+.r-ct-head{display:flex;justify-content:space-between;margin-top:calc(2 * var(--r-cu))}
+.r-ct-amts{display:flex;align-items:center;gap:calc(6 * var(--r-cu))}
 .r-ct-stub{position:relative;display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;
-  min-width:calc(52 * var(--r-u));height:calc(30 * var(--r-u));min-height:22px;padding:0 calc(8 * var(--r-u));
-  border:max(var(--r-u),1px) solid var(--r-rule);border-radius:calc(2 * var(--r-u));background:var(--r-paper-hi);
+  min-width:calc(46 * var(--r-cu));height:calc(30 * var(--r-cu));min-height:22px;padding:0 calc(8 * var(--r-cu));
+  border:max(var(--r-cu),1px) solid var(--r-rule);border-radius:calc(2 * var(--r-cu));background:var(--r-paper-hi);
   font-family:var(--r-ff-mono),ui-monospace,monospace;font-size:var(--r-fs-receipt);color:var(--r-ink-2)}
 .r-ct-stub .r-num,.r-ct-stub .r-num-mono{font-size:inherit;font-family:inherit;line-height:1}
-.r-ct-stub[data-on]{border:max(calc(1.5 * var(--r-u)),1.25px) solid var(--r-ink);color:var(--r-ink)}
-.r-ct-unit{margin-left:calc(2 * var(--r-u))}
+.r-ct-stub[data-on]{border:max(calc(1.5 * var(--r-cu)),1.25px) solid var(--r-ink);color:var(--r-ink)}
+.r-ct-unit{margin-left:calc(2 * var(--r-cu))}
 /* hangs off the 100 stub's top-right corner, clear of the header line above it */
-.r-ct-tick{position:absolute;left:74%;top:-30%;width:calc(24 * var(--r-u));height:calc(21 * var(--r-u));overflow:visible;pointer-events:none}
-.r-ct-tick path{fill:none;stroke:var(--r-violet);stroke-width:max(calc(2.4 * var(--r-u)),1.6px);stroke-linecap:round;stroke-linejoin:round}
+.r-ct-tick{position:absolute;left:74%;top:-30%;width:calc(24 * var(--r-cu));height:calc(21 * var(--r-cu));overflow:visible;pointer-events:none}
+.r-ct-tick path{fill:none;stroke:var(--r-violet);stroke-width:max(calc(2.4 * var(--r-cu)),1.6px);stroke-linecap:round;stroke-linejoin:round}
 /* §4.9's 30u, grown only where the 11 px label floor binds, so the tick labels (top 16u, 1.2
    leading) always clear the first row's dashed rule by ≥ 3u (dash + 2u) instead of sitting on
    it below 1920. At ≥ 1920 the max() is the 30u and the 460u × 220u frame is unchanged. */
-.r-ct-ruler{position:relative;height:max(calc(30 * var(--r-u)),calc(14 * var(--r-u) + 1.2 * var(--r-fs-label)));margin:calc(2 * var(--r-u)) calc(10 * var(--r-u)) 0}
-.r-ct-rail{position:absolute;left:0;right:0;top:calc(8 * var(--r-u));height:max(var(--r-u),1px);background:var(--r-ink-2)}
-.r-ct-mk{position:absolute;top:calc(4 * var(--r-u));width:0;height:calc(9 * var(--r-u));border-left:max(var(--r-u),1px) solid var(--r-ink-2)}
-.r-ct-mk span{position:absolute;top:calc(12 * var(--r-u));left:0;translate:-50% 0;font-family:var(--r-ff-mono),ui-monospace,monospace;
+.r-ct-ruler{position:relative;height:max(calc(30 * var(--r-cu)),calc(14 * var(--r-cu) + 1.2 * var(--r-fs-label)));margin:calc(2 * var(--r-cu)) calc(10 * var(--r-cu)) 0}
+.r-ct-rail{position:absolute;left:0;right:0;top:calc(8 * var(--r-cu));height:max(var(--r-cu),1px);background:var(--r-ink-2)}
+.r-ct-mk{position:absolute;top:calc(4 * var(--r-cu));width:0;height:calc(9 * var(--r-cu));border-left:max(var(--r-cu),1px) solid var(--r-ink-2)}
+.r-ct-mk span{position:absolute;top:calc(12 * var(--r-cu));left:0;translate:-50% 0;font-family:var(--r-ff-mono),ui-monospace,monospace;
   font-size:var(--r-fs-label);line-height:1.2;color:var(--r-ink-3);white-space:nowrap}
 .r-ct-mk[data-on] span{color:var(--r-ink)}
-.r-ct-thumb{position:absolute;top:calc(8 * var(--r-u));width:calc(14 * var(--r-u));height:calc(14 * var(--r-u));min-width:10px;min-height:10px;
-  translate:-50% -50%;border-radius:50%;background:var(--r-ink);box-shadow:0 0 0 max(calc(2 * var(--r-u)),1.5px) var(--r-paper-hi)}
+.r-ct-thumb{position:absolute;top:calc(8 * var(--r-cu));width:calc(14 * var(--r-cu));height:calc(14 * var(--r-cu));min-width:10px;min-height:10px;
+  translate:-50% -50%;border-radius:50%;background:var(--r-ink);box-shadow:0 0 0 max(calc(2 * var(--r-cu)),1.5px) var(--r-paper-hi)}
 .r-ct-rows{display:flex;flex-direction:column}
-.r-ct-row{display:flex;justify-content:space-between;gap:1em;padding:calc(3 * var(--r-u)) 0;border-top:max(var(--r-u),1px) dashed var(--r-rule);
+.r-ct-row{display:flex;justify-content:space-between;gap:1em;padding:calc(3 * var(--r-cu)) 0;border-top:max(var(--r-cu),1px) dashed var(--r-rule);
   font-family:var(--r-ff-mono),ui-monospace,monospace;font-size:var(--r-fs-label);letter-spacing:.04em;color:var(--r-ink);white-space:nowrap}
-.r-ct-row:last-child{border-bottom:max(var(--r-u),1px) dashed var(--r-rule)}
+.r-ct-row:last-child{border-bottom:max(var(--r-cu),1px) dashed var(--r-rule)}
 .r-ct-row .r-num,.r-ct-row .r-num-mono{font-size:inherit;font-family:inherit;line-height:inherit}
 .r-ct-act{display:flex;justify-content:flex-end;--r-k:max(calc(0.75 * var(--r-u)), calc(28px / 48))}
-/* COPIED lands in the action row's empty left half, below the fee table and left of the
-   button: its rotated foot stays on the canary under-ply (6u) and its head under the rule. */
-.r-ct-stamp.r-stamp{position:absolute;left:calc(20 * var(--r-u));bottom:calc(3 * var(--r-u));rotate:-7deg;opacity:0;pointer-events:none}
+/* COPIED is struck in the ticket's top-right corner, right of the header and the amounts —
+   the one pocket that holds a −7° 40u stamp clear of every glyph and of the button at every
+   artboard (ERRATA 19:00). The action row's left half, where it sat, leaves 48.5 px of paper
+   and ply under the fee row's glyphs at 1440 (11 px label floor) while the stamp's rotated box
+   is 56 px tall. seatStamp() writes left/top; these are its pre-measure defaults. */
+.r-ct-stamp.r-stamp{position:absolute;right:calc(16 * var(--r-cu));top:calc(10 * var(--r-cu));rotate:-7deg;opacity:0;pointer-events:none}
 .r-ct-stamp .stamp{-webkit-mask-image:var(--r-speckle-sm);mask-image:var(--r-speckle-sm)}
 `;
 
@@ -143,6 +153,27 @@ export function CopyTicket({ presets, lev, tp, sl, typeP, copyP, tearP }: CopyTi
     const stamp = el.querySelector<HTMLElement>('.r-ct-stamp');
     const tl = gsap.timeline({ paused: true, defaults: { immediateRender: false } });
     gsap.set(el, { visibility: 'hidden', clipPath: 'inset(100% -12% -20% -12%)', rotate: 0, yPercent: 0, transformOrigin: '0% 0%' });
+    const sheet = el.querySelector<HTMLElement>('.r-ct-sheet');
+    const tickBox = el.querySelector<SVGSVGElement>('.r-ct-tick');
+    if (stamp && sheet) {
+      const cu = Math.max(window.innerWidth / 1920, 0.75);
+      const W = sheet.offsetWidth;
+      const H = sheet.offsetHeight;
+      const sw = stamp.offsetWidth;
+      const sh = stamp.offsetHeight;
+      seatStamp({
+        root: el,
+        host: stamp,
+        rot: -7,
+        // the sheet below its perforation (holes at 5u) and the canary ply 6u down-right
+        paper: [{ l: 0, t: 7 * cu, r: W, b: H }, { l: 6 * cu, t: 6 * cu, r: W + 6 * cu, b: H + 6 * cu }],
+        avoid: [sheet],
+        boxes: tickBox ? [tickBox] : [],
+        area: { l: W * 0.45, t: 0, r: W, b: H * 0.6 },
+        prefer: { x: W - 16 * cu - sw / 2, y: 10 * cu + sh / 2 },
+        want: 4,
+      });
+    }
     tl.fromTo(el, { visibility: 'hidden' }, { visibility: 'visible', duration: 0.0005, ease: 'none' }, 0);
     tl.fromTo(el, { clipPath: 'inset(100% -12% -20% -12%)' }, { clipPath: 'inset(-12% -12% -20% -12%)', duration: 0.04, ease: feedEase(6) }, 0);
     // Values type on over typeP, in reading order, a stepped clip per run.
