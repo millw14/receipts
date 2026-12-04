@@ -15,10 +15,11 @@
  * Ridge haze RE-TUNED (ERRATA 18:18, ridge rings only): mix(col, sky.haze, 0.10 x (1 -
  *            exp(-(R - 60) / 1700))), R in METRES and by RING RADIUS — one constant per
  *            ridge, not per pixel. §1.8's ridge rows are graded AS DRAWN; see below
- * Silos      5 thermal rolls, r 15 x 25, at 380-620 m from a FIXED TABLE (one in the K0
- *            frame), sunk 3 m, two-tone (body `stub`, cap paper-violet), each cap wound with
- *            an 8-turn hazed spiral around a core tube; rim, core mouth and the sheet's free
- *            end ruled in the same line draw (ERRATA 12-04 04:41)
+ * Silos      3 thermal rolls, r 15 x 25, at 380-800 m from the origin from a FIXED TABLE (one in
+ *            the K0 frame, yawed 25° so its side reads), sunk 3 m, two-tone (body `stub`, cap
+ *            paper-violet), each cap wound with an 8-turn hazed spiral around a core tube; rim,
+ *            core mouth and the sheet's free end ruled in the same line draw (ERRATA 12-04
+ *            04:41). ERRATA 2026-12-04 22:20 cut §1.5's five to three and re-read its band
  * Spindles   3 at 250-500 m: 34 m SPIKES (base disc, pin, 3 m taper) in hazed world ink, 9
  *            impaled slips each piled 2 m apart by §1.3's spike law, rimmed and scored in the
  *            pin's ink (ERRATA 12-04 01:18 e: was a 60 m mast with 4 slips 12.5 m apart)
@@ -214,8 +215,13 @@ export const RIDGE_ARC_DEG = 260;
 /** The arc is centred on −Z (θ 180° in `ridgeRing`'s parametrisation), which is K0's look. */
 export const RIDGE_ARC_CENTRE_DEG = 180;
 
-/** DESIGN §1.5: 5 silos, r 15 × 25, at 380–620 m. */
-export const SILO = { count: 5, r: 15, len: 25, near: 380, far: 620 } as const;
+/**
+ * DESIGN §1.5's silos, r 15 × 25, as amended by ERRATA 2026-12-04 22:20 twice: THREE rolls, not
+ * five ("roll rows 2 and 4, which appear in no frame ... are deleted: three rolls dress the
+ * intro"), and the band is 380–800 m read ONE way for every row, the horizontal distance from the
+ * origin ("amends §1.5's 380–620 m, written for |z|").
+ */
+export const SILO = { count: 3, r: 15, len: 25, near: 380, far: 800 } as const;
 /**
  * Every silo is SUNK 3 m (art direction, 1b-b-r): the ground plane ends 300 m out and the
  * silos stand at 410–600 m, so a roll resting at y 0 floated on a 3.5–7 CSS px sliver of ridge
@@ -225,8 +231,9 @@ export const SILO = { count: 5, r: 15, len: 25, near: 380, far: 620 } as const;
 export const SILO_SINK = 3;
 /**
  * THE FIXED PLACEMENT TABLE (art direction 1b-b-r, replacing the seeded scatter that put two
- * rolls into the K0 frame as one blob beside the Caller). Each row is (x, z) in metres; |z| is
- * §1.5's 380–620 m (row 3, moved since, is 480 m from the origin instead). Chosen by `scratchpad/kitC2p/silo-search2.mjs`, which projects every roll
+ * rolls into the K0 frame as one blob beside the Caller). Each row is (x, z) in metres, and every
+ * row stands 380–800 m from the origin (THE DISTANCE READING, at the end of these notes). Chosen
+ * by `scratchpad/kitC2p/silo-search2.mjs`, which projects every roll
  * through K0 (×1.00 and ×0.97 dolly), K2, K3, K5, K7 at 1440 × 900, 1920 × 1080, 1366 × 768 and
  * 1280 × 800 and through M0 at 375–430 px wide, and rejects any layout where:
  *   - more than ONE roll is in the K0 frame, or that one is within 4 cells + 40 px of a frame
@@ -235,10 +242,23 @@ export const SILO_SINK = 3;
  *   - a roll is partly behind the printer at K2, K3 or K5 (it must clear the printer's
  *     silhouette by >= 40 CSS px or sit wholly behind it);
  *   - two rolls overlap or touch (< 20 px) in any frame.
- * Row 0 is the HERO roll: the one roll in the K0 frame, right of K0's look line (CSS x 1148–1286
- * at 1440 × 900 since polish 2), clear of the Caller at −11.1° and 200 px clear of the printer. It
- * sits wholly behind the printer at M0 and at cam4's K2. Rows 1–4 are out of the K0 frame; rows 2
- * and 4 stand east of the printer, in no graded frame, since the kit5 polish (see the last notes).
+ * Row 0 is the HERO roll: the one roll in the K0 frame, right of K0's look line (CSS x 1119–1287
+ * at 1440 × 900 since kitA6), clear of the Caller at −11.1° and 172 px clear of the printer. It
+ * sits wholly behind the printer at M0 and at cam4's K2. Rows 1 and 2 are out of the K0 frame.
+ * The table had five rows until kitA6; the two it lost are in the last notes.
+ *
+ * ROW 0 YAWS 25° (kitA6, ERRATA 2026-12-04 22:20: "the hero paper roll yaws 20–30° so its side
+ * reads at V 0"). Square to +Z the K0 eye saw the cap 3.6° off its normal, a flat disc of spiral
+ * that read as a target. Turned +25° about +Y (SILO_YAW_DEG) the cap faces 28.6° off the eye and
+ * the roll's −X flank shows beside it, with the sheet's free end (SILO_SHEET_DEG 152°, on that
+ * flank) ruled back along it. +25° and not −25°: −25° shows the +X flank, where no sheet end is
+ * ruled, and turns the cap only 21.4° off the eye. The turn widens the roll on screen by 30 CSS px
+ * (1440 × 900: x 1132–1300 at the old (55.1, −617.5)) and its right rim then peeked 0.55 CSS px
+ * past the printer at M0, so the row moved 3 m WEST, to (52.1, −617.5): 619.7 m out, the M0 inset
+ * back to 3.7 CSS px (3.8 square), K0 x 1119–1287, 153 px from the frame's right edge. 3 m and not
+ * more because cam4's K2 hides this roll behind the printer's left edge: at 3 m the key pose keeps
+ * it 10.9 px inside that edge at 1280 and 1366, 12.3 at 1440, 15.4 at 1920 (4 m left 8.8). Numbers
+ * from the camera-free projection `horizon.test.ts` runs (both rims, 64 points each).
  *
  * ROW 0 WAS MOVED BACK in the kitC4 polish, from (46.7, −420.0) to (52.2, −498.5): ×1.15 along
  * the ray from K0's eye (10.10, 2.70, 103.26), so it stands on the same screen column at K0. At
@@ -260,64 +280,44 @@ export const SILO_SINK = 3;
  * do both: its printer stands 35 px inside the hole's left edge, and any row hidden at M0 shows a
  * slice in that gap there (22 px wide at 1440, where the 498.5 m row showed 4 px).
  *
- * ROW 3 WAS MOVED in the kitC4 polish, from (−271.6, −416.8) to (−407.1, −254.4): 480 m out at
- * 302° (−58° from −Z). Where it stood, spindle 0 stood in front of it at K3 and K5 (the roll at
- * CSS x 449–575 and the spindle at 448–523 at K3, 1440 × 900) and cam4's K5 cut it at the hole's
- * left edge at all four artboards (roll x 375–539, edge at 480). `scr/out/kitC4/p1/tools/
- * search.mjs` projected every (r 380–620 step 10, azimuth step 1°) through the 129 hold cameras
- * of BOTH key sets (the keys at 80d6cdb and cam4's at b8b0cf0: four desktop artboards each, and
- * the mobile ladder) under the rules above. No position is whole and clear at K5 in either key
- * set — the Caller, the desk and the Auditor fill K5's horizon — so the roll now stands where
- * cam4's K3 sees it whole through the gate (x 498–627 at 1440) and mobile M3 sees it whole, and
- * is out of every other hold frame.
+ * ROW 2 (row 3 until kitA6) WAS MOVED in the kitC4 polish, from (−271.6, −416.8) to (−407.1,
+ * −254.4): 480 m out at 302° (−58° from −Z). Where it stood, spindle 0 stood in front of it at K3
+ * and K5 (the roll at CSS x 449–575 and the spindle at 448–523 at K3, 1440 × 900) and cam4's K5
+ * cut it at the hole's left edge at all four artboards (roll x 375–539, edge at 480).
+ * `scr/out/kitC4/p1/tools/search.mjs` projected every (r 380–620 step 10, azimuth step 1°) through
+ * the 129 hold cameras of BOTH key sets (the keys at 80d6cdb and cam4's at b8b0cf0: four desktop
+ * artboards each, and the mobile ladder) under the rules above. No position is whole and clear at
+ * K5 in either key set — the Caller, the desk and the Auditor fill K5's horizon — so the roll now
+ * stands where cam4's K3 sees it whole through the gate (x 498–627 at 1440) and mobile M3 sees it
+ * whole, and is out of every other hold frame.
  *
- * ROWS 2 AND 4 WERE MOVED in the integration round (kit5, ERRATA 2026-12-04 18:10 "clear of the
- * gate's legs" under cam4's K2), row 2 from (137.1, −522.9) to (395, −430) and row 4 from
- * (235.8, −410.9) to (370, −385). Measured on the integrated tree's main-pass masks at every K2
- * hold (V 5.9, 6.4, 6.9) of 1280, 1366, 1440 and 1920 (`scr/out/kit5/p3/tools/`):
- *   - row 4 was the roll K2 showed beside the gate: the RIGHT LEG stood across it at all twelve
- *     frames (1440 × 900, V 5.9: roll x 1088–1207, leg 1088–1131; 6153 of its 9198 px seen);
- *   - row 2 stood between the legs, hidden by the main-pass silhouettes (0 of 4572–9088 px seen)
- *     with under 8 px to spare at V 6.9 (shifted 8 px right it shows 1–5 px at 1366 and 1280, 16 px right 189–277
- *     px), and the mobile M2 hold cut it (939 of 995 px seen, 21 px from a leg).
- * No roll can stand whole in the K2 window clear of both the legs and the spindles: every (x step
- * 5, |z| 380–620) gives 0 positions once spindle 1's slip pile (8.6 m) is counted; the one slot
- * clear of the legs by 24 px (x 315–324, z −511 … −528) puts the roll on spindle 1's slips (seen
- * in a render). So both rows went OUT of every desktop K hold window.
+ * TWO ROWS WERE DELETED in kitA6 (ERRATA 2026-12-04 22:20: "roll rows 2 and 4, which appear in no
+ * frame (192 desktop, 22 mobile, 512 dense), are deleted: three rolls dress the intro"). They stood
+ * at (558, −160) and (439, −31), 74° and 86° right of −Z, where the kit5 polish had parked them:
+ * no position right of −Z kept them out of K2's window, off spindle 1 / 2's bearing in 2a and whole
+ * in some hold (`scr/out/kit5/p4/tools/rolls.mjs`), so they were in no stop's frame at all — 0 of
+ * 192 desktop stop frames, 22 mobile and 512 dense ones (kit5's open NIT). Invisible geometry is
+ * cut, not kept: the instanced draw stays ONE pair of calls (bodies + caps) and one line draw, and
+ * the table is three rows. The camera-free tests that held those two rows clear of the K2 window
+ * and the 2a bearings went with them.
  *
- * ROWS 2 AND 4 WERE MOVED AGAIN in the kit5 polish (the verifier's REGRESSION at stop 2a), from
- * (395, −430) and (370, −385) to (558, −160) and (439, −31): 580 m at 74.0° and 440 m at 86.0°
- * right of −Z. At (395, −430) / (370, −385) the two rows stood on spindle 2's bearing (42.6° and
- * 43.9° against its 44.0°, from the origin) and 51 m apart, so the 2a pan (K1's 45.5° look turning
- * to K2's 12°) swept all three into one frame at V 5.05: at 1440 × 900 roll 2 [558, 376, 676, 468],
- * roll 4 [589, 369, 718, 470] and spindle 2 [614, 365, 684, 462], overlapping by 87, 62 and 93 px
- * (one notched roll with a spike through it), and the same at 1920, 1366 and 1280, under cam4's 2a
- * waypoint AND cam5's straight pull-back (e366797). `scr/out/kit5/p4/tools/rolls.mjs` graded every
- * (r 380–620, azimuth 2° steps) on the dumped cameras and main-pass masks of the 20 desktop stops
- * (+ V 5.0 / 5.1 / 5.9 / 6.9) at the four artboards and the 22 mobile stops, under both key sets:
- * out of K2's window by >= 20 px; no roll seen at K0 / M0; where seen, whole and >= 20 px clear of
- * every roll and spindle box in the hole. The left flank has no position that passes (rows 1 and
- * 3, spindle 0, the hero frame); right of −Z, 0°–50° is in the K2 window or on spindle 1 / 2's
- * bearing in 2a, and 50°–70° is seen only at 2a, cut by the frame edge. From 72° on a roll is in
- * no stop's frame of either key set (0 of 228 frames). Both rows stand there, 12° apart in azimuth
- * and 140 m apart in depth: from every eye of the 1a and 2a moves they are >= 4.5° apart and >= 25.7°
- * off every spindle (`horizon.test.ts`, camera-free), so no yaw of either pan can stack them. They
- * are in no graded frame, which is the ruling's ask (K2's window and the gate's legs) and the 2a
- * must-fix's (off spindle 2's bearing, >= 20 px from each other and from every spindle box at every
- * stop). A dense sweep (V 0.6–17.0 step 0.1, 1440 and 1920, worktree keys and cam5's) puts neither
- * row's box in the hole in any of 660 frames; the old rows are in it in 61–64 per set.
- *
- * THE DISTANCE READING. DESIGN §1.5 says "5 at 380–620 m"; this table has read it as |z| (row 1
- * stands 781.8 m out), and row 3 as the distance from the origin. Rows 2 and 4, now east of the
- * printer, are read the way row 3 is: 580 m and 440 m from the origin (|z| 160 and 31).
+ * THE DISTANCE READING (ERRATA 2026-12-04 22:20: "one reading for all five rows, horizontal
+ * distance from the origin, band 380–800 m", which amends §1.5's 380–620 m, written for |z|).
+ * Until kitA6 this table read rows 0 and 1 by |z| and the rest by the distance from the origin,
+ * under which row 1 stood 781.8 m out, past §1.5's 620 m. One reading now holds every row:
+ * row 0 619.7 m, row 1 781.8 m, row 2 480.1 m, all inside 380–800, so no row had to move for it.
  */
 export const SILO_TABLE: ReadonlyArray<readonly [number, number]> = [
-  [55.1, -617.5],
+  [52.1, -617.5],
   [-499.6, -601.3],
-  [558, -160],
   [-407.1, -254.4],
-  [439, -31],
 ];
+/**
+ * Each row's turn about +Y, degrees, applied about the roll's own centre (instance matrix AND
+ * `siloLinePoints`). Row 0, the hero roll, turns +25° so its −X flank reads at K0 (see the table's
+ * notes); the other two keep their caps square to +Z, as they were graded.
+ */
+export const SILO_YAW_DEG: readonly number[] = [25, 0, 0];
 /**
  * The roll's two tones (§1.5's "flat two-tone shading", art direction 1b-b-r). The BODY is
  * `stub` #E6E1EC, the paper of every die-cut card in the world; the CAP faces +Z, away from
@@ -331,7 +331,7 @@ export const SILO_BODY = '#E6E1EC';
  * The distance the rolls' haze is taken at, metres: the hero roll's 422.6 m as first placed. The
  * rolls' tones as drawn (body L* 91.5, cap 84.4, line 63.3) were solved and graded at this haze,
  * so it stays where it was when the hero roll moved back to 501 m (kitC4 polish) and to 620 m
- * (polish 2): moving a roll does not repaint all five.
+ * (polish 2) and to 619.7 m (kitA6): moving a roll does not repaint the others.
  */
 export const SILO_HAZE_M = Math.hypot(46.7, 420.0);
 export const SILO_CAP = '#C6BDD6';
@@ -1063,12 +1063,12 @@ function cloudGeometry(rows: Array<{ w: number; seed: number; curl: { end: -1 | 
 }
 
 /**
- * The 5 silos' line work, as ONE merged `LineSegments2`: an Archimedean spiral of
+ * The silos' line work, as ONE merged `LineSegments2`: an Archimedean spiral of
  * SILO_SPIRAL.turns on each +Z cap, from r 13.6 in to r 3.0, just outside the core tube; and,
  * since ERRATA 2026-12-04 04:41 ("score lines and edges on flat props"), the roll's CUT EDGES —
  * the cap's rim and the core tube's mouth — and the SHEET'S FREE END: the spiral's outer end
  * runs out to the rim at SILO_SHEET_DEG and the end of the sheet is ruled from there back along
- * the body, which is what a roll of paper lying on its side shows. One draw for all five.
+ * the body, which is what a roll of paper lying on its side shows. One draw for all three.
  *
  * The line is the outline ink HAZED like every other horizon surface (art direction 1b-b-r):
  * `mix(outline, sky.hor, hazeAt(d))` at the hero roll's 422.6 m — L* 63.3 as drawn. The 1b-b
@@ -1085,21 +1085,45 @@ export function siloSpiralColor(): THREE.Color {
  * roll at x > 0 shows its −X flank and a roll at x < 0 its +X flank), above the land line and
  * below the roll's own horizon, at a different height on each roll.
  */
-export const SILO_SHEET_DEG: readonly number[] = [152, 24, 141, 33, 163];
+export const SILO_SHEET_DEG: readonly number[] = [152, 24, 33];
 
-/** The silos' line segments as a flat (x, y, z) pair list: spirals, rims, core mouths, sheet ends. Pure. */
-export function siloLinePoints(places: ReadonlyArray<{ x: number; y: number; z: number }>): number[] {
+/**
+ * A roll's place: its centre, and its turn about +Y in degrees (SILO_YAW_DEG; 0 when absent).
+ */
+export interface SiloPlace { x: number; y: number; z: number; yawDeg?: number }
+
+/** The rolls' places, as the prop builds them: SILO_TABLE's (x, z), sunk SILO_SINK, turned SILO_YAW_DEG. Pure. */
+export function siloPlaces(): SiloPlace[] {
+  return SILO_TABLE.map(([x, z], i) => ({ x, y: SILO.r - SILO_SINK, z, yawDeg: SILO_YAW_DEG[i] ?? 0 }));
+}
+
+/** A roll's instance matrix: turned about +Y by its yaw, about its own centre, then placed. */
+export function siloMatrix(p: SiloPlace, out = new THREE.Matrix4()): THREE.Matrix4 {
+  return out.makeRotationY(((p.yawDeg ?? 0) * Math.PI) / 180).setPosition(p.x, p.y, p.z);
+}
+
+/**
+ * The silos' line segments as a flat (x, y, z) pair list: spirals, rims, core mouths, sheet ends.
+ * Each roll's lines are built in its own frame (axis +Z, cap at +len/2) and turned by its yaw
+ * about its centre, exactly as `siloMatrix` turns the mesh, so a yawed cap keeps its spiral. Pure.
+ */
+export function siloLinePoints(places: ReadonlyArray<SiloPlace>): number[] {
   const { rOut, rIn, turns } = SILO_SPIRAL;
   // 72 steps a turn: the hero roll's cap is ~167 CSS px across at 1440, so a step is < 3 px.
   const steps = turns * 72;
   const pts: number[] = [];
   places.forEach((p, n) => {
-    const zc = p.z + SILO.len / 2 + 0.06;
+    const t = ((p.yawDeg ?? 0) * Math.PI) / 180;
+    const ct = Math.cos(t); const st = Math.sin(t);
+    // Local (lx, ly, lz) about the centre → world: makeRotationY's x' = x·cos + z·sin, z' = −x·sin + z·cos.
+    const put = (lx: number, ly: number, lz: number) => { pts.push(p.x + lx * ct + lz * st, p.y + ly, p.z - lx * st + lz * ct); };
+    const seg = (ax: number, ay: number, az: number, bx: number, by: number, bz: number) => { put(ax, ay, az); put(bx, by, bz); };
+    const zc = SILO.len / 2 + 0.06;
     const a0 = (SILO_SHEET_DEG[n % SILO_SHEET_DEG.length] * Math.PI) / 180;
-    const circle = (r: number, seg: number) => {
-      for (let i = 0; i < seg; i += 1) {
-        const a = (i / seg) * Math.PI * 2; const b = ((i + 1) / seg) * Math.PI * 2;
-        pts.push(p.x + Math.cos(a) * r, p.y + Math.sin(a) * r, zc, p.x + Math.cos(b) * r, p.y + Math.sin(b) * r, zc);
+    const circle = (r: number, segs: number) => {
+      for (let i = 0; i < segs; i += 1) {
+        const a = (i / segs) * Math.PI * 2; const b = ((i + 1) / segs) * Math.PI * 2;
+        seg(Math.cos(a) * r, Math.sin(a) * r, zc, Math.cos(b) * r, Math.sin(b) * r, zc);
       }
     };
     // The spiral, wound inward from the sheet's end.
@@ -1108,9 +1132,9 @@ export function siloLinePoints(places: ReadonlyArray<{ x: number; y: number; z: 
       const u = i / steps;
       const a = a0 + u * turns * Math.PI * 2;
       const r = rOut - (rOut - rIn) * u;
-      const x = p.x + Math.cos(a) * r;
-      const y = p.y + Math.sin(a) * r;
-      if (i > 0) pts.push(px, py, zc, x, y, zc);
+      const x = Math.cos(a) * r;
+      const y = Math.sin(a) * r;
+      if (i > 0) seg(px, py, zc, x, y, zc);
       px = x; py = y;
     }
     // The cut edges: the cap's rim (a hair inside the body, so it is never clipped by it) and the core's mouth.
@@ -1119,13 +1143,13 @@ export function siloLinePoints(places: ReadonlyArray<{ x: number; y: number; z: 
     // The sheet's free end: out from the spiral to the rim, then back along the body.
     const cx = Math.cos(a0); const cy = Math.sin(a0);
     const rb = SILO.r + 0.06;
-    pts.push(p.x + cx * rOut, p.y + cy * rOut, zc, p.x + cx * rb, p.y + cy * rb, zc);
-    pts.push(p.x + cx * rb, p.y + cy * rb, zc, p.x + cx * rb, p.y + cy * rb, p.z - SILO.len / 2);
+    seg(cx * rOut, cy * rOut, zc, cx * rb, cy * rb, zc);
+    seg(cx * rb, cy * rb, zc, cx * rb, cy * rb, -SILO.len / 2);
   });
   return pts;
 }
 
-function siloSpirals(places: Array<{ x: number; y: number; z: number }>): THREE.Object3D {
+function siloSpirals(places: ReadonlyArray<SiloPlace>): THREE.Object3D {
   const geo = new LineSegmentsGeometry();
   geo.setPositions(siloLinePoints(places));
   const mesh = new LineSegments2(geo, outlineMaterial(WIDTH.slip, `#${siloSpiralColor().getHexString()}`));
@@ -1339,8 +1363,8 @@ export const createHorizon = ((m: Mats, ridge: number[] | null, seed: number): K
     disposables.push({ dispose: () => geo.dispose() });
   }
 
-  // --- 5 thermal-roll silos ------------------------------------------------
-  const siloPlaces = SILO_TABLE.map(([x, z]) => ({ x, y: SILO.r - SILO_SINK, z }));
+  // --- 3 thermal-roll silos (ERRATA 2026-12-04 22:20) --------------------
+  const places = siloPlaces();
   // 64 sides: the hero cap is ~167 CSS px across at 1440, and a 16-gon's facets read on the
   // silhouette as a low-poly blockout. Axis along Z, cap toward +Z: see the header.
   const siloGeo = siloGeometry();
@@ -1363,13 +1387,13 @@ export const createHorizon = ((m: Mats, ridge: number[] | null, seed: number): K
   silos.userData.noOutline = true;
   {
     const mx = new THREE.Matrix4();
-    siloPlaces.forEach((p, i) => silos.setMatrixAt(i, mx.makeTranslation(p.x, p.y, p.z)));
+    places.forEach((p, i) => silos.setMatrixAt(i, siloMatrix(p, mx)));
     silos.instanceMatrix.needsUpdate = true;
   }
   root.add(silos);
   disposables.push({ dispose: () => { siloGeo.dispose(); silos.dispose(); } });
 
-  const spirals = siloSpirals(siloPlaces);
+  const spirals = siloSpirals(places);
   root.add(spirals);
 
   // --- 3 receipt spindles --------------------------------------------------

@@ -35,14 +35,29 @@
  *
  * The four stamp inks ride as an instanced attribute, the atlas cell and the stamp's half
  * length as two more. `setOutcomeInk(k)` is one uniform.
+ *
+ * UPRIGHT ON THE MOBILE ARTBOARD (ERRATA 2026-12-04 22:20 item 4). K6 looks down with screen
+ * up = +x and screen right = +z, so a word laid ALONG the road reads left to right. M6 is the
+ * same plain turned 90° (`KEYS.M6.up` (0, 0, −1): screen right = +x, screen down = +z), and
+ * there the same word read top to bottom on its side. On the mobile artboard every LETTER is
+ * turned 90° instead and the letters are stacked down the tape (`'column'`): each one reads
+ * upright at M6 and the label reads top to bottom, as a sign on a pole does. Turning the whole
+ * word 90° instead (two lines ACROSS the tape) was built and shot first, at 390 × 844 dpr 2:
+ * across 8 m the width sizes the letters, and at M6 they read as smudges. The column's caps
+ * are 2.2–3 m (`columnFit`). Only the atlas changes — the shader, its cell mapping and the
+ * desktop atlas are untouched.
+ *
+ * GRAZING VIEWS (item 5): the atlas goes through `filterDecal` (mipmaps, trilinear, the
+ * renderer's maximum anisotropy), the build path every decal this lane owns now shares.
  * ---------------------------------------------------------------------------------------
  */
 import * as THREE from 'three';
 import { BITE, GRAIN, createInkPaperMaterial } from '../materials/InkPaperMaterial';
 import { OUTLINE_HEX, WIDTH } from '../materials/EdgeLines';
 import { STAND_IN } from './candles';
-import { canvasFont, ensureCanvasFonts } from '../textures/canvasText';
+import { canvasFont, ensureCanvasFonts, filterDecal } from '../textures/canvasText';
 import { lcg } from '../textures/worley';
+import { ARTBOARD_BREAKPOINT, readFlags } from '../quality';
 import type { CreateOldRoads, Mats, OldRoadsProp } from '../types';
 
 /** DESIGN §1.3: 6 flat tapes, 8 wide, 40–90 long, lying at y 0.015. */
@@ -183,6 +198,8 @@ export interface AtlasCell {
   u0: number; v0: number; u1: number; v1: number;
   /** The ink box in canvas px, before the UV normalisation — for the test. */
   px: { x: number; y: number; w: number; h: number };
+  /** The letters' cap height on the tape, metres. */
+  capM: number;
 }
 
 /** The stamp's height across its road, rule included: 75 % of the 8 m tape (1b-b: 55 %, word only). */
@@ -194,6 +211,73 @@ export const IMPRINT_RULE_M = 0.12;
 export const IMPRINT_RULE_INSET_M = 0.4;
 /** ...and a rubber stamp's speckle: this fraction of inked texels dropped, edges first. */
 export const IMPRINT_DROPOUT = 0.15;
+
+/**
+ * How a stamp is set (ERRATA 2026-12-04 22:20 item 4). `'along'`: the label on one line down
+ * the tape, upright at K6 (the desktop artboard). `'column'`: each letter turned 90° and the
+ * letters stacked down the tape, upright at M6 (the mobile artboard).
+ */
+export type StampLayout = 'along' | 'column';
+
+/**
+ * The turn each glyph is drawn at in the canvas, radians (canvas y down). Along: the hand skew.
+ * Column: −90°, so the glyph's right is the cell's +v (the road's +x, M6's screen right) and its
+ * top the cell's −u (the road's near end, M6's screen top). `oldRoads.test.ts` reads these.
+ */
+export const GLYPH_TURN: Record<StampLayout, number> = {
+  along: (IMPRINT_SKEW_DEG * Math.PI) / 180,
+  column: -Math.PI / 2,
+};
+
+/** Column: the gap between two letters of a word, and between two words, in cap heights. */
+export const COLUMN_LETTER_GAP = 0.22;
+export const COLUMN_WORD_GAP = 0.9;
+/** Column: no cap taller than this, metres, so the long roads' stamps stay one family with the short. */
+export const COLUMN_CAP_MAX_M = 3;
+/** Column: the stamp's length, rule included, as a share of stampHalfLength's 34 % cap, so it is never squashed. */
+export const COLUMN_LEN_SHARE = 0.95;
+
+/** A column stamp's rows: one letter each, `null` for the gap between two words. */
+export function columnGlyphs(label: OutcomeLabel): Array<string | null> {
+  const out: Array<string | null> = [];
+  label.split(' ').forEach((word, i) => {
+    if (i > 0) out.push(null);
+    out.push(...word.split(''));
+  });
+  return out;
+}
+
+/** A column's length in cap heights: every letter, a letter gap inside each word, a word gap between words. */
+export function columnCaps(label: OutcomeLabel): number {
+  const words = label.split(' ');
+  const letters = words.reduce((n, w) => n + w.length, 0);
+  return letters + (letters - words.length) * COLUMN_LETTER_GAP + (words.length - 1) * COLUMN_WORD_GAP;
+}
+
+/**
+ * The column's size on a road `len` long whose widest glyph is `glyphW` cap heights wide: the
+ * tallest cap at which the stamp (rule and inset included) is no longer than
+ * COLUMN_LEN_SHARE of stampHalfLength's 0.68·len, no wider than IMPRINT_ACROSS, and no taller
+ * than COLUMN_CAP_MAX_M. Pure; metres.
+ */
+export function columnFit(len: number, label: OutcomeLabel, glyphW: number): { capM: number; lenM: number; widthM: number } {
+  const b = IMPRINT_RULE_INSET_M + IMPRINT_RULE_M;
+  const caps = columnCaps(label);
+  const byLen = (2 * 0.34 * len * COLUMN_LEN_SHARE - 2 * b) / caps;
+  const byWidth = (IMPRINT_ACROSS - 2 * b) / glyphW;
+  const capM = Math.min(COLUMN_CAP_MAX_M, byLen, byWidth);
+  return { capM, lenM: caps * capM + 2 * b, widthM: glyphW * capM + 2 * b };
+}
+
+/**
+ * The mobile artboard, for a caller that does not say: DESIGN §9.1's `?mobile=1` or a viewport
+ * under ARTBOARD_BREAKPOINT — `quality.ts`'s `detectMode` on the WebGL path (its reduced
+ * branch never builds a road). `createOldRoads`'s third argument overrides it.
+ */
+export function mobileArtboard(): boolean {
+  if (typeof window === 'undefined') return false;
+  return readFlags().mobile || window.innerWidth < ARTBOARD_BREAKPOINT;
+}
 
 /**
  * Drop `frac` of the inked texels (alpha > 127) of an RGBA buffer, in place: value noise at
@@ -272,7 +356,8 @@ export function speckleAlpha(
  */
 export function drawImprintAtlas(
   canvas: HTMLCanvasElement,
-  rows: ReadonlyArray<{ label: OutcomeLabel }>,
+  rows: ReadonlyArray<{ label: OutcomeLabel; len?: number }>,
+  layout: StampLayout = 'along',
 ): AtlasCell[] {
   canvas.width = ATLAS_W;
   canvas.height = ATLAS_H;
@@ -290,6 +375,10 @@ export function drawImprintAtlas(
     const cx = (i % ATLAS_COLS) * cw + cw / 2;
     const cy = Math.floor(i / ATLAS_COLS) * ch + ch / 2;
     const text = r.label;
+    if (layout === 'column') {
+      cells.push(drawColumnStamp(ctx, i, cx, cy, cw, ch, r.label, r.len ?? ROAD_L0_ATLAS));
+      return;
+    }
 
     // Measure at 100 px; every extent scales linearly with the size.
     ctx.font = canvasFont('stencil', 800, 100);
@@ -339,6 +428,7 @@ export function drawImprintAtlas(
       u1: x1 / ATLAS_W,
       v1: 1 - y0 / ATLAS_H,
       px: { x: x0, y: y0, w: x1 - x0, h: y1 - y0 },
+      capM: (m.actualBoundingBoxAscent + m.actualBoundingBoxDescent) / f.k,
     });
   });
 
@@ -347,6 +437,72 @@ export function drawImprintAtlas(
   speckleAlpha(img.data, ATLAS_W, ATLAS_H, OLD_ROADS_SEED, IMPRINT_DROPOUT, 10);
   ctx.putImageData(img, 0, 0);
   return cells;
+}
+
+/** A road length for a column cell drawn without one (only a harness would): the longest road. */
+const ROAD_L0_ATLAS = 90;
+
+/**
+ * One column stamp in its cell: the letters turned GLYPH_TURN.column and stacked along the
+ * cell's u (which the patch lays down the road), inside one rule. The cell box spans
+ * IMPRINT_ACROSS·k px in v, exactly as an along stamp's does, so the shader's mapping is the
+ * same; the rule hugs the letters inside it.
+ */
+function drawColumnStamp(
+  ctx: CanvasRenderingContext2D, i: number, cx: number, cy: number, cw: number, ch: number,
+  label: OutcomeLabel, len: number,
+): AtlasCell {
+  const glyphs = columnGlyphs(label);
+  ctx.font = canvasFont('stencil', 800, 100);
+  const ms = glyphs.map((g) => (g === null ? null : ctx.measureText(g)));
+  const cap100 = Math.max(...ms.map((m) => (m ? m.actualBoundingBoxAscent + m.actualBoundingBoxDescent : 0)));
+  const w100 = Math.max(...ms.map((m) => (m ? m.actualBoundingBoxLeft + m.actualBoundingBoxRight : 0)));
+  const fit = columnFit(len, label, w100 / cap100);
+  // px per metre: the column's length fills the cell's width, IMPRINT_ACROSS its height, 8 px spare.
+  const k = Math.min((cw - 16) / fit.lenM, (ch - 16) / IMPRINT_ACROSS);
+  const capPx = fit.capM * k;
+  const size = (100 * capPx) / cap100;
+
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.fillStyle = '#FFFFFF';
+  ctx.strokeStyle = '#FFFFFF';
+  ctx.font = canvasFont('stencil', 800, size);
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'alphabetic';
+  const colPx = columnCaps(label) * capPx;
+  let x = -colPx / 2;
+  let prevLetter = false;
+  for (const g of glyphs) {
+    if (g === null) { x += COLUMN_WORD_GAP * capPx; prevLetter = false; continue; }
+    if (prevLetter) x += COLUMN_LETTER_GAP * capPx;
+    const m = ctx.measureText(g);
+    ctx.save();
+    ctx.translate(x + capPx / 2, 0);
+    ctx.rotate(GLYPH_TURN.column);
+    // Ink box centred across the column; every cap on one baseline, the cap centred on the row.
+    ctx.fillText(g, -(m.actualBoundingBoxLeft + m.actualBoundingBoxRight) / 2 + m.actualBoundingBoxLeft, capPx / 2);
+    ctx.restore();
+    x += capPx;
+    prevLetter = true;
+  }
+  // The rule, centred on its stroke, its OUTER edge b·k off the letters.
+  const off = (IMPRINT_RULE_INSET_M + IMPRINT_RULE_M / 2) * k;
+  const wPx = (w100 * size) / 100;
+  ctx.lineWidth = IMPRINT_RULE_M * k;
+  ctx.strokeRect(-colPx / 2 - off, -wPx / 2 - off, colPx + 2 * off, wPx + 2 * off);
+  ctx.restore();
+
+  const halfU = (fit.lenM * k) / 2 + 2;
+  const halfV = (IMPRINT_ACROSS * k) / 2 + 2;
+  const x0 = cx - halfU; const x1 = cx + halfU;
+  const y0 = cy - halfV; const y1 = cy + halfV;
+  return {
+    i,
+    u0: x0 / ATLAS_W, v0: 1 - y1 / ATLAS_H, u1: x1 / ATLAS_W, v1: 1 - y0 / ATLAS_H,
+    px: { x: x0, y: y0, w: x1 - x0, h: y1 - y0 },
+    capM: fit.capM,
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -552,28 +708,46 @@ function createRoadMaterial(map: THREE.Texture): {
 export interface KitCOldRoadsProp extends OldRoadsProp {
   /** DESIGN §1.7's colour rule: 0 before beat 4, 1 from beat 4. */
   setOutcomeInk(k: number): void;
+  /**
+   * ERRATA 2026-12-04 22:20 item 4: set the stamps for the mobile artboard (letters stacked,
+   * upright at M6) or the desktop one (one line, upright at K6). Redraws the atlas only: the
+   * program and the draw are the same.
+   */
+  setArtboard(mobile: boolean): void;
   rows(): RoadRow[];
   /** The colour each stamp ink is drawn in RIGHT NOW, as sRGB hex, one per ink in table order. */
   inkNow(): string[];
-  state(): { outcomeInk: number; roads: number; draws: number; triangles: number; minClearance: number };
+  state(): {
+    outcomeInk: number; roads: number; draws: number; triangles: number; minClearance: number;
+    layout: StampLayout; capM: number[]; stampHalfL: number[];
+  };
 }
 
-export const createOldRoads = ((m: Mats, seed: number): KitCOldRoadsProp => {
+export interface OldRoadsOpts {
+  /** The mobile artboard (DESIGN §9.1). Omitted: `mobileArtboard()`. */
+  mobile?: boolean;
+}
+
+/**
+ * `(m, seed)` is `types.ts`'s frozen `CreateOldRoads`; the optional third argument is this
+ * file's own, so the seam is unchanged and every existing caller still compiles.
+ */
+export const createOldRoads = ((m: Mats, seed: number, opts: OldRoadsOpts = {}): KitCOldRoadsProp => {
   const root = new THREE.Object3D();
   root.name = 'oldRoads';
   void lcg(OLD_ROADS_SEED ^ seed);   // the table is fixed; the seed selects nothing in §1.3
   void m;                            // the tape's material is patched, so it is this file's own
 
   const rows = roadRows();
+  let layout: StampLayout = (opts.mobile ?? mobileArtboard()) ? 'column' : 'along';
 
   // --- the imprint atlas --------------------------------------------------
   const canvas = document.createElement('canvas');
-  let cells = drawImprintAtlas(canvas, rows);
+  let cells = drawImprintAtlas(canvas, rows, layout);
   const map = new THREE.CanvasTexture(canvas);
+  map.name = 'oldRoads.atlas';
   map.colorSpace = THREE.SRGBColorSpace;
-  map.generateMipmaps = true;
-  map.minFilter = THREE.LinearMipmapLinearFilter;
-  map.anisotropy = 4;
+  filterDecal(map);                     // mips, trilinear, the renderer's max anisotropy (item 5)
 
   // --- the six tapes, their stamps, folds and cut edges: ONE instanced draw ---
   const geo = roadGeometry();
@@ -605,6 +779,8 @@ export const createOldRoads = ((m: Mats, seed: number): KitCOldRoadsProp => {
     }
     aRoad.needsUpdate = true;
     aCell.needsUpdate = true;
+    // For a shot's --eval: which set is drawn, each stamp's cap height and half length, metres.
+    roads.userData.stamp = { layout, capM: cells.map((c) => c.capM), halfL: rows.map((r) => aRoad.getY(r.i)) };
   };
   writeCells();
   geo.setAttribute('aRoad', aRoad);
@@ -617,11 +793,18 @@ export const createOldRoads = ((m: Mats, seed: number): KitCOldRoadsProp => {
   // so `canvasFont('stencil', …)` can fall back to a system face for the first paint. Redraw
   // once the real face is in and re-upload. The ink boxes move when the metrics change, and
   // the stamps are sized FROM those boxes, so the cells have to be rewritten too.
-  void ensureCanvasFonts().then(() => {
-    cells = drawImprintAtlas(canvas, rows);
+  const redraw = () => {
+    cells = drawImprintAtlas(canvas, rows, layout);
     map.needsUpdate = true;
     writeCells();
-  });
+  };
+  void ensureCanvasFonts().then(redraw);
+  const setArtboard = (mobile: boolean) => {
+    const next: StampLayout = mobile ? 'column' : 'along';
+    if (next === layout) return;
+    layout = next;
+    redraw();
+  };
 
   const inks = [...new Set(rows.map((r) => r.ink))];
   const violet = new THREE.Color(STAND_IN);
@@ -640,6 +823,7 @@ export const createOldRoads = ((m: Mats, seed: number): KitCOldRoadsProp => {
     anchors: {} as OldRoadsProp['anchors'],
     outlines: null,                    // no line object: see the header's "cut edge"
     setOutcomeInk,
+    setArtboard,
     rows: () => rows.map((r) => ({ ...r })),
     inkNow: () => inks.map((ink) => `#${violet.clone().lerp(new THREE.Color(ink), outcomeInk).getHexString().toUpperCase()}`),
     state: () => ({
@@ -648,6 +832,9 @@ export const createOldRoads = ((m: Mats, seed: number): KitCOldRoadsProp => {
       draws: 1,                         // tapes, stamps, folds and edges: one instanced call
       triangles: ((geo.index ? geo.index.count : 0) / 3) * ROAD_COUNT,
       minClearance: Math.min(...rows.map((r) => r.clearance)),
+      layout,
+      capM: cells.map((c) => c.capM),
+      stampHalfL: rows.map((r) => stampHalfLength(r.len, cells[r.i].px)),
     }),
     dispose() {
       geo.dispose();
