@@ -162,7 +162,7 @@ export function ConnectButton({
             type="button"
             role="menuitem"
             className="r-conn-item"
-            data-tone="short"
+            data-tone="exit"
             onClick={() => {
               closeMenu(true);
               disconnect().catch(() => {});

@@ -122,8 +122,6 @@
   /* `--r-ring-mask`, the §6 hand ring as a stretchable mask, is NOT authored
      here: `ui/ringMask.ts` builds it from dsys's `GLYPH_PATHS.ring` and the
      `(app)` wrapper sets it, so the ring has one source (§6, §8.0 .label-idx). */
-  /* The demo note's footprint (chrome.css): 0 unless `DemoPill` is mounted. */
-  --r-demo-h: 0px;
   /* The `slot` UI glyph (§6.1: square caps, mitred joins, one tear notch), for
      the raw `.btn-hi` icon square below. Same path as design/glyphs/paths.ts. */
   --r-slot-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M4 9L8.05 9L8.05 10.5L9.55 10.5L9.55 9L20 9L20 15L4 15L4 9M7 12L17 12' fill='none' stroke='%23000' stroke-width='1.75' stroke-linecap='butt' stroke-linejoin='miter'/%3E%3C/svg%3E");

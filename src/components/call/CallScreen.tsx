@@ -265,11 +265,12 @@ export function CallScreen({ id }: { id: string }) {
     const notFound = noSuch;
     return (
       <div className="shell py-16 lg:py-24">
-        <div className="mb-10 flex items-center justify-between gap-4">
-          <p className="label">
-            <span className="label-idx">{"{?}"}</span>&nbsp;&nbsp;Receipt {id}
+        <div className="mb-10 flex items-center justify-between gap-3 sm:gap-4">
+          <p className="label min-w-0 [overflow-wrap:anywhere]">
+            <span className="label-idx">{"{?}"}</span>&nbsp;&nbsp;<span className="max-[399.98px]:sr-only">Receipt </span>
+            {id}
           </p>
-          <Link href="/app" className="label hover:text-bone">
+          <Link href="/app" className="label shrink-0 whitespace-nowrap hover:text-bone">
             ← The tape
           </Link>
         </div>
@@ -293,12 +294,17 @@ export function CallScreen({ id }: { id: string }) {
   const long = call.dir === "long";
 
   return (
-    <div className="shell pb-16 pt-8 lg:pt-12">
-      <div className="mb-8 flex items-center justify-between gap-4">
-        <p className="label">
-          <span className="label-idx">{"{R}"}</span>&nbsp;&nbsp;Receipt {call.id}
+    <div className="shell pt-8 lg:pt-12">
+      {/* One line at 360: the word "Receipt" steps out below 400 px (the {R}
+          ring already says it; a screen reader still hears it), the gap
+          closes to 12 px, and the way back never breaks. At 360 the row needs
+          337 px of 328 with the word, and the id wrapped under the ring. */}
+      <div className="mb-8 flex items-center justify-between gap-3 sm:gap-4">
+        <p className="label min-w-0 [overflow-wrap:anywhere]">
+          <span className="label-idx">{"{R}"}</span>&nbsp;&nbsp;<span className="max-[399.98px]:sr-only">Receipt </span>
+          {call.id}
         </p>
-        <Link href="/app" className="label hover:text-bone">
+        <Link href="/app" className="label shrink-0 whitespace-nowrap hover:text-bone">
           ← The tape
         </Link>
       </div>

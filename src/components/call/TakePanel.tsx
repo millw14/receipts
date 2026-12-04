@@ -155,6 +155,14 @@ export function TakePanel({
 
   const marginN = Number(margin) || 0;
   const valid = marginN >= 1 && marginN <= 100_000;
+  // The reason an invalid margin gives, one line under the field (ERRATA 2026-12-04 14:55).
+  const marginMsg = valid
+    ? null
+    : marginN > 100_000
+      ? "Margin tops out at $100,000 a copy."
+      : margin.trim() === ""
+        ? "Enter a margin of $1 or more."
+        : "Margin starts at $1.";
   const closed = market ? !market.open : false;
   const settled = call.status !== "open";
   const busy = stage !== "idle" && stage !== "error" && stage !== "done";
@@ -251,7 +259,7 @@ export function TakePanel({
           </div>
           <div className="perf" />
           <p className="px-5 pb-5 pt-4 text-[15px] leading-[22px] text-r-ink-2">
-            This call is settled, so it can&apos;t be copied any more. Follow{" "}
+            This call is settled, so it can’t be copied any more. Follow{" "}
             <PaperLink href={`/u/${call.caller}`} onClick={toCaller}>
               {shortAddr(call.caller)}
             </PaperLink>{" "}
@@ -313,9 +321,17 @@ export function TakePanel({
                     className="field"
                     value={margin}
                     aria-invalid={!valid}
+                    aria-describedby={marginMsg ? "take-margin-msg" : undefined}
                     onChange={(e) => setMargin(e.target.value.replace(/[^0-9.]/g, ""))}
                   />
                 </div>
+                {marginMsg && (
+                  // The ✕ leads the reason, as on /new: never in the well, where a clear button lives.
+                  <p id="take-margin-msg" className={s.fieldMsg} role="alert">
+                    <Glyph name="cross" size={13} className={s.fieldMsgIco} />
+                    <NumText text={marginMsg} size={12.5} />
+                  </p>
+                )}
                 <div className={s.stubs}>
                   {PRESETS.map((p) => (
                     <button
@@ -485,7 +501,7 @@ export function TakePanel({
           {closed && (
             <p className={s.notice} data-tone="warn">
               <Glyph name="clock" size={14} className={s.noticeIco} />
-              <span>This market is closed right now, so orders can&apos;t be placed.</span>
+              <span>This market is closed right now, so orders can’t be placed.</span>
             </p>
           )}
 
@@ -509,7 +525,7 @@ export function TakePanel({
 
           <p className={s.fine}>
             Leverage multiplies losses as well as gains. Orders go straight from your wallet to Phoenix; Receipts never
-            holds funds. Phoenix isn&apos;t available to persons in the US or other restricted regions.
+            holds funds. Phoenix isn’t available to persons in the US or other restricted regions.
           </p>
         </div>
 

@@ -136,7 +136,7 @@ function WalletPicker({ onDone }: { onDone: () => void }) {
         </ul>
       ) : env?.mobile && origin ? (
         <>
-          <p className="r-wallet-note">On a phone, open Receipts inside your wallet&apos;s browser:</p>
+          <p className="r-wallet-note">On a phone, open Receipts inside your wallet’s browser:</p>
           <ul className="r-wallet-rows">
             <li>
               <a className="r-wallet-row" href={phantomBrowse(env.here, origin)}>

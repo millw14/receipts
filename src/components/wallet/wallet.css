@@ -145,14 +145,18 @@
   color: var(--r-ink-3);
   font-size: 15px;
 }
+/* Copied and Disconnect are states and actions, not outcomes: violet ink,
+   never --r-long / --r-short (ERRATA 2026-12-04 03:54, 05:33). Green and red
+   stay outcome and direction only; a red "Disconnect" read as a loss. */
+.r-conn-item[data-done="1"],
 .r-conn-item[data-done="1"] .ico {
-  color: var(--r-long);
+  color: var(--r-violet);
 }
-.r-conn-item[data-tone="short"] {
-  color: var(--r-short);
+.r-conn-item[data-tone="exit"] {
+  color: var(--r-violet-deep);
 }
-.r-conn-item[data-tone="short"]::before {
-  background: color-mix(in srgb, var(--r-pink) 80%, var(--r-paper-hi));
+.r-conn-item[data-tone="exit"] .ico {
+  color: var(--r-violet);
 }
 
 /* ── the wallet sheet ─────────────────────────────────────────────────────

@@ -67,7 +67,7 @@ export function Hero() {
             transition={{ duration: 0.9, delay: 0.55, ease: [0.16, 1, 0.3, 1] }}
           >
             <p className="text-[17px] leading-[1.5] text-bone-2">
-              Post a trade call stamped on Solana at Phoenix&apos;s mark price. Anyone can copy it in one
+              Post a trade call stamped on Solana at Phoenix’s mark price. Anyone can copy it in one
               tap. Nobody can edit the scorecard, not even you.
             </p>
           </motion.div>

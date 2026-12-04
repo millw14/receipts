@@ -8,7 +8,7 @@ import { LeaderTable } from "@/components/leaderboard/LeaderTable";
  * /app — the tape (DESIGN §8.2 "/app's composition", ERRATA 2026-12-04 03:56).
  * Owner `app3`.
  *
- * Top to bottom: `<Tape title="Today's tape." />` — its slot bar, then the
+ * Top to bottom: `<Tape title="Today’s tape." />` — its slot bar, then the
  * receipt columns — beside the right rail, at >= 1280 px only, which holds
  * `<Ticker variant="rail" />`, `<LeaderTable limit={5} showSorts={false} />`
  * and the "Post a call" card. No hero: the intro at `/` carries the pitch, so
@@ -20,10 +20,10 @@ export default function Home() {
     // `data-route="app-feed"` is DESIGN §8.1/§8.2's greppable marker for this
     // route: the feed itself is client-rendered, so the proxy acceptance needs
     // something in the SSR'd markup to assert on.
-    <div data-route="app-feed" className="shell pb-28 pt-10 md:pt-12">
+    <div data-route="app-feed" className="shell pt-10 md:pt-12">
       <h1 className="sr-only">Receipts: the tape</h1>
       <div className="grid grid-cols-1 gap-x-10 gap-y-14 xl:grid-cols-[minmax(0,1fr)_336px]">
-        <Tape title="Today's tape." />
+        <Tape title="Today’s tape." />
         <aside className="hidden xl:flex xl:flex-col xl:gap-10 xl:pt-1" aria-label="Marks, top callers and a new call">
           <Ticker variant="rail" />
           <section aria-labelledby="rail-board">

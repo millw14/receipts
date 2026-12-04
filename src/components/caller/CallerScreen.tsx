@@ -166,11 +166,13 @@ export function CallerScreen({ wallet }: { wallet: string }) {
   const blank = !st || st.calls === 0;
 
   const top = (
-    <div className="mb-10 flex items-center justify-between gap-4">
-      <p className="label">
+    // One line at 360 (329 px of 328 with a 16 px gap): the gap closes to 12 px
+    // and the way to the board never breaks.
+    <div className="mb-10 flex items-center justify-between gap-3 sm:gap-4">
+      <p className="label min-w-0">
         <span className="label-idx">{"{U}"}</span>&nbsp;&nbsp;{mine ? "Your scorecard" : "Caller scorecard"}
       </p>
-      <Link href="/leaderboard" className="label hover:text-bone">
+      <Link href="/leaderboard" className="label shrink-0 whitespace-nowrap hover:text-bone">
         Leaderboard →
       </Link>
     </div>
@@ -179,7 +181,7 @@ export function CallerScreen({ wallet }: { wallet: string }) {
   if (detail.error && !detail.data) {
     const notFound = /base58|address/i.test(detail.error.message);
     return (
-      <div className="shell pb-16 pt-8 lg:pt-12">
+      <div className="shell pt-8 lg:pt-12">
         {top}
         {notFound ? (
           <ErrorVoid
@@ -195,7 +197,7 @@ export function CallerScreen({ wallet }: { wallet: string }) {
   }
 
   return (
-    <div className="shell pb-16 pt-8 lg:pt-12">
+    <div className="shell pt-8 lg:pt-12">
       {top}
 
       <div className="grid grid-cols-1 gap-12 lg:grid-cols-12 lg:gap-10">
@@ -332,11 +334,11 @@ export function CallerScreen({ wallet }: { wallet: string }) {
       <section className="pt-16">
         <SectionHead idx="C" title={detail.data ? `Receipts · ${fmtInt(calls.length)}` : "Receipts"} />
         {!detail.data ? (
-          <LoadingSlot variant="cards" count={4} label="Loading this caller's receipts" className="mt-8" />
+          <LoadingSlot variant="cards" count={4} label="Loading this caller’s receipts" className="mt-8" />
         ) : calls.length === 0 ? (
           <EmptyReceipt
             className="mt-8"
-            line="This wallet hasn't called anything yet."
+            line="This wallet hasn’t called anything yet."
             head="Statement · no entries"
             cta={mine ? { label: "Post your first call", href: "/new", icon: "stamp" } : undefined}
           />

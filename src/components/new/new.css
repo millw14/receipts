@@ -742,10 +742,10 @@
 /* ── the tear-off bar: Sign & stamp ──────────────────────────────────── */
 
 /* Keyboard focus never lands under the sticky bar (WCAG 2.4.11): NewCallForm
-   writes the bar's live height to --rn-tear-h on <html>, and DemoPill writes
-   the demo note's footprint to --r-demo-h (0 px outside demo mode). */
+   writes the bar's live height to --rn-tear-h on <html>. (The demo note no
+   longer adds its footprint: once docked it lives in the header.) */
 html:has(.rn-tear) {
-  scroll-padding-bottom: calc(var(--rn-tear-h, 140px) + var(--r-demo-h, 0px) + 16px);
+  scroll-padding-bottom: calc(var(--rn-tear-h, 140px) + 16px);
 }
 
 .rn-tear {

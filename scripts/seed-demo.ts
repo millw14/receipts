@@ -5,7 +5,7 @@
 // Entries and outcomes are scored against REAL Phoenix mark-price history, so the scoreboard
 // mechanics can be shown before any real calls exist.
 //
-//   pnpm tsx scripts/seed-demo.ts            # adds ~12 demo calls to the local PGlite DB
+//   pnpm tsx scripts/seed-demo.ts            # adds ~15 demo calls to the local PGlite DB (3 stay open for a week)
 //   pnpm tsx scripts/seed-demo.ts --clear    # removes all demo rows
 //
 // Refuses to run against DATABASE_URL (remote/production Postgres).
@@ -44,6 +44,13 @@ const PLAN: { market: string; dir: Dir; hoursAgo: number; horizonH: number; tpPc
   { market: "SOL", dir: "long", hoursAgo: 8, horizonH: 24, tpPct: 3, slPct: 2, note: "Demo: higher low holding" },
   { market: "ETH", dir: "long", hoursAgo: 3, horizonH: 24, tpPct: 2.5, slPct: 1.5, note: "Demo: squeeze setup" },
   { market: "BTC", dir: "long", hoursAgo: 1, horizonH: 4, tpPct: 1, slPct: 0.7, note: "Demo: range bid" },
+  // Still OPEN days after the seed runs (ERRATA 2026-12-04 14:55), so demo mode shows a live
+  // call's order ticket and time left, not only settled receipts. 7D horizons, and exits 16–30 %
+  // away so an ordinary week touches none of them. Appended last, so every id above keeps the
+  // fake signature it had (the sequence is seeded). Re-run with --clear first to restart the week.
+  { market: "SOL", dir: "long", hoursAgo: 2, horizonH: 168, tpPct: 30, slPct: 20, note: "Demo: weekly range reclaim, room to run" },
+  { market: "ETH", dir: "long", hoursAgo: 6, horizonH: 168, tpPct: 26, slPct: 18, note: "Demo: base built above the old high" },
+  { market: "BTC", dir: "short", hoursAgo: 4, horizonH: 168, tpPct: 22, slPct: 16, note: "Demo: distribution under the high" },
 ];
 
 async function main() {

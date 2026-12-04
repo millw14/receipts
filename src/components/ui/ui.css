@@ -559,28 +559,34 @@
 /* The stamp at display size. §7.14 gives ErrorVoid's VOID no size of its own;
    the state primitives' display type is 44 px (the not-found stencil).
 
-   It has to CARRY at overprint strength. 30 % violet on `--r-paper-hi` is
-   1.71 : 1 where the ink is solid, and the full `--r-speckle` keeps only 0.329
-   of it (measured, see `.r-void-words` below), so the slip's one mark thinned
-   to a third of an already pale ink and could vanish on a projector. The
-   colour and the 30 % stay (ERRATA 03:54); what changes is how much of it
-   lands: the fine `--r-speckle-sm` wear the not-found stencil beside it takes
-   (0.908 of the ink), and a frame one step up, 6 px double for 4. */
+   It has to CARRY. The full `--r-speckle` keeps only 0.329 of the ink
+   (measured, see `.r-void-words` below), so the slip's one mark thinned to a
+   third; it takes the fine `--r-speckle-sm` wear the not-found stencil beside
+   it takes (0.908 of the ink), a frame one step up (6 px double for 4), and
+   the 70 % ink below. */
 .r-void-stamp > .stamp {
   font-size: max(var(--r-fs-stamp), 44px);
   border-width: 6px;
   -webkit-mask-image: var(--r-speckle-sm);
   mask-image: var(--r-speckle-sm);
 }
-/* VOID is a state, not an outcome: ONE ink app-wide, violet at overprint
-   strength (about 30 %), never stamp-red — red would read as a loss (ERRATA
-   2026-12-04 03:54, 05:33). StampMark carries tone `violet`; this takes that
-   ink down to the overprint's 30 %, the same mix the receipt's DEMO overprint
-   uses. `[data-tone]` lifts it to (0,3,0), over paper.css's tone rules whatever
-   the stylesheet order. It is the only rule that inks VOID: the tape, the
-   board and the pad no longer re-ink it locally, and the error toast's VOID
-   (`data-overprint`, from `ui/toastStamp.ts`) is struck with the same ink. */
-.r-void-stamp > .stamp[data-tone],
+/* VOID is a state, not an outcome: violet, never stamp-red — red would read
+   as a loss (ERRATA 2026-12-04 03:54, 05:33). StampMark carries tone
+   `violet`; these rules set how much of it lands. `[data-tone]` lifts them to
+   (0,3,0), over paper.css's tone rules whatever the stylesheet order. They are
+   the only rules that ink VOID: the tape, the board and the pad do not re-ink
+   it locally.
+
+   On an error slip VOID is the slip's ONLY mark, so it is struck at 70 %, not
+   at the overprint's 30 % (ERRATA 2026-12-04 14:55): 30 % violet on
+   `--r-paper-hi` is 1.71 : 1, a mark that vanishes on a projector; 70 % is
+   #7B6FB0, 4.2 : 1 where the ink lands (WCAG relative luminance, computed and
+   measured on the rendered slip). The error TOAST's VOID (`data-overprint`,
+   from `ui/toastStamp.ts`) stays an overprint at 30 %, as the DEMO overprints
+   do: there it sits behind the toast's own title and body. */
+.r-void-stamp > .stamp[data-tone] {
+  --r-stamp-tone: color-mix(in srgb, var(--r-violet) 70%, transparent);
+}
 .r-toast-stamp[data-overprint] .stamp[data-tone] {
   --r-stamp-tone: color-mix(in srgb, var(--r-violet) 30%, transparent);
 }
