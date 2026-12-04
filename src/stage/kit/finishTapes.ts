@@ -8,9 +8,8 @@
  * Rise     T 27.2–28.0
  * Snap     at z 68.1 the TARGET ribbon BREAKS (ERRATA 2026-12-03 21:21): it flashes `hiWorld`
  *          for 0.1 s, then each half recoils to its OWN pole on `--r-ease-slam` and hangs
- *          from the pole top with a 3° settle. The whole snap is 0.6 s by the ruling, held at
- *          0.4 s until chapters.ts's window moves (SNAP_S). No half ever crosses
- *          the candle band
+ *          from the pole top with a 3° settle. The whole snap is 0.6 s (SNAP_S, ERRATA
+ *          2026-12-04 01:16 (j)). No half ever crosses the candle band
  * Ink      outcome ink only from beat 4, through `uOutcomeInk`
  * ```
  *
@@ -45,8 +44,8 @@
  *           vertical into the post and bounces 3° back (the 3° settle), then hangs.
  *
  * Inside this file and not in the driver: `setSnap(k)` takes the LINEAR progress of the
- * snap window (SNAP_S: chapters.ts runs CANDLE_31_T → +0.4 until cam's +0.6 lands), and every
- * ease is applied here.
+ * snap window (SNAP_S 0.6: chapters.ts's CANDLE_31_T → +SNAP_DUR, which cam4 lands at 0.6),
+ * and every ease is applied here.
  *
  * ONE COLOURED LINE PER RIBBON. The ribbons are 0.12 m bands seen nearly edge-on; with all
  * twelve box edges outlined each drew as a coloured strip between two ink lines, and the
@@ -80,12 +79,25 @@ export const SNAP_Z = candleZ(FIRST_TOUCH);
 /**
  * ERRATA 2026-12-03 21:21: the whole snap is 0.6 path-s and opens on a 0.1 s `hiWorld` flash.
  * The driver passes LINEAR progress over the snap window; FLASH_K is the flash's share of it.
- * HELD AT 0.4 (1b-d integration): the ruling's 0.6 lands together with chapters.ts's
- * CANDLE_31_T → +0.6 window, which is in cam3, and cam3 was held this round; the shipped
- * timeline still drives setSnap over +0.4, so SNAP_S matches it and the 0.1 s flash stays
- * 0.1 s. Set this back to 0.6 in the same merge that lands chapters.ts's SNAP_DUR 0.6.
+ * ERRATA 2026-12-04 01:16 (j): back to the ruled 0.6, landing in the same integration as
+ * `cam4`'s chapters.ts SNAP_DUR 0.6 (CANDLE_31_T → +0.6). Until that merge the shipped
+ * timeline drives this over +0.4, which plays the 0.1 s flash as 0.067 s; the kitb harness
+ * already drives the ruled 0.6 window.
  */
-export const SNAP_S = 0.4;
+export const SNAP_S = 0.6;
+
+/**
+ * The target and stop ribbons cast NO shadow; the poles still do. kitB4, ERRATA 2026-12-04
+ * 01:18 (d), the "violet chart-shaped cast shadow" at M4. Measured on `/?shot=1` at M4
+ * (390 × 844, T 31.9) by toggling and diffing the rendered frame (`scr/out/kitB4/tools/
+ * shadowdiff.js`): the six ribbons' shadows were 1179 changed px, laid on the road as a second,
+ * violet set of target and stop lines under the chart — the shape of the chart, in the wrong
+ * ink; the poles' were 217 px. None of it lands on a candle (0 px on the candles' own
+ * coverage; the candles' self-shadow is 85 px either way); the positive control, hiding the
+ * candles, changes 10 924 px. A ribbon is a 0.1 m tape: its shadow says nothing the ribbon does
+ * not, and it doubles the chart's two key lines.
+ */
+export const RIBBONS_CAST_SHADOW = false;
 export const FLASH_S = 0.1;
 export const FLASH_K = FLASH_S / SNAP_S;
 /** How long the flash takes to fall back to the outcome green, path-s. */
@@ -327,7 +339,8 @@ export const createFinishTapes = ((m: Mats): KitBFinishTapesProp => {
       const mesh = new THREE.Mesh(unit, greenMat);
       mesh.name = `finishTapes.target.${side < 0 ? 'L' : 'R'}.${which}`;
       mesh.scale.set(1, 1, length);
-      mesh.castShadow = true;
+      // NO CAST SHADOW (kitB4, ERRATA 2026-12-04 01:18 (d)): see `RIBBONS_CAST_SHADOW`.
+      mesh.castShadow = RIBBONS_CAST_SHADOW;
       mesh.receiveShadow = true;
       mesh.renderOrder = far ? -1 : 0;
       hinge.add(mesh);
@@ -354,7 +367,7 @@ export const createFinishTapes = ((m: Mats): KitBFinishTapesProp => {
     const stop = new THREE.Mesh(unit, redMat);
     stop.name = `finishTapes.stop.${side < 0 ? 'L' : 'R'}`;
     stop.scale.set(1, 1, Z1 - Z0);
-    stop.castShadow = true;
+    stop.castShadow = RIBBONS_CAST_SHADOW;
     stop.receiveShadow = true;
     stop.renderOrder = far ? -1 : 0;
     stopHinge.add(stop);

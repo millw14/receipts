@@ -10,7 +10,7 @@
  * Base disc     r 1.20 × 0.30 thick, `printer`, uBite 0.94, outline 1.1 px
  * Pin           r 0.15 × 15.0 tall, `printer`, uBite 0.94, outline 1.1 px
  * Slips         25 × (3.00 × 1.60 × 0.02), `stub`, uBite 0.74, outlines 0.9 px
- * Stacking      slip i at y = 0.45 + 0.42·i; yaw 18°·i ± 7° seeded; pitch −4° − 0.3°·i
+ * Stacking      slip i at y = 0.45 + 0.42·i; yaw and pitch: TWO RUNS, see `SLIP_SPLIT` (kitB4)
  * Springs       position k 14 / c 2.2, rotation k 22 / c 2.6, impulse 4.5 about the pin
  * Limits        ±150° of yaw from rest, 0.06 m of travel along the pin, NO IDLE BOB
  * ```
@@ -53,13 +53,17 @@
  *     build. `flickAt(x, y, camera)` is the API `$SCR/tools/flick.js` and the corrected
  *     accept use; see the result write-up.
  *
- *  5. **`slipTop` rests at (0.761, 10.695, 92.186), not at (0, 10.95, 92.0).** DESIGN §4.11
- *     was AMENDED on 2026-12-03 (ERRATA): its old triple sat on the pin's yaw axis, where the
- *     §1.3 impulse can move nothing, so it contradicted the same paragraph's promise that the
- *     proof card's leader line follows a flicked slip. The anchor is now the middle of the
- *     topmost slip's leading top edge — local `(0, SLIP_T/2, SLIP_D/2)`, the point §4.11's
- *     own prose describes — and `SLIP_TOP_REST` is DERIVED from that construction rather than
- *     quoted. See `SLIP_TOP_REST` and `slipTop` below for the arithmetic and the measurements.
+ *  5. **`slipTop` rests at (0.761, 10.695, 92.186)**, ERRATA 2026-12-03 15:10's ruled triple
+ *     (it was (0, 10.95, 92.0) before that amendment, which sat on the pin's yaw axis where the
+ *     §1.3 impulse can move nothing). The anchor is the middle of the topmost slip's raised top
+ *     edge — local `(0, SLIP_T/2, SLIP_D/2)` — and `SLIP_TOP_REST` is DERIVED from that
+ *     construction rather than quoted. kitB4's two-run law keeps slip 24 on §1.3's pose so
+ *     that the derivation still lands on the ruled triple.
+ *
+ *  6. **THE SLIPS LEAN TOWARD THEIR CAMERAS, AND EACH IS A SMALL RECEIPT** (kitB4). See the
+ *     two-run block at `SLIP_SPLIT`, the torn foot at `TEAR_TEETH` and the cell grid at
+ *     `ATLAS_COLS`. DESIGN §1.3's yaw and pitch laws are replaced; its sizes, stack heights,
+ *     springs and seed are not.
  * ---------------------------------------------------------------------------------------
  */
 import * as THREE from 'three';
@@ -95,32 +99,107 @@ export const SLIP_T = 0.02;
 export function slipY(i: number): number {
   return 0.45 + 0.42 * i;
 }
-/** DESIGN §1.3: `yaw = 18°·i + a seeded ±7°`. */
-export const SLIP_YAW_STEP_DEG = 18;
-export const SLIP_YAW_JITTER_DEG = 7;
-/** DESIGN §1.3: `pitch about X = −4° − 0.3°·i`, so −4.0° at slip 0 and −11.2° at slip 24. */
-export const SLIP_PITCH0_DEG = -4;
-export const SLIP_PITCH_STEP_DEG = -0.3;
+/**
+ * ---------------------------------------------------------------------------------------
+ * THE STACK FACES ITS TWO CAMERAS (kitB4; ERRATA 2026-12-03 21:17 and 2026-12-04 01:16 (i)).
+ *
+ * The rule: at K7 AND at M7, at least 12 of the 25 slips project with |n·v| ≥ 0.35, and it
+ * holds across ±10° of camera azimuth about the key's look point. DESIGN §1.3's laws — yaw
+ * `18°·i ± 7°`, pitch `−4° − 0.3°·i` — gave **0** at K7 for every azimuth in −10..+10 and 0–2 at
+ * M7 (`scr/out/kitB4/tools/nv.mjs head`): a slip pitched 4–11° and seen from K7's eye, which
+ * sits AT the stack's height 61 m away, is edge-on whatever its yaw. The positive control is
+ * the best yaw-only law (every slip's tilt aimed at the camera, §1.3's pitch): K7 still 0, max
+ * |n·v| 0.20. So yaw alone cannot pass; the slips must tilt, and they must tilt TOWARD a camera.
+ *
+ * The two cameras look from bearings 106.7° apart (K7 from −x; M7 from +z, 16.7° toward +x), so
+ * one tilt direction cannot serve both without pitches past 50°. The stack is therefore TWO
+ * runs, each leaning toward the camera that grades it:
+ *
+ * ```
+ * slips 0–11   lean toward M7's side: yaw 156.7° ± 5°, pitch 6° (slip 0) then 18° → 32°,
+ *              pierced 0.2 m from the raised back edge, so the slip hangs out toward the eye
+ * slips 12–23  lean toward K7:        yaw  90.0° ± 5°, pitch 22° (slip 12) then 26.33° → 29.67°,
+ *              pierced through the middle (slip 12: 0.2 m toward its torn foot)
+ * slip 24      DESIGN §1.3's own law, unchanged: yaw 18°·24 ± 7°, pitch 4° + 0.3°·24 = 11.2°,
+ *              pierced through the middle — see "WHY SLIP 24 KEEPS §1.3" below
+ * ```
+ *
+ * 90° is the yaw whose tilt faces −x (K7's bearing from the spike); 196.7° would face M7's
+ * bearing exactly (atan2(4.8, 16.0) = 16.7°, + 180° for the tilt), and the lower run is turned
+ * 40° of the way back toward K7 so that from K7 those 12 read as foreshortened paper (|n·v|
+ * 0.16–0.36) instead of 12 edge-on fins. Slip 0's 6° and the lower run's off-centre pierce keep
+ * every slip clear of the 0.30 m base disc; slip 12's 22° and its pierce 0.2 m toward the foot
+ * are what let the two runs meet without one slip passing through the next. Measured with
+ * `scr/out/kitB4/tools/s4.mjs` (the census, and an exact footprint-overlap clearance) and
+ * pinned in spike.test.ts: K7 12 (slips 12–23, every one ≥ 0.41), M7 12 (slips 0–11, every one
+ * ≥ 0.40), at every azimuth in −10..+10; nearest slip-to-slip clearance 0.069 m beyond the
+ * 0.02 m sheet; lowest point over the base 0.364 m against its 0.30 m top.
+ *
+ * WHY SLIP 24 KEEPS §1.3. `slipTop` is the middle of slip 24's raised top edge and DESIGN §4.11
+ * (ERRATA 2026-12-03 15:10) RULES its rest triple, (0.760519, 10.695197, 92.185529), which
+ * `stub.test.ts` pins to six places. Facing K7 at |n·v| ≥ 0.35 needs slip 24 to lean 22.5° or
+ * more (K7's eye is 2.1 m BELOW it, 61 m out), and
+ * at any lean over 13.4° no yaw within ±20° of K7's bearing and no pierce offset puts that edge
+ * on the ruled triple (the triple's 0.165 m rise over its 0.783 m arm IS an 11.2° lean). So the
+ * topmost slip keeps §1.3's pose, exactly — the ruled anchor reproduces to 1.2e−7 m — and the 24
+ * below it carry the census. From K7 it reads as the flatter top sheet of the stack (|n·v| 0.15).
+ * ---------------------------------------------------------------------------------------
+ */
+/** The first slip of the upper run, which leans toward K7. Slips below it lean toward M7. */
+export const SLIP_SPLIT = 12;
+/** The two runs' yaws, before the seeded jitter. */
+export const SLIP_YAW_LOW_DEG = 156.7;
+export const SLIP_YAW_HIGH_DEG = 90;
+/** The seeded jitter, ±5° (§1.3's ±7° narrowed so a run stays one lean). */
+export const SLIP_YAW_JITTER_DEG = 5;
 /** `'SPKE'` as big-endian ASCII — DESIGN §1.3 names this seed for the yaw jitter. */
 export const SLIP_SEED = 0x53504b45;
+/** The lower run hangs from a pierce 0.2 m inside its raised back edge: its centre sits 0.6 m out. */
+export const SLIP_LOW_CZ = -0.6;
+/** Slip 12, the first of the upper run, is pierced 0.2 m toward its torn foot: its centre sits 0.2 m back. */
+export const SLIP_SPLIT_CZ = 0.2;
+/** The topmost slip, which keeps DESIGN §1.3's own pose so `slipTop` rests on §4.11's ruled triple. */
+export const SLIP_TOP_INDEX = SLIP_COUNT - 1;
+/** DESIGN §1.3's yaw law, `18°·i ± 7°`, which slip 24 keeps. */
+export const SLIP_DESIGN_YAW_STEP_DEG = 18;
+export const SLIP_DESIGN_YAW_JITTER_DEG = 7;
 
 /**
- * The 25 rest yaws in RADIANS: DESIGN §1.3's `18°·i` plus the seeded ±7°, drawn once per slip
- * in index order from `mulberry32(SLIP_SEED)`. Computed at module load so that `SLIP_TOP_REST`
- * below is DERIVED from the same draw `createSpike` builds its frames from — one sequence, not
- * two copies of it that can silently disagree. Slip 24's draw is +4.29044588515535°, so its
- * rest yaw is 436.2904458851554° (76.2904458851554° mod 360).
+ * The 25 rest yaws in RADIANS: the run's yaw plus the seeded ±5°, drawn once per slip in index
+ * order from `mulberry32(SLIP_SEED)`; slip 24 takes the SAME draw at §1.3's `18°·24 ± 7°`, which
+ * is the yaw §4.11's ruled anchor was derived from. Computed at module load so that
+ * `SLIP_TOP_REST` below is DERIVED from the same draw `createSpike` builds its frames from — one
+ * sequence, not two copies of it that can silently disagree.
  */
 export const SLIP_REST_YAW: readonly number[] = (() => {
   const rand = mulberry32(SLIP_SEED);
-  return Array.from({ length: SLIP_COUNT }, (_, i) => THREE.MathUtils.degToRad(
-    SLIP_YAW_STEP_DEG * i + (rand() * 2 - 1) * SLIP_YAW_JITTER_DEG,
-  ));
+  return Array.from({ length: SLIP_COUNT }, (_, i) => {
+    const j = rand() * 2 - 1;
+    if (i === SLIP_TOP_INDEX) {
+      return THREE.MathUtils.degToRad(SLIP_DESIGN_YAW_STEP_DEG * i + j * SLIP_DESIGN_YAW_JITTER_DEG);
+    }
+    return THREE.MathUtils.degToRad((i < SLIP_SPLIT ? SLIP_YAW_LOW_DEG : SLIP_YAW_HIGH_DEG) + j * SLIP_YAW_JITTER_DEG);
+  });
 })();
 
-/** DESIGN §1.3's pitch law in RADIANS: `−4° − 0.3°·i`, so −11.2° at slip 24. */
+/** The pitch law in DEGREES, as a positive lean: see the block above. */
+export function slipLeanDeg(i: number): number {
+  if (i === 0) return 6;
+  if (i < SLIP_SPLIT) return 18 + 1.4 * (i - 1);
+  if (i === SLIP_SPLIT) return 22;
+  if (i === SLIP_TOP_INDEX) return 4 + 0.3 * i;   // DESIGN §1.3: pitch −4° − 0.3°·i
+  return 26 + (i - SLIP_SPLIT) / 3;
+}
+
+/** The pitch about the slip's long axis in RADIANS (negative: its raised edge is local +z). */
 export function slipPitch(i: number): number {
-  return THREE.MathUtils.degToRad(SLIP_PITCH0_DEG + SLIP_PITCH_STEP_DEG * i);
+  return -THREE.MathUtils.degToRad(slipLeanDeg(i));
+}
+
+/** Where slip `i`'s centre sits along its own local z from the pierce: 0 above slip 12. */
+export function slipCz(i: number): number {
+  if (i < SLIP_SPLIT) return SLIP_LOW_CZ;
+  return i === SLIP_SPLIT ? SLIP_SPLIT_CZ : 0;
 }
 
 /** DESIGN §1.3: position springs k 14 / c 2.2, rotation springs k 22 / c 2.6. */
@@ -137,38 +216,34 @@ export const PIN_TRAVEL_M = 0.06;
  * which is `(0, SLIP_T/2, SLIP_D/2)` = (0, 0.01, 0.80) — the point DESIGN §4.11's prose
  * already described as "its leading edge at the top of the slip's 1.60 m depth".
  */
-export const SLIP_TOP_LOCAL: readonly [number, number, number] = [0, SLIP_T / 2, SLIP_D / 2];
+export const SLIP_TOP_LOCAL: readonly [number, number, number] = [0, SLIP_T / 2, SLIP_D / 2 + slipCz(SLIP_COUNT - 1)];
 
 /**
- * `spikeTop` at rest with all 25 slips. DESIGN §4.11, **AMENDED 2026-12-03** from
- * `(0, 10.95, 92.0)`, which was unsatisfiable together with the sentence beside it.
+ * `spikeTop` at rest with all 25 slips. DESIGN §4.11, AMENDED 2026-12-03 (ERRATA 15:10) to the
+ * middle of the topmost slip's raised top edge, and RULED there as the triple
+ * (0.761, 10.695, 92.186). kitB4's two-run law leaves slip 24 on §1.3's own pose (see "WHY SLIP 24
+ * KEEPS §1.3" above), centred on the pin, so the ruled triple is reproduced, not moved.
  *
  * DERIVED here, not transcribed: this is exactly the transform `createSpike` builds below —
  * root at `SPIKE_AT`, frame at `(0, slipY(24), 0)` with Euler `'YXZ'` `(pitch, restYaw, 0)`,
- * child at `SLIP_TOP_LOCAL`. Written out, with slip 24's pitch −11.2° and rest yaw
- * 76.2904458851554°:
+ * child at `SLIP_TOP_LOCAL`. With slip 24's lean 11.2° and rest yaw 436.2904458851554°
+ * (= 76.2904° — §1.3's 18°·24 + 7° × the seeded draw):
  *
  * ```
  * rise = SLIP_D/2·sin 11.2° + SLIP_T/2·cos 11.2° = 0.1553875 + 0.0098096 = 0.1651970 m
  * arm  = SLIP_D/2·cos 11.2° − SLIP_T/2·sin 11.2° = 0.7847641 − 0.0019423 = 0.7828218 m
- * y = slipY(24) + rise = 10.53 + 0.1651970                              = 10.6951970
- * x = arm · sin 76.2904458851554° = 0.7828218 · 0.9715096               =  0.7605189
- * z = 92 + arm · cos 76.2904458851554° = 92 + 0.7828218 · 0.2370001     = 92.1855289
+ * y = slipY(24) + rise = 10.53 + 0.1651970                                = 10.6951970
+ * x = arm · sin 76.2904° =  0.7828218 · 0.9715096                         =  0.7605189
+ * z = 92 + arm · cos 76.2904° = 92 + 0.7828218 · 0.2370001                = 92.1855289
  * ```
  *
- * so **(0.760518885711107, 10.69519703252947, 92.18552887893854)** — §4.11's printed
- * (0.761, 10.695, 92.186) to every decimal it prints. That `arm` is the whole point: the
- * anchor is 0.7828218 m off the pin's yaw axis, so a flick of Δyaw sweeps it
- * `2·arm·sin(Δyaw/2)` — 0.5039 m at the measured 37.549° flick, 0.0683 m at the accept's 5°
- * floor.
+ * so **(0.7605188857111072, 10.69519703252947, 92.18552887893854)**, the ruled triple to 1.2e−7 m.
+ * The anchor sits 0.7828 m off the pin's yaw axis, so a flick of Δyaw sweeps it
+ * `2·arm·sin(Δyaw/2)` — 0.0683 m at the accept's 5° floor, 0.5039 m at the 37.549° flick.
  *
- * **WHY `(0, 10.95, 92.0)` IS GONE.** It was never a leading edge: 10.95 is `slipY(25)`, the
- * stack law run one slip PAST the top, and x 0 / z 92 put it exactly ON the pin's yaw axis,
- * which the §1.3 impulse rotates about. A yaw fixes every point with x = 0, z = 92, so no
- * construction can honour both that triple and §4.11's own promise that the leader line
- * "stays attached … while a flicked slip swings on its springs". DESIGN was amended rather
- * than the code bent. The old docblock's derivation never reproduced its own number either:
- * 0.8·sin 11.2° = 0.1554 m, not 0.42.
+ * **WHY `(0, 10.95, 92.0)` WENT, 2026-12-03.** It sat ON the pin's yaw axis (x 0, z 92), which
+ * the §1.3 impulse rotates about, so no construction could honour both that triple and §4.11's
+ * promise that the leader line "stays attached … while a flicked slip swings on its springs".
  */
 export const SLIP_TOP_REST: readonly [number, number, number] = (() => {
   const i = SLIP_COUNT - 1;
@@ -177,12 +252,8 @@ export const SLIP_TOP_REST: readonly [number, number, number] = (() => {
   return [SPIKE_AT[0] + v.x, SPIKE_AT[1] + slipY(i) + v.y, SPIKE_AT[2] + v.z];
 })();
 
-/**
- * The rise of `slipTop` above the topmost slip's own stack height — 0.1651970 m, read back off
- * the derivation above rather than quoted. It replaces the old hand-written `0.42`, whose
- * stated derivation (0.8 · sin 11.2°) gave 0.155 m and not 0.42: the 0.42 was the stacking
- * STEP of `slipY`, borrowed to force the printed 10.95.
- */
+/** The rise of `slipTop` above the topmost slip's own stack height — 0.1651970 m, read back off
+ * the derivation above rather than quoted. */
 export const SLIP_TOP_OFFSET = SLIP_TOP_REST[1] - SPIKE_AT[1] - slipY(SLIP_COUNT - 1);
 
 /** The lever arm of `slipTop` about the pin's yaw axis (x 0, z 92): 0.7828218 m. */
@@ -195,22 +266,30 @@ export const PRINTER_LIT = '#D8D3CC';
 /** DESIGN §1.8: `stub` `#E6E1EC` (L* 90.2) — die-cut card, the slips' albedo. */
 export const STUB_LIT = '#E6E1EC';
 
-/** DESIGN §4.11 / §9.3 item 5: ONE 1024 × 2048 atlas, 25 cells of 256 × 64. */
+/**
+ * DESIGN §4.11 / §9.3 item 5: ONE 1024 × 2048 atlas. kitB4: 27 cells of 341 × 227 (3 × 9),
+ * not §9.3's nominal 256 × 64. A 256 × 64 cell is a 4:1 strip that can hold a name and
+ * nothing else; a slip is 3.00 × 1.60 (1.875:1) and must read as a small RECEIPT — paper, a
+ * name, a rule, lines of small print, a torn foot. The atlas, its memory and its one texture
+ * are unchanged; only the cell grid is.
+ */
 export const ATLAS_W = 1024;
 export const ATLAS_H = 2048;
-export const CELL_W = 256;
-export const CELL_H = 64;
-const ATLAS_COLS = ATLAS_W / CELL_W;      // 4
-const ATLAS_ROWS = ATLAS_H / CELL_H;      // 32, of which 7 carry the 25 cells
+export const ATLAS_COLS = 3;
+export const ATLAS_ROWS = 9;
+export const CELL_W = Math.floor(ATLAS_W / ATLAS_COLS);   // 341
+export const CELL_H = Math.floor(ATLAS_H / ATLAS_ROWS);   // 227
+/** Canvas px per metre of slip, across (x) and down (z). The print is drawn at `PX_PER_M_X`. */
+const PX_PER_M_X = CELL_W / SLIP_W;
+const PX_PER_M_Z = CELL_H / SLIP_D;
 
 /**
- * §1.4's canvas rule, "4 px per cm of world", applied to a 256 × 64 cell: the printed area
- * is 2.56 m × 0.64 m, centred on the slip's 3.00 × 1.60 top face.
+ * THE TORN FOOT. The slip's low front edge (local −z) is a serrated tear — the DOM receipts'
+ * `--r-paper-hi` serrated foot — of `TEAR_TEETH` teeth `TEAR_DEPTH` deep, in the geometry, so
+ * it is in the silhouette and in the outline and not only in the print.
  */
-const DECAL_W = (CELL_W / 100) * 1.0;     // 2.56 m
-const DECAL_D = (CELL_H / 100) * 1.0;     // 0.64 m
-/** Clear of the 0.02 m sheet, below the 0.42 m the next slip sits at. */
-const DECAL_LIFT = SLIP_T / 2 + 0.001;
+export const TEAR_TEETH = 12;
+export const TEAR_DEPTH = 0.07;
 
 /**
  * `loop.ts`'s `SKIP.springV`: "|v| above which a spring is still moving". Copied as a
@@ -258,77 +337,99 @@ export const SPIKE_SLIP_NAMES: readonly string[] = [
 ];
 
 // ---------------------------------------------------------------------------
-// the slip's local geometry: 24 box vertices + a 4-vertex decal quad
+// the slip's local geometry: a 3.00 × 1.60 sheet with a torn front edge
 // ---------------------------------------------------------------------------
 
 const HX = SLIP_W / 2;      // 1.50
 const HY = SLIP_T / 2;      // 0.01
 const HZ = SLIP_D / 2;      // 0.80
 
-/** Per slip: 12 box triangles + 2 decal triangles. `faceIndex / 14` is the slip index. */
-export const FACES_PER_SLIP = 14;
-const VERTS_PER_SLIP = 28;
-
-/**
- * One slip's vertices in its own frame, y = 0 on the sheet's mid-plane.
- *
- * Written out rather than taken from `BoxGeometry` because the UVs matter: every BOX vertex
- * is given ONE constant uv in a blank atlas cell, so the box's four corners share a uv, the
- * uv derivative across the face is zero, the GPU selects mip 0, and no amount of mip
- * filtering can bleed a neighbouring slip's text onto the sheet's sides. `BoxGeometry`'s own
- * 0..1 face UVs would sample the whole atlas across every face.
- */
-function slipLocal(): { pos: Float32Array; nrm: Float32Array; index: number[] } {
-  const quads: Array<{ n: [number, number, number]; v: Array<[number, number, number]> }> = [
-    { n: [0, 1, 0], v: [[-HX, HY, HZ], [HX, HY, HZ], [HX, HY, -HZ], [-HX, HY, -HZ]] },      // top
-    { n: [0, -1, 0], v: [[-HX, -HY, -HZ], [HX, -HY, -HZ], [HX, -HY, HZ], [-HX, -HY, HZ]] }, // bottom
-    { n: [0, 0, 1], v: [[-HX, -HY, HZ], [HX, -HY, HZ], [HX, HY, HZ], [-HX, HY, HZ]] },      // +z
-    { n: [0, 0, -1], v: [[HX, -HY, -HZ], [-HX, -HY, -HZ], [-HX, HY, -HZ], [HX, HY, -HZ]] }, // -z
-    { n: [1, 0, 0], v: [[HX, -HY, HZ], [HX, -HY, -HZ], [HX, HY, -HZ], [HX, HY, HZ]] },      // +x
-    { n: [-1, 0, 0], v: [[-HX, -HY, -HZ], [-HX, -HY, HZ], [-HX, HY, HZ], [-HX, HY, -HZ]] }, // -x
-    // The decal quad, face-up, just clear of the top face.
-    {
-      n: [0, 1, 0],
-      v: [
-        [-DECAL_W / 2, HY + DECAL_LIFT, DECAL_D / 2],
-        [DECAL_W / 2, HY + DECAL_LIFT, DECAL_D / 2],
-        [DECAL_W / 2, HY + DECAL_LIFT, -DECAL_D / 2],
-        [-DECAL_W / 2, HY + DECAL_LIFT, -DECAL_D / 2],
-      ],
-    },
-  ];
-
-  const pos = new Float32Array(VERTS_PER_SLIP * 3);
-  const nrm = new Float32Array(VERTS_PER_SLIP * 3);
-  const index: number[] = [];
-  let v = 0;
-  for (const q of quads) {
-    const base = v;
-    for (const p of q.v) {
-      pos[v * 3] = p[0]; pos[v * 3 + 1] = p[1]; pos[v * 3 + 2] = p[2];
-      nrm[v * 3] = q.n[0]; nrm[v * 3 + 1] = q.n[1]; nrm[v * 3 + 2] = q.n[2];
-      v += 1;
-    }
-    index.push(base, base + 1, base + 2, base, base + 2, base + 3);
-  }
-  return { pos, nrm, index };
+/** The torn front edge, left (+x) to right (−x) as the slip's reader sees it: 2·TEETH + 1 points. */
+function tearEdge(): Array<[number, number]> {
+  const n = TEAR_TEETH * 2;
+  return Array.from({ length: n + 1 }, (_, k) => [
+    HX - (k * SLIP_W) / n,
+    k % 2 === 0 ? -HZ + TEAR_DEPTH : -HZ,
+  ] as [number, number]);
 }
 
-/** The 12 edges of one slip's box, as 24 local endpoints. DESIGN §1.7: 0.9 px on slips. */
+interface SlipLocal {
+  pos: Float32Array; nrm: Float32Array;
+  /** The top face's (x, z) per vertex, for its uv into the slip's cell; NaN where blank. */
+  face: Float32Array;
+  index: number[];
+}
+
+/**
+ * One slip's vertices in its own frame, y = 0 on the sheet's mid-plane, centred on the SHEET
+ * (the pierce offset `slipCz` is added in `writeSlip`). The top face carries the slip's cell of
+ * the atlas; every other face carries one constant blank uv, so its uv derivative is zero, the
+ * GPU selects mip 0 and no amount of filtering can bleed a neighbour's print onto the edges.
+ *
+ * Faces: the top and bottom as strips between the straight back edge and the torn front; the
+ * back, the two ends and every tooth of the tear as walls.
+ */
+function slipLocal(): SlipLocal {
+  const pos: number[] = [];
+  const nrm: number[] = [];
+  const face: number[] = [];
+  const index: number[] = [];
+  const tear = tearEdge();
+  const put = (x: number, y: number, z: number, n: [number, number, number], top: boolean): number => {
+    pos.push(x, y, z);
+    nrm.push(n[0], n[1], n[2]);
+    face.push(top ? x : NaN, top ? z : NaN);
+    return pos.length / 3 - 1;
+  };
+  // top (+y) and bottom (−y): a column per tear segment, back edge straight above it.
+  for (const [y, n, top] of [[HY, [0, 1, 0], true], [-HY, [0, -1, 0], false]] as const) {
+    const base = pos.length / 3;
+    for (const [x, z] of tear) { put(x, y, HZ, n as [number, number, number], top); put(x, y, z, n as [number, number, number], top); }
+    for (let k = 0; k < tear.length - 1; k += 1) {
+      const a = base + k * 2;            // back k, front k
+      const b = base + (k + 1) * 2;      // back k+1, front k+1
+      // Wound counter-clockwise seen from +y (x decreases along k, z decreases back → front).
+      if (top) index.push(a, a + 1, b + 1, a, b + 1, b);
+      else index.push(a, b + 1, a + 1, a, b, b + 1);
+    }
+  }
+  // walls: the back, the two ends, and the torn front, each outward-facing.
+  const wall = (x0: number, z0: number, x1: number, z1: number) => {
+    const nx = z1 - z0;
+    const nz = -(x1 - x0);
+    const l = Math.hypot(nx, nz) || 1;
+    const n: [number, number, number] = [nx / l, 0, nz / l];
+    const a = put(x0, -HY, z0, n, false);
+    const b = put(x1, -HY, z1, n, false);
+    const c = put(x1, HY, z1, n, false);
+    const d = put(x0, HY, z0, n, false);
+    index.push(a, b, c, a, c, d);
+  };
+  const L = tear[0];
+  const R = tear[tear.length - 1];
+  wall(R[0], HZ, L[0], HZ);                  // back (+z), from −x to +x
+  wall(L[0], HZ, L[0], L[1]);                // left end (+x)
+  for (let k = 0; k < tear.length - 1; k += 1) wall(tear[k][0], tear[k][1], tear[k + 1][0], tear[k + 1][1]);
+  wall(R[0], R[1], R[0], HZ);                // right end (−x)
+  return { pos: new Float32Array(pos), nrm: new Float32Array(nrm), face: new Float32Array(face), index };
+}
+
+const LOCAL = slipLocal();
+const VERTS_PER_SLIP = LOCAL.pos.length / 3;
+/** Triangles per slip. `faceIndex / FACES_PER_SLIP` is the slip index. */
+export const FACES_PER_SLIP = LOCAL.index.length / 3;
+
+/**
+ * One slip's outline: the sheet's perimeter on its MID-PLANE, back edge, ends and torn front —
+ * paper is drawn as a cut edge, not as a 2 cm box. DESIGN §1.7: 0.9 px on slips.
+ */
 function slipEdgesLocal(): Float32Array {
-  const c: Array<[number, number, number]> = [
-    [-HX, -HY, -HZ], [HX, -HY, -HZ], [HX, -HY, HZ], [-HX, -HY, HZ],
-    [-HX, HY, -HZ], [HX, HY, -HZ], [HX, HY, HZ], [-HX, HY, HZ],
-  ];
-  const pairs: Array<[number, number]> = [
-    [0, 1], [1, 2], [2, 3], [3, 0],
-    [4, 5], [5, 6], [6, 7], [7, 4],
-    [0, 4], [1, 5], [2, 6], [3, 7],
-  ];
-  const out = new Float32Array(pairs.length * 6);
-  pairs.forEach(([a, b], i) => {
-    out.set(c[a], i * 6);
-    out.set(c[b], i * 6 + 3);
+  const tear = tearEdge();
+  const loop: Array<[number, number]> = [[tear[tear.length - 1][0], HZ], [tear[0][0], HZ], ...tear];
+  const out = new Float32Array(loop.length * 6);
+  loop.forEach((p, k) => {
+    const q = loop[(k + 1) % loop.length];
+    out.set([p[0], 0, p[1], q[0], 0, q[1]], k * 6);
   });
   return out;
 }
@@ -354,11 +455,22 @@ function cellUv(i: number): [number, number, number, number] {
   return [u0, v1 - CELL_H / ATLAS_H, u0 + CELL_W / ATLAS_W, v1];
 }
 
-/** One blank pixel's uv, in the last (unused) cell. See `slipLocal`'s header. */
-const BLANK_UV: readonly [number, number] = [
-  ((ATLAS_COLS - 1) * CELL_W + CELL_W / 2) / ATLAS_W,
-  1 - ((ATLAS_ROWS - 1) * CELL_H + CELL_H / 2) / ATLAS_H,
-];
+/** One blank pixel's uv: the bottom-right corner of the atlas, outside every cell. */
+const BLANK_UV: readonly [number, number] = [(ATLAS_W - 0.5) / ATLAS_W, 0.5 / ATLAS_H];
+
+/** Split a theorem name at the underscore that balances its two lines best. */
+export function splitName(n: string): [string, string] {
+  let best: [string, string] = [n, ''];
+  let worst = n.length;
+  for (let k = 1; k < n.length - 1; k += 1) {
+    if (n[k] !== '_') continue;
+    const a = n.slice(0, k + 1);
+    const b = n.slice(k + 1);
+    const w = Math.max(a.length, b.length);
+    if (w < worst) { worst = w; best = [a, b]; }
+  }
+  return best;
+}
 
 function createAtlas(): Atlas {
   const canvas = document.createElement('canvas');
@@ -382,62 +494,81 @@ function createAtlas(): Atlas {
     draw(names) {
       const ctx = canvas.getContext('2d');
       if (!ctx) return;
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.clearRect(0, 0, ATLAS_W, ATLAS_H);
 
       /**
-       * TWO LINES, NOT ONE, AND THE REASON IS A MEASUREMENT.
+       * A SMALL RECEIPT, drawn in slip metres at `PX_PER_M_X` and stretched to the cell's
+       * `PX_PER_M_Z` down, so the print is square on the slip. Top (the raised back edge) to
+       * bottom (the low front): three rows of small print as ink bars, a dashed rule, the
+       * theorem's name in two lines of mono (split where the two lines balance, which halves
+       * the longest line and so roughly doubles the type), a solid foot rule — and below it
+       * the torn edge, which is geometry.
        *
-       * Set on one line, the longest name (`post_rejects_not_authority`, 26 characters) only
-       * fits the cell's 240 px type area at 13 px, in a cell 64 px tall. Shot at K7 and
-       * looked at: that leaves a cell ~97 % blank, and at K7's station the slips are seen
-       * 12° off their own plane, so the 13 px line foreshortens to about 3 screen px and the
-       * GPU's v-derivative picks a mip that averages it into the paper. The print read as a
-       * grey smudge — dirt, not type — on the one prop whose whole job is to say that 25
-       * machine-checked theorems exist.
-       *
-       * Splitting each name at its LAST underscore halves the longest line to 13 characters,
-       * which doubles the fitting size and roughly quadruples the ink mass in the cell. The
-       * slip then reads as two lines of printed mono even when the letters themselves are
-       * past resolving. DESIGN §1.3 fixes the cell (256 × 64), the atlas (1024 × 2048), the
-       * family (Martian Mono) and the ink (`printInk` on `stub`); it does not fix the line
-       * count, and §4.11 says in as many words that the names are carried as real text by the
-       * PROOFS ply, so the slip's job is to read as print, not to be read.
+       * NO WORDS BUT THE NAME. The rows are drawn bars, not text: DESIGN §4.11 gives the slip
+       * its name and §9.1 (ERRATA 19:03) forbids copy outside §4, so the small print is
+       * texture. The names themselves are carried as real text by the PROOFS ply (§4.11); the
+       * slip's job is to READ as a printed receipt at 40–140 px, not to be read.
        */
-      const split = (n: string): [string, string] => {
-        const at = n.lastIndexOf('_');
-        return at <= 0 ? [n, ''] : [n.slice(0, at + 1), n.slice(at + 1)];
-      };
-      const lines = names.map(split);
-
-      // ONE font size for all 25, so the stack reads as one printing rather than as 25
-      // posters. The largest size at which the LONGEST line still fits the cell's 240 px type
-      // area, capped at 28 px so two lines plus their leading stay inside the 64 px cell.
-      const area = CELL_W - 16;
-      let px = 28;
-      for (; px > 6; px -= 1) {
-        ctx.font = canvasFont('mono', 500, px);
+      const lines = names.map(splitName);
+      const W = SLIP_W * PX_PER_M_X;            // 341, in drawing px
+      const H = SLIP_D * PX_PER_M_X;            // 182, in drawing px
+      const mx = 0.16 * PX_PER_M_X;             // side margin
+      const area = W - 2 * mx;
+      let px = 40;
+      for (; px > 8; px -= 1) {
+        ctx.font = canvasFont('mono', 600, px);
         const widest = lines.reduce((w, [a, b]) => Math.max(w, ctx.measureText(a).width, ctx.measureText(b).width), 0);
         if (widest <= area) break;
       }
       chosenPx = px;
+      const lead = px * 1.04;
 
-      ctx.font = canvasFont('mono', 500, px);
-      ctx.fillStyle = PRINT_INK;
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'middle';
-      const lead = px * 1.08;
       lines.forEach(([a, b], i) => {
         const col = i % ATLAS_COLS;
         const row = Math.floor(i / ATLAS_COLS);
-        const x = col * CELL_W + 8;
-        const cy = row * CELL_H + CELL_H / 2;
-        if (b === '') {
-          ctx.fillText(a, x, cy);
-        } else {
-          ctx.fillText(a, x, cy - lead / 2);
-          ctx.fillText(b, x, cy + lead / 2);
+        ctx.setTransform(1, 0, 0, PX_PER_M_Z / PX_PER_M_X, col * CELL_W, row * CELL_H);
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(0, 0, W, H);
+        ctx.clip();
+        ctx.fillStyle = PRINT_INK;
+        ctx.strokeStyle = PRINT_INK;
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'alphabetic';
+        ctx.font = canvasFont('mono', 600, px);
+        // Small print first: in the stack, the slip above covers a slip's raised back half, so
+        // the NAME goes in the front half — the strip a viewer actually sees — just above the
+        // foot rule and the tear.
+        const rand = mulberry32(SLIP_SEED ^ Math.imul(i + 1, 0x9e3779b1));
+        const barH = 5;
+        let y = 0.12 * PX_PER_M_X;
+        for (let r = 0; r < 3; r += 1) {
+          const left = area * (0.32 + 0.3 * rand());
+          ctx.fillRect(mx, y, left, barH);
+          const right = area * (0.1 + 0.08 * rand());
+          ctx.fillRect(W - mx - right, y, right, barH);
+          y += 12;
         }
+        // the dashed rule
+        y += 3;
+        ctx.lineWidth = 2.2;
+        ctx.setLineDash([7, 5]);
+        ctx.beginPath();
+        ctx.moveTo(mx, y);
+        ctx.lineTo(W - mx, y);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        // the name, two lines, then the foot rule above the tear
+        const foot = H - TEAR_DEPTH * PX_PER_M_X - 10;
+        const base2 = foot - px * 0.32;
+        const base1 = b !== '' ? base2 - lead : base2;
+        ctx.fillText(a, mx, base1);
+        if (b !== '') ctx.fillText(b, mx, base2);
+        ctx.fillRect(mx, foot, area, 2.4);
+        ctx.restore();
       });
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
       texture.needsUpdate = true;
     },
   };
@@ -527,14 +658,16 @@ export const createSpike = ((m: Mats, names: string[], seed: number): KitBSpikeP
     frame: THREE.Object3D;
     restYaw: number;         // radians
     pitch: number;           // radians
+    cz: number;              // the sheet's centre along the frame's z, from the pierce
     dYaw: number; vYaw: number;
     dy: number; vy: number;
     dirty: boolean;
   }
   const slips: Slip[] = [];
   for (let i = 0; i < SLIP_COUNT; i += 1) {
-    // DESIGN §1.3's yaw and pitch laws, from the module-level draw `SLIP_TOP_REST` is derived
-    // from — so the anchor's rest triple and the frame it hangs on can never disagree.
+    // The two runs' yaw and pitch laws (kitB4), from the module-level draw `SLIP_TOP_REST` is
+    // derived from — so the anchor's rest triple and the frame it hangs on can never disagree.
+    // The frame's origin is the PIERCE, on the pin; the sheet sits `slipCz(i)` along its z.
     const restYaw = SLIP_REST_YAW[i];
     const pitch = slipPitch(i);
     const frame = new THREE.Object3D();
@@ -546,30 +679,30 @@ export const createSpike = ((m: Mats, names: string[], seed: number): KitBSpikeP
     frame.rotation.set(pitch, restYaw, 0);
     frame.updateMatrix();
     root.add(frame);
-    slips.push({ i, frame, restYaw, pitch, dYaw: 0, vYaw: 0, dy: 0, vy: 0, dirty: true });
+    slips.push({ i, frame, restYaw, pitch, cz: slipCz(i), dYaw: 0, vYaw: 0, dy: 0, vy: 0, dirty: true });
   }
 
   // ---- merged slip mesh ---------------------------------------------------------------
-  const local = slipLocal();
+  const local = LOCAL;
   const slipPos = new Float32Array(SLIP_COUNT * VERTS_PER_SLIP * 3);
   const slipNrm = new Float32Array(SLIP_COUNT * VERTS_PER_SLIP * 3);
   const slipUv = new Float32Array(SLIP_COUNT * VERTS_PER_SLIP * 2);
-  const slipIndex = new Uint16Array(SLIP_COUNT * local.index.length);
+  const slipIndex = new Uint32Array(SLIP_COUNT * local.index.length);
   for (let i = 0; i < SLIP_COUNT; i += 1) {
     const vBase = i * VERTS_PER_SLIP;
     const [u0, v0, u1, v1] = cellUv(i);
     for (let v = 0; v < VERTS_PER_SLIP; v += 1) {
-      // Box vertices (0..23): one blank uv. Decal quad (24..27): the slip's own cell, with
-      // local −z mapped to the cell's TOP row so the name reads along local +x.
-      if (v < 24) {
+      // The top face maps the sheet onto its cell: canvas left at local +x (the slip's reader
+      // faces its −z edge, so their left is +x), canvas top at the raised back edge, +z.
+      // Every other vertex samples the blank texel.
+      const fx = local.face[v * 2];
+      const fz = local.face[v * 2 + 1];
+      if (Number.isNaN(fx)) {
         slipUv[(vBase + v) * 2] = BLANK_UV[0];
         slipUv[(vBase + v) * 2 + 1] = BLANK_UV[1];
       } else {
-        const corner = v - 24;              // 0: (−x, +z)  1: (+x, +z)  2: (+x, −z)  3: (−x, −z)
-        const u = corner === 0 || corner === 3 ? u0 : u1;
-        const vv = corner === 0 || corner === 1 ? v0 : v1;
-        slipUv[(vBase + v) * 2] = u;
-        slipUv[(vBase + v) * 2 + 1] = vv;
+        slipUv[(vBase + v) * 2] = u0 + (0.5 - fx / SLIP_W) * (u1 - u0);
+        slipUv[(vBase + v) * 2 + 1] = v1 - ((HZ - fz) / SLIP_D) * (v1 - v0);
       }
     }
     local.index.forEach((ix, k) => { slipIndex[i * local.index.length + k] = vBase + ix; });
@@ -605,7 +738,14 @@ export const createSpike = ((m: Mats, names: string[], seed: number): KitBSpikeP
   const slipMesh = new THREE.Mesh(slipGeo, slipMat);
   slipMesh.name = 'spike.slips';
   slipMesh.castShadow = true;
-  slipMesh.receiveShadow = true;
+  /**
+   * The slips cast (the stack's shadow on the road is the spike's) but do not RECEIVE. kitB4,
+   * shot at K7 and looked at: leaning 26–30° toward the eye, each slip lies in the shadow of
+   * the one 0.42 m above it, and the stack read as 13 violet bands with a white hairline each
+   * — the "violet fins" again, from shadow instead of from edge-on geometry. Unshadowed, each
+   * slip is paper with its print, shaded only by its own terminator.
+   */
+  slipMesh.receiveShadow = false;
   root.add(slipMesh);
 
   // ---- merged slip outline, 0.9 px ----------------------------------------------------
@@ -617,7 +757,9 @@ export const createSpike = ((m: Mats, names: string[], seed: number): KitBSpikeP
   const slipLines = new LineSegments2(slipLineGeo, outlineMaterial(WIDTH.slip, OUTLINE_HEX));
   slipLines.name = 'spike.outline.slips';
   slipLines.renderOrder = 1;
-  slipLines.frustumCulled = false;      // the merged buffer is rewritten in place
+  // Culled like any mesh: `flushSlips` recomputes the bounding sphere every time it rewrites
+  // the buffer, so the culler always sees the live stack (kitB4: it cost a draw at 3b and K5,
+  // 60–90 m behind the camera, while it was exempt).
   root.add(slipLines);
   const lineBuffer = (slipLineGeo.attributes.instanceStart as THREE.InterleavedBufferAttribute).data;
 
@@ -641,8 +783,8 @@ export const createSpike = ((m: Mats, names: string[], seed: number): KitBSpikeP
    * A child of the TOPMOST SLIP'S frame at `SLIP_TOP_LOCAL` = `(0, SLIP_T/2, SLIP_D/2)`, the
    * middle of that slip's leading top edge. So it is re-read every frame by whoever projects
    * it, and it SWINGS: the point sits `SLIP_TOP_ARM` = 0.7828218 m off the pin's yaw axis, so
-   * a Δyaw about the pin sweeps it `2·arm·sin(Δyaw/2)` — 0.5039 m at the measured 37.549°
-   * flick, 0.0683 m at the accept's 5° floor. At rest it is `SLIP_TOP_REST`.
+   * a Δyaw about the pin sweeps it `2·arm·sin(Δyaw/2)` — 0.5039 m at a 37.549° flick, 0.0683 m
+   * at the accept's 5° floor. At rest it is `SLIP_TOP_REST`.
    *
    * **WHAT WAS HERE BEFORE, AND WHY ITS COMMENT WAS BACKWARDS.** The offset used to be
    * `R_rest⁻¹ · (0, 0.42, 0)`, and the comment claimed the pre-rotation was what made the
@@ -654,7 +796,7 @@ export const createSpike = ((m: Mats, names: string[], seed: number): KitBSpikeP
    * so float noise, not displacement), while the plain `(0, 0.42, 0)` child the comment
    * called immovable moved **0.0525 m** — the pre-rotation was what cancelled that child's
    * 0.0816 m lever arm. Only a local offset with a real XZ component swings, which is this
-   * one, at 0.7828218 m.
+   * one (0.7828218 m, on the 2026-12-03 stack and on kitB4's, whose slip 24 keeps that pose).
    */
   const topFrame = slips[SLIP_COUNT - 1].frame;
   const topLocal = new THREE.Vector3(SLIP_TOP_LOCAL[0], SLIP_TOP_LOCAL[1], SLIP_TOP_LOCAL[2]);
@@ -675,7 +817,7 @@ export const createSpike = ((m: Mats, names: string[], seed: number): KitBSpikeP
 
     const vBase = s.i * VERTS_PER_SLIP;
     for (let v = 0; v < VERTS_PER_SLIP; v += 1) {
-      _v3.set(local.pos[v * 3], local.pos[v * 3 + 1], local.pos[v * 3 + 2]).applyMatrix4(_m4);
+      _v3.set(local.pos[v * 3], local.pos[v * 3 + 1], local.pos[v * 3 + 2] + s.cz).applyMatrix4(_m4);
       slipPos[(vBase + v) * 3] = _v3.x;
       slipPos[(vBase + v) * 3 + 1] = _v3.y;
       slipPos[(vBase + v) * 3 + 2] = _v3.z;
@@ -687,7 +829,7 @@ export const createSpike = ((m: Mats, names: string[], seed: number): KitBSpikeP
 
     const eBase = s.i * SEGS_PER_SLIP * 6;
     for (let k = 0; k < SEGS_PER_SLIP * 2; k += 1) {
-      _v3.set(edgeLocal[k * 3], edgeLocal[k * 3 + 1], edgeLocal[k * 3 + 2]).applyMatrix4(_m4);
+      _v3.set(edgeLocal[k * 3], edgeLocal[k * 3 + 1], edgeLocal[k * 3 + 2] + s.cz).applyMatrix4(_m4);
       slipLinePos[eBase + k * 3] = _v3.x;
       slipLinePos[eBase + k * 3 + 1] = _v3.y;
       slipLinePos[eBase + k * 3 + 2] = _v3.z;

@@ -21,14 +21,24 @@
  * and so the die's printed face still covers the 5.0 × 1.6 imprint `kitA` reveals under it.
  * The y scale is applied about the DIE'S BOTTOM, not the group's origin, or a 6 % squash
  * would lift the die 0.33 m off the tape on the frame it is supposed to be touching it.
+ *
+ * ---------------------------------------------------------------------------------------
+ * TWO DRAWS (kitB4, ERRATA 2026-12-04 04:37: stamp ≤ 2). Die, body, neck, knob, the die's
+ * printed face and the rod are ONE mesh — the face's decal material with `vertexColors` on
+ * a white `uLit`, every non-face vertex sampling a blank texel — plus ONE `PaperLines`. The
+ * mesh lives on `head`, so the drop and the squash are still one matrix; the rod, which hangs
+ * from the beam and does not squash, has its 72 vertices rewritten in head space by `apply`.
+ *
+ * A STAMP, NOT A BOX WITH A KNOB (wave-2 art #28). The die is the inked rubber pad, `world.ink`
+ * `#3E2F8F` per vertex; the knob stands on a turned neck instead of sinking into the body; and
+ * the body carries a dashed `--r-dot` rule — the DOM receipt's dashed stamp zone, which is
+ * where this stamp lands (ERRATA 2026-12-04 04:41: cut edges and scores on the props).
  */
 import * as THREE from 'three';
 import { BITE, GRAIN } from '../materials/InkPaperMaterial';
-import { OUTLINE_HEX, THRESHOLD_PROP_DEG, WIDTH, outlineMaterial } from '../materials/EdgeLines';
-import { LineSegments2 } from '../materials/lines/LineSegments2';
-import { LineSegmentsGeometry } from '../materials/lines/LineSegmentsGeometry';
 import { PRINT_INK, canvasFont, ensureCanvasFonts } from '../textures/canvasText';
 import type { CreateStamp, Mats, StampProp } from '../types';
+import { PaperLines, at, mergeParts } from './gate';
 
 export const STAMP_Z = 26;
 export const BODY_W = 5.4;
@@ -42,6 +52,11 @@ export const ROD_R = 0.25;
 /** DESIGN §1.3: rest has the DIE BOTTOM at y 5.5; contact puts it at y 0.06. */
 export const REST_Y = 5.5;
 export const CONTACT_Y = 0.06;
+/** The turned neck the knob stands on: its height above the body, and the knob's centre above that. */
+export const NECK_H = 0.6;
+export const KNOB_LIFT = 0.92;
+/** The head's top, above the die's bottom: where the rod meets it. */
+export const HEAD_TOP = DIE_H + BODY_H;
 /** The gate's beam underside — where the telescoping rod hangs from (DESIGN §1.3). */
 export const BEAM_Y = 15.0;
 /** DESIGN §4.6: "squashes to 0.94 for 0.06 s". */
@@ -107,10 +122,12 @@ export function slamSquash(T: number): number {
 }
 
 const SOLID_LIT = '#D8D3CC';
+/** DESIGN §1.1 `world.ink` `#3E2F8F`: the inked rubber of the die. */
+const DIE_INK = '#3E2F8F';
 
 export interface KitBStampProp extends StampProp {
   /** The measured state BUILD-PLAN §5's "stamp die at y 0.06, squash .94" reads. */
-  state(): { drop: number; dieBottomY: number; squash: number; rodLength: number };
+  state(): { drop: number; dieBottomY: number; squash: number; rodLength: number; draws: number; segments: number };
 }
 
 /**
@@ -123,8 +140,6 @@ export const createStamp = ((m: Mats): KitBStampProp => {
   root.name = 'stamp';
   root.position.set(0, 0, STAMP_Z);
 
-  const mat = m.make({ lit: SOLID_LIT, bite: BITE.structure, grain: GRAIN.clean });
-
   /**
    * `head` is translated so that its ORIGIN is the die's bottom face. Everything inside is
    * authored upward from 0, which is what makes both the drop (`head.position.y`) and the
@@ -134,28 +149,6 @@ export const createStamp = ((m: Mats): KitBStampProp => {
   head.name = 'stamp.head';
   root.add(head);
 
-  const meshes: THREE.Mesh[] = [];
-  const box = (w: number, h: number, d: number, y: number, name: string): THREE.Mesh => {
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
-    mesh.name = name;
-    mesh.position.set(0, y, 0);
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
-    head.add(mesh);
-    meshes.push(mesh);
-    return mesh;
-  };
-
-  const die = box(DIE_W, DIE_H, DIE_D, DIE_H / 2, 'stamp.die');
-  const body = box(BODY_W, BODY_H, BODY_D, DIE_H + BODY_H / 2, 'stamp.body');
-
-  const knob = new THREE.Mesh(new THREE.SphereGeometry(KNOB_R, 16, 10), mat);
-  knob.name = 'stamp.knob';
-  knob.position.set(0, DIE_H + BODY_H + KNOB_R * 0.6, 0);
-  knob.castShadow = true;
-  knob.receiveShadow = true;
-  head.add(knob);
-
   // ---- the die's printed face: `ON RECORD`, mirrored ----------------------------------
   const face = document.createElement('canvas');
   face.width = 512;
@@ -164,12 +157,16 @@ export const createStamp = ((m: Mats): KitBStampProp => {
   faceTex.name = 'stamp.dieFace';
   faceTex.colorSpace = THREE.SRGBColorSpace;
   const faceFront = { value: 1 };
-  const faceMat = m.make({
-    lit: SOLID_LIT,
+  /** A canvas corner `drawFace` never inks: every vertex but the face's reads it. */
+  const BLANK_UV: [number, number] = [2.5 / face.width, 1 - 2.5 / face.height];
+  // A decal material is never cached by `m.make`, so `vertexColors` reaches this mesh only.
+  const mat = m.make({
+    lit: '#ffffff',
     bite: BITE.structure,
     grain: GRAIN.clean,
     decal: { map: faceTex, printFront: faceFront, s0: -1, s1: 0 },
   });
+  mat.vertexColors = true;
 
   function drawFace(): void {
     const ctx = face.getContext('2d');
@@ -191,43 +188,60 @@ export const createStamp = ((m: Mats): KitBStampProp => {
   drawFace();
   void ensureCanvasFonts().then(drawFace);
 
-  // A separate quad just under the die, so the face carries the decal and the die's other
-  // five faces do not. 2 triangles.
-  const faceQuad = new THREE.Mesh(new THREE.PlaneGeometry(DIE_W * 0.96, DIE_D * 0.96), faceMat);
-  faceQuad.name = 'stamp.dieFaceQuad';
-  faceQuad.rotation.x = Math.PI / 2;        // face DOWN, toward the tape
-  faceQuad.position.set(0, -0.002, 0);
-  faceQuad.castShadow = false;
-  faceQuad.receiveShadow = false;
-  head.add(faceQuad);
-
-  // ---- the telescoping rod -------------------------------------------------------------
-  // Authored as a unit cylinder from y 0..1 and scaled in y, so one geometry carries every
-  // extension. It hangs from the beam, so it lives on the ROOT and not on the head.
+  const dieGeo = new THREE.BoxGeometry(DIE_W, DIE_H, DIE_D);
+  const bodyGeo = new THREE.BoxGeometry(BODY_W, BODY_H, BODY_D);
+  // The turned neck: a flared foot on the body, a waist, and a collar the knob sits in.
+  const neckGeo = new THREE.LatheGeometry([
+    new THREE.Vector2(0.001, 0),
+    new THREE.Vector2(0.78, 0),
+    new THREE.Vector2(0.66, 0.08),
+    new THREE.Vector2(0.42, 0.26),
+    new THREE.Vector2(0.4, 0.42),
+    new THREE.Vector2(0.62, 0.56),
+    new THREE.Vector2(0.6, NECK_H),
+    new THREE.Vector2(0.001, NECK_H),
+  ], 16);
+  const knobGeo = new THREE.SphereGeometry(KNOB_R, 16, 10);
+  // The face: a quad just under the die, face DOWN toward the tape, carrying the decal.
+  const faceGeo = new THREE.PlaneGeometry(DIE_W * 0.96, DIE_D * 0.96);
+  faceGeo.rotateX(Math.PI / 2);
+  // The telescoping rod, a unit open cylinder from y 0..1, rewritten every `apply`.
   const rodGeo = new THREE.CylinderGeometry(ROD_R, ROD_R, 1, 12, 1, true);
   rodGeo.translate(0, 0.5, 0);
-  const rod = new THREE.Mesh(rodGeo, mat);
-  rod.name = 'stamp.rod';
-  rod.castShadow = true;
-  rod.receiveShadow = true;
-  root.add(rod);
+  const rodTemplate = (rodGeo.toNonIndexed().attributes.position.array as Float32Array).slice();
+  const ROD_VERTS = rodTemplate.length / 3;
 
-  // ---- outline --------------------------------------------------------------------------
-  const pts: number[] = [];
-  const v = new THREE.Vector3();
-  for (const mesh of [die, body]) {
-    const edges = new THREE.EdgesGeometry(mesh.geometry, THRESHOLD_PROP_DEG);
-    const a = edges.attributes.position;
-    for (let i = 0; i < a.count; i += 1) {
-      v.fromBufferAttribute(a, i).add(mesh.position);
-      pts.push(v.x, v.y, v.z);
+  const geo = mergeParts([
+    { geo: dieGeo, at: at(0, DIE_H / 2, 0), color: DIE_INK },
+    { geo: bodyGeo, at: at(0, DIE_H + BODY_H / 2, 0), color: SOLID_LIT },
+    { geo: neckGeo, at: at(0, HEAD_TOP, 0), color: SOLID_LIT },
+    { geo: knobGeo, at: at(0, HEAD_TOP + NECK_H + KNOB_LIFT, 0), color: SOLID_LIT },
+    { geo: faceGeo, at: at(0, -0.002, 0), color: SOLID_LIT, keepUv: true },
+    { geo: rodGeo, color: SOLID_LIT },
+  ], BLANK_UV);
+  const ROD0 = geo.attributes.position.count - ROD_VERTS;
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.name = 'stamp.mesh';
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+  head.add(mesh);
+
+  // ---- lines: the die's and body's cuts, and the stamp-zone rule on the body -------------
+  const L = new PaperLines();
+  L.edges(dieGeo, at(0, DIE_H / 2, 0));
+  L.edges(bodyGeo, at(0, DIE_H + BODY_H / 2, 0));
+  {
+    const inset = 0.22;
+    const x0 = -BODY_W / 2 + inset;
+    const x1 = BODY_W / 2 - inset;
+    const y0 = DIE_H + inset;
+    const y1 = DIE_H + BODY_H - inset;
+    for (const z of [BODY_D / 2 + 0.002, -BODY_D / 2 - 0.002]) {
+      L.dash([x0, y0, z], [x1, y0, z]).dash([x1, y0, z], [x1, y1, z]);
+      L.dash([x1, y1, z], [x0, y1, z]).dash([x0, y1, z], [x0, y0, z]);
     }
-    edges.dispose();
   }
-  const lineGeo = new LineSegmentsGeometry().setPositions(pts);
-  const lines = new LineSegments2(lineGeo, outlineMaterial(WIDTH.prop, OUTLINE_HEX));
-  lines.name = 'stamp.outline';
-  lines.renderOrder = 1;
+  const lines = L.build('stamp.outline');
   head.add(lines);
 
   // ---- anchors --------------------------------------------------------------------------
@@ -247,16 +261,30 @@ export const createStamp = ((m: Mats): KitBStampProp => {
   let drop = 0;
   let squash = 1;
 
+  let rodLength = 0;
+
   function apply(): void {
     const y = THREE.MathUtils.lerp(REST_Y, CONTACT_Y, drop);
+    const sxz = 1 / Math.sqrt(squash);
     head.position.y = y;
-    head.scale.set(1 / Math.sqrt(squash), squash, 1 / Math.sqrt(squash));
+    head.scale.set(sxz, squash, sxz);
     head.updateMatrix();
-    // The rod spans the beam's underside down to the top of the squashed head.
-    const headTop = y + (DIE_H + BODY_H) * squash;
-    rod.position.y = headTop;
-    rod.scale.set(1, Math.max(BEAM_Y - headTop, 0.001), 1);
-    rod.updateMatrix();
+    // The rod spans the beam's underside down to the top of the squashed head. It does not
+    // squash, so its world-space cylinder is written in HEAD space: x and z divided by the
+    // head's 1/√s, y measured from the head's top in units of its y scale.
+    const headTop = y + HEAD_TOP * squash;
+    rodLength = Math.max(BEAM_Y - headTop, 0.001);
+    const P = geo.attributes.position;
+    for (let i = 0; i < ROD_VERTS; i += 1) {
+      P.setXYZ(
+        ROD0 + i,
+        rodTemplate[i * 3] / sxz,
+        HEAD_TOP + (rodTemplate[i * 3 + 1] * rodLength) / squash,
+        rodTemplate[i * 3 + 2] / sxz,
+      );
+    }
+    P.needsUpdate = true;
+    geo.computeBoundingSphere();
   }
 
   const prop: KitBStampProp = {
@@ -276,15 +304,14 @@ export const createStamp = ((m: Mats): KitBStampProp => {
         drop,
         dieBottomY: head.position.y,
         squash,
-        rodLength: rod.scale.y,
+        rodLength,
+        draws: [mesh, lines].filter((o) => o.visible).length,
+        segments: L.count,
       };
     },
     dispose() {
-      for (const mesh of meshes) mesh.geometry.dispose();
-      knob.geometry.dispose();
-      faceQuad.geometry.dispose();
-      rodGeo.dispose();
-      lineGeo.dispose();
+      for (const g of [dieGeo, bodyGeo, neckGeo, knobGeo, faceGeo, rodGeo, geo]) g.dispose();
+      lines.geometry.dispose();
       faceTex.dispose();
       root.clear();
     },

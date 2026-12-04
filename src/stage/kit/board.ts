@@ -36,13 +36,27 @@
  * frozen `setText(mark, slot)` carries no progress argument and `BoardProp` has no update
  * channel, so there is nowhere for a wall-clock animation to live. `setText` applies the new
  * digits immediately. Flagged in REQUESTS for `cam`/`road`.
+ *
+ * ---------------------------------------------------------------------------------------
+ * THREE DRAWS STANDING, TWO FLAT (kitB4, ERRATA 2026-12-04 04:37: board ≤ 3). Panel, posts,
+ * feet tabs, the `printInk` face and the six `--r-violet` lock bars are ONE mesh with a paper
+ * per vertex on a white `uLit` (`gate.ts`'s `mergeParts`); the lock bars are rewritten in
+ * place by `setLock`, which is the same "scaled bar" draw-on as before, done on the CPU. The
+ * 490 dots stay one instanced mesh; every cut and score is one `PaperLines`. The flat card is
+ * one mesh and one line. The bars now take the shade LAW at the structure bite (`#3D2E8C`)
+ * instead of §1.8's explicit `#2A1F63`: one draw cannot carry two shade rules, and the bracket
+ * is drawn at T 24.6, when the sun stands in front of the board (its +Z face is lit).
+ *
+ * CUT PAPER (kitB4, ERRATA 2026-12-04 04:41). The face is 0.12 m shorter, and the paper
+ * above and below it carries a dashed `--r-dot` form rule, the way the DOM cards rule a block
+ * off; each post
+ * has a dashed fold score down its face and stands on a glue tab, and the flat card shows the
+ * posts' fold lines at their feet.
  */
 import * as THREE from 'three';
-import { BITE, GRAIN } from '../materials/InkPaperMaterial';
-import { OUTLINE_HEX, THRESHOLD_PROP_DEG, WIDTH, outlineMaterial } from '../materials/EdgeLines';
-import { LineSegments2 } from '../materials/lines/LineSegments2';
-import { LineSegmentsGeometry } from '../materials/lines/LineSegmentsGeometry';
+import { BITE, GRAIN, createInkPaperMaterial } from '../materials/InkPaperMaterial';
 import type { BoardProp, CreateBoard, Mats } from '../types';
+import { PaperLines, at, mergeParts, tabGeometry, tabLines, TAB_T } from './gate';
 
 export const BOARD_Z = 28.8;
 export const PANEL_W = 9.0;
@@ -63,14 +77,29 @@ export const DOT_R_MAX = 0.06;
 export const TYPE_W = PANEL_W - 0.4;
 /** How far the paper dots stand in front of the `printInk` face. */
 export const DOT_PROUD = 0.02;
+/**
+ * The `printInk` face. As wide as before (the lock bracket's uprights stand 0.1 m outside the
+ * price, at x ±4.40, and must stay on it), but 0.12 m shorter, so the paper above and below it
+ * carries the dashed form rules.
+ */
+export const FACE_W = PANEL_W - 0.12;
+export const FACE_H = PANEL_H - 0.24;
+/** Where the dashed form rules run, in from the panel's top and bottom edge. */
+export const RULE_INSET = 0.06;
+/** The glue tab each post stands on. */
+export const POST_TAB_D = 0.36;
+export const POST_TAB_TIP = 0.2;
 
 const SOLID_LIT = '#D8D3CC';
 const CARD_LIT = '#E6E1EC';
 /** DESIGN §1.8: `printInk` `#201C2C`, L* 11.4 — the face the paper dots sit on. */
 const FACE_LIT = '#201C2C';
-/** DESIGN §5.1 `--r-violet` `#443493`, with §1.8's explicit shade for that albedo. */
+/**
+ * DESIGN §5.1 `--r-violet` `#443493`. Merged into the solid mesh as a vertex colour, so it takes
+ * the shade LAW (`#3D2E8C` at the structure bite) and no longer §1.8's explicit `#2A1F63`; see
+ * the header.
+ */
 const VIOLET_LIT = '#443493';
-const VIOLET_SHADE = '#2A1F63';
 
 /**
  * The 5 × 7 table. Row 1 is the top row and row 7 the baseline row, which is the numbering
@@ -127,7 +156,11 @@ export interface KitBBoardProp extends BoardProp {
     row1Pitch: number; row1DotR: number; row1Width: number;
     row2Pitch: number; row2DotR: number; row2Width: number;
   };
-  state(): { raise: number; lock: number; flat: boolean; solidVisible: boolean; cardVisible: boolean; hingeDeg: number };
+  state(): {
+    raise: number; lock: number; flat: boolean; solidVisible: boolean; cardVisible: boolean; hingeDeg: number;
+    /** Visible draw objects in the current state (kitB4: ≤ 3), and each state's line segments. */
+    draws: number; segments: { solid: number; card: number };
+  };
 }
 
 /**
@@ -151,46 +184,111 @@ export const createBoard = ((m: Mats): KitBBoardProp => {
   card.name = 'board.card';
   hinge.add(card);
 
-  const solidMat = m.make({ lit: SOLID_LIT, bite: BITE.structure, grain: GRAIN.clean });
   // RULED 2026-12-03 (ERRATA): the flat board is `BITE.diecut` 0.74.
   const cardMat = m.make({ lit: CARD_LIT, bite: BITE.diecut, grain: GRAIN.paper });
-  /**
-   * The face. `lit: printInk` at the structure bite rather than `unlit: true`: it is a
-   * physical panel face and must take the sun's terminator like the panel it is part of —
-   * §1.8's "unlit" column for `printInk` is about ink in a DECAL, which has no normal of its
-   * own. Either reading gives a very dark face (L* 11.4 lit), which is the dot-matrix read.
-   */
-  const faceMat = m.make({ lit: FACE_LIT, bite: BITE.structure, grain: GRAIN.clean });
   const dotMat = m.make({ lit: CARD_LIT, bite: BITE.paper, grain: GRAIN.paper });
-  const violetMat = m.make({ lit: VIOLET_LIT, shade: VIOLET_SHADE, grain: GRAIN.clean });
+  /**
+   * The standing board's ONE material: white `uLit` × a paper per vertex. Made directly rather
+   * than through `m.make`, because it turns `vertexColors` on and `m.make` would hand back a
+   * material other props share; the prop disposes it. The face is `printInk` at the structure
+   * bite rather than `unlit: true`: it is a physical panel face and must take the sun's
+   * terminator like the panel it is part of — §1.8's "unlit" column for `printInk` is about
+   * ink in a DECAL, which has no normal of its own.
+   */
+  const solidMat = createInkPaperMaterial({ lit: '#ffffff', bite: BITE.structure, grain: GRAIN.clean });
+  solidMat.vertexColors = true;
 
-  const box = (
-    w: number, h: number, d: number, at: [number, number, number],
-    parent: THREE.Object3D, mat: THREE.Material, name: string,
-  ): THREE.Mesh => {
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
-    mesh.name = name;
-    mesh.position.set(at[0], at[1], at[2]);
-    mesh.receiveShadow = true;
-    parent.add(mesh);
-    return mesh;
-  };
-
-  const solidMeshes = [
-    box(PANEL_W, PANEL_H, PANEL_D, [0, PANEL_CY, 0], solid, solidMat, 'board.panel'),
-    box(POST_W, POST_H, POST_W, [-POST_X, POST_H / 2, 0], solid, solidMat, 'board.postL'),
-    box(POST_W, POST_H, POST_W, [POST_X, POST_H / 2, 0], solid, solidMat, 'board.postR'),
-  ];
-  const cardMeshes = [
-    box(PANEL_W, PANEL_H, CARD_T, [0, PANEL_CY, -CARD_T / 2], card, cardMat, 'board.cardPanel'),
-    box(POST_W, POST_H, CARD_T, [-POST_X, POST_H / 2, -CARD_T / 2], card, cardMat, 'board.cardPostL'),
-    box(POST_W, POST_H, CARD_T, [POST_X, POST_H / 2, -CARD_T / 2], card, cardMat, 'board.cardPostR'),
-  ];
-
-  // The printInk face, a thin plate on the panel's +Z side.
-  const face = box(PANEL_W - 0.12, PANEL_H - 0.12, 0.02, [0, PANEL_CY, PANEL_D / 2 + 0.01], solid, faceMat, 'board.face');
-  face.castShadow = false;
+  const panelGeo = new THREE.BoxGeometry(PANEL_W, PANEL_H, PANEL_D);
+  const postGeo = new THREE.BoxGeometry(POST_W, POST_H, POST_W);
+  const faceGeo = new THREE.BoxGeometry(FACE_W, FACE_H, 0.02);
+  const tabGeo = tabGeometry(POST_W, POST_TAB_TIP, POST_TAB_D, TAB_T);
+  const barGeo = new THREE.BoxGeometry(1, 1, 1);
   const FACE_Z = PANEL_D / 2 + 0.02 + DOT_PROUD;
+
+  // ---- the lock bracket's six bars: the LAST 6 × 36 vertices of the merged mesh ----------
+  // Two corner brackets in `--r-violet`, drawn on over 0.4 path-s: the uprights first, then
+  // the arms. Each is a unit box rewritten at its scaled size by `applyLock`, which is what
+  // makes "draws around the price" a draw rather than a fade. A hidden bar is collapsed to
+  // its centre: zero-area triangles, which rasterise nothing.
+  const BR_T = 0.05;
+  const BAR_NAMES = ['upL', 'upR', 'armTL', 'armBL', 'armTR', 'armBR'] as const;
+  const barTemplate = (barGeo.toNonIndexed().attributes.position.array as Float32Array).slice();
+  const BAR_VERTS = barTemplate.length / 3;
+
+  const solidGeo = mergeParts([
+    { geo: panelGeo, at: at(0, PANEL_CY, 0), color: SOLID_LIT },
+    { geo: postGeo, at: at(-POST_X, POST_H / 2, 0), color: SOLID_LIT },
+    { geo: postGeo, at: at(POST_X, POST_H / 2, 0), color: SOLID_LIT },
+    { geo: tabGeo, at: at(-POST_X, 0, POST_W / 2), color: SOLID_LIT },
+    { geo: tabGeo, at: at(POST_X, 0, POST_W / 2), color: SOLID_LIT },
+    { geo: faceGeo, at: at(0, PANEL_CY, PANEL_D / 2 + 0.01), color: FACE_LIT },
+    ...BAR_NAMES.map(() => ({ geo: barGeo, at: new THREE.Matrix4().makeScale(0, 0, 0), color: VIOLET_LIT })),
+  ]);
+  const BAR0 = solidGeo.attributes.position.count - BAR_NAMES.length * BAR_VERTS;
+  const solidMesh = new THREE.Mesh(solidGeo, solidMat);
+  solidMesh.name = 'board.solidMesh';
+  solidMesh.receiveShadow = true;
+  solid.add(solidMesh);
+
+  /** Write bar `b` as a box of size (sx, sy, BR_T) centred at (x, y, z); size 0 hides it. */
+  function writeBar(b: number, sx: number, sy: number, x: number, y: number, z: number): void {
+    const P = solidGeo.attributes.position;
+    const sz = sx > 0 && sy > 0 ? BR_T : 0;
+    for (let i = 0; i < BAR_VERTS; i += 1) {
+      P.setXYZ(
+        BAR0 + b * BAR_VERTS + i,
+        x + barTemplate[i * 3] * sx,
+        y + barTemplate[i * 3 + 1] * sy,
+        z + barTemplate[i * 3 + 2] * sz,
+      );
+    }
+    P.needsUpdate = true;
+  }
+
+  // ---- the solid's lines: cuts in ink, scores and the form rule dashed --------------------
+  const SL = new PaperLines();
+  SL.edges(panelGeo, at(0, PANEL_CY, 0));
+  SL.edges(postGeo, at(-POST_X, POST_H / 2, 0));
+  SL.edges(postGeo, at(POST_X, POST_H / 2, 0));
+  for (const x of [-POST_X, POST_X]) {
+    tabLines(SL, x, POST_W / 2, 1, POST_W, POST_TAB_TIP, POST_TAB_D, TAB_T);
+    // The post's fold score, down the middle of its front and back face.
+    for (const z of [POST_W / 2, -POST_W / 2]) SL.dash([x, 0.22, z], [x, POST_H - 0.12, z]);
+  }
+  {
+    // The form rules: dashed, in the paper margin above and below the face, as the DOM
+    // cards rule a block off (`border-bottom: 1px dashed`).
+    const zr = PANEL_D / 2 + 0.002;
+    const x0 = -PANEL_W / 2 + 0.12;
+    const x1 = PANEL_W / 2 - 0.12;
+    const y0 = PANEL_CY - PANEL_H / 2 + RULE_INSET;
+    const y1 = PANEL_CY + PANEL_H / 2 - RULE_INSET;
+    SL.dash([x0, y0, zr], [x1, y0, zr]);
+    SL.dash([x1, y1, zr], [x0, y1, zr]);
+  }
+  const solidLines = SL.build('board.outline.solid');
+  solid.add(solidLines);
+
+  // ---- the flat card: ONE mesh and its lines -----------------------------------------------
+  const cardPanelGeo = new THREE.BoxGeometry(PANEL_W, PANEL_H, CARD_T);
+  const cardPostGeo = new THREE.BoxGeometry(POST_W, POST_H, CARD_T);
+  const cardParts: Array<[THREE.BufferGeometry, THREE.Matrix4]> = [
+    [cardPanelGeo, at(0, PANEL_CY, -CARD_T / 2)],
+    [cardPostGeo, at(-POST_X, POST_H / 2, -CARD_T / 2)],
+    [cardPostGeo, at(POST_X, POST_H / 2, -CARD_T / 2)],
+  ];
+  const cardGeo = mergeParts(cardParts.map(([geo, a]) => ({ geo, at: a, color: '#ffffff' })));
+  cardGeo.deleteAttribute('color');
+  const cardMesh = new THREE.Mesh(cardGeo, cardMat);
+  cardMesh.name = 'board.cardMesh';
+  cardMesh.receiveShadow = true;
+  cardMesh.castShadow = false;
+  card.add(cardMesh);
+  const CL = new PaperLines();
+  for (const [geo, a] of cardParts) CL.edges(geo, a);
+  for (const x of [-POST_X, POST_X]) CL.dash([x - POST_W / 2, 0.02, 0.001], [x + POST_W / 2, 0.02, 0.001], 0.1, 0.07);
+  const cardLines = CL.build('board.outline.card');
+  card.add(cardLines);
 
   // ---- the dot matrix ------------------------------------------------------------------
   // A disc, 8 segments, facing +Z. 8 triangles a dot; §9.3 item 7's instancing rule.
@@ -279,33 +377,14 @@ export const createBoard = ((m: Mats): KitBBoardProp => {
   }
 
   // ---- the lock bracket ----------------------------------------------------------------
-  // Two corner brackets in `--r-violet`, drawn on over 0.4 path-s: the uprights first, then
-  // the arms. Each is three thin boxes authored at unit length and scaled by the progress,
-  // which is what makes "draws around the price" a draw rather than a fade.
-  const BR_T = 0.05;
-  const brackets = new THREE.Object3D();
-  brackets.name = 'board.lock';
-  solid.add(brackets);
-  const mkBar = (name: string) => {
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry(1, 1, BR_T), violetMat);
-    mesh.name = name;
-    mesh.castShadow = false;
-    brackets.add(mesh);
-    return mesh;
-  };
-  const upL = mkBar('board.lock.upL');
-  const upR = mkBar('board.lock.upR');
-  const armTL = mkBar('board.lock.armTL');
-  const armBL = mkBar('board.lock.armBL');
-  const armTR = mkBar('board.lock.armTR');
-  const armBR = mkBar('board.lock.armBR');
-
   let lock = 0;
 
   function applyLock(): void {
     const k = THREE.MathUtils.clamp(lock, 0, 1);
-    brackets.visible = k > 0;
-    if (k <= 0) return;
+    if (k <= 0) {
+      for (let b = 0; b < BAR_NAMES.length; b += 1) writeBar(b, 0, 0, 0, 0, 0);
+      return;
+    }
     const up = THREE.MathUtils.clamp(k / 0.6, 0, 1);
     const arm = THREE.MathUtils.clamp((k - 0.4) / 0.6, 0, 1);
     const h = ROW1_GLYPH_H + 0.28;
@@ -313,47 +392,19 @@ export const createBoard = ((m: Mats): KitBBoardProp => {
     const armLen = 0.34;
     const z = FACE_Z + 0.01;
 
-    upL.scale.set(BR_T, h * up, 1);
-    upL.position.set(priceSpan[0], cy, z);
-    upR.scale.set(BR_T, h * up, 1);
-    upR.position.set(priceSpan[1], cy, z);
-
-    const arms: Array<[THREE.Mesh, number, number]> = [
-      [armTL, priceSpan[0], cy + h / 2],
-      [armBL, priceSpan[0], cy - h / 2],
-      [armTR, priceSpan[1], cy + h / 2],
-      [armBR, priceSpan[1], cy - h / 2],
+    writeBar(0, BR_T, h * up, priceSpan[0], cy, z);
+    writeBar(1, BR_T, h * up, priceSpan[1], cy, z);
+    const arms: Array<[number, number]> = [
+      [priceSpan[0], cy + h / 2],
+      [priceSpan[0], cy - h / 2],
+      [priceSpan[1], cy + h / 2],
+      [priceSpan[1], cy - h / 2],
     ];
-    for (const [mesh, x, y] of arms) {
+    arms.forEach(([x, y], j) => {
       const dir = x < 0 ? 1 : -1;
-      mesh.scale.set(armLen * arm, BR_T, 1);
-      mesh.position.set(x + (dir * armLen * arm) / 2, y, z);
-      mesh.visible = arm > 0;
-    }
+      writeBar(2 + j, armLen * arm, BR_T, x + (dir * armLen * arm) / 2, y, z);
+    });
   }
-
-  // ---- outlines -------------------------------------------------------------------------
-  function mergedOutline(meshes: THREE.Mesh[], parent: THREE.Object3D, name: string): LineSegments2 {
-    const pts: number[] = [];
-    const v = new THREE.Vector3();
-    for (const mesh of meshes) {
-      const edges = new THREE.EdgesGeometry(mesh.geometry, THRESHOLD_PROP_DEG);
-      const a = edges.attributes.position;
-      for (let i = 0; i < a.count; i += 1) {
-        v.fromBufferAttribute(a, i).add(mesh.position);
-        pts.push(v.x, v.y, v.z);
-      }
-      edges.dispose();
-    }
-    const geo = new LineSegmentsGeometry().setPositions(pts);
-    const lines = new LineSegments2(geo, outlineMaterial(WIDTH.prop, OUTLINE_HEX));
-    lines.name = name;
-    lines.renderOrder = 1;
-    parent.add(lines);
-    return lines;
-  }
-  const solidLines = mergedOutline(solidMeshes, solid, 'board.outline.solid');
-  const cardLines = mergedOutline(cardMeshes, card, 'board.outline.card');
 
   // ---- anchors ---------------------------------------------------------------------------
   const anchorAt = (name: string, at: [number, number, number]) => {
@@ -380,8 +431,7 @@ export const createBoard = ((m: Mats): KitBBoardProp => {
     hinge.updateMatrix();
     solid.visible = !flat;
     card.visible = flat;
-    for (const mesh of solidMeshes) mesh.castShadow = !flat;
-    for (const mesh of cardMeshes) mesh.castShadow = false;
+    solidMesh.castShadow = !flat;
   };
 
   layout();
@@ -413,11 +463,14 @@ export const createBoard = ((m: Mats): KitBBoardProp => {
         raise, lock, flat: raise <= 0,
         solidVisible: solid.visible, cardVisible: card.visible,
         hingeDeg: THREE.MathUtils.radToDeg(hinge.rotation.x),
+        draws: solid.visible ? [solidMesh, dots, solidLines].filter((o) => o.visible && (o !== dots || dots.count > 0)).length
+          : [cardMesh, cardLines].filter((o) => o.visible).length,
+        segments: { solid: SL.count, card: CL.count },
       };
     },
     dispose() {
-      for (const mesh of [...solidMeshes, ...cardMeshes, face]) mesh.geometry.dispose();
-      for (const mesh of [upL, upR, armTL, armBL, armTR, armBR]) mesh.geometry.dispose();
+      for (const g of [panelGeo, postGeo, faceGeo, tabGeo, barGeo, solidGeo, cardPanelGeo, cardPostGeo, cardGeo]) g.dispose();
+      solidMat.dispose();
       dotGeo.dispose();
       dots.dispose();
       solidLines.geometry.dispose();

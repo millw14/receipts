@@ -20,9 +20,12 @@
  */
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
+import { KEYS } from '../camera/keys';
 import {
-  SLIP_COUNT, SLIP_D, SLIP_REST_YAW, SLIP_T, SLIP_TOP_ARM, SLIP_TOP_LOCAL, SLIP_TOP_OFFSET,
-  SLIP_TOP_REST, SPIKE_AT, slipPitch, slipY,
+  BASE_H, BASE_R, SLIP_COUNT, SLIP_D, SLIP_REST_YAW, SLIP_SPLIT, SLIP_SPLIT_CZ, SLIP_T, SLIP_TOP_ARM,
+  SLIP_TOP_INDEX, SLIP_TOP_LOCAL, SLIP_TOP_OFFSET, SLIP_TOP_REST, SLIP_W, SLIP_YAW_HIGH_DEG,
+  SLIP_YAW_JITTER_DEG, SLIP_YAW_LOW_DEG, SPIKE_AT, TEAR_DEPTH, slipCz, slipLeanDeg, slipPitch, slipY,
+  splitName,
 } from './spike';
 
 const TOP = SLIP_COUNT - 1;
@@ -58,29 +61,158 @@ const OLD = new THREE.Vector3(0, 0.42, 0).applyQuaternion(
 /** What the old comment claimed would be stuck. */
 const PLAIN = new THREE.Vector3(0, 0.42, 0);
 
-describe('the slip stack', () => {
-  it('DESIGN 1.3s stacking, yaw and pitch laws', () => {
+/** Slip `i`'s rest frame: the transform `writeSlip` applies at Δyaw 0, Δy 0. */
+function restFrame(i: number): THREE.Matrix4 {
+  const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(slipPitch(i), SLIP_REST_YAW[i], 0, 'YXZ'));
+  return new THREE.Matrix4().compose(
+    new THREE.Vector3(SPIKE_AT[0], SPIKE_AT[1] + slipY(i), SPIKE_AT[2]), q, new THREE.Vector3(1, 1, 1),
+  );
+}
+
+/** The sheet's four corners in world space (the torn foot only shortens it). */
+function corners(i: number): THREE.Vector3[] {
+  const m = restFrame(i);
+  const hx = SLIP_W / 2;
+  const hz = SLIP_D / 2;
+  return [[-hx, -hz], [hx, -hz], [hx, hz], [-hx, hz]].map(([x, z]) => new THREE.Vector3(x, 0, z + slipCz(i)).applyMatrix4(m));
+}
+
+/** The 25 slips' print-face n·v from a camera at `eye`, each to the sheet's own centre. */
+function facing(eye: THREE.Vector3): number[] {
+  return Array.from({ length: SLIP_COUNT }, (_, i) => {
+    const m = restFrame(i);
+    const n = new THREE.Vector3(0, 1, 0).transformDirection(m);
+    const c = new THREE.Vector3(0, 0, slipCz(i)).applyMatrix4(m);
+    return n.dot(eye.clone().sub(c).normalize());
+  });
+}
+
+/** A key's eye turned `deg` of azimuth about its own look point. */
+function eyeAt(id: 'K7' | 'M7', deg: number): THREE.Vector3 {
+  const k = KEYS[id];
+  const look = new THREE.Vector3(...k.look);
+  const d = new THREE.Vector3(...k.pos).sub(look).applyAxisAngle(new THREE.Vector3(0, 1, 0), THREE.MathUtils.degToRad(deg));
+  return look.add(d);
+}
+
+describe('the slip stack (kitB4 two-run law)', () => {
+  it('keeps DESIGN 1.3s stack heights and seed, and leans in two runs', () => {
     expect(SLIP_COUNT).toBe(25);
     expect(slipY(0)).toBeCloseTo(0.45, 12);
     expect(slipY(TOP)).toBeCloseTo(10.53, 12);
-    expect(THREE.MathUtils.radToDeg(slipPitch(0))).toBeCloseTo(-4, 12);
-    expect(THREE.MathUtils.radToDeg(slipPitch(TOP))).toBeCloseTo(-11.2, 12);
+    expect(SLIP_SPLIT).toBe(12);
+    expect(slipLeanDeg(0)).toBe(6);
+    expect(slipLeanDeg(11)).toBeCloseTo(32, 12);
+    expect(slipLeanDeg(12)).toBe(22);
+    expect(slipLeanDeg(23)).toBeCloseTo(29 + 2 / 3, 12);
+    expect(slipCz(0)).toBeCloseTo(-0.6, 12);
+    expect(slipCz(SLIP_SPLIT)).toBe(SLIP_SPLIT_CZ);
+    expect(slipCz(23)).toBe(0);
     expect(SLIP_REST_YAW).toHaveLength(25);
-    // 18 deg per slip plus a seeded +-7: slip 24's draw is +4.29044588515535 deg.
-    for (let i = 0; i < SLIP_COUNT; i += 1) {
-      const jitter = THREE.MathUtils.radToDeg(SLIP_REST_YAW[i]) - 18 * i;
-      expect(Math.abs(jitter), `slip ${i} jitter`).toBeLessThanOrEqual(7);
+    for (let i = 0; i < TOP; i += 1) {
+      const run = i < SLIP_SPLIT ? SLIP_YAW_LOW_DEG : SLIP_YAW_HIGH_DEG;
+      const jitter = THREE.MathUtils.radToDeg(SLIP_REST_YAW[i]) - run;
+      expect(Math.abs(jitter), `slip ${i} jitter`).toBeLessThanOrEqual(SLIP_YAW_JITTER_DEG);
     }
+  });
+
+  it('slip 24 keeps DESIGN 1.3s own pose, so slipTop stays on 4.11s ruled triple', () => {
+    // ERRATA 2026-12-03 15:10 rules the rest triple; stub.test.ts pins it to six places. The same
+    // mulberry32(0x53504B45) draw, at 1.3s 18 deg * 24 +- 7 and pitch -4 - 0.3 * 24, centred.
+    expect(SLIP_TOP_INDEX).toBe(TOP);
+    expect(THREE.MathUtils.radToDeg(slipPitch(TOP))).toBeCloseTo(-11.2, 12);
+    expect(slipCz(TOP)).toBe(0);
     expect(THREE.MathUtils.radToDeg(SLIP_REST_YAW[TOP])).toBeCloseTo(436.2904458851554, 10);
+  });
+
+  it('ERRATA 21:17 / 01:16 (i): >= 12 of 25 face K7 and M7 with n.v >= 0.35 across +-10 deg azimuth', () => {
+    const counts: Record<string, number[]> = { K7: [], M7: [] };
+    for (const id of ['K7', 'M7'] as const) {
+      for (let deg = -10; deg <= 10; deg += 1) counts[id].push(facing(eyeAt(id, deg)).filter((v) => v >= 0.35).length);
+    }
+    expect(Math.min(...counts.K7)).toBeGreaterThanOrEqual(12);
+    expect(Math.min(...counts.M7)).toBeGreaterThanOrEqual(12);
+    // the run each camera grades, every slip with margin: K7 slips 12-23, M7 slips 0-11
+    for (let deg = -10; deg <= 10; deg += 1) {
+      const k = facing(eyeAt('K7', deg));
+      const m = facing(eyeAt('M7', deg));
+      for (let i = SLIP_SPLIT; i < TOP; i += 1) expect(k[i], `K7 ${deg} slip ${i}`).toBeGreaterThanOrEqual(0.4);
+      for (let i = 0; i < SLIP_SPLIT; i += 1) expect(m[i], `M7 ${deg} slip ${i}`).toBeGreaterThanOrEqual(0.39);
+    }
+  });
+
+  it('the positive control: DESIGN 1.3s old laws give 0 at K7, so the census can fail', () => {
+    // yaw 18 deg * i (no jitter), pitch -4 - 0.3 * i, centred: the stack that read as fins.
+    const eye = eyeAt('K7', 0);
+    const old = Array.from({ length: SLIP_COUNT }, (_, i) => {
+      const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(
+        THREE.MathUtils.degToRad(-4 - 0.3 * i), THREE.MathUtils.degToRad(18 * i), 0, 'YXZ'));
+      const n = new THREE.Vector3(0, 1, 0).applyQuaternion(q);
+      const c = new THREE.Vector3(SPIKE_AT[0], SPIKE_AT[1] + slipY(i), SPIKE_AT[2]);
+      return n.dot(eye.clone().sub(c).normalize());
+    });
+    expect(old.filter((v) => Math.abs(v) >= 0.35).length).toBe(0);
+  });
+
+  it('no slip passes through the next, the base disc or the ground', () => {
+    // Each sheet is a plane; two never meet if, over the overlap of their footprints, the upper
+    // stays above the lower. A sufficient check: the lower sheet's corners lie under the upper
+    // plane, and the upper's corners over the lower plane, wherever the other sheet reaches.
+    const plane = (i: number) => {
+      const m = restFrame(i);
+      const n = new THREE.Vector3(0, 1, 0).transformDirection(m);
+      const p = new THREE.Vector3().setFromMatrixPosition(m);
+      return (x: number, z: number) => p.y - (n.x * (x - p.x) + n.z * (z - p.z)) / n.y;
+    };
+    const inside = (i: number, x: number, z: number) => {
+      const inv = restFrame(i).invert();
+      const l = new THREE.Vector3(x, plane(i)(x, z), z).applyMatrix4(inv);
+      return Math.abs(l.x) <= SLIP_W / 2 && Math.abs(l.z - slipCz(i)) <= SLIP_D / 2;
+    };
+    let minGap = Infinity;
+    for (let i = 0; i < SLIP_COUNT; i += 1) {
+      for (let j = i + 1; j < Math.min(SLIP_COUNT, i + 8); j += 1) {
+        // sample both footprints on a grid: where both sheets exist, the gap is upper − lower
+        for (const k of [i, j]) {
+          const m = restFrame(k);
+          for (let a = -1; a <= 1.0001; a += 0.125) for (let b = -1; b <= 1.0001; b += 0.125) {
+            const w = new THREE.Vector3(a * SLIP_W / 2, 0, b * SLIP_D / 2 + slipCz(k)).applyMatrix4(m);
+            if (!inside(i, w.x, w.z) || !inside(j, w.x, w.z)) continue;
+            minGap = Math.min(minGap, plane(j)(w.x, w.z) - plane(i)(w.x, w.z));
+          }
+        }
+      }
+    }
+    expect(minGap).toBeGreaterThan(SLIP_T + 0.03);
+    // over the base disc (r 1.2, top 0.30) and above the ground everywhere
+    for (let i = 0; i < 3; i += 1) {
+      for (const c of corners(i)) {
+        const r = Math.hypot(c.x - SPIKE_AT[0], c.z - SPIKE_AT[2]);
+        const atRim = r <= BASE_R ? c.y : plane(i)(SPIKE_AT[0] + (c.x - SPIKE_AT[0]) * BASE_R / r, SPIKE_AT[2] + (c.z - SPIKE_AT[2]) * BASE_R / r);
+        expect(atRim, `slip ${i}`).toBeGreaterThan(BASE_H + 0.03);
+        expect(c.y, `slip ${i}`).toBeGreaterThan(0.05);
+      }
+    }
+  });
+
+  it('prints each name in two balanced lines, and tears its foot', () => {
+    expect(splitName('post_rejects_not_authority')).toEqual(['post_rejects_', 'not_authority']);
+    expect(splitName('entrypoint_ok')).toEqual(['entrypoint_', 'ok']);
+    expect(splitName('init_ok')).toEqual(['init_', 'ok']);
+    expect(TEAR_DEPTH).toBeLessThan(SLIP_D / 10);
   });
 });
 
 describe('slipTop (DESIGN 4.11, AMENDED 2026-12-03)', () => {
-  it('rests on the middle of slip 24s leading top edge', () => {
+  it('rests on the middle of slip 24s raised top edge, ERRATA 15:10s ruled triple', () => {
     expect(SLIP_TOP_LOCAL).toEqual([0, SLIP_T / 2, SLIP_D / 2]);
     expect(SLIP_TOP_REST[0]).toBeCloseTo(0.760518885711107, 12);
     expect(SLIP_TOP_REST[1]).toBeCloseTo(10.69519703252947, 12);
     expect(SLIP_TOP_REST[2]).toBeCloseTo(92.18552887893854, 12);
+    // the ruling's own six places, as stub.test.ts pins them
+    expect(SLIP_TOP_REST[0]).toBeCloseTo(0.760519, 6);
+    expect(SLIP_TOP_REST[1]).toBeCloseTo(10.695197, 6);
+    expect(SLIP_TOP_REST[2]).toBeCloseTo(92.185529, 6);
     // The derivation, re-run: rise above the stack height, and the lever arm about the pin.
     expect(SLIP_TOP_OFFSET).toBeCloseTo(0.16519703252946952, 12);
     expect(SLIP_TOP_ARM).toBeCloseTo(0.7828217807671525, 12);
@@ -113,13 +245,13 @@ describe('slipTop (DESIGN 4.11, AMENDED 2026-12-03)', () => {
 
   it('both rejected constructions fail that bound, which is why it discriminates', () => {
     // The shipped-at-178f3a4 offset: parallel to the yaw axis in the ROOT frame, so fixed.
-    // Float noise only -- 0 at 37.549 deg here, 1.39e-17 at 5 deg, against the ruling's
-    // 2.78e-17 (= 2*2^-56) measured through the page's own matrixWorld path.
+    // Float noise only, under the 2.78e-17 (= 2*2^-56) the ruling measured through the page's
+    // own matrixWorld path.
     expect(swing(OLD, 37.549)).toBeLessThan(2.7755575615628914e-17);
     expect(swing(OLD, 5)).toBeLessThan(2.7755575615628914e-17);
     expect(swing(OLD, 5)).toBeLessThan(0.02);
-    // The plain child the old comment called immovable is the one that moves -- but only by
-    // its 0.0816 m lever arm, which is under the bound at the accept's 5 deg floor.
+    // The plain child the old comment called immovable is the one that moves -- by its lever
+    // arm 0.42 * sin 11.2 deg = 0.0816 m, still under the bound at 5 deg.
     expect(Math.hypot(PLAIN.x, PLAIN.z)).toBe(0);
     expect(swing(PLAIN, 37.549)).toBeCloseTo(0.05251111172395771, 12);
     expect(swing(PLAIN, 5)).toBeCloseTo(0.007116802060643009, 12);

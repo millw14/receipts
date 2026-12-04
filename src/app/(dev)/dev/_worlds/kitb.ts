@@ -680,7 +680,9 @@ export default function createWorld(opts: WorldOpts): World {
             els.push([`${mesh.name}#${i}`, corners(wm, -0.5, 0.5, 0, 1, -0.5, 0.5)]);
           }
         });
-        const drops = c.root.getObjectByName('candles.drops') as THREE.Mesh | undefined;
+        // kitB4: the body edges and the drop dashes are ONE merged line object; every live
+        // segment of it is tested (the edges lie on their boxes, so they add no new crossing).
+        const drops = c.root.getObjectByName('candles.lines') as THREE.Mesh | undefined;
         if (drops) {
           const s = drops.geometry.attributes.instanceStart as THREE.InterleavedBufferAttribute;
           const e = drops.geometry.attributes.instanceEnd as THREE.InterleavedBufferAttribute;
@@ -760,6 +762,7 @@ export default function createWorld(opts: WorldOpts): World {
      * DESIGN §4.11 was amended on 2026-12-03 and `slipTop` now rests at
      * (0.760519, 10.695197, 92.185529), 0.782822 m off the axis, so the `maxDeltaM` half of
      * this probe is live on its own: the same control moves it 0.5039 m at a 37.549° flick.
+     * (kitB4's two-run slip law keeps slip 24 on §1.3's pose, so this triple still holds.)
      * The yaw half is kept anyway, because it is the quantity the springs actually drive and
      * it stays falsifiable if the anchor is ever re-pointed again. `moved` is true if either
      * changes: both read 0 while the spike is idle and both read non-zero after a flick.
