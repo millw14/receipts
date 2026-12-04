@@ -201,9 +201,10 @@ html[data-r-win="covered"] .r-hud { opacity: 0; }
 
 .r-hud-tape {
   --t: calc(6 * var(--u));
+  --r-hud-gap: calc(10 * var(--u));
   display: flex;
   align-items: center;
-  gap: calc(10 * var(--u));
+  gap: var(--r-hud-gap);
   /* 32u, floored at 24 px so the 18 px Doto floor keeps air above and below it at 1280. */
   height: max(calc(32 * var(--u)), 24px);
   padding: 0 calc(18 * var(--u));
@@ -338,27 +339,56 @@ html[data-r-win="covered"] .r-hud { opacity: 0; }
 
 /* A feed cut shuts the window to the slot line for 0.4 V. The slit is never empty: one ink line,
    set like the HUD's keys, rides the paper under the hole's BOTTOM edge (the HUD tapes ride the
-   top edge down to the same line), on a perforation whose tick is the reader's place in the cut.
+   top edge down to the same line), then a perforation whose tick is the reader's place in the cut.
    CutSlit.tsx writes --r-slit-p (the cut chapter's p) from the frame and nothing else: the line
    comes up as the window starts to shut and is gone before it has reopened, and the tick's x is
-   that same p, so it moves only when the reader scrolls. No clock anywhere. */
+   that same p, so it moves only when the reader scrolls. No clock anywhere.
+
+   The line is [label][perforation]: the tick runs the perforation, which starts where the label
+   ends, so no p puts the tick behind the label's paper. Shut, the line shares the HUD tapes' row:
+   it is inset by each tape's width (--r-slit-tl / --r-slit-tr, kept by CutSlit) plus the tape's
+   own 10u gap, so it starts where the left tape ends and stops where the right one begins. */
 .r-slit {
   --u: var(--r-u);
   --r-slit-p: 0;
+  --r-slit-gap: calc(10 * var(--u));
   position: fixed;
   z-index: calc(var(--r-z-hud) - 1);
-  left: calc(var(--r-win-l) + 48 * var(--u));
-  right: calc(var(--r-win-r) + 48 * var(--u));
+  left: calc(var(--r-win-l) + 48 * var(--u) + var(--r-slit-tl, 0px) + var(--r-slit-gap));
+  right: calc(var(--r-win-r) + 48 * var(--u) + var(--r-slit-tr, 0px) + var(--r-slit-gap));
   top: calc(100% - var(--r-win-b) + 14 * var(--u));
   height: max(calc(32 * var(--u)), 24px);
   display: none;
   align-items: center;
-  justify-content: center;
+  gap: var(--r-slit-gap);
   pointer-events: none;
   opacity: clamp(0, min(calc((var(--r-slit-p) - 0.08) * 6), calc((0.92 - var(--r-slit-p)) * 6)), 1);
 }
 html[data-r-cut] .r-slit[data-on="1"] { display: flex; }
-/* The perforation: punched dots on the band's mid-line, hole to hole. */
+/* The line: Martian caps like `.r-hud-k`, in the ink, on its own paper so the page's dot grid
+   does not run through the glyphs. */
+.r-slit-k {
+  flex: none;
+  padding: 0.35em 0.8em;
+  background: var(--r-paper);
+  font-family: var(--r-ff-mono), ui-monospace, monospace;
+  font-variation-settings: "wdth" 100;
+  font-weight: 500;
+  font-size: var(--r-fs-label);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  line-height: 1;
+  white-space: nowrap;
+  color: var(--r-ink);
+}
+/* The rule: what is left of the line. The perforation and the tick's run are both its full box. */
+.r-slit-rule {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+  align-self: stretch;
+}
+/* The perforation: punched dots on the band's mid-line, end to end (`round`: whole dots only). */
 .r-slit-perf {
   position: absolute;
   left: 0;
@@ -368,11 +398,11 @@ html[data-r-cut] .r-slit[data-on="1"] { display: flex; }
   translate: 0 -50%;
   background:
     radial-gradient(circle, var(--r-ink-3) calc(1 * var(--u) + 0.3px), transparent calc(1 * var(--u) + 0.8px))
-    0 50% / max(calc(8 * var(--u)), 6px) 100% repeat-x;
+    0 50% / max(calc(8 * var(--u)), 6px) 100% round no-repeat;
   opacity: 0.7;
 }
-/* The tick: a full-width run translated by its own width, so p 0 → 1 is the left end → the right
-   end with no layout, and the mark itself is a 2u ink bar across the perforation. */
+/* The tick: a full-width run translated by its own width, so p 0 → 1 is the rule's left end → its
+   right end with no layout, and the mark itself is a 2u ink bar across the perforation. */
 .r-slit-run {
   position: absolute;
   inset: 0;
@@ -388,23 +418,19 @@ html[data-r-cut] .r-slit[data-on="1"] { display: flex; }
   translate: 50% -50%;
   background: var(--r-ink);
 }
-/* The line: Martian caps like `.r-hud-k`, in the ink, on its own knocked-out paper. */
-.r-slit-k {
-  position: relative;
-  padding: 0.35em 1em;
-  background: var(--r-paper);
-  font-family: var(--r-ff-mono), ui-monospace, monospace;
-  font-variation-settings: "wdth" 100;
-  font-weight: 500;
-  font-size: var(--r-fs-label);
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  line-height: 1;
-  white-space: nowrap;
-  color: var(--r-ink);
-}
+/* Mobile: the one HUD tape (right) is nearly as wide as the hole, so no row is shared. The line
+   spans the hole less 8u_m a side and, as the hole shuts, drops from 14u_m under its bottom edge
+   to one row under the tape: the tape hangs 10 px under the top edge and is 28 px tall (below),
+   so 46 px under the shut line is its bottom + 8 px. --r-win-open is 1 until the hole is within
+   72u_m of shut, so the line only moves as the tape arrives. */
 @media (max-width: 1239.98px) {
-  .r-slit { --u: var(--r-um); left: calc(var(--r-win-l) + 8 * var(--u)); right: calc(var(--r-win-r) + 8 * var(--u)); }
+  .r-slit {
+    --u: var(--r-um);
+    --r-slit-gap: calc(8 * var(--u));
+    left: calc(var(--r-win-l) + 8 * var(--u));
+    right: calc(var(--r-win-r) + 8 * var(--u));
+    top: calc(100% - var(--r-win-b) + max(14 * var(--u), (1 - var(--r-win-open, 1)) * 46px));
+  }
 }
 
 /* THE FIGURE'S OWN TAG (ERRATA 2026-12-04 04:30 and 03:57 (3)). The mark on this tape is a read of
@@ -426,7 +452,19 @@ html[data-r-cut] .r-slit[data-on="1"] { display: flex; }
   color: var(--r-violet);
 }
 .r-hud-tag[data-state="stale"] { color: var(--r-ink-2); }
-.r-hud[data-locked="1"] .r-hud-tag { display: inline-flex; }
+/* LIVE beside a LOCKED chip read as two states of one thing. The word is the figure's and the chip
+   is the tape's, so the tag is drawn in to its figure (half the tape's gap) and a hairline the
+   height of the chip stands between the two: `SOL-PERP 142.31 LIVE | LOCKED`. */
+.r-hud[data-locked="1"] .r-hud-tag { display: inline-flex; margin-left: calc(var(--r-hud-gap) / -2); }
+.r-hud-tag::after {
+  content: "";
+  flex: none;
+  width: max(1px, calc(1 * var(--u)));
+  height: 1.9em;
+  margin-left: var(--r-hud-gap);
+  background: var(--r-ink-3);
+  opacity: 0.6;
+}
 /* LOCKED freezes the figure as printed: the live number hides, its clone stands in. */
 .r-hud-frozen { display: none; }
 .r-hud[data-locked="1"] .r-hud-live { display: none; }
@@ -494,7 +532,7 @@ html[data-r-cut] .r-slit[data-on="1"] { display: flex; }
     --r-fs-label: min(max(calc(11 * var(--r-um)), 11px), 12.1px);
   }
   .r-hud[data-side="R"] { right: calc(var(--r-win-r) + 12px); }
-  .r-hud-tape { height: 28px; padding: 0 12px; gap: 8px; }
+  .r-hud-tape { --r-hud-gap: 8px; height: 28px; padding: 0 12px; }
 }
 
 /* ========================================================================== *

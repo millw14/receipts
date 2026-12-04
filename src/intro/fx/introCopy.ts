@@ -139,11 +139,12 @@ export function quotesExample(b: BeatCopy): boolean {
 }
 
 /**
- * The composer's last footer line: the example's own entry, target and result. The slip's header
- * carries the EXAMPLE tag and its date, so the line is the three numbers under the labels the
- * field already uses (`TP`): 33 glyphs, short enough to leave SIGNED its corner (ComposerCard).
+ * The composer's last footer line: the example's own entry, target and result, in ERRATA 04:30's
+ * words (`entry`, `target`) and the tape imprint's (01:11: TARGET 153.69 / ENTRY 142.31), not the
+ * field's order-ticket shorthand `TP`. The slip's header carries the EXAMPLE tag and its date.
+ * 37 glyphs: the row SIGNED is seated above (ComposerCard).
  */
-export const composerExampleLine = (v: BeatValues): string => `ENTRY ${v.mark} · TP ${v.tp} · ${v.ret}`;
+export const composerExampleLine = (v: BeatValues): string => `ENTRY ${v.mark} · TARGET ${v.tp} · ${v.ret}`;
 /** The scorer slip's caption under the hole: the candles are the example's, from its entry. */
 export const scorerExampleCaption = (v: BeatValues): string => `${EXAMPLE_TAG} · ILLUSTRATIVE CANDLES · ENTRY ${v.mark}`;
 

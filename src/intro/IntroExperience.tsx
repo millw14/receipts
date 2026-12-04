@@ -46,10 +46,10 @@ import { INITIAL_FEED, getIntroFeed, startIntroFeed, subscribeIntro } from '@/in
 import { Handoff, delegateHandoff } from '@/intro/Handoff';
 import { useLadder, type LadderControls, type LadderWiring } from '@/intro/useLadder';
 import {
-  BEATS, EXAMPLE, EXAMPLE_TAG, FEEDING, FOOTER_COPY, HERO, HUD, LOADER, MANIFESTO_LINES, NAV_CHAPTERS, NAV_COPY, PLIES_COPY, SPIKE_COPY,
+  BEATS, EXAMPLE_TAG, FEEDING, FOOTER_COPY, HERO, HUD, LOADER, MANIFESTO_LINES, NAV_CHAPTERS, NAV_COPY, PLIES_COPY, SPIKE_COPY,
   beatProps, composerExampleLine, exampleData, exampleStory, exampleValues, scorerExampleCaption,
 } from '@/intro/fx/introCopy';
-import { CH_VAR, RVH_VAR, anchorPx, entryPx } from '@/intro/fx/scroll';
+import { CH_VAR, RVH_VAR, anchorPx, entryPx, loaderHoldsDoc } from '@/intro/fx/scroll';
 import { setCommitSink } from '@/intro/fx/commitSink';
 import { firstPoll, type IntroEntry } from '@/intro/fx/introBoot';
 import { DOC_CSS, DocSection, SkipLink } from '@/intro/fx/IntroDoc';
@@ -119,6 +119,9 @@ export function IntroExperience({ start, proofExplorer }: IntroExperienceProps) 
   const navIn = navCue || skipLoader;
   const [handoffFrom, setHandoffFrom] = useState<HTMLElement | null>(null);
   const [storySrc, setStorySrc] = useState<IntroData>(INITIAL_FEED.data);
+  // ERRATA 2026-12-04 04:40 (b), the keyboard half: the loader lets go of the document on the cue
+  // that unlocks the scroll (`unlock`, or `done` for the short loader). See `docHeld` below.
+  const [released, setReleased] = useState(false);
 
   const stageHost = useRef<HTMLDivElement | null>(null);
   // Elements the ladder is wired over, held as state (callback refs) so the wiring is derived
@@ -226,11 +229,15 @@ export function IntroExperience({ start, proofExplorer }: IntroExperienceProps) 
   const onCue = useCallback((cue: LoaderCue) => {
     if (cue === 'title') setHeroPlay(true);
     if (cue === 'nav') setNavIn(true);
-    if (cue === 'unlock') withControls((c) => c.unlock());
+    if (cue === 'unlock') {
+      withControls((c) => c.unlock());
+      setReleased(true);
+    }
     if (cue === 'done' && short) {
       setHeroPlay(true);
       setNavIn(true);
       jumpToEntry();
+      setReleased(true);
     }
   }, [short, withControls, jumpToEntry]);
 
@@ -316,6 +323,16 @@ export function IntroExperience({ start, proofExplorer }: IntroExperienceProps) 
     });
   }, [start, ladder, withControls]);
 
+  // ---- the document under the loader (ERRATA 2026-12-04 04:40 (b)) ------------------------------
+  // While the loader is up Lenis is stopped and `overflow: clip` holds the scroll keys, but Tab is
+  // not a scroll key: focus walked into the sections of the spacer column and the plies, and the
+  // browser scrolled each one into view under the loader (9 090 px after six Tabs, measured). So
+  // the two document layers are `inert` for exactly as long as the loader holds the page; the skip
+  // link, the loader's own skip and the nav card stay in the tab order. The server render and the
+  // first client render carry no `inert` (`start` is null), so a reader with no script keeps the
+  // whole document.
+  const docHeld = loaderHoldsDoc({ started: start !== null && registry !== null, skipLoader, released });
+
   const { B1, B2, B3, B4, B5 } = BEATS;
 
   return (
@@ -355,7 +372,7 @@ export function IntroExperience({ start, proofExplorer }: IntroExperienceProps) 
           <ScorerSlip t31={v.t31} h31={v.h31} tp={v.tp} printP={0.79} stampP={0.86} caption={scorerExampleCaption(v)} />
         </BeatCard>
         <BeatCard {...beatProps(B5, 'L', '5c', '5b', v, featuredId)}>
-          <CopyTicket presets={[10, 25, 50, 100]} lev={3} tp={v.tp} sl={v.sl} typeP={[0.05, 0.45]} copyP={0.5} tearP={0.9} example={EXAMPLE} />
+          <CopyTicket presets={[10, 25, 50, 100]} lev={3} tp={v.tp} sl={v.sl} typeP={[0.05, 0.45]} copyP={0.5} tearP={0.9} example={EXAMPLE_TAG} />
         </BeatCard>
         <AerialCaption />
         <SpikeCard featuredId={featuredId} leanPath={LEDGER_LEAN_PATH} copy={SPIKE_COPY} />
@@ -364,7 +381,7 @@ export function IntroExperience({ start, proofExplorer }: IntroExperienceProps) 
 
       {/* §9.4: the spacer column carries the story as a document, each beat's section in its
           hold chapter, in reading order. */}
-      <div ref={setLadderEl} className="r-intro-ladder" data-r-ladder="">
+      <div ref={setLadderEl} className="r-intro-ladder" data-r-ladder="" inert={docHeld}>
         {ladder.chapters.map((c) => (
           <div key={c.id} className="r-ch" data-ch={c.id} style={{ [CH_VAR]: +(c.v1 - c.v0).toFixed(4) } as CSSProperties}>
             <DocSection chapter={c.id} values={v} featuredId={featuredId} onFocusChapter={onFocusChapter} />
@@ -374,7 +391,7 @@ export function IntroExperience({ start, proofExplorer }: IntroExperienceProps) 
         <div className="r-ch" data-ch="tail" style={{ [CH_VAR]: 1 } as CSSProperties} />
       </div>
 
-      <div ref={setFlowEl} className="r-intro-flow" data-r-flow="">
+      <div ref={setFlowEl} className="r-intro-flow" data-r-flow="" inert={docHeld}>
         <Plies leaderboard={top5} copy={PLIES_COPY} proofExplorer={proofExplorer} />
         <IntroFooter copy={FOOTER_COPY} onOpenApp={openFromFooter} href="/app" />
       </div>

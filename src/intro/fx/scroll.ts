@@ -83,6 +83,18 @@ export function keepVPx(y: number, prev: number, next: number, totalV: number): 
   return y <= end ? (y / prev) * next : totalV * next + (y - end);
 }
 
+/**
+ * ERRATA 2026-12-04 04:40 (b), the keyboard half: true while the loader holds the document — the
+ * spacer column's sections and the plies are `inert`, so Tab cannot walk focus into them and
+ * scroll the page under the loader. Held from the moment the visit has started (never in the
+ * server render or the first client render, where `started` is false and the document is whole)
+ * until the loader lets go on the cue that unlocks the scroll; never under `?shot` with no
+ * loader. Pure.
+ */
+export function loaderHoldsDoc(s: { started: boolean; skipLoader: boolean; released: boolean }): boolean {
+  return s.started && !s.skipLoader && !s.released;
+}
+
 // ---------------------------------------------------------------------------
 // anchors
 // ---------------------------------------------------------------------------

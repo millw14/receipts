@@ -26,9 +26,11 @@
  * right frame, and the card hides itself everywhere outside V 14.3 → the end of its tear with no
  * wrapper holding it. Docked through `useDock('printerSlot')`, falling back to the hole's bottom-left +
  * (48u, −196u). On the mobile artboard 1u becomes u_m and the card spans the hole less a
- * mobile cell each side, one cell below the hole's TOP — in the sky band under the nav pill,
- * so the road the aerial exists to show stays clear (ERRATA 19:04; it sat one cell above the
- * hole's bottom, over the road). No per-frame React state.
+ * mobile cell each side, at the hole's TOP — in the sky band under the nav pill, so the road
+ * the aerial exists to show stays clear (ERRATA 19:04; it sat one cell above the hole's bottom,
+ * over the road) — and 8 px BELOW THE HUD TAPE, which hangs in the same band (`aerialMobileTop`):
+ * one cell below the hole's top put the card's first 22 px under the tape, which is drawn above
+ * every card. No per-frame React state.
  */
 import { useEffect, useMemo, useRef, type CSSProperties, type ReactNode } from 'react';
 import { gsap } from 'gsap';
@@ -64,6 +66,33 @@ export function aerialPrintLegs(): ReadonlyArray<{ ch: ChapterId; range: [number
     out.push({ ch: c.id, range: [(a - c.v0) / len, (b - c.v0) / len], share: (b - a) / (v1 - v0) });
   }
   return out;
+}
+
+/**
+ * The mobile HUD tape as intro.css hangs it below 1240 px: `top: win-t + 10px`, 28 px tall
+ * (`polish1204.test.ts` reads both back out of the stylesheet, so the two cannot drift apart).
+ */
+export const MOBILE_HUD_PX = { top: 10, height: 28 } as const;
+/** Clear air between the HUD tape's bottom edge and the caption's serrated top, px. */
+export const AERIAL_HUD_GAP_PX = 8;
+
+/** The mobile caption's top for a hole whose top edge is at `holeTop`: the HUD's bottom + 8 px. Pure. */
+export function aerialMobileTop(holeTop: number): number {
+  return holeTop + MOBILE_HUD_PX.top + MOBILE_HUD_PX.height + AERIAL_HUD_GAP_PX;
+}
+
+/** The feed's lift on the desktop artboard: the card starts 18 % of its own height up. */
+export const AERIAL_FEED_LIFT_PCT = -18;
+
+/**
+ * The print's starting `yPercent` for a card `cardH` px tall. On the mobile artboard the card
+ * docks 8 px under the HUD tape, so the feed starts it flush with the tape's bottom edge — a lift
+ * of that gap, never more — where 18 % of a 178 px card (32 px) started its top edge behind the
+ * tape. Pure.
+ */
+export function aerialFeedLiftPct(mobile: boolean, cardH: number): number {
+  if (!mobile || !(cardH > 0)) return AERIAL_FEED_LIFT_PCT;
+  return Math.max(AERIAL_FEED_LIFT_PCT, -(AERIAL_HUD_GAP_PX / cardH) * 100);
 }
 
 const TONE: Record<string, string> = {
@@ -111,9 +140,11 @@ function buildPrint(el: HTMLDivElement): gsap.core.Timeline {
   const tl = gsap.timeline({ paused: true, defaults: { immediateRender: false } });
   const wght = l1 ? dotoWeight(parseFloat(getComputedStyle(l1).fontSize)) : 850;
   if (l1) l1.style.setProperty('--r-ac-wght', String(wght));
-  gsap.set(el, { visibility: 'hidden', clipPath: 'inset(-10% -10% 100% -10%)', yPercent: -18 });
+  // Layout reads, once per build (`useLayoutKey` rebuilds on a resize): the artboard and the card's height.
+  const lift = aerialFeedLiftPct(window.innerWidth < 1240, el.offsetHeight);
+  gsap.set(el, { visibility: 'hidden', clipPath: 'inset(-10% -10% 100% -10%)', yPercent: lift });
   tl.fromTo(el, { visibility: 'hidden' }, { visibility: 'visible', duration: 0.001, ease: 'none' }, 0);
-  tl.fromTo(el, { clipPath: 'inset(-10% -10% 100% -10%)', yPercent: -18 }, { clipPath: 'inset(-10% -10% -10% -10%)', yPercent: 0, duration: 0.6, ease: feedEase(6) }, 0);
+  tl.fromTo(el, { clipPath: 'inset(-10% -10% 100% -10%)', yPercent: lift }, { clipPath: 'inset(-10% -10% -10% -10%)', yPercent: 0, duration: 0.6, ease: feedEase(6) }, 0);
   if (l1) {
     gsap.set(l1, { fontWeight: 120, color: '#B8B0C8' });
     tl.fromTo(l1, { fontWeight: 120, color: '#B8B0C8' }, { fontWeight: wght, color: '#221D2B', duration: 0.35, ease: 'ink' }, 0.25);
@@ -133,9 +164,9 @@ export function AerialCaption({ roadsCut = false }: AerialCaptionProps): ReactNo
   const outRange = useMemo(() => outRangeOf('7c'), []);
 
   const dockRef = useDock<HTMLDivElement>('printerSlot', ({ hole, a, w, h, u, mobile }) => {
-    // Mobile: centred in the hole, one mobile cell below its top — the sky band under the nav
-    // pill, off the road (ERRATA 19:04).
-    if (mobile) return { x: hole.left + (hole.width - w) / 2, y: hole.top + 16 * u };
+    // Mobile: centred in the hole, at its top — the sky band under the nav pill, off the road
+    // (ERRATA 19:04) — and under the HUD tape that hangs there, not behind it.
+    if (mobile) return { x: hole.left + (hole.width - w) / 2, y: aerialMobileTop(hole.top) };
     const fx = hole.left + 48 * u;
     const fy = hole.bottom - 196 * u;
     if (!a || !a.visible) return { x: fx, y: fy };

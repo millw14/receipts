@@ -78,6 +78,12 @@ const CSS = `
    slot line (that read as the printer swallowing it back) — and it passes OVER the slot bar
    and the serrated stub it leaves behind. */
 .r-bc[data-torn] .r-bc-well{overflow:visible;z-index:2}
+/* While it is being torn the card is loose paper tossed up across the frame, and the window is
+   moving under it: the HUD tape that hangs in the hole slid across the card and overprinted its
+   title (B1, V 4.3 to 4.5) and the first glyphs of its body (B3, V 9.12). So for the tear alone
+   the card is one layer over the HUD (and the slit and crosshair under it), still under the nav
+   card; hanging, and once gone, it is the card layer of ERRATA 04:36 again. */
+.r-bc[data-torn="tearing"]{z-index:calc(var(--r-z-hud,14) + 1)}
 .r-bc-feed{position:absolute;top:0;width:calc(560 * var(--r-pu));transform-origin:50% 0;will-change:transform}
 .r-bc[data-side="L"] .r-bc-feed{left:calc(40 * var(--r-pu))}
 .r-bc[data-side="R"] .r-bc-feed{right:calc(40 * var(--r-pu))}
@@ -128,9 +134,12 @@ const CSS = `
   font-size:var(--r-fs-receipt);line-height:1.71;letter-spacing:0.04em;color:var(--r-ink);
   font-variant-numeric:tabular-nums}
 .r-bc-row{display:flex;align-items:baseline;gap:0.6em;white-space:nowrap}
-/* ERRATA 04:30: a card whose rows quote the example says so, with its date. The tag sits in the
-   24u of paper above the rows (a caption to them), so it adds nothing to the card's height. */
-.r-bc-ex{position:absolute;left:0;bottom:100%;margin-bottom:calc(1 * var(--r-u))}
+/* ERRATA 04:30: a card whose rows quote the example says so, with its date. The tag is a caption
+   to the rows and is set like one: 20u under the body, 4u over the rows — the reduced still's own
+   spacing (fx/IntroDoc, .r-rd-ex), so both modes set it alike. It is in the flow (the −4u takes
+   the rows' 24u lead down to that 20u), so a card that quotes the example is one label line
+   taller; hung in the 24u above the rows it sat 1 – 3 px under the body's last line. */
+.r-bc-lines > .r-bc-ex{display:flex;width:max-content;margin:calc(-4 * var(--r-u)) 0 calc(4 * var(--r-u))}
 .r-bc-lead{flex:1;align-self:stretch;min-width:1em;
   background:radial-gradient(circle,var(--r-ink-3) calc(0.75 * var(--r-u) + .35px),transparent calc(0.75 * var(--r-u) + .6px)) 0 calc(100% - .45em)/calc(4 * var(--r-u) + 1px) 3px repeat-x;opacity:.75}
 .r-bc-val{text-align:right}

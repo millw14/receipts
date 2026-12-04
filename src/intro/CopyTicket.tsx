@@ -51,9 +51,10 @@ export interface CopyTicketProps {
   copyP: number;
   tearP: number;
   /**
-   * `EXAMPLE`: the order's TP / SL are the example call's (ERRATA 2026-12-04 04:30). The word
-   * alone — the action row is 315 px at 1440 and the tag with its date (157 px) beside the 182 px
-   * button overflowed it by 24 px; the date is on the composer and on the cards that quote it.
+   * `EXAMPLE · 2026-12-02`: the order's TP / SL are the example call's, and the ticket carries
+   * the same tag as the composer and the beat cards, date included (ERRATA 2026-12-04 04:30). On
+   * one line the tag (157 px at 1440) beside the 182 px button overflows the 315 px action row by
+   * 24 px, so here it is set as two short rows, the boxed word over its date, left of the button.
    */
   example?: string;
 }
@@ -105,8 +106,9 @@ const CSS = `
 .r-ct-row:last-child{border-bottom:max(var(--r-cu),1px) dashed var(--r-rule)}
 .r-ct-row .r-num,.r-ct-row .r-num-mono{font-size:inherit;font-family:inherit;line-height:inherit}
 .r-ct-act{display:flex;align-items:center;justify-content:flex-end;--r-k:max(calc(0.75 * var(--r-u)), calc(28px / 48))}
-/* ERRATA 04:30: the ticket copies the EXAMPLE call, and says so in the paper left of the button. */
-.r-ct-ex{margin-right:auto}
+/* ERRATA 04:30: the ticket copies the EXAMPLE call, and says so in the paper left of the button —
+   the boxed word over its date, two rows no taller than the button beside them. */
+.r-ct-ex{margin-right:auto;flex-direction:column;align-items:flex-start;gap:2px;line-height:1.1}
 /* COPIED is struck in the ticket's top-right corner, right of the header and the amounts —
    the one pocket that holds a −7° 40u stamp clear of every glyph and of the button at every
    artboard (ERRATA 19:00). The action row's left half, where it sat, leaves 48.5 px of paper
@@ -216,7 +218,7 @@ export function CopyTicket({ presets, lev, tp, sl, typeP, copyP, tearP, example 
     <HoleLayer>
       <style href="rcpt-domb-ticket" precedence="medium">{CSS}</style>
       <div ref={dockRef} className="r-ct-dock">
-        <div ref={ref} className="r-ct" role="group" aria-label={`${TICKET.header}. ${TICKET.amounts}, ${sel} selected. Leverage ${lev}×.`}>
+        <div ref={ref} className="r-ct" role="group" aria-label={`${TICKET.header}. ${example ? `${example}. ` : ''}${TICKET.amounts}, ${sel} selected. Leverage ${lev}×.`}>
           <div className="r-ct-shadow" aria-hidden="true" inert>
             <div className="r-ct-under" />
             <div className="r-ct-sheet">

@@ -2,7 +2,7 @@
  * src/intro/errata1204.test.ts — the pure halves of the 2026-12-04 intro rulings. Owner `introfx`.
  *
  *   03:50  the torn card's throw clears the viewport by 48 px (`tearThrowPx`)
- *   03:51  the wallet line is the same string on two lines (`walletLines`)
+ *   03:51  the wallet line is the same string on two rows, key over names (`walletLines`)
  *   04:30  the example call quotes its own numbers, never the live mark (`fx/introCopy`)
  *   04:34  the aerial caption prints over V 14.3 – 14.6 (`aerialPrintLegs`)
  *   04:35  the flat gate and board are not drawn until 0.3 s of T before their raise (`drawnFlat`)
@@ -48,14 +48,22 @@ describe('ERRATA 03:50 — the torn card is thrown clear of the viewport', () =>
 });
 
 describe('ERRATA 03:51 — the wallet line', () => {
-  it('breaks after its first separator and is the same string again when joined', () => {
+  it('is set as its key over its three names, and is the same string again when joined', () => {
     const [a, b] = walletLines(COMPOSER.footer[0]);
-    expect(a).toBe('SIGN IN SOLFLARE ·');
-    expect(b).toBe('PHANTOM · BACKPACK');
+    expect(a).toBe('SIGN IN');
+    expect(b).toBe('SOLFLARE · PHANTOM · BACKPACK');
     expect(`${a} ${b}`).toBe(COMPOSER.footer[0]);
   });
-  it('leaves a line with no separator whole', () => {
+  it('leaves no separator at the end of a row or at the start of one', () => {
+    for (const row of walletLines(COMPOSER.footer[0])) {
+      expect(row.trim()).toBe(row);
+      expect(row.startsWith('·')).toBe(false);
+      expect(row.endsWith('·')).toBe(false);
+    }
+  });
+  it('leaves a line with no list, or with no key before its list, whole', () => {
     expect(walletLines('SIGN IN SOLFLARE')).toEqual(['SIGN IN SOLFLARE', '']);
+    expect(walletLines('SOLFLARE · PHANTOM')).toEqual(['SOLFLARE · PHANTOM', '']);
   });
 });
 
@@ -70,7 +78,7 @@ describe('ERRATA 04:30 — the example call', () => {
     expect(v.mark).toBe('142.31');
     expect(v.tp).toBe('153.69');
     expect(v.ret).toBe('+8.00%');
-    expect(composerExampleLine(v)).toBe('ENTRY 142.31 · TP 153.69 · +8.00%');
+    expect(composerExampleLine(v)).toBe('ENTRY 142.31 · TARGET 153.69 · +8.00%');
     expect(scorerExampleCaption(v)).toContain(EXAMPLE_TAG);
     expect(scorerExampleCaption(v)).toContain('142.31');
   });

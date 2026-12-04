@@ -21,7 +21,8 @@
  *
  * `T = 28.2 + 4.2 p` on this hold, so p 0.79 sits after candle 31's snap at T 31.3 and inside
  * the ladder's `result prints T 31.5–32.1` window. The caption `ILLUSTRATIVE CANDLES · LIVE
- * ENTRY {mark}` sits under the hole's bottom-right, printed with the slip.
+ * ENTRY {mark}` sits under the hole's bottom-right, printed with the slip, on a patch of plain
+ * `--r-paper` so the page's dot grid does not run through its glyphs.
  */
 import { useMemo, type ReactNode } from 'react';
 import { gsap } from 'gsap';
@@ -67,6 +68,11 @@ const CSS = `
 .r-ss-stamp.r-stamp{position:absolute;right:calc(22 * var(--r-cu));top:calc(40 * var(--r-cu));rotate:-6deg;opacity:0;pointer-events:none}
 .r-ss-cap{position:fixed;left:0;top:0;z-index:6;font-family:var(--r-ff-mono),ui-monospace,monospace;font-size:var(--r-fs-label);
   letter-spacing:.06em;color:var(--r-ink-3);white-space:nowrap;visibility:hidden;will-change:translate}
+/* The strip under the hole is the page's dot grid, and a dot through a glyph of an 11 px label
+   reads as a misprint. The caption is set on a patch of plain paper, like the hero's strap; the
+   negative margin keeps the caption's own box (what useDock measures) the size of its type, so
+   the line stays where §4.8 puts it. */
+.r-ss-cap > span{display:inline-block;padding:.2em .6em;margin:-.2em -.6em;background:var(--r-paper)}
 `;
 
 /** Numbers through DotoNum (Martian below 18 px, §7.13); words stay text. */
@@ -194,7 +200,7 @@ export function ScorerSlip({ t31, h31, tp, printP, stampP, caption }: ScorerSlip
         </div>
       </div>
     </HoleLayer>
-    {caption ? <div ref={capRef} className="r-ss-cap">{caption}</div> : null}
+    {caption ? <div ref={capRef} className="r-ss-cap"><span>{caption}</span></div> : null}
     </>
   );
 }
