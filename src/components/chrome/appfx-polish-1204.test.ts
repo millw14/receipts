@@ -288,15 +288,15 @@ describe("POLISH: reduced motion has one owner", () => {
 describe("POLISH: the share card", () => {
   const src = () => code("src/components/og/ReceiptCard.tsx");
 
-  it("ENTRY / TARGET / STOP print at 30 px or the largest size that fits, never below Doto's floor", () => {
-    expect(src()).toMatch(/const LEVEL_PX = 30\b/);
+  it("ENTRY / TARGET / STOP print at 44 px or the largest size that fits, never below 28 px (og2, DESIGN 7.13)", () => {
+    expect(src()).toMatch(/export const LEVEL_MAX_PX = 44\b/);
+    expect(src()).toMatch(/export const LEVEL_MIN_PX = 28\b/);
     expect(src()).toMatch(/function levelSize\(/);
-    expect(src()).toMatch(/DOTO_MIN_PX/);
   });
 
-  it("the decimal point is lifted 1/50 of the size, in whole pixels", () => {
-    expect(src()).toMatch(/const DP_LIFT = 1 \/ 50\b/);
-    expect(src()).toMatch(/Math\.round\(\(DOTO_BASE \+ DP_LIFT\) \* size\)/);
+  it("the decimal point's bottom edge sits on the digits' bottom dot row (ERRATA 2026-12-04 14:55)", () => {
+    expect(src()).toMatch(/const DOTO_ROW_EM = 0\.05 - DOT_EM \/ 2\b/);
+    expect(src()).toMatch(/function DecimalPoint\(/);
   });
 
   it("a production build warns when the site URL is local", () => {
