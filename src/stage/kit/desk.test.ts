@@ -28,6 +28,7 @@ import {
   buildPaperGeometry, createDeskKit, mugHold, screenLitRect, sheetBox,
 } from './desk';
 import { NO_LIT_RECT } from './printBlocks';
+import { MUG_DOWN_AT, mugGripQuat } from '../figure/moves';
 
 const EPS = 1e-6;
 const near = (a: number, b: number, eps = 1e-5) => Math.abs(a - b) <= eps;
@@ -289,12 +290,65 @@ describe('the mug — ERRATA 04:38 (b): its own mesh, so the sip lifts it', () =
     g.dispose();
   });
 
-  it('turns its handle toward the seated left hand', () => {
-    const hx = Math.cos(MUG_YAW);
-    const hz = -Math.sin(MUG_YAW);
-    const dx = HANDL_REST[0] - MUG_C.x;
-    const dz = HANDL_REST[2] - MUG_C.z;
-    expect((hx * dx + hz * dz) / Math.hypot(dx, dz)).toBeCloseTo(1, 9);
+  /**
+   * ERRATA 2026-12-04 18:10: "the mug … stands handle-on at MUG_DOWN_AT (kitI checks the desk
+   * side)". The desk mug's handle grip, through the mesh's own transform, is ON fig's put-down
+   * point, and its handle points away from the carrying palm (`mugGripQuat`'s hand +Z), so the
+   * hand that lowers it lets go of the same mug the desk stands.
+   */
+  it('stands handle-on at MUG_DOWN_AT, its handle turned the way the carrying hand holds it', () => {
+    const m = new THREE.Matrix4().compose(
+      new THREE.Vector3(MUG_C.x, MUG_C.y, MUG_C.z),
+      new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), MUG_YAW),
+      new THREE.Vector3(1, 1, 1),
+    );
+    const grip = new THREE.Vector3(...MUG_GRIP).applyMatrix4(m);
+    const down = new THREE.Vector3(...MUG_DOWN_AT);
+    // 0.25 mm: MUG_DOWN_AT.y is the desk top + the grip height ROUNDED to the millimetre.
+    expect(grip.distanceTo(down)).toBeLessThan(0.0003);
+    expect(Math.hypot(grip.x - down.x, grip.z - down.z)).toBeLessThan(1e-9);
+    expect(MUG_C.y).toBe(TOP_Y);
+    // The palm normal (hand +Z in mugGripQuat's world orientation) points from the handle to the
+    // mug's body; the handle's direction (mesh +X) is its opposite.
+    const palm = new THREE.Vector3(0, 0, 1).applyQuaternion(mugGripQuat());
+    const handle = new THREE.Vector3(1, 0, 0).applyAxisAngle(new THREE.Vector3(0, 1, 0), MUG_YAW);
+    expect(handle.dot(palm)).toBeCloseTo(-1, 9);
+    // Positive control: §1.3's printed mug (−7.95, 0.75, 9.15), yaw toward the old rest, misses
+    // the put-down point by 18 cm and its handle is 110° off the grip.
+    const oldYaw = Math.atan2(-(8.92 - 9.15), -8.2 - -7.95);
+    const old = new THREE.Vector3(...MUG_GRIP).applyAxisAngle(new THREE.Vector3(0, 1, 0), oldYaw)
+      .add(new THREE.Vector3(-7.95, 0.75, 9.15));
+    expect(old.distanceTo(down)).toBeGreaterThan(0.15);
+    expect(new THREE.Vector3(1, 0, 0).applyAxisAngle(new THREE.Vector3(0, 1, 0), oldYaw).dot(palm)).toBeGreaterThan(-0.5);
+  });
+
+  it('stands within reach of the seated left wrist, and clear of the phone and the pad', () => {
+    expect(Math.hypot(MUG_C.x - HANDL_REST[0], MUG_C.y - HANDL_REST[1], MUG_C.z - HANDL_REST[2])).toBeLessThan(0.25);
+    /** The base circle's clearance from a yawed rectangle on the top (negative = overlap). */
+    const clear = (c: { x: number; z: number }, w: number, l: number, yaw: number, mug = MUG_C) => {
+      const dx = mug.x - c.x;
+      const dz = mug.z - c.z;
+      // Into the rectangle's frame: undo a THREE Y-rotation by yaw.
+      const lx = dx * Math.cos(yaw) - dz * Math.sin(yaw);
+      const lz = dx * Math.sin(yaw) + dz * Math.cos(yaw);
+      const ox = Math.max(Math.abs(lx) - w / 2, 0);
+      const oz = Math.max(Math.abs(lz) - l / 2, 0);
+      return Math.hypot(ox, oz) - MUG_R;
+    };
+    expect(clear(PHONE_C, PHONE_W, PHONE_L, PHONE_YAW)).toBeGreaterThan(0.02);
+    expect(clear(PAD_C, PAD_W, PAD_L, PAD_YAW)).toBeGreaterThan(0.1);
+    // Positive control: §1.3's printed phone (−8.05, 9.00) lies under the mug's new base.
+    expect(clear({ x: -8.05, z: 9.0 }, PHONE_W, PHONE_L, PHONE_YAW)).toBeLessThan(0);
+    // And the phone is still on the desk top.
+    expect(Math.abs(PHONE_C.x - DESK_C.x) + PHONE_L / 2).toBeLessThan(TOP_W / 2);
+    expect(Math.abs(PHONE_C.z - DESK_C.z) + PHONE_L / 2).toBeLessThan(TOP_D / 2);
+  });
+
+  it('lets go as the lowering lands: the release ends when the socket reaches MUG_DOWN_AT', () => {
+    // `caller.mugLower` runs 42.0 → 45.2 and ends ON MUG_DOWN_AT (moves.ts); the hold is 0 there.
+    expect(MUG_RELEASE[1]).toBe(45.2);
+    expect(mugHold(45.2)).toBe(0);
+    expect(mugHold(44.7)).toBe(1);
   });
 
   it('is held only between the grab and the release, smoothly', () => {

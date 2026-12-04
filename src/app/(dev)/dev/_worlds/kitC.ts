@@ -71,6 +71,7 @@ import { createPrinterKit } from '@/stage/kit/printer';
 import { createTapeKit, printFrontAt } from '@/stage/kit/tape';
 import { createPrintBlocksKit } from '@/stage/kit/printBlocks';
 import { createDeskKit } from '@/stage/kit/desk';
+import { isExampleData } from '@/stage/kit/example';
 import { createHorizon, type KitCHorizonProp } from '@/stage/kit/horizon';
 import { createOldRoads, type KitCOldRoadsProp } from '@/stage/kit/oldRoads';
 import { createCrowd, type KitCCrowdProp } from '@/stage/kit/crowd';
@@ -264,7 +265,7 @@ export default async function createWorld(opts: WorldOpts): Promise<World> {
         blocks = createPrintBlocksKit(mats, tape, ctx.story, ctx.data);
         register(blocks);
       }
-      desk.setStory(ctx.story.tp, ctx.story.sl, ctx.data.solMark);
+      desk.setStory(ctx.story.tp, ctx.story.sl, ctx.data.solMark, isExampleData(ctx.data));
       ctx.registry.add('PRINTER', Promise.resolve('kitC'));
       apply(currentT);
     },

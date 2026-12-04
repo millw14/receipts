@@ -462,8 +462,10 @@ export default function createWorld(opts: WorldOpts): World {
       // The slot goes in UNGROUPED. §1.3 fixes the board's 5 × 7 dot table and names its two
       // special glyphs, `.` and `:`; there is no comma in it, and `board.metrics()` reported
       // `,` as unknown when the grouped form was passed. Comma grouping is §4.1's DOM
-      // treatment (`SLOT {312,447,901}`), not the dot-matrix board's.
-      board.setText(ctx.data.solMark.toFixed(2), String(ctx.data.slot));
+      // treatment (`SLOT {312,447,901}`), not the dot-matrix board's. `setData` does both, and
+      // on the example call's data (the pinned payload is it) row 2 is `EXAMPLE · ENTRY MARK`,
+      // as on the intro (ERRATA 2026-12-04 18:15).
+      board.setData(ctx.data);
       gate.setCounter(ctx.data.slot, 1);
 
       ctx.registry.add('PRINTER', Promise.resolve('kitb.props'));

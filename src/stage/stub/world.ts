@@ -13,8 +13,9 @@
  *      measurement taken against this world is in the right place to within the box;
  *   3. `setTime(T)` drives the stub camera rig, so a T in the URL moves the camera.
  *
- * It is a placeholder about everything else: one fixed sun at the T 0 entry of DESIGN §1.6's
- * table (az −18°, elev 10°) with NO drift, no InkPaper, no outlines, no figure motion.
+ * It is a placeholder about everything else: one fixed sun at the T 0 entry of `camera/light.ts`
+ * (`AZ_0` / `ELEV_0`, ERRATA 01:13's az −15.4°, elev 8.2°) with NO drift, no InkPaper, no
+ * outlines, no figure motion.
  */
 import * as THREE from 'three';
 import { ANCHOR_ALIASES } from '../types';
@@ -28,23 +29,20 @@ import {
 } from './kit';
 import { createLadder } from '../timeline/ladder';
 import { TIER_SHADOW_RES } from '../quality';
+import {
+  AZ_0, ELEV_0, SHADOW_BIAS, SHADOW_NORMAL_BIAS, SUN_COLOR, SUN_INTENSITY, sunDirection,
+} from '../camera/light';
 
-/** DESIGN §1.6's T 0 row: azimuth −18.0°, elevation 10.0°. No drift in the stub. */
-export const SUN_T0 = { azDeg: -18.0, elevDeg: 10.0 } as const;
-/** DESIGN §1.6: `#FFFDF6` at intensity 1.0, and there is NO ambient term. */
-export const SUN_COLOR = 0xfffdf6;
-export const SUN_INTENSITY = 1.0;
-/** DESIGN §1.6's shadow bias pair. */
-export const SHADOW_BIAS = -0.0004;
-export const SHADOW_NORMAL_BIAS = 0.02;
-
-/** DESIGN §1.6's convention: azimuth = `atan2(x, −z)` of the direction TOWARD the sun. */
-export function sunDirection(azDeg: number, elevDeg: number): THREE.Vector3 {
-  const az = (azDeg * Math.PI) / 180;
-  const el = (elevDeg * Math.PI) / 180;
-  const h = Math.cos(el);
-  return new THREE.Vector3(h * Math.sin(az), Math.sin(el), -h * Math.cos(az)).normalize();
-}
+/**
+ * The T 0 sun, READ from `camera/light.ts` (ERRATA 2026-12-04 18:10, kitC4 sun: "every stale sun
+ * copy … reads light.ts's sunAt / AZ_0 / ELEV_0"). It was a hand copy of §1.6's first table row,
+ * az −18° / elev 10°, which ERRATA 01:13 re-ruled to az −15.4° / elev 8.2°; the stub kept the old
+ * numbers. No drift in the stub.
+ */
+export const SUN_T0 = { azDeg: AZ_0, elevDeg: ELEV_0 } as const;
+// The light rig's own constants and its `sunDirection` (§1.6's `atan2(x, −z)` convention), re-
+// exported under the names the stub has always published, so `@/stage/stub` consumers keep working.
+export { SHADOW_BIAS, SHADOW_NORMAL_BIAS, SUN_COLOR, SUN_INTENSITY, sunDirection };
 
 /** DESIGN §1.3: the ground is a 600 × 600 plane. */
 export const GROUND_SIZE = 600;

@@ -7,7 +7,8 @@
  *         uBite 0.74, NO cast shadow. Rises T 21.0–22.2, folds flat again T 27.0–27.6
  * Face    `printInk` with PAPER dot-matrix digits — 490 instanced dots, r 0.06
  * Row 1   `SOL-PERP  {mark}`              glyph h 1.00
- * Row 2   `PHOENIX MARK · SLOT {slot}`    glyph h 0.35
+ * Row 2   `PHOENIX MARK · SLOT {slot}`    glyph h 0.35 — `EXAMPLE · ENTRY MARK` on the example
+ *         call's data (ERRATA 2026-12-04 18:15; `setData`, kit/example.ts)
  * Table   5 × 7. `.` is ONE dot at column 3, row 7 (the baseline row); `:` is dots at
  *         column 3, rows 3 and 6. The board never prints `%`. Those two rows are its
  *         ONLY content, and there are no logos
@@ -30,6 +31,10 @@
  * from the pitch: at a column pitch of 0.0905 m a dot of r 0.06 is 0.12 m across and the
  * dots in a word merge into a bar, so r is `0.42 × min(pitch)` and §1.3's 0.06 is read as a
  * cap. `metrics()` reports every derived figure for the record.
+ *
+ * Row 2 is fitted to §1.3's 29 glyphs, not to its own length (`ROW2_PITCH_GLYPHS`): a shorter
+ * row keeps the 29-glyph pitch and is centred, so the example's 20-glyph row does not print at a
+ * wider face than the live board's (kit5 polish).
  * ---------------------------------------------------------------------------------------
  *
  * The 0.15 s per-dot re-burn of §4.7 ("the changed dots re-burn") is NOT implemented: the
@@ -56,8 +61,9 @@
  */
 import * as THREE from 'three';
 import { BITE, GRAIN, createInkPaperMaterial } from '../materials/InkPaperMaterial';
-import type { BoardProp, CreateBoard, Mats } from '../types';
-import { PaperLines, at, mergeParts, tabGeometry, tabLines, TAB_T } from './gate';
+import type { BoardProp, CreateBoard, IntroData, Mats } from '../types';
+import { EXAMPLE_MARK_LINE, isExampleData } from './example';
+import { PaperLines, at, fadingPaperLineMaterial, mergeParts, tabGeometry, tabLines, TAB_T } from './gate';
 
 export const BOARD_Z = 28.8;
 export const PANEL_W = 9.0;
@@ -72,6 +78,13 @@ export const CARD_T = 0.04;
 /** DESIGN §1.3's two glyph heights. */
 export const ROW1_GLYPH_H = 1.0;
 export const ROW2_GLYPH_H = 0.35;
+/**
+ * Row 2's pitch is the one §1.3's own row sets: `PHOENIX MARK · SLOT {slot}` with a 9-digit slot
+ * is 29 glyphs fitted to TYPE_W. A shorter row 2 (the example's `EXAMPLE · ENTRY MARK`, 20 glyphs)
+ * keeps that pitch and is centred, instead of being stretched 45 % wider than every live board
+ * (kit5 polish, verifier visual note "board row 2 pitch"). A longer one is fitted to TYPE_W.
+ */
+export const ROW2_PITCH_GLYPHS = 29;
 /** DESIGN §1.3: dot radius, read as a cap — see the header. */
 export const DOT_R_MAX = 0.06;
 /** The type area: the 9.0 m panel less a 0.2 m margin each side. */
@@ -123,6 +136,8 @@ const FONT: Record<string, readonly string[]> = {
   S: ['.####', '#....', '#....', '.###.', '....#', '....#', '####.'],
   T: ['#####', '..#..', '..#..', '..#..', '..#..', '..#..', '..#..'],
   X: ['#...#', '#...#', '.#.#.', '..#..', '.#.#.', '#...#', '#...#'],
+  // ERRATA 2026-12-04 18:15's `EXAMPLE · ENTRY MARK` is the only row with a Y.
+  Y: ['#...#', '#...#', '.#.#.', '..#..', '..#..', '..#..', '..#..'],
   '0': ['.###.', '#...#', '#..##', '#.#.#', '##..#', '#...#', '.###.'],
   '1': ['..#..', '.##..', '..#..', '..#..', '..#..', '..#..', '.###.'],
   '2': ['.###.', '#...#', '....#', '...#.', '..#..', '.#...', '#####'],
@@ -150,12 +165,29 @@ const ADVANCE_UNITS = COLS + 1;
 const DOT_CAPACITY = 60 * COLS * ROWS;
 
 export interface KitBBoardProp extends BoardProp {
+  /**
+   * Both rows from one payload (`pushData` routes `world.setData` here). On the example call's
+   * data (kit/example.ts `isExampleData`) row 2 is `EXAMPLE · ENTRY MARK`, never `PHOENIX MARK ·
+   * SLOT <live slot>` under the example's price (ERRATA 2026-12-04 18:15); on live data it is
+   * §1.3's row. The frozen `setText(mark, slot)` keeps whichever the last `setData` chose.
+   */
+  setData(d: IntroData): void;
+  /** True while row 2 is the example's line. */
+  readonly example: boolean;
+  /**
+   * The flat card's presence, 0 → 1, as an ordered dither on the card and its cut lines (ERRATA
+   * 2026-12-04 14:55: the flat board fades in over T 20.7 → 21.0). The standing board ignores it.
+   */
+  setFade(k: number): void;
+  readonly fade: number;
   /** Every derived figure of the header, plus the live dot count and text. */
   metrics(): {
     row1: string; row2: string;
     dots: number; unknown: string[];
     row1Pitch: number; row1DotR: number; row1Width: number;
     row2Pitch: number; row2DotR: number; row2Width: number;
+    /** Row 2's left edge, in panel-local x: `-row2Width / 2`, centred (kit5 polish). */
+    row2X0: number;
   };
   state(): {
     raise: number; lock: number; flat: boolean; solidVisible: boolean; cardVisible: boolean; hingeDeg: number;
@@ -185,8 +217,9 @@ export const createBoard = ((m: Mats): KitBBoardProp => {
   card.name = 'board.card';
   hinge.add(card);
 
-  // RULED 2026-12-03 (ERRATA): the flat board is `BITE.diecut` 0.74.
-  const cardMat = m.make({ lit: CARD_LIT, bite: BITE.diecut, grain: GRAIN.paper });
+  // RULED 2026-12-03 (ERRATA): the flat board is `BITE.diecut` 0.74. Its OWN material (kit5): the
+  // cached `m.make` one is the gate card's too, and each card fades in at its own T (`setFade`).
+  const cardMat = createInkPaperMaterial({ lit: CARD_LIT, bite: BITE.diecut, grain: GRAIN.paper });
   const dotMat = m.make({ lit: CARD_LIT, bite: BITE.paper, grain: GRAIN.paper });
   /**
    * The standing board's ONE material: white `uLit` × a paper per vertex. Made directly rather
@@ -290,7 +323,8 @@ export const createBoard = ((m: Mats): KitBBoardProp => {
   // On the card's UP face, local −z under the hinge's +90° (kitB4 polish: was local +z, underneath).
   const zUp = -CARD_T - 0.001;
   for (const x of [-POST_X, POST_X]) CL.dash([x - POST_W / 2, 0.02, zUp], [x + POST_W / 2, 0.02, zUp], [0, 0, -1], 0.1, 0.07);
-  const cardLines = CL.build('board.outline.card');
+  const cardLineMat = fadingPaperLineMaterial();
+  const cardLines = CL.build('board.outline.card', cardLineMat);
   card.add(cardLines);
 
   // ---- the dot matrix ------------------------------------------------------------------
@@ -304,16 +338,18 @@ export const createBoard = ((m: Mats): KitBBoardProp => {
   dots.count = 0;
   solid.add(dots);
 
-  interface RowMetrics { pitch: number; dotR: number; width: number }
+  interface RowMetrics { pitch: number; dotR: number; width: number; x0: number }
   // The absent-data state, in the only dashes a 5 × 7 dot table HAS. §5.8's `———,———,———`
   // is an em-dash string and the board's table defines no em dash and no comma (§1.3: those
   // two rows "are its only content"), so the hyphen cell stands in until `setText` lands.
   let row1Text = 'SOL-PERP  ---.--';
   let row2Text = 'PHOENIX MARK · SLOT ---------';
+  /** ERRATA 18:15: row 2 says it is the example while the world shows the example call. */
+  let example = false;
   let dotCount = 0;
   let unknown: string[] = [];
-  let r1: RowMetrics = { pitch: 0, dotR: 0, width: 0 };
-  let r2: RowMetrics = { pitch: 0, dotR: 0, width: 0 };
+  let r1: RowMetrics = { pitch: 0, dotR: 0, width: 0, x0: 0 };
+  let r2: RowMetrics = { pitch: 0, dotR: 0, width: 0, x0: 0 };
   /** Row 1's price span, in panel-local x, so the lock bracket knows what to bracket. */
   let priceSpan: [number, number] = [0, 0];
 
@@ -323,13 +359,18 @@ export const createBoard = ((m: Mats): KitBBoardProp => {
   const _p = new THREE.Vector3();
 
   /** Lay one row out and write its lit dots into the instance buffer from `at`. */
-  function layRow(text: string, glyphH: number, cy: number, at: number): { next: number; metrics: RowMetrics } {
+  function layRow(
+    text: string, glyphH: number, cy: number, at: number, pitchGlyphs = 0,
+  ): { next: number; metrics: RowMetrics } {
     const n = text.length;
     const units = ADVANCE_UNITS * n - 1;          // no trailing letterspace
-    const colPitch = units > 0 ? TYPE_W / units : 0;
+    // The pitch is fitted to `max(n, pitchGlyphs)` glyphs; a shorter line keeps that pitch and
+    // is centred (row 2: ROW2_PITCH_GLYPHS, see the header). Row 1 passes 0: fitted and flush left.
+    const fitUnits = ADVANCE_UNITS * Math.max(n, pitchGlyphs) - 1;
+    const colPitch = fitUnits > 0 ? TYPE_W / fitUnits : 0;
     const rowPitch = glyphH / (ROWS - 1);
     const dotR = Math.min(DOT_R_MAX, 0.42 * Math.min(colPitch, rowPitch));
-    const x0 = -TYPE_W / 2;
+    const x0 = pitchGlyphs > 0 ? -(units * colPitch) / 2 : -TYPE_W / 2;
     let i = at;
     for (let c = 0; c < n; c += 1) {
       const glyph = FONT[text[c]];
@@ -351,7 +392,7 @@ export const createBoard = ((m: Mats): KitBBoardProp => {
         }
       }
     }
-    return { next: i, metrics: { pitch: colPitch, dotR, width: units * colPitch } };
+    return { next: i, metrics: { pitch: colPitch, dotR, width: units * colPitch, x0 } };
   }
 
   function layout(): void {
@@ -362,7 +403,7 @@ export const createBoard = ((m: Mats): KitBBoardProp => {
     const r1cy = PANEL_CY + 0.30;
     const r2cy = PANEL_CY - 0.62;
     const a = layRow(row1Text, ROW1_GLYPH_H, r1cy, 0);
-    const b = layRow(row2Text, ROW2_GLYPH_H, r2cy, a.next);
+    const b = layRow(row2Text, ROW2_GLYPH_H, r2cy, a.next, ROW2_PITCH_GLYPHS);
     r1 = a.metrics;
     r2 = b.metrics;
     dotCount = b.next;
@@ -440,16 +481,29 @@ export const createBoard = ((m: Mats): KitBBoardProp => {
   layout();
   setRaise(0);
 
+  let fade = 1;
   const prop: KitBBoardProp = {
     root,
     anchors: { center, L, R, plumbTop },
     outlines: solidLines,
     setRaise,
+    setFade(k: number) {
+      fade = THREE.MathUtils.clamp(Number.isFinite(k) ? k : 1, 0, 1);
+      cardMat.uniforms.uDither.value = fade;
+      cardLineMat.uniforms.uFade.value = fade;
+    },
+    get fade() { return fade; },
     setText(mark: string, slot: string) {
       row1Text = `SOL-PERP  ${mark}`;
-      row2Text = `PHOENIX MARK · SLOT ${slot}`;
+      row2Text = example ? EXAMPLE_MARK_LINE : `PHOENIX MARK · SLOT ${slot}`;
       layout();
     },
+    setData(d: IntroData) {
+      example = isExampleData(d);
+      // The 5 × 7 table has no comma: the slot goes in ungrouped.
+      prop.setText(d.solMark.toFixed(2), String(d.slot));
+    },
+    get example() { return example; },
     setLock(k: number) {
       lock = THREE.MathUtils.clamp(k, 0, 1);
       applyLock();
@@ -458,7 +512,7 @@ export const createBoard = ((m: Mats): KitBBoardProp => {
       return {
         row1: row1Text, row2: row2Text, dots: dotCount, unknown: [...unknown],
         row1Pitch: r1.pitch, row1DotR: r1.dotR, row1Width: r1.width,
-        row2Pitch: r2.pitch, row2DotR: r2.dotR, row2Width: r2.width,
+        row2Pitch: r2.pitch, row2DotR: r2.dotR, row2Width: r2.width, row2X0: r2.x0,
       };
     },
     state() {
@@ -478,6 +532,8 @@ export const createBoard = ((m: Mats): KitBBoardProp => {
       dots.dispose();
       solidLines.geometry.dispose();
       cardLines.geometry.dispose();
+      cardMat.dispose();
+      cardLineMat.dispose();
       root.clear();
     },
   };

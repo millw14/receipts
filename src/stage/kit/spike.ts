@@ -768,10 +768,18 @@ export const createSpike = ((m: Mats, names: string[], seed: number): KitBSpikeP
    * every block past the 24.5 m clamp, applied here to a prop 92 m down the road).
    */
   const slipPrintFront = { value: 1 };
+  /*
+   * NO STIPPLE on the slips (ERRATA 2026-12-04 18:10, mat4 small items (1)). §1.7's shadow-edge
+   * stipple is a pale-on-ink speckle; on 25 small, steeply lit slips at K7 it read as white
+   * stipple scattered over the stack (mat4's specks.mjs counted it). The slips neither cast nor
+   * receive (below), so the stipple had no shadow edge to dress, only terminators. A uniform
+   * (`uStippleOn`), not a define: still the one InkPaper program.
+   */
   const slipMat = m.make({
     lit: STUB_LIT,
     bite: BITE.diecut,
     grain: GRAIN.paper,
+    stipple: false,
     decal: { map: atlas.texture, printFront: slipPrintFront, s0: -1, s1: 0 },
   });
   const slipMesh = new THREE.Mesh(slipGeo, slipMat);

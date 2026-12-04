@@ -62,7 +62,9 @@ import {
 } from '@/stage/materials/InkPaperMaterial';
 import { setLineResolution } from '@/stage/materials/EdgeLines';
 import { ensureCanvasFonts } from '@/stage/textures/canvasText';
-import { EASE } from '@/design/tokens';
+import {
+  SHADOW_BIAS, SHADOW_NORMAL_BIAS, SUN_COLOR, SUN_INTENSITY, sunAt,
+} from '@/stage/camera/light';
 import { createPrinterKit } from '@/stage/kit/printer';
 import type { PrinterKit } from '@/stage/kit/printer';
 import { createTapeKit, printFrontAt } from '@/stage/kit/tape';
@@ -70,6 +72,7 @@ import type { TapeKit } from '@/stage/kit/tape';
 import { createPrintBlocksKit, TICK_COUNT } from '@/stage/kit/printBlocks';
 import type { PrintBlocksKit } from '@/stage/kit/printBlocks';
 import { createDeskKit } from '@/stage/kit/desk';
+import { isExampleData } from '@/stage/kit/example';
 import type { DeskKit } from '@/stage/kit/desk';
 import { tickWindow } from '@/stage/timeline/chapters';
 import type { WorldOpts } from './test';
@@ -79,13 +82,6 @@ const GROUND_SIZE = 600;
 /** DESIGN §1.3's ground row: lit `#BDB5AE`, bite 0.90. The dot grid is `road`'s, not mine. */
 const GROUND_LIT = 0xbdb5ae;
 
-/** DESIGN §1.6: sun `#FFFDF6` at intensity 1.0, and there is no ambient term. */
-const SUN_COLOR = 0xfffdf6;
-const SUN_INTENSITY = 1.0;
-const SHADOW_BIAS = -0.0004;
-const SHADOW_NORMAL_BIAS = 0.02;
-/** §1.6's one drift segment: T 2.4 → 34.0, az −18 → −137, elev 10 → 37, on `--r-ease-drift`. */
-const DRIFT = { t0: 2.4, t1: 34.0, az0: -18.0, az1: -137.0, el0: 10.0, el1: 37.0 } as const;
 
 /** DESIGN §1.4's reveal table: the four past-clamp windows, in path-seconds. */
 const REVEAL = {
@@ -103,38 +99,13 @@ const REVEAL = {
  */
 
 /**
- * `--r-ease-drift` = `cubic-bezier(.17, 0, .95, 1)`, evaluated. The array is imported from
- * `tokens.ts` (owner `found`) rather than retyped, per rule 2's "import them; never copy".
- *
- * Newton on x, then the y polynomial — eight iterations is past convergence for this curve and
- * cheap at one call per `setTime`. A GSAP `CustomEase` would be the production answer, but
- * `src/intro/eases.ts` is `road`'s file and the only one allowed to register one.
+ * The sun is `camera/light.ts`'s, the one RoadWorld lights the intro with (ERRATA 2026-12-04
+ * 18:10, kitC4 sun: "every stale sun copy … reads light.ts's sunAt / AZ_0 / ELEV_0"). This file
+ * used to carry its own §1.6 segment (az −18 → −137, elev 10 → 37) and its own `--r-ease-drift`
+ * evaluation; ERRATA 01:13 re-ruled the T 0 sun to az −15.4° / elev 8.2° and pinned the azimuth
+ * across K3, and the copy kept the old numbers. Re-exported so the harness's old import works.
  */
-function bezierAt(u: number): number {
-  const [x1, y1, x2, y2] = EASE.drift;
-  const cx = (t: number) => 3 * (1 - t) * (1 - t) * t * x1 + 3 * (1 - t) * t * t * x2 + t * t * t;
-  const cy = (t: number) => 3 * (1 - t) * (1 - t) * t * y1 + 3 * (1 - t) * t * t * y2 + t * t * t;
-  const dx = (t: number) =>
-    3 * x1 * (1 - 4 * t + 3 * t * t) + 3 * x2 * (2 * t - 3 * t * t) + 3 * t * t;
-  let t = u;
-  for (let i = 0; i < 8; i += 1) {
-    const d = dx(t);
-    if (Math.abs(d) < 1e-6) break;
-    t -= (cx(t) - u) / d;
-    t = Math.min(Math.max(t, 0), 1);
-  }
-  return cy(t);
-}
-
-/** The sun's azimuth and elevation at path-time `T`, from §1.6's segment. */
-export function sunAt(T: number): { azDeg: number; elevDeg: number } {
-  const u = Math.min(Math.max((T - DRIFT.t0) / (DRIFT.t1 - DRIFT.t0), 0), 1);
-  const k = bezierAt(u);
-  return {
-    azDeg: DRIFT.az0 + (DRIFT.az1 - DRIFT.az0) * k,
-    elevDeg: DRIFT.el0 + (DRIFT.el1 - DRIFT.el0) * k,
-  };
-}
+export { sunAt };
 
 const ramp = (T: number, win: readonly [number, number]): number =>
   Math.min(Math.max((T - win[0]) / (win[1] - win[0]), 0), 1);
@@ -365,7 +336,7 @@ export default async function createWorld(opts: WorldOpts): Promise<World> {
         blocks = createPrintBlocksKit(mats, tape, ctx.story, ctx.data);
         register(blocks);
       }
-      desk.setStory(ctx.story.tp, ctx.story.sl, ctx.data.solMark);
+      desk.setStory(ctx.story.tp, ctx.story.sl, ctx.data.solMark, isExampleData(ctx.data));
       registerAliases();
       if (!q.glow) killGlow(scene);
       ctx.registry.add('PRINTER', Promise.resolve('printer'));
