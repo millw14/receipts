@@ -319,7 +319,10 @@ export function Receipt({
               {settled ? "Outcome" : "Status"}
             </span>
             {stamp && !pending ? (
-              <Stamp spec={stamp} size={settled ? 28 : 22} rotate={angle} delay={stampDelay} />
+              // 22 px in both states: the `sm` form's speckle-sm mask keeps the
+              // letters whole, where the full mask ate a 28 px stamp to noise
+              // (checker, ERRATA 2026-12-03 19:00 polish round).
+              <Stamp spec={stamp} size={22} rotate={angle} delay={stampDelay} />
             ) : (
               <span className="rc-zone-wait">Awaiting the mark</span>
             )}

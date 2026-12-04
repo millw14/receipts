@@ -53,7 +53,9 @@ function WinBar({ rate }: { rate: number | null }) {
  * consecutive same-sign results newest-first (a flat result is a non-win), and
  * the result that ended the run is by construction the other sign. So the last
  * `min(|streak|, 10)` results are known, plus that one, and anything older is
- * printed as a plain dot — settled, outcome not on this board — never guessed.
+ * printed as a hollow ring at 40 % ink — settled, outcome not on this board —
+ * never guessed and never filled; a slot with no call yet stays blank. Only a
+ * real outcome carries ink.
  */
 type Mark = "w" | "l" | "u" | "n";
 function lastTen(s: CallerStats): Mark[] {
@@ -210,14 +212,42 @@ export function LeaderTable({ limit, showSorts = true, minSettled = 0 }: { limit
   if (error && !data) {
     body = <ErrorVoid message={`Couldn't load the leaderboard: ${error.message}`} onRetry={() => void refresh()} />;
   } else if (loading) {
-    body = <LoadingSlot variant="rows" count={rail ? limit : 5} label="Loading the leaderboard" />;
+    body = (
+      <>
+        {/* The full board holds the deal's place while it loads: three blank
+            slips at the dealt angles, still, so the table does not jump down
+            by a card's height when the top three land. */}
+        {limit == null && (
+          <ol className="lb-deal lb-deal--skel" aria-hidden="true">
+            {[1, 2, 3].map((n) => (
+              <li key={n} data-rank={n}>
+                <div className="r-skel-card lb-skel-card">
+                  <span className="r-skel-bar" data-w="m" />
+                  <span className="r-skel-bar" data-h="big" />
+                  <span className="r-skel-bar" data-w="s" />
+                  <span className="r-skel-rule" />
+                  <span className="r-skel-bar" data-w="l" />
+                  <span className="r-skel-bar" data-w="l" />
+                  <span className="r-skel-bar" data-w="m" />
+                  <span className="r-skel-bar" data-w="l" />
+                  <span className="r-skel-bar" data-w="m" />
+                  <span className="r-skel-rule" />
+                  <span className="r-skel-bar" data-w="l" />
+                </div>
+              </li>
+            ))}
+          </ol>
+        )}
+        <LoadingSlot variant="rows" count={rail ? limit : 5} label="Loading the leaderboard" />
+      </>
+    );
   } else if (rail) {
     body = (
       <div className="lb-sheet">
         <ol className="lb-list">
           {rows.length === 0 ? (
             <li className="lb-li lb-li--empty">
-              <Empty />
+              <Empty plain />
             </li>
           ) : (
             rows.map((s, i) => (
@@ -338,7 +368,13 @@ export function LeaderTable({ limit, showSorts = true, minSettled = 0 }: { limit
   );
 }
 
-function Empty() {
+/**
+ * The one empty row (§8.4). The rail's copy is plain text: on an empty /app the
+ * tape's own empty receipt carries the one "Post a call", and the rail's card
+ * sits right under this row, so a third link here would only repeat them.
+ */
+function Empty({ plain = false }: { plain?: boolean }) {
+  if (plain) return <p className="lb-empty lb-empty--plain">No settled calls yet.</p>;
   return (
     <Link href="/new" className="lb-empty">
       No settled calls yet. Be the first.

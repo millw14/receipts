@@ -107,7 +107,7 @@ export function Tape({ idx = "{T}", caller, title = "The tape" }: { idx?: string
                   <th scope="col" data-num>
                     Now / exit
                   </th>
-                  <th scope="col" data-num>
+                  <th scope="col" data-num className="fl-pnl">
                     PnL
                   </th>
                   <th scope="col">Status</th>

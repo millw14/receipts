@@ -91,7 +91,7 @@ export function CallRow({ call: c, now }: { call: CallView; now: number | null }
       <td data-num>
         <PriceNum p={at} size={12} />
       </td>
-      <td data-num>
+      <td data-num className="fl-pnl">
         <PctNum x={ret} size={18} />
       </td>
       <td>

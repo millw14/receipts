@@ -104,6 +104,19 @@
   width: 13px;
   height: 13px;
 }
+/* The 44 px touch floor (ERRATA 2026-12-03 19:14): the drawn cell stays 28 px
+   and a measured ::after takes the hit area to 44, as `.chip` does beside it.
+   Horizontal inset 0, so the two cells' hit areas meet and never overlap. */
+@media (pointer: coarse) {
+  .feed-views button {
+    position: relative;
+  }
+  .feed-views button::after {
+    content: "";
+    position: absolute;
+    inset: -8px 0;
+  }
+}
 
 @media (max-width: 767.98px) {
   .feed-aside {
@@ -390,6 +403,8 @@
   mask-image: var(--r-speckle-sm);
   -webkit-mask-size: 180px 180px;
   mask-size: 180px 180px;
+  /* ink, not a control: a tap on it opens the row's receipt like the rest */
+  pointer-events: none;
 }
 .fl-table .rc-side {
   font-family: var(--r-ff-mono), ui-monospace, monospace;
@@ -409,6 +424,35 @@
   letter-spacing: 0.1em;
   text-transform: uppercase;
   color: var(--r-ink-3);
+}
+
+/* Narrow: the PnL column is pinned to the sheet's right edge, so the number
+   that matters is on screen from the first frame and the rest of the row
+   slides UNDER it — a hairline and a short fold shadow on its left edge read
+   as one ply lying over another, which is the scroll cue. Its paper is opaque
+   and follows the row's own band and hover tones. Status and Copies arrive as
+   the row scrolls, and the pin lets go at the end so both are reachable. The
+   cell holds no control, so it passes clicks through to the row's link. */
+@media (max-width: 767.98px) {
+  .fl-table .fl-pnl {
+    position: sticky;
+    right: 0;
+    z-index: 2;
+    padding-left: 18px;
+    pointer-events: none;
+    background-color: var(--r-paper-hi);
+    box-shadow:
+      inset 1px 0 0 var(--r-hair-2),
+      -10px 0 12px -10px rgb(34 29 43 / 0.28);
+  }
+  .fl-row:nth-child(6n + 4) .fl-pnl,
+  .fl-row:nth-child(6n + 5) .fl-pnl,
+  .fl-row:nth-child(6n + 6) .fl-pnl {
+    background-color: color-mix(in srgb, var(--r-paper-lo) 60%, var(--r-paper-hi));
+  }
+  .fl-row:hover .fl-pnl {
+    background-color: color-mix(in srgb, var(--r-hi) 26%, var(--r-paper-hi));
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

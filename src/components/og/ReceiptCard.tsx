@@ -6,7 +6,8 @@
 // one print ink, green and red only for direction and outcome, DEMO / SPECIMEN
 // in violet at overprint strength (ERRATA 2026-12-04 03:54). EVERY numeral goes
 // through `splitDotoNum` (§7.13): Doto runs for the digits, the decimal point
-// as a 0.16 em square whose bottom sits on the baseline, units in Martian.
+// as one Doto dot whose bottom sits on the baseline (ERRATA 2026-12-03 18:57),
+// units in Martian.
 
 import type { ReactNode } from "react";
 import type { DotoRun } from "@/design/DotoNum";
@@ -100,9 +101,37 @@ const pctRuns = (x: number | null, size: number) => runsOf(x === 0 ? "0.00%" : f
 /** = splitDotoNum(n, { frac: 0, group: |n| >= 1000 }) */
 const intRuns = (n: number | null, size = 15) => runsOf(fmtInt(n), size);
 
+/*
+ * One Doto dot (ERRATA 2026-12-03 18:57): the point is a square the size of a
+ * rendered Doto dot at this size, not the 0.16 em pitch-derived blot. paper.css
+ * measures the dot as 0.080 + (wght − 760) / 15000 em, which is 0.076 em at the
+ * cards' static Doto 700 — 7.3 px at 96 px, where the card's own digits measure
+ * 7 × 7 px dots. Margins are §7.13's `0 .10em`, as on the web `.r-dp`.
+ */
+const DOT_EM = 0.08 + (700 - 760) / 15000;
+/*
+ * Where the baseline sits. Satori gives a text node no baseline of its own, so
+ * `alignItems: "baseline"` silently aligned box BOTTOMS: the old point hung its
+ * whole height below the digits and "+1.00%" read "+1,00%". The row now aligns
+ * bottoms on purpose (`flex-end`) and lifts each substituted run by measured
+ * distances, read off the rendered 96 px card (app23 polish):
+ *   - Doto's bottom dot row sits 0.150 em above its `lineHeight: 1` box bottom
+ *     (a 0.150 em lift put a 7 px square flush with the digits' bottom dots);
+ *   - the baseline sits just under that row: Doto's bottom row stands
+ *     0.05 em − dot / 2 = 0.012 em above the baseline (paper.css `.r-dp`), so
+ *     the point's bottom edge, like the web `.r-dp`'s, IS the baseline (on the
+ *     96 px card it lands 1 px below the digits' bottom dots, as on the web);
+ *   - Martian's baseline sits 0.10 em above its own box bottom (paper.css
+ *     `--r-bl-mono: .8em`), so a 0.62 em unit lifts 0.150 − 0.062 = 0.088 em to
+ *     stand on the digits' line instead of 0.09 em below it.
+ */
+const DOTO_ROW = 0.15;
+const DOTO_BASE = DOTO_ROW - (0.05 - DOT_EM / 2);
+const UNIT_LIFT = DOTO_ROW - 0.1 * 0.62;
+
 /**
  * A numeral, printed from its runs. At 18 px and up the digits are Doto and the
- * point is the substituted square; below 18 px the whole string is Martian
+ * point is the substituted dot; below 18 px the whole string is Martian
  * (§7.13's glyph policy), exactly as `DotoNum` renders it on the web.
  */
 function Num({ runs, size, color, weight = 700 }: { runs: DotoRun[]; size: number; color: string; weight?: OgWeight }) {
@@ -111,19 +140,41 @@ function Num({ runs, size, color, weight = 700 }: { runs: DotoRun[]; size: numbe
       <span style={{ fontFamily: OG_FACE.mono, fontSize: size, color, fontWeight: 500 }}>{joinRuns(runs)}</span>
     );
   }
-  const dp = Math.round(0.16 * size * 10) / 10;
+  const dp = Math.round(DOT_EM * size * 10) / 10;
+  const base = DOTO_BASE * size;
   return (
-    <div style={{ display: "flex", alignItems: "baseline", color, lineHeight: 1 }}>
+    <div style={{ display: "flex", alignItems: "flex-end", color, lineHeight: 1 }}>
       {runs.map((r, i) => {
         if (r.t === "dp") {
-          return <div key={i} style={{ display: "flex", width: dp, height: dp, margin: `0 ${0.05 * size}px`, background: color }} />;
+          return (
+            <div
+              key={i}
+              style={{ display: "flex", width: dp, height: dp, margin: `0 ${0.1 * size}px ${base}px`, background: color }}
+            />
+          );
         }
         if (r.t === "dash") {
-          return <div key={i} style={{ display: "flex", width: 0.6 * size, height: 0.08 * size, marginBottom: 0.31 * size, background: color }} />;
+          // §7.13's absent digit: a 0.08 em rule in the middle dot row, .31 em up.
+          return (
+            <div
+              key={i}
+              style={{ display: "flex", width: 0.6 * size, height: 0.08 * size, marginBottom: base + 0.31 * size, background: color }}
+            />
+          );
         }
         if (r.t === "mono") {
           return (
-            <span key={i} style={{ fontFamily: OG_FACE.mono, fontWeight: 500, fontSize: 0.62 * size, marginLeft: 0.08 * size }}>
+            <span
+              key={i}
+              style={{
+                fontFamily: OG_FACE.mono,
+                fontWeight: 500,
+                fontSize: 0.62 * size,
+                lineHeight: 1,
+                marginLeft: 0.08 * size,
+                marginBottom: UNIT_LIFT * size,
+              }}
+            >
               {r.s}
             </span>
           );

@@ -292,6 +292,15 @@
   text-transform: uppercase;
   color: var(--rc-ink-3);
 }
+/* The zone stamp's sub-line clears the stamp's bottom rule by 4 px at its CAP
+   TOPS (ERRATA 2026-12-03 19:00: a stamp's ink and border box clear live
+   type). paper.css puts the sub-line's BASELINE 4 px under the rule, which
+   drives Martian's 9 px caps about 3 px up into the double rule. This is
+   exactly the margin requested of dsys for `.stamp-sub` (app23 polish
+   request); it is redundant once paper.css carries it, and goes then. */
+.rc-zone .stamp-sub {
+  margin-top: calc(4px + 1cap - 1lh);
+}
 .rc-zone-wait {
   font-size: 11px;
   letter-spacing: 0.12em;

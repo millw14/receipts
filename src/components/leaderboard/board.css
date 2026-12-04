@@ -44,7 +44,7 @@
 .lb-deal > li {
   /* podium order 2 · 1 · 3 on the table; the DOM stays 1 · 2 · 3 */
   order: var(--lb-order, 0);
-  translate: 0 var(--lb-y, 0px);
+  translate: var(--lb-x, 0px) var(--lb-y, 0px);
   rotate: var(--lb-rot, 0deg);
   animation: lb-deal 0.55s var(--r-ease-slam) backwards;
   animation-delay: var(--lb-delay, 0s);
@@ -70,50 +70,57 @@
 @keyframes lb-deal {
   from {
     opacity: 0;
-    translate: 0 calc(var(--lb-y, 0px) - 90px);
+    translate: var(--lb-x, 0px) calc(var(--lb-y, 0px) - 90px);
     rotate: calc(var(--lb-rot, 0deg) * 3 - 6deg);
   }
   60% {
     opacity: 1;
   }
   to {
-    translate: 0 var(--lb-y, 0px);
+    translate: var(--lb-x, 0px) var(--lb-y, 0px);
     rotate: var(--lb-rot, 0deg);
   }
 }
 
-/* Narrow: the three slips sit in rank order on a sideways tape you swipe,
-   at half the angle and none raised. */
+/* Narrow: the three slips are dealt DOWN the page in rank order, each whole on
+   screen, at about half the desktop angle and none raised; ranks 2 and 3 land
+   a few px off the centre line, left then right, as a hand deals them. No
+   sideways tape: a slip that starts off-screen with nothing to say so is a
+   slip nobody reads, and the field's ledger below already scrolls sideways. */
 @container lb (max-width: 759.98px) {
   .lb-deal {
-    /* positioned: the cards' absolute sr-only spans clip with the tape */
-    position: relative;
-    display: flex;
-    /* the grid's center would push rank 1 past the unreachable left edge */
-    justify-content: flex-start;
-    gap: 18px;
-    overflow-x: auto;
-    scroll-snap-type: x mandatory;
-    scroll-padding-inline: 16px;
-    padding: 22px 16px 30px;
-    margin-inline: -16px;
+    grid-template-columns: minmax(0, 320px);
+    gap: 26px;
+    padding: 10px 0 36px;
   }
   .lb-deal > li {
-    flex: 0 0 min(280px, 78%);
-    /* start, not center: the tape opens on rank 1 */
-    scroll-snap-align: start;
     order: 0;
-    translate: none;
   }
   .lb-deal > li[data-rank="1"] {
     --lb-y: 0px;
   }
   .lb-deal > li[data-rank="2"] {
-    --lb-rot: -2.5deg;
+    --lb-rot: -2deg;
+    --lb-x: -6px;
   }
   .lb-deal > li[data-rank="3"] {
-    --lb-rot: 2deg;
+    --lb-rot: 1.5deg;
+    --lb-x: 6px;
   }
+}
+
+/* The deal's place while the board loads (§8.4 loading, app23 polish): three
+   blank slips at the dealt angles and heights, STILL — no throw, no feed-in —
+   so nothing jumps when the real slips replace them. Their height is the real
+   slip's, measured at 1440 (a dealt slip with every row filled). */
+.lb-deal--skel > li {
+  animation: none;
+}
+.lb-deal--skel .lb-skel-card {
+  min-height: 316px;
+  align-content: start;
+  gap: 16px;
+  animation: none;
 }
 
 .lb-card {
@@ -241,22 +248,16 @@
   width: 9px;
   height: 9px;
 }
-/* settled, but older than the run the board reports: a printed dot */
+/* Settled, but older than the run the board reports: a HOLLOW ring at 40 %
+   ink, so it reads as "a call was here" and never as a result. Only real
+   outcomes carry fill. No call yet: the slot stays blank, so a short record
+   reads short instead of padded with marks. */
 .lb-last > i[data-r="u"]::before {
   content: "";
-  width: 3px;
-  height: 3px;
+  width: 5px;
+  height: 5px;
   border-radius: 999px;
-  background: var(--r-ink-3);
-}
-/* no call yet: a blank on the form, a short printed rule at the foot */
-.lb-last > i[data-r="n"]::before {
-  content: "";
-  align-self: end;
-  width: 9px;
-  height: 1px;
-  margin-bottom: 1px;
-  background: var(--r-rule);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--r-ink) 40%, transparent);
 }
 .lb-streak {
   display: inline-flex;
@@ -381,6 +382,15 @@
   width: 16px;
   height: 16px;
 }
+.lb-empty--plain {
+  display: block;
+  margin: 0;
+  font-size: 14px;
+  color: var(--r-ink-2);
+}
+.lb-empty--plain:hover {
+  color: var(--r-ink-2);
+}
 
 /* ── the rail's short board ───────────────────────────────────────────── */
 .lb-list {
@@ -410,11 +420,9 @@
   display: block;
   padding-block: 12px;
 }
-.lb-li:nth-child(6n + 4),
-.lb-li:nth-child(6n + 5),
-.lb-li:nth-child(6n + 6) {
-  background-color: color-mix(in srgb, var(--r-paper-lo) 60%, transparent);
-}
+/* No fanfold bands in the rail: five rows can only ever show the first band
+   (rows 4–5), which reads as a stuck hover, not a rhythm. The board's ledger
+   keeps them. */
 .lb-li > .lb-li-rank {
   grid-area: rank;
   align-self: start;
