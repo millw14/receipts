@@ -1,0 +1,494 @@
+/*
+ * feed/feed.css — the tape (DESIGN §8.2 `feed/Tape.tsx`, `feed/CallCard.tsx`,
+ * ERRATA 2026-12-04 03:56). Owner `app3`.
+ *
+ * Tokens only: every colour, shadow and ease is a `--r-*` token from
+ * `design/tokens.css` / `design/paper.css`. Nothing here is new styling for a
+ * shared primitive; it lays out the feed's own markup.
+ */
+
+/* `feed(10)` (§5.5) for the 0.6 s feed-in: the `ink` curve
+   cubic-bezier(.12,.55,.25,1) sampled at k/10, each tread opening on a riser
+   8 % of the tread wide — the same derivation as paper.css's --r-ease-feed-4/6/8
+   (its n = 4 output reproduces --r-ease-feed-4 to the digit), and as
+   `receipt/Printer.tsx`'s JS `feed(n)`. */
+.feed {
+  --feed-ease-10: linear(
+    0 0%, 0.3841 0.8%, 0.3841 10%, 0.6112 10.8%, 0.6112 20%, 0.7493 20.8%, 0.7493 30%, 0.8395 30.8%,
+    0.8395 40%, 0.9006 40.8%, 0.9006 50%, 0.9424 50.8%, 0.9424 60%, 0.9703 60.8%, 0.9703 70%,
+    0.9878 70.8%, 0.9878 80%, 0.9972 80.8%, 0.9972 90%, 1 90.8%, 1 100%
+  );
+  position: relative;
+  container-type: inline-size;
+  container-name: feed;
+}
+
+/* ── the head ───────────────────────────────────────────────────────────
+   §8.2: the /app section head is Doto at a fixed 56 px, LH .98, wght 820,
+   ROND 0 — the same head as /leaderboard and /new — 44 px below 768. */
+.feed-shead .r-shead-text {
+  font-size: 56px;
+  line-height: 0.98;
+  font-weight: 820;
+}
+@media (max-width: 767.98px) {
+  .feed-shead .r-shead-text {
+    font-size: 44px;
+  }
+}
+
+.feed-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 20px;
+  margin-top: 18px;
+}
+.feed-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+/* The ballpoint aside, at app scale (22 px, §6's caller voice). */
+.feed-aside {
+  --r-fs-hand: 22px;
+  margin-left: auto;
+  padding-right: 4px;
+  white-space: nowrap;
+}
+
+/* Receipts | Ledger — two cells of one ticket, the pressed one inked. */
+.feed-views {
+  display: inline-flex;
+  height: 28px;
+  padding: 0;
+  background: var(--r-paper-hi);
+  box-shadow:
+    inset 0 0 0 1px var(--r-hair-2),
+    var(--r-sh-1);
+}
+.feed-views button {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 100%;
+  padding: 0 12px;
+  font-family: var(--r-ff-mono), ui-monospace, monospace;
+  font-variation-settings: "wdth" 100;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--r-ink-2);
+  background: none;
+  border: 0;
+  cursor: pointer;
+  transition:
+    color 0.2s var(--r-ease-pen),
+    background-color 0.2s var(--r-ease-pen);
+}
+.feed-views button + button {
+  box-shadow: inset 1px 0 0 var(--r-hair-2);
+}
+.feed-views button:hover {
+  color: var(--r-ink);
+}
+.feed-views button[aria-pressed="true"] {
+  color: var(--r-paper-hi);
+  background: var(--r-ink);
+}
+.feed-views button:focus-visible {
+  outline: 2px solid var(--r-ink);
+  outline-offset: 2px;
+}
+.feed-views svg {
+  width: 13px;
+  height: 13px;
+}
+
+@media (max-width: 767.98px) {
+  .feed-aside {
+    order: 3;
+    margin-left: 0;
+    flex-basis: 100%;
+  }
+}
+
+/* ── the slot bar ────────────────────────────────────────────────────────
+   A 6 px `--r-violet-deep` bar with its torn lip (§8.2 "under a 6 px slot
+   bar"), the same bar the loading state scans in — so loading, the empty
+   tape and the printed tape all hang from one slot. */
+.feed-slot {
+  position: relative;
+  height: 6px;
+  margin-top: 22px;
+  background: var(--r-violet-deep);
+}
+.feed-slot::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 100%;
+  height: 4px;
+  background: var(--r-violet-night);
+  -webkit-mask: var(--r-teeth-down) 0 0 / 8px 100% repeat-x;
+  mask: var(--r-teeth-down) 0 0 / 8px 100% repeat-x;
+}
+/* The state primitives bring their own slot (LoadingSlot) or sheet. */
+.feed-state {
+  margin-top: 22px;
+}
+.feed-state > .r-empty,
+.feed-state > .r-void {
+  margin-top: 36px;
+}
+
+/* ── Receipts view: 3 / 2 / 1 columns from the column's own width ───────── */
+.feed-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 40px 28px;
+  padding-top: 26px;
+}
+@container feed (min-width: 520px) {
+  .feed-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@container feed (min-width: 820px) {
+  .feed-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+/* New calls feed out of the slot over 0.6 s on feed(10): the leading edge
+   advances a line at a time while the slip drops clear of the lip. The clip
+   only runs DURING the animation (`backwards` fill), so the settled card keeps
+   its tilt, teeth and shadow unclipped. */
+.feed-in {
+  animation: feed-in 0.6s var(--feed-ease-10) backwards;
+  animation-delay: var(--feed-delay, 0s);
+}
+@keyframes feed-in {
+  from {
+    translate: 0 -26px;
+    clip-path: inset(-12px -12px 100% -12px);
+  }
+  to {
+    translate: 0 0;
+    clip-path: inset(-12px -12px -12px -12px);
+  }
+}
+
+/* ── CallCard ─────────────────────────────────────────────────────────── */
+.cc {
+  position: relative;
+}
+.cc-link {
+  display: block;
+  outline: none;
+}
+.cc-paper {
+  position: relative;
+  rotate: var(--cc-tilt, 0deg);
+  transition:
+    rotate 0.5s var(--r-ease-ink),
+    translate 0.5s var(--r-ease-ink);
+}
+/* The carbon-slip under-ply (§8.2): a `--r-carbon` copy under the slip that
+   slides 4 px out on hover in 0.2 s on `pen`. Same teeth as the slip, so it
+   reads as the second ply of the same roll, not a shadow. */
+.cc-ply {
+  position: absolute;
+  inset: 0;
+  background: var(--r-carbon);
+  translate: 0 0;
+  transition: translate 0.2s var(--r-ease-pen);
+}
+.cc-ply::before,
+.cc-ply::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 8px;
+  background: var(--r-carbon);
+}
+.cc-ply::before {
+  bottom: 100%;
+  -webkit-mask: var(--r-teeth-up) 0 0 / 8px 100% repeat-x;
+  mask: var(--r-teeth-up) 0 0 / 8px 100% repeat-x;
+}
+.cc-ply::after {
+  top: 100%;
+  -webkit-mask: var(--r-teeth-down) 0 0 / 8px 100% repeat-x;
+  mask: var(--r-teeth-down) 0 0 / 8px 100% repeat-x;
+}
+.cc-paper > .rc {
+  position: relative;
+}
+.cc:hover .cc-paper,
+.cc-link:focus-visible .cc-paper {
+  rotate: 0deg;
+  translate: 0 -6px;
+}
+.cc:hover .cc-ply,
+.cc-link:focus-visible .cc-ply {
+  translate: 4px 4px;
+}
+.cc-link:focus-visible .rc {
+  outline: 2px solid var(--r-ink);
+  outline-offset: 10px;
+}
+.cc-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 18px;
+  padding-inline: 2px;
+}
+.cc-who {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--r-ff-mono), ui-monospace, monospace;
+  font-variation-settings: "wdth" 100;
+  font-size: 11px;
+  color: var(--r-ink-2);
+  font-variant-numeric: tabular-nums;
+}
+.cc-who:hover {
+  color: var(--r-ink);
+}
+.cc-who > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ── Ledger view ─────────────────────────────────────────────────────────
+   One ruled sheet. 44 px rows; the fanfold bands (§5.4: three rows on, three
+   off) are painted on the ROWS, so they exist only inside the table and never
+   on the page background (BUILD-PLAN app3 accept). */
+.fl-sheet {
+  margin-top: 26px;
+  background: var(--r-paper-hi);
+  box-shadow:
+    inset 0 0 0 1px var(--r-hair),
+    var(--r-sh-2);
+}
+/* Positioned so the rows' absolute sr-only spans clip with the table. */
+.fl-scroll {
+  position: relative;
+  overflow-x: auto;
+}
+.fl-table {
+  width: 100%;
+  min-width: 860px;
+  border-collapse: collapse;
+  font-family: var(--r-ff-mono), ui-monospace, monospace;
+  font-variation-settings: "wdth" 100;
+  font-size: 12px;
+  color: var(--r-ink-2);
+  font-variant-numeric: tabular-nums;
+  text-align: left;
+}
+.fl-table th {
+  height: 34px;
+  padding: 0 12px;
+  font-size: 10px;
+  font-weight: 400;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--r-ink-3);
+  white-space: nowrap;
+  border-bottom: 1px solid var(--r-ink);
+}
+.fl-table td {
+  height: 44px;
+  padding: 0 12px;
+  white-space: nowrap;
+  vertical-align: middle;
+  background-image: repeating-linear-gradient(90deg, var(--r-rule) 0 3px, transparent 3px 6px);
+  background-size: 100% 1px;
+  background-position: left bottom;
+  background-repeat: no-repeat;
+}
+.fl-table [data-num] {
+  text-align: right;
+}
+.fl-row {
+  position: relative;
+  transition: background-color 0.2s var(--r-ease-pen);
+}
+.fl-row:nth-child(6n + 4),
+.fl-row:nth-child(6n + 5),
+.fl-row:nth-child(6n + 6) {
+  background-color: color-mix(in srgb, var(--r-paper-lo) 60%, transparent);
+}
+.fl-row:hover {
+  background-color: color-mix(in srgb, var(--r-hi) 26%, transparent);
+}
+.fl-time {
+  color: var(--r-ink-3);
+  font-size: 11px;
+}
+.fl-who {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--r-ink-2);
+}
+.fl-who:hover {
+  color: var(--r-ink);
+}
+/* The market link covers the row, so the whole row opens the receipt; the
+   caller link sits above it. */
+.fl-mkt {
+  color: var(--r-ink);
+  outline: none;
+}
+.fl-mkt::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+.fl-mkt:focus-visible::after {
+  outline: 2px solid var(--r-ink);
+  outline-offset: -2px;
+}
+.fl-doto-mkt {
+  font-family: var(--r-ff-doto), ui-monospace, monospace;
+  font-variation-settings: "ROND" 0;
+  font-weight: 850;
+  font-size: 18px;
+  line-height: 1;
+  letter-spacing: 0.02em;
+}
+/* DEMO on a ledger row: violet at overprint strength, struck like a small
+   stamp, never red (ERRATA 03:54) — the receipt view's overprint, row-sized. */
+.fl-demo {
+  display: inline-block;
+  margin-left: 10px;
+  padding: 3px 5px 1px;
+  font-family: var(--r-ff-stencil), Impact, "Arial Narrow", sans-serif;
+  font-weight: 800;
+  font-size: 12px;
+  line-height: 1;
+  letter-spacing: 0.08em;
+  vertical-align: 2px;
+  color: color-mix(in srgb, var(--r-violet) 30%, transparent);
+  border: 2px double currentColor;
+  border-radius: 2px;
+  rotate: -4deg;
+  mix-blend-mode: multiply;
+  -webkit-mask-image: var(--r-speckle-sm);
+  mask-image: var(--r-speckle-sm);
+  -webkit-mask-size: 180px 180px;
+  mask-size: 180px 180px;
+}
+.fl-table .rc-side {
+  font-family: var(--r-ff-mono), ui-monospace, monospace;
+  height: 18px;
+  font-size: 10px;
+}
+.fl-stamp {
+  --r-fs-stamp-sm: 11px;
+  display: inline-block;
+}
+.fl-stamp .stamp.sm {
+  border-width: 2px;
+  padding: 0.22em 0.4em 0.16em;
+}
+.fl-pending {
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--r-ink-3);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .feed-in {
+    animation: none;
+  }
+  .cc-paper,
+  .cc-ply {
+    transition-duration: 0.01ms;
+  }
+}
+
+/* ── the rail's "Post a call" card ───────────────────────────────────────
+   A blank order ticket: `--r-paper-hi`, hair ring, `--r-sh-2`, and a stub
+   below a perforation (§8.0 `.perf` geometry: 1 px dashed rule over punched
+   holes) that carries the one primary button. */
+.pc {
+  position: relative;
+  background: var(--r-paper-hi);
+  box-shadow:
+    inset 0 0 0 1px var(--r-hair),
+    var(--r-sh-2);
+}
+.pc-sheet {
+  padding: 16px 18px 18px;
+}
+.pc-hd {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--r-ink);
+}
+.pc-hd > span:first-child {
+  color: var(--r-ink);
+}
+.pc-doto-title {
+  margin: 16px 0 0;
+  font-family: var(--r-ff-doto), ui-monospace, monospace;
+  font-variation-settings: "ROND" 0;
+  font-weight: 850;
+  font-size: 28px;
+  line-height: 1;
+  color: var(--r-ink);
+}
+.pc-line {
+  margin: 12px 0 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--r-ink-2);
+}
+.pc-aside {
+  --r-fs-hand: 22px;
+  margin: 12px 0 0;
+  text-align: right;
+}
+.pc-stub {
+  position: relative;
+  display: flex;
+  justify-content: flex-end;
+  padding: 18px;
+  background-image:
+    radial-gradient(circle at 0 0, var(--r-paper) 0 4px, transparent 4.5px),
+    radial-gradient(circle at 100% 0, var(--r-paper) 0 4px, transparent 4.5px),
+    repeating-linear-gradient(90deg, var(--r-rule) 0 3px, transparent 3px 6px);
+  background-size:
+    8px 8px,
+    8px 8px,
+    100% 1px;
+  background-position:
+    left top,
+    right top,
+    left top;
+  background-repeat: no-repeat;
+}
+
+/* ── VOID on the tape (ERRATA 2026-12-04 03:54) ───────────────────────────
+ * VOID is a state, not an outcome: one ink, violet at overprint strength
+ * (~30 %), never stamp-red. ui/ErrorVoid still strikes it in `short`; until
+ * app1 changes that at the source (REQUESTS), the tape re-inks its own. */
+.feed .r-void-stamp > .stamp[data-tone] {
+  --r-stamp-tone: color-mix(in srgb, var(--r-violet) 30%, transparent);
+}

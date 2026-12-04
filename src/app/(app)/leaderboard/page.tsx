@@ -1,6 +1,9 @@
 import type { Metadata } from "next";
 import { SITE_OG_IMAGE } from "@/lib/og";
 import { LeaderTable } from "@/components/leaderboard/LeaderTable";
+import { SectionHead } from "@/components/ui/SectionHead";
+import { Hand } from "@/design/Hand";
+import "@/components/leaderboard/board.css";
 
 const description = "Callers ranked by settled, unlevered returns, scored on Phoenix one-minute mark candles.";
 export const metadata: Metadata = {
@@ -9,26 +12,31 @@ export const metadata: Metadata = {
   openGraph: { title: "Leaderboard · Receipts", description, images: [SITE_OG_IMAGE] },
 };
 
+/**
+ * /leaderboard (DESIGN §8.2 "The two unspecified page heads"). Owner `app3`.
+ * `SectionHead` with the `{R}` ring, "Ranked by receipts." in Doto at a fixed
+ * 56 px (44 px below 768), the ballpoint aside, the method paragraphs as they
+ * were, then the board.
+ */
 export default function LeaderboardPage() {
   return (
-    <div className="shell pt-12 lg:pt-16">
-      <div className="mb-12 grid grid-cols-1 gap-6 lg:grid-cols-12">
-        <div className="lg:col-span-7">
-          <p className="label">
-            <span className="label-idx">{"{L}"}</span>&nbsp;&nbsp;Leaderboard
+    <div className="shell pb-28 pt-10 md:pt-12">
+      <header className="lb-page-head">
+        <h1 className="sr-only">Leaderboard</h1>
+        <SectionHead idx="{R}" title="Ranked by receipts." className="lb-shead" />
+        <div className="lb-page-sub">
+          <div className="lb-page-copy">
+            <p>
+              Every number here comes from settled calls: unlevered return from the Phoenix mark at the slot the call
+              landed to the first touch of its target or stop, or the close at expiry.
+            </p>
+            <p className="lb-page-quiet">No self-reported PnL. No screenshots. No deleted tweets.</p>
+          </div>
+          <p className="lb-page-aside">
+            <Hand voice="caller">every call counts. losers too.</Hand>
           </p>
-          <h1 className="mt-5 text-[clamp(44px,6vw,88px)] font-light leading-[0.9] tracking-[-0.05em] text-bone">
-            Ranked by receipts<span className="text-hi">.</span>
-          </h1>
         </div>
-        <div className="space-y-3 self-end text-[14.5px] leading-relaxed text-bone-3 lg:col-span-5">
-          <p>
-            Every number here comes from settled calls: unlevered return from the Phoenix mark at the slot the call
-            landed to the first touch of its target or stop, or the close at expiry.
-          </p>
-          <p className="text-bone-4">No self-reported PnL. No screenshots. No deleted tweets.</p>
-        </div>
-      </div>
+      </header>
       <LeaderTable />
     </div>
   );

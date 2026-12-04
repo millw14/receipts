@@ -1,38 +1,45 @@
 import Link from "next/link";
+import { PostCallCard } from "@/components/feed/PostCallCard";
 import { Tape } from "@/components/feed/Tape";
-import { Hero } from "@/components/home/Hero";
-import { HowItWorks } from "@/components/home/HowItWorks";
-import { Proof } from "@/components/home/Proof";
 import { Ticker } from "@/components/home/Ticker";
 import { LeaderTable } from "@/components/leaderboard/LeaderTable";
-import { SectionHead } from "@/components/ui/SectionHead";
 
+/**
+ * /app — the tape (DESIGN §8.2 "/app's composition", ERRATA 2026-12-04 03:56).
+ * Owner `app3`.
+ *
+ * Top to bottom: `<Tape title="Today's tape." />` — its slot bar, then the
+ * receipt columns — beside the right rail, at >= 1280 px only, which holds
+ * `<Ticker variant="rail" />`, `<LeaderTable limit={5} showSorts={false} />`
+ * and the "Post a call" card. No hero: the intro at `/` carries the pitch, so
+ * `home/Hero`, `home/HowItWorks` and `home/Proof` are unmounted, and there is
+ * no separate leaderboard section below the feed.
+ */
 export default function Home() {
   return (
     // `data-route="app-feed"` is DESIGN §8.1/§8.2's greppable marker for this
     // route: the feed itself is client-rendered, so the proxy acceptance needs
-    // something in the SSR'd markup to assert on. An unstyled block wrapper
-    // changes no geometry.
-    <div data-route="app-feed">
-      <Hero />
-      <Ticker />
-      <Tape />
-      <HowItWorks />
-      <Proof idx="03" />
-      <section className="shell pt-28">
-        <SectionHead
-          idx="04"
-          title="Leaderboard"
-          right={
-            <Link href="/leaderboard" className="hover:text-bone">
-              Full board →
-            </Link>
-          }
-        />
-        <div className="mt-6">
-          <LeaderTable limit={5} showSorts={false} />
-        </div>
-      </section>
+    // something in the SSR'd markup to assert on.
+    <div data-route="app-feed" className="shell pb-28 pt-10 md:pt-12">
+      <h1 className="sr-only">Receipts: the tape</h1>
+      <div className="grid grid-cols-1 gap-x-10 gap-y-14 xl:grid-cols-[minmax(0,1fr)_336px]">
+        <Tape title="Today's tape." />
+        <aside className="hidden xl:flex xl:flex-col xl:gap-10 xl:pt-1" aria-label="Marks, top callers and a new call">
+          <Ticker variant="rail" />
+          <section aria-labelledby="rail-board">
+            <div className="mb-3 flex items-baseline justify-between gap-3 border-b border-r-ink pb-2.5">
+              <h2 id="rail-board" className="label text-r-ink">
+                Leaderboard
+              </h2>
+              <Link href="/leaderboard" className="label hover:text-r-ink">
+                Full board →
+              </Link>
+            </div>
+            <LeaderTable limit={5} showSorts={false} />
+          </section>
+          <PostCallCard />
+        </aside>
+      </div>
     </div>
   );
 }

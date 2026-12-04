@@ -1,20 +1,40 @@
 "use client";
 
-import Link from "next/link";
-import { useState } from "react";
+import { useState, type CSSProperties } from "react";
+import { EmptyReceipt } from "@/components/ui/EmptyReceipt";
+import { ErrorVoid } from "@/components/ui/ErrorVoid";
+import { LoadingSlot } from "@/components/ui/LoadingSlot";
 import { SectionHead } from "@/components/ui/SectionHead";
+import { Glyph as Icon } from "@/design/glyphs/Glyph";
+import { Hand } from "@/design/Hand";
 import { fetchFeed } from "@/lib/client/api";
 import { useApi, useNow } from "@/lib/client/useApi";
 import type { CallView } from "@/lib/types";
-import { CallCard, CallCardSkeleton } from "./CallCard";
+import { CallCard, CallRow } from "./CallCard";
+import "./feed.css";
 
+/**
+ * feed/Tape.tsx — the tape (DESIGN §8.2, ERRATA 2026-12-04 03:56). Owner `app3`.
+ *
+ * The section head in Doto with the ballpoint aside, the ticket-stub filters,
+ * the Receipts | Ledger toggle, then the 6 px slot bar the receipts hang from.
+ * No hero, no market chips: the fetch, the filter keys and their predicates are
+ * exactly as before; `Live` is relabelled `Open` (§8.2) and `Winners` is kept,
+ * because dropping a working filter is not a re-skin.
+ */
 const FILTERS = [
   { key: "all", label: "All" },
-  { key: "live", label: "Live" },
+  { key: "live", label: "Open" },
   { key: "settled", label: "Settled" },
   { key: "winners", label: "Winners" },
 ] as const;
 type FilterKey = (typeof FILTERS)[number]["key"];
+
+const VIEWS = [
+  { key: "receipts", label: "Receipts", icon: "logo" },
+  { key: "ledger", label: "Ledger", icon: "menu" },
+] as const;
+type ViewKey = (typeof VIEWS)[number]["key"];
 
 function pass(c: CallView, f: FilterKey) {
   switch (f) {
@@ -29,64 +49,132 @@ function pass(c: CallView, f: FilterKey) {
   }
 }
 
-export function Tape({ idx = "01", caller, title = "The tape" }: { idx?: string; caller?: string; title?: string }) {
+export function Tape({ idx = "{T}", caller, title = "The tape" }: { idx?: string; caller?: string; title?: string }) {
   const key = caller ? `feed:${caller}` : "feed:latest";
-  const { data, error, loading } = useApi(key, () => fetchFeed({ limit: 24, caller }), { refreshMs: 20_000 });
+  const { data, error, loading, refresh } = useApi(key, () => fetchFeed({ limit: 24, caller }), { refreshMs: 20_000 });
   const [f, setF] = useState<FilterKey>("all");
+  const [view, setView] = useState<ViewKey>("receipts");
   const now = useNow(30_000);
   const calls = (data?.calls ?? []).filter((c) => pass(c, f));
 
+  let body;
+  if (error && !data) {
+    body = (
+      <div className="feed-state">
+        <ErrorVoid message={`Couldn't load the tape: ${error.message}`} onRetry={() => void refresh()} />
+      </div>
+    );
+  } else if (loading) {
+    body = (
+      <div className="feed-state">
+        <LoadingSlot variant={view === "ledger" ? "rows" : "cards"} count={6} label="Loading the tape" />
+      </div>
+    );
+  } else if (calls.length === 0) {
+    body = (
+      <>
+        <div className="feed-slot" aria-hidden="true" />
+        <div className="feed-state">
+          {f === "all" ? (
+            <EmptyReceipt
+              line="nothing on the tape yet."
+              head="Today’s tape · no entries"
+              cta={{ label: "Post a call", href: "/new" }}
+            />
+          ) : (
+            <EmptyReceipt line="nothing here yet. try another filter." head="Today’s tape · filtered" />
+          )}
+        </div>
+      </>
+    );
+  } else if (view === "ledger") {
+    body = (
+      <>
+        <div className="feed-slot" aria-hidden="true" />
+        <div className="fl-sheet">
+          <div className="fl-scroll scroll-thin">
+            <table className="fl-table">
+              <caption className="sr-only">The tape as a ledger, newest first</caption>
+              <thead>
+                <tr>
+                  <th scope="col">Time</th>
+                  <th scope="col">Caller</th>
+                  <th scope="col">Market</th>
+                  <th scope="col">Side</th>
+                  <th scope="col" data-num>
+                    Entry
+                  </th>
+                  <th scope="col" data-num>
+                    Now / exit
+                  </th>
+                  <th scope="col" data-num>
+                    PnL
+                  </th>
+                  <th scope="col">Status</th>
+                  <th scope="col" data-num>
+                    Copies
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {calls.map((c) => (
+                  <CallRow key={c.id} call={c} now={now} />
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </>
+    );
+  } else {
+    body = (
+      <>
+        <div className="feed-slot" aria-hidden="true" />
+        <div className="feed-grid">
+          {calls.map((c, i) => (
+            <div key={c.id} className="feed-in" style={{ "--feed-delay": `${Math.min(i, 8) * 0.06}s` } as CSSProperties}>
+              <CallCard call={c} now={now} />
+            </div>
+          ))}
+        </div>
+      </>
+    );
+  }
+
   return (
-    <section id="tape" className="shell scroll-mt-20 pt-16">
+    <section id="tape" className="feed scroll-mt-20" data-view={view}>
       <SectionHead
         idx={idx}
         title={title}
+        className="feed-shead"
         right={
           <>
-            <span className="live-dot text-long" />
+            <span className="live-dot" />
             <span>Updates live</span>
           </>
         }
       />
-      <div className="mt-5 flex flex-wrap items-center gap-2">
-        {FILTERS.map((x) => (
-          <button key={x.key} className="chip" aria-pressed={f === x.key} onClick={() => setF(x.key)}>
-            {x.label}
-          </button>
-        ))}
+      <div className="feed-controls">
+        <div className="feed-filters" role="group" aria-label="Filter the tape">
+          {FILTERS.map((x) => (
+            <button key={x.key} type="button" className="chip" aria-pressed={f === x.key} onClick={() => setF(x.key)}>
+              {x.label}
+            </button>
+          ))}
+        </div>
+        <p className="feed-aside">
+          <Hand voice="caller">every call, losers included ↓</Hand>
+        </p>
+        <div className="feed-views" role="group" aria-label="Show the tape as">
+          {VIEWS.map((v) => (
+            <button key={v.key} type="button" aria-pressed={view === v.key} onClick={() => setView(v.key)}>
+              <Icon name={v.icon} size={13} />
+              {v.label}
+            </button>
+          ))}
+        </div>
       </div>
-
-      {error && !data ? (
-        <p className="mt-10 text-[14px] text-bone-3">Couldn&apos;t load the tape: {error.message}</p>
-      ) : loading ? (
-        <div className="mt-8 grid grid-cols-1 gap-x-6 gap-y-10 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-          {Array.from({ length: 4 }, (_, i) => (
-            <CallCardSkeleton key={i} />
-          ))}
-        </div>
-      ) : calls.length === 0 ? (
-        <div className="mt-8 flex flex-col items-start gap-5 border border-dashed border-hair-2 p-8 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <p className="text-[22px] font-light tracking-[-0.02em] text-bone">
-              {f === "all" ? "The tape is empty." : "Nothing here yet."}
-            </p>
-            <p className="mt-1 text-[14px] text-bone-3">
-              {f === "all" ? "Every receipt starts with one call. Make it yours." : "Try another filter."}
-            </p>
-          </div>
-          {f === "all" && (
-            <Link href="/new" className="btn btn-hi">
-              Post the first call →
-            </Link>
-          )}
-        </div>
-      ) : (
-        <div className="mt-8 grid grid-cols-1 gap-x-6 gap-y-10 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-          {calls.map((c) => (
-            <CallCard key={c.id} call={c} now={now} />
-          ))}
-        </div>
-      )}
+      {body}
     </section>
   );
 }

@@ -1,6 +1,9 @@
 import QRCode from "qrcode";
 
-/** Crisp vector QR code (one path), rendered identically on server and client. */
+/**
+ * Crisp vector QR code (one path), rendered identically on server and client.
+ * `currentColor` on the slip is `--r-print-ink` on `--r-paper-hi` (DESIGN §8.2).
+ */
 export function QR({ value, size = 72, className = "" }: { value: string; size?: number; className?: string }) {
   let d = "";
   let n = 21;

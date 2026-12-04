@@ -1,0 +1,174 @@
+/*
+ * home/proof.css — the ProofExplorer on paper (DESIGN §8.2 `home/ProofExplorer`).
+ * Owner `app3`. Tokens only. The list is receipt line items on `--r-paper-hi`;
+ * the source is a carbon sheet on `--r-paper-lo` in Martian Mono. The one
+ * accent is the ballpoint violet; there is no green or red here, because
+ * nothing on this page is an outcome.
+ */
+
+.px {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  border-block: 1px solid var(--r-ink);
+  background: var(--r-paper-hi);
+  color: var(--r-ink);
+}
+@media (min-width: 1024px) {
+  .px {
+    grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+  }
+}
+
+/* ── the theorem list ──────────────────────────────────────────────────── */
+.px-tab {
+  position: relative;
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr);
+  column-gap: 12px;
+  width: 100%;
+  padding: 14px 16px 14px 0;
+  border-bottom: 1px dashed var(--r-rule);
+  text-align: left;
+  transition: background-color 0.2s var(--r-ease-pen);
+}
+.px-tab:last-child {
+  border-bottom: 0;
+}
+@media (min-width: 1024px) {
+  .px-tab {
+    padding-right: 32px;
+  }
+}
+/* The ballpoint margin rule on the open line item. */
+.px-tab::before {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  left: 0;
+  width: 2px;
+  background: transparent;
+  transition: background-color 0.2s var(--r-ease-pen);
+}
+.px-tab:hover {
+  background: color-mix(in srgb, var(--r-hi) 26%, transparent);
+}
+.px-tab[aria-selected="true"] {
+  background: var(--r-paper-lo);
+}
+.px-tab[aria-selected="true"]::before {
+  background: var(--r-violet);
+}
+.px-tab:focus-visible {
+  outline: 2px solid var(--r-violet);
+  outline-offset: -2px;
+}
+.px-qed {
+  padding: 1px 0 0 8px;
+  font-family: var(--r-ff-mono), ui-monospace, monospace;
+  font-size: 13px;
+  color: var(--r-ink-3);
+}
+.px-tab[aria-selected="true"] .px-qed {
+  color: var(--r-violet);
+}
+.px-tab-name {
+  display: block;
+  font-family: var(--r-ff-mono), ui-monospace, monospace;
+  font-size: 11.5px;
+  letter-spacing: 0.01em;
+  color: var(--r-ink-3);
+}
+.px-tab:hover .px-tab-name,
+.px-tab[aria-selected="true"] .px-tab-name {
+  color: var(--r-ink-2);
+}
+.px-tab-plain {
+  display: block;
+  margin-top: 4px;
+  font-family: var(--r-ff-news), Georgia, serif;
+  font-size: 15px;
+  line-height: 1.35;
+  color: var(--r-ink-2);
+}
+.px-tab[aria-selected="true"] .px-tab-plain {
+  color: var(--r-ink);
+}
+
+/* ── the source carbon ─────────────────────────────────────────────────── */
+.px-side {
+  min-width: 0;
+  border-top: 1px solid var(--r-ink);
+}
+@media (min-width: 1024px) {
+  .px-side {
+    border-top: 0;
+    border-left: 1px solid var(--r-ink);
+  }
+}
+.px-panel {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  background: var(--r-paper-lo);
+}
+@media (min-width: 1024px) {
+  .px-panel {
+    position: sticky;
+    top: 64px;
+  }
+}
+.px-hd {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 20px;
+  border-bottom: 1px dashed var(--r-rule);
+}
+.px-file {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--r-ff-mono), ui-monospace, monospace;
+  font-size: 11px;
+  color: var(--r-ink-2);
+}
+.px-line {
+  color: var(--r-ink-3);
+}
+.px-src {
+  min-height: 300px;
+  overflow-x: auto;
+  margin: 0;
+  padding: 20px;
+  font-family: var(--r-ff-mono), ui-monospace, monospace;
+  font-size: 11.5px;
+  line-height: 1.75;
+  color: var(--r-ink);
+}
+@media (min-width: 1280px) {
+  .px-src {
+    font-size: 12px;
+  }
+}
+.px-kw,
+.px-quiet {
+  color: var(--r-ink-3);
+}
+.px-name {
+  color: var(--r-violet);
+}
+.px-elided {
+  margin-top: 12px;
+}
+.px-foot {
+  padding: 16px 20px;
+  border-top: 1px dashed var(--r-rule);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .px-tab,
+  .px-tab::before {
+    transition: none;
+  }
+}

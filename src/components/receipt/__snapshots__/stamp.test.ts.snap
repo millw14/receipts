@@ -1,0 +1,32 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`receipt stamps (DESIGN §8.2) > stampFor, through STAMP_TONE, for every status 1`] = `
+{
+  "closed": {
+    "ink": "void",
+    "sub": "closed +0.42%",
+    "text": "Expired",
+    "tone": "black",
+  },
+  "draft": null,
+  "open": {
+    "ink": "violet",
+    "sub": "slot 312,000,123",
+    "text": "On record",
+    "tone": "blue",
+  },
+  "pending": null,
+  "stopped": {
+    "ink": "short",
+    "sub": "final −3.33%",
+    "text": "Stopped out",
+    "tone": "red",
+  },
+  "target": {
+    "ink": "long",
+    "sub": "final +6.67%",
+    "text": "Target hit",
+    "tone": "green",
+  },
+}
+`;

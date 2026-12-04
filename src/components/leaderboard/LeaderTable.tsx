@@ -1,13 +1,29 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
+import { IntNum, PctNum } from "@/components/receipt/nums";
+import { ErrorVoid } from "@/components/ui/ErrorVoid";
 import { Glyph } from "@/components/ui/Glyph";
+import { LoadingSlot } from "@/components/ui/LoadingSlot";
+import { DotoNum } from "@/design/DotoNum";
+import { Glyph as Icon } from "@/design/glyphs/Glyph";
 import { fetchLeaderboard } from "@/lib/client/api";
-import { fmtInt, fmtPct, fmtUsd, shortAddr, signClass } from "@/lib/client/format";
+import { shortAddr } from "@/lib/client/format";
 import { useApi } from "@/lib/client/useApi";
 import type { CallerStats } from "@/lib/types";
+import "@/components/receipt/receipt.css";
+import "./board.css";
 
+/**
+ * leaderboard/LeaderTable.tsx — the board (DESIGN §8.2, §8.4). Owner `app3`.
+ *
+ * Same fetch, same sorts, same `limit` / `showSorts` / `minSettled` props and
+ * the same numbers as before. The full board deals the top three as receipts
+ * (−5° / 0° raised 24 px / +4°, DotoNum rank numerals) above a 40 px ledger of
+ * the field with fanfold bands every three rows; the rail mount
+ * (`limit` with sorts hidden) prints a short two-line board that fits 336 px.
+ */
 const SORTS = [
   { key: "total", label: "Total return", get: (s: CallerStats) => s.totalReturnPct },
   { key: "win", label: "Win rate", get: (s: CallerStats) => s.winRate ?? -1 },
@@ -16,31 +32,166 @@ const SORTS = [
 ] as const;
 type SortKey = (typeof SORTS)[number]["key"];
 
+const HEADS = ["#", "Caller", "Calls", "Win rate", "Avg / call", "Total", "Best", "Streak", "Copied vol."];
+
 function WinBar({ rate }: { rate: number | null }) {
-  if (rate == null) return <span className="text-bone-4">—</span>;
+  if (rate == null) return <DotoNum value={null} absentWhole={1} size={12} label="no settled calls" className="lb-none" />;
   return (
-    <span className="inline-flex items-center gap-2.5">
-      <span className="relative h-[5px] w-16 bg-ink-4">
-        <span className="absolute inset-y-0 left-0 bg-bone-2" style={{ width: `${Math.round(rate * 100)}%` }} />
+    <span className="lb-win">
+      <span className="lb-win-bar" aria-hidden="true">
+        <span style={{ width: `${Math.round(rate * 100)}%` }} />
       </span>
-      <span className="tnum">{Math.round(rate * 100)}%</span>
+      <DotoNum value={Math.round(rate * 100)} frac={0} unit="%" size={12} />
     </span>
   );
 }
 
-function Streak({ n }: { n: number }) {
-  if (!n) return <span className="text-bone-4">—</span>;
-  const win = n > 0;
+/**
+ * The last ten settled calls as ✓ / ✕ mini stamps, oldest left, newest right.
+ *
+ * The board reports a caller's run, not their history: `streak` is the count of
+ * consecutive same-sign results newest-first (a flat result is a non-win), and
+ * the result that ended the run is by construction the other sign. So the last
+ * `min(|streak|, 10)` results are known, plus that one, and anything older is
+ * printed as a plain dot — settled, outcome not on this board — never guessed.
+ */
+type Mark = "w" | "l" | "u" | "n";
+function lastTen(s: CallerStats): Mark[] {
+  const newest: Mark[] = [];
+  const run = Math.min(Math.abs(s.streak), 10);
+  const win = s.streak > 0;
+  for (let i = 0; i < run; i++) newest.push(win ? "w" : "l");
+  if (s.streak !== 0 && s.settled > run && newest.length < 10) newest.push(win ? "l" : "w");
+  while (newest.length < Math.min(s.settled, 10)) newest.push("u");
+  while (newest.length < 10) newest.push("n");
+  return newest.reverse();
+}
+
+function lastTenWords(s: CallerStats) {
+  if (!s.streak) return "No settled calls";
+  const n = Math.abs(s.streak);
+  const run = `${n} ${s.streak > 0 ? (n === 1 ? "win" : "wins") : n === 1 ? "loss" : "losses"} in a row`;
+  return s.settled > n ? `${run}, after a ${s.streak > 0 ? "loss" : "win"}` : run;
+}
+
+function Streak({ s, showLast = true }: { s: CallerStats; showLast?: boolean }) {
+  const n = s.streak;
   return (
-    <span className={`tnum ${win ? "text-long" : "text-short"}`}>
-      {win ? "W" : "L"}
-      {Math.abs(n)}
+    <span className="lb-streak">
+      {showLast ? (
+        <span className="lb-last" role="img" aria-label={`Latest settled calls: ${lastTenWords(s)}`}>
+          {lastTen(s).map((m, i) => (
+            <i key={i} data-r={m}>
+              {m === "w" ? <Icon name="check" size={9} /> : m === "l" ? <Icon name="x" size={9} /> : null}
+            </i>
+          ))}
+        </span>
+      ) : null}
+      {n ? (
+        <span className="lb-streak-n" data-win={n > 0 ? "1" : "0"}>
+          {n > 0 ? "W" : "L"}
+          {Math.abs(n)}
+        </span>
+      ) : (
+        <span className="lb-streak-n lb-none">—</span>
+      )}
     </span>
+  );
+}
+
+function Tags({ s }: { s: CallerStats }) {
+  return (
+    <>
+      {s.demo && (
+        <span title="Seeded demo wallet. Not a real caller.">
+          <span className="lb-demo" aria-hidden="true">
+            DEMO
+          </span>
+          <span className="sr-only">Demo: seeded demo wallet, not a real caller.</span>
+        </span>
+      )}
+      {s.builderRegistered && <span className="lb-fees">Earns fees</span>}
+    </>
+  );
+}
+
+function Who({ s, seal = 26 }: { s: CallerStats; seal?: number }) {
+  return (
+    <Link href={`/u/${s.wallet}`} className="lb-who">
+      <Glyph seed={s.wallet} size={seal} />
+      <span>{shortAddr(s.wallet, 5)}</span>
+    </Link>
+  );
+}
+
+function Usd({ x }: { x: number }) {
+  return (
+    <>
+      ${/* the copied volume in whole dollars, grouped from 1,000 */}
+      <DotoNum value={Math.round(x)} frac={0} group={Math.abs(x) >= 1000} size={12} />
+    </>
+  );
+}
+
+function Row({ k, v }: { k: string; v: ReactNode }) {
+  return (
+    <div className="rc-row">
+      <span className="rc-k">{k}</span>
+      <span className="rc-lead" aria-hidden="true" />
+      <span className="rc-v">{v}</span>
+    </div>
+  );
+}
+
+/** One of the three dealt slips. */
+function Dealt({ s, rank }: { s: CallerStats; rank: number }) {
+  return (
+    <li data-rank={rank}>
+      <article className="rc rc--compact lb-card" aria-label={`Rank ${rank}: ${shortAddr(s.wallet, 5)}`}>
+        <div className="lb-card-top">
+          <span>Ranked by receipts</span>
+          <span>
+            <IntNum n={s.settled} /> settled
+          </span>
+        </div>
+        <div className="lb-card-head">
+          <span className="lb-card-rank">
+            <span className="sr-only">Rank </span>
+            <DotoNum value={rank} frac={0} size={64} label={String(rank)} />
+          </span>
+          <span className="lb-card-total">
+            <span className="rc-label">Total</span>
+            <PctNum x={s.totalReturnPct} size={30} />
+          </span>
+        </div>
+        <div className="lb-card-who">
+          <Who s={s} seal={22} />
+          <Tags s={s} />
+        </div>
+        <div className="rc-rule" aria-hidden="true" />
+        <Row
+          k="Calls"
+          v={
+            <>
+              <IntNum n={s.calls} />
+              <span className="lb-of"> / </span>
+              <IntNum n={s.settled} />
+            </>
+          }
+        />
+        <Row k="Win rate" v={<WinBar rate={s.winRate} />} />
+        <Row k="Avg / call" v={<PctNum x={s.avgReturnPct} size={12} />} />
+        <Row k="Best" v={<PctNum x={s.bestReturnPct} size={12} tone="ink-2" />} />
+        <Row k="Copied vol." v={<Usd x={s.followersVolumeUsd} />} />
+        <div className="rc-rule" aria-hidden="true" />
+        <Row k="Streak" v={<Streak s={s} />} />
+      </article>
+    </li>
   );
 }
 
 export function LeaderTable({ limit, showSorts = true, minSettled = 0 }: { limit?: number; showSorts?: boolean; minSettled?: number }) {
-  const { data, error, loading } = useApi("leaderboard", fetchLeaderboard, { refreshMs: 60_000 });
+  const { data, error, loading, refresh } = useApi("leaderboard", fetchLeaderboard, { refreshMs: 60_000 });
   const [sort, setSort] = useState<SortKey>("total");
   const rows = useMemo(() => {
     const get = SORTS.find((s) => s.key === sort)!.get;
@@ -48,96 +199,150 @@ export function LeaderTable({ limit, showSorts = true, minSettled = 0 }: { limit
     return [...xs].sort((a, b) => get(b) - get(a)).slice(0, limit ?? xs.length);
   }, [data, sort, limit, minSettled]);
 
+  // The rail mount is the one with a limit and no sort stubs: a 336 px column.
+  const rail = limit != null && !showSorts;
+  // The full board deals its top three; a limited board lists everyone it has.
+  const deal = limit == null && rows.length > 0 ? rows.slice(0, 3) : [];
+  const field = rows.slice(deal.length);
+  const offset = deal.length;
+
+  let body;
+  if (error && !data) {
+    body = <ErrorVoid message={`Couldn't load the leaderboard: ${error.message}`} onRetry={() => void refresh()} />;
+  } else if (loading) {
+    body = <LoadingSlot variant="rows" count={rail ? limit : 5} label="Loading the leaderboard" />;
+  } else if (rail) {
+    body = (
+      <div className="lb-sheet">
+        <ol className="lb-list">
+          {rows.length === 0 ? (
+            <li className="lb-li lb-li--empty">
+              <Empty />
+            </li>
+          ) : (
+            rows.map((s, i) => (
+              <li key={s.wallet} className="lb-li">
+                <span className="lb-li-rank">
+                  <DotoNum value={i + 1} frac={0} size={22} label={`Rank ${i + 1}`} />
+                </span>
+                <Who s={s} seal={20} />
+                <span className="lb-li-total">
+                  <PctNum x={s.totalReturnPct} size={18} />
+                </span>
+                <Streak s={s} />
+              </li>
+            ))
+          )}
+        </ol>
+      </div>
+    );
+  } else {
+    body = (
+      <>
+        {deal.length > 0 && (
+          <ol className="lb-deal" aria-label="Top three">
+            {deal.map((s, i) => (
+              <Dealt key={s.wallet} s={s} rank={i + 1} />
+            ))}
+          </ol>
+        )}
+        {(field.length > 0 || rows.length === 0) && (
+          <div className="lb-sheet">
+            <div className="lb-scroll scroll-thin">
+              <table className="lb-table">
+                <caption className="sr-only">
+                  {offset ? `The field, from rank ${offset + 1}` : "Callers ranked by settled, unlevered returns"}
+                </caption>
+                <thead>
+                  <tr>
+                    {HEADS.map((h, i) => (
+                      <th key={h} scope="col" data-num={i >= 2 || undefined} className={i === 0 ? "lb-rank" : undefined}>
+                        {h}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {rows.length === 0 ? (
+                    <tr>
+                      <td colSpan={9}>
+                        <Empty />
+                      </td>
+                    </tr>
+                  ) : (
+                    field.map((s, i) => (
+                      <tr key={s.wallet} className="lb-row">
+                        <td className="lb-rank">
+                          <DotoNum value={offset + i + 1} frac={0} size={22} label={`Rank ${offset + i + 1}`} />
+                        </td>
+                        <td>
+                          <span className="inline-flex items-center gap-3">
+                            <Who s={s} />
+                            <Tags s={s} />
+                          </span>
+                        </td>
+                        <td data-num>
+                          <IntNum n={s.calls} />
+                          <span className="lb-of">
+                            {" / "}
+                            <IntNum n={s.settled} />
+                          </span>
+                        </td>
+                        <td data-num>
+                          <WinBar rate={s.winRate} />
+                        </td>
+                        <td data-num>
+                          <PctNum x={s.avgReturnPct} size={12} />
+                        </td>
+                        <td data-num>
+                          <PctNum x={s.totalReturnPct} size={18} />
+                        </td>
+                        <td data-num>
+                          <PctNum x={s.bestReturnPct} size={12} tone="ink-3" />
+                        </td>
+                        <td data-num>
+                          <Streak s={s} />
+                        </td>
+                        <td data-num>
+                          <Usd x={s.followersVolumeUsd} />
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+      </>
+    );
+  }
+
   return (
-    <div>
+    <div className="lb" data-rail={rail || undefined}>
       {showSorts && (
-        <div className="mb-5 flex flex-wrap gap-2">
+        <div className="lb-sorts" role="group" aria-label="Sort the board">
+          <span className="label lb-sorts-k">
+            <Icon name="sort" size={13} />
+            Sort
+          </span>
           {SORTS.map((s) => (
-            <button key={s.key} className="chip" aria-pressed={sort === s.key} onClick={() => setSort(s.key)}>
+            <button key={s.key} type="button" className="chip" aria-pressed={sort === s.key} onClick={() => setSort(s.key)}>
               {s.label}
             </button>
           ))}
         </div>
       )}
-      <div className="overflow-x-auto scroll-thin">
-        <table className="w-full min-w-[760px] border-collapse text-left">
-          <thead>
-            <tr className="border-b border-hair">
-              {["#", "Caller", "Calls", "Win rate", "Avg / call", "Total", "Best", "Streak", "Copied vol."].map((h, i) => (
-                <th key={h} className={`label py-3 font-normal ${i >= 2 ? "text-right" : ""} ${i === 0 ? "w-14" : ""}`}>
-                  {h}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody className="mono text-[12.5px] text-bone-2">
-            {loading &&
-              Array.from({ length: limit ?? 6 }, (_, i) => (
-                <tr key={i} className="border-b border-hair">
-                  <td colSpan={9} className="py-4">
-                    <div className="h-4 w-full animate-pulse bg-ink-3" />
-                  </td>
-                </tr>
-              ))}
-            {error && !data && (
-              <tr>
-                <td colSpan={9} className="py-8 text-bone-3">
-                  Couldn&apos;t load the leaderboard: {error.message}
-                </td>
-              </tr>
-            )}
-            {!loading && !error && rows.length === 0 && (
-              <tr>
-                <td colSpan={9} className="py-10 font-sans text-[15px] text-bone-3">
-                  No ranked callers yet. Settle a few calls and your name goes here.
-                </td>
-              </tr>
-            )}
-            {rows.map((s, i) => (
-              <tr key={s.wallet} className="group border-b border-hair transition-colors hover:bg-ink-2">
-                <td className="py-3.5 align-middle">
-                  <span className="font-sans text-[26px] font-light leading-none tracking-[-0.04em] text-bone-3 group-hover:text-bone">
-                    {String(i + 1).padStart(2, "0")}
-                  </span>
-                </td>
-                <td className="py-3.5">
-                  <Link href={`/u/${s.wallet}`} className="flex items-center gap-3 text-bone hover:text-hi">
-                    <Glyph seed={s.wallet} size={26} />
-                    <span className="tnum">{shortAddr(s.wallet, 5)}</span>
-                    {s.demo && (
-                      <span
-                        className="border border-short/60 px-1.5 pb-px pt-0.5 font-stencil text-[11px] leading-none tracking-[0.08em] text-short"
-                        title="Seeded demo wallet. Not a real caller."
-                      >
-                        DEMO
-                      </span>
-                    )}
-                    {s.builderRegistered && (
-                      <span className="border border-hair-2 px-1.5 py-0.5 text-[9.5px] uppercase tracking-[0.08em] text-bone-3">
-                        Earns fees
-                      </span>
-                    )}
-                  </Link>
-                </td>
-                <td className="py-3.5 text-right tnum">
-                  {fmtInt(s.calls)}
-                  <span className="text-bone-4"> / {fmtInt(s.settled)}</span>
-                </td>
-                <td className="py-3.5 text-right">
-                  <WinBar rate={s.winRate} />
-                </td>
-                <td className={`py-3.5 text-right tnum ${signClass(s.avgReturnPct)}`}>{fmtPct(s.avgReturnPct)}</td>
-                <td className={`py-3.5 text-right tnum ${signClass(s.totalReturnPct)}`}>{fmtPct(s.totalReturnPct)}</td>
-                <td className="py-3.5 text-right tnum text-bone-3">{fmtPct(s.bestReturnPct)}</td>
-                <td className="py-3.5 text-right">
-                  <Streak n={s.streak} />
-                </td>
-                <td className="py-3.5 text-right tnum">{fmtUsd(s.followersVolumeUsd, true)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+      {body}
     </div>
+  );
+}
+
+function Empty() {
+  return (
+    <Link href="/new" className="lb-empty">
+      No settled calls yet. Be the first.
+      <Icon name="arrow-straight" size={16} />
+    </Link>
   );
 }

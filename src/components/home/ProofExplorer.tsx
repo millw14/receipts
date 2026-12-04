@@ -2,6 +2,15 @@
 
 import { type KeyboardEvent, type ReactNode, useId, useRef, useState } from "react";
 import type { TheoremSource } from "./proof-source";
+import "./proof.css";
+
+/**
+ * home/ProofExplorer.tsx (DESIGN §8.2). Owner `app3`. Re-skinned to paper: the
+ * theorem list is a column of receipt line items, the source sits on a
+ * `--r-paper-lo` carbon in Martian Mono, comments and the `file:line` number in
+ * `--r-ink-3` (never `--r-ink-4`, which is non-text only, §9.4), the theorem name
+ * in the ballpoint violet. Tokens only; the tab logic is unchanged.
+ */
 
 export interface ProofItem {
   name: string;
@@ -29,17 +38,17 @@ function Statement({ src }: { src: TheoremSource }) {
   const name = head.replace(/^theorem /, "");
   return (
     <code>
-      {src.doc && <Line text={`/-- ${src.doc} -/`} hang={4} className="text-bone-4" />}
+      {src.doc && <Line text={`/-- ${src.doc} -/`} hang={4} className="px-quiet" />}
       <span className="block">
-        <span className="text-bone-3">theorem </span>
-        <span className="text-hi">{name}</span>
+        <span className="px-kw">theorem </span>
+        <span className="px-name">{name}</span>
       </span>
       {rest.map((l, i) => (
-        <Line key={i} text={l} className={l.trimStart().startsWith("{") ? "text-bone-4" : ""}>
-          {i === rest.length - 1 && <span className="text-bone-3">{" := by"}</span>}
+        <Line key={i} text={l} className={l.trimStart().startsWith("{") ? "px-quiet" : ""}>
+          {i === rest.length - 1 && <span className="px-kw">{" := by"}</span>}
         </Line>
       ))}
-      <Line text="  -- proof elided here; Lean's kernel checks it on every build" className="mt-3 text-bone-4" />
+      <Line text="  -- proof elided here; Lean's kernel checks it on every build" className="px-quiet px-elided" />
     </code>
   );
 }
@@ -68,8 +77,8 @@ export function ProofExplorer({ items, file, children }: { items: ProofItem[]; f
   }
 
   return (
-    <div className="grid grid-cols-1 border-y border-hair lg:grid-cols-12">
-      <div role="tablist" aria-orientation="vertical" aria-label="Theorems" className="lg:col-span-5">
+    <div className="px">
+      <div role="tablist" aria-orientation="vertical" aria-label="Theorems" className="px-list">
         {items.map((it, i) => {
           const on = i === active;
           return (
@@ -86,37 +95,29 @@ export function ProofExplorer({ items, file, children }: { items: ProofItem[]; f
               tabIndex={on ? 0 : -1}
               onClick={() => setActive(i)}
               onKeyDown={(e) => onKey(e, i)}
-              className={`group relative grid w-full grid-cols-[22px_1fr] gap-x-3 border-b border-hair py-4 pr-4 text-left transition-colors last:border-b-0 lg:pr-8 ${
-                on ? "bg-ink-2" : "hover:bg-ink-2/60"
-              }`}
+              className="px-tab"
             >
-              <span
-                aria-hidden
-                className={`absolute inset-y-0 left-0 w-[2px] transition-colors ${on ? "bg-hi" : "bg-transparent"}`}
-              />
-              <span aria-hidden className={`pl-2 pt-[1px] font-mono text-[13px] ${on ? "text-hi" : "text-bone-4"}`}>
+              <span aria-hidden className="px-qed">
                 ∎
               </span>
               <span className="min-w-0">
-                <span className={`block font-mono text-[11.5px] ${on ? "text-bone-2" : "text-bone-4 group-hover:text-bone-3"}`}>
-                  {it.name}
-                </span>
-                <span className={`mt-1 block text-[14.5px] leading-snug ${on ? "text-bone" : "text-bone-3"}`}>{it.plain}</span>
+                <span className="px-tab-name">{it.name}</span>
+                <span className="px-tab-plain">{it.plain}</span>
               </span>
             </button>
           );
         })}
       </div>
 
-      <div className="min-w-0 border-t border-hair lg:col-span-7 lg:border-l lg:border-t-0">
+      <div className="px-side">
       <div
         id={`${base}-panel`}
         role="tabpanel"
         aria-labelledby={`${base}-tab-${active}`}
-        className="flex min-w-0 flex-col bg-ink-2 lg:sticky lg:top-16"
+        className="px-panel"
       >
-        <div className="flex items-center justify-between gap-4 border-b border-hair px-5 py-3">
-          <span className="truncate font-mono text-[11px] text-bone-3">
+        <div className="px-hd">
+          <span className="px-file">
             {file.includes("/Receipts/") ? (
               <>
                 <span className="hidden sm:inline">{file.slice(0, file.indexOf("/Receipts/") + 1)}</span>
@@ -125,18 +126,18 @@ export function ProofExplorer({ items, file, children }: { items: ProofItem[]; f
             ) : (
               file
             )}
-            {cur.source && <span className="text-bone-4">:{cur.source.line}</span>}
+            {cur.source && <span className="px-line">:{cur.source.line}</span>}
           </span>
           <span className="label shrink-0">Lean 4</span>
         </div>
-        <pre className="scroll-thin min-h-[300px] overflow-x-auto px-5 py-5 font-mono text-[11.5px] leading-[1.75] text-bone xl:text-[12px]">
+        <pre className="px-src scroll-thin">
           {cur.source ? (
             <Statement src={cur.source} />
           ) : (
-            <code className="text-bone-4">{`-- ${cur.name}: source not bundled with this build`}</code>
+            <code className="px-quiet">{`-- ${cur.name}: source not bundled with this build`}</code>
           )}
         </pre>
-        {children && <div className="border-t border-hair px-5 py-4">{children}</div>}
+        {children && <div className="px-foot">{children}</div>}
       </div>
       </div>
     </div>
