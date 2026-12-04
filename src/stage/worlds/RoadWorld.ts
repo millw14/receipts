@@ -1,0 +1,593 @@
+/**
+ * src/stage/worlds/RoadWorld.ts — THE world. Owner `road`.
+ *
+ * Assembles what the kit, figure, camera and material owners built, and owns only the glue:
+ *
+ *   - the kits (printer, tape, print blocks, desk; gate, stamp, board, plumb, candles, finish
+ *     tapes, spike; horizon in the background scene, old roads). ERRATA 2026-12-04 01:10: the
+ *     paper-doll crowd and the coins are CUT and are not mounted;
+ *   - the two figures with their §2.5 scripts (the Caller's mug sip stays), the Auditor's phone;
+ *   - the light: DESIGN §1.6's drift (`sunAt`), the texel-snapped fit of §3.4 (`fitShadow` on the
+ *     rig's `shadowBoxAt`), `syncSun` after the light is placed, and the dome's sun disc;
+ *   - the print front (`printFrontAt`), the paused world timeline (`buildWorldTimeline`, driven
+ *     by `tl.time(T)`), the visibility rules the timeline does not own, the horizon's day;
+ *   - the pad's three written lines, revealed on the pen's own schedule;
+ *   - the two-pass render (background pass on near 10 / far 2000, clear depth, main pass);
+ *   - the seven `ANCHOR_ALIASES`, registered totally (a missing target throws);
+ *   - the scaffold ground: 600 × 600, a 1.6 m dot grid, and a fade to `groundFar` that ENDS
+ *     before the key's far plane, so the horizon keys have no hard edge (ERRATA 01:18 b).
+ *
+ * `setTime(T)` is pure in T. `update()` is wall-clock only: spike springs, head drift (applied,
+ * but never a reason to draw: it rides the loop's forced frames), and the rig's parallax.
+ */
+import * as THREE from 'three';
+import { ANCHOR_ALIASES } from '@/stage/types';
+import type { BuildCtx, BusMap, CameraRig, IntroData, Mode, Prop, Tier, World } from '@/stage/types';
+import { TIER_SHADOW_RES } from '@/stage/quality';
+import { peekStage } from '@/stage/Stage';
+import { createLadder } from '@/stage/timeline/ladder';
+import { buildWorldTimeline, pushData } from '@/stage/timeline/chapters';
+import { createCameraRig } from '@/stage/camera/rig';
+import { KEYS } from '@/stage/camera/keys';
+import {
+  DRIFT_T0, SHADOW_BIAS, SHADOW_NORMAL_BIAS, SUN_COLOR, SUN_INTENSITY, fitShadow, sunAt, sunDirection,
+  type OrthoFit,
+} from '@/stage/camera/light';
+import {
+  BITE, GRAIN, attachInkTextures, createInkPaperMaterial, createMats, setStippleEnabled, syncSun,
+} from '@/stage/materials/InkPaperMaterial';
+import { setLineResolution } from '@/stage/materials/EdgeLines';
+import { CANVAS_FONT_TUPLES, ensureCanvasFonts } from '@/stage/textures/canvasText';
+import { createPrinterKit } from '@/stage/kit/printer';
+import { createTapeKit, printFrontAt } from '@/stage/kit/tape';
+import { createPrintBlocksKit, type PrintBlocksKit } from '@/stage/kit/printBlocks';
+import { PAD_C, PAD_L, PAD_TOP_Y, PAD_W, PAD_YAW, PHONE_L, PHONE_T, PHONE_W, createDeskKit } from '@/stage/kit/desk';
+import { createGate } from '@/stage/kit/gate';
+import { createStamp } from '@/stage/kit/stamp';
+import { createBoard } from '@/stage/kit/board';
+import { createPlumb } from '@/stage/kit/plumb';
+import { POP_T0, createCandles } from '@/stage/kit/candles';
+import { createFinishTapes } from '@/stage/kit/finishTapes';
+import { SPIKE_SLIP_NAMES, createSpike, type KitBSpikeProp } from '@/stage/kit/spike';
+import { createHorizon } from '@/stage/kit/horizon';
+import { createOldRoads } from '@/stage/kit/oldRoads';
+import { AUDITOR, CALLER, auditorMoves, callerMoves, createFigure, padToWorld, type PaperFigure } from '@/stage/figure';
+import { seatedRest } from '@/stage/figure/buildPaper';
+import { PEN_T0, padLines, penSchedule } from '@/stage/figure/pen';
+
+// ---------------------------------------------------------------------------
+// constants
+// ---------------------------------------------------------------------------
+
+/** DESIGN §1.7's two depth passes: the background pass is near 10, far 2000. */
+export const BG_NEAR = 10;
+export const BG_FAR = 2000;
+
+/** DESIGN §1.3: the ground is a 600 × 600 plane at y 0; lit `#BDB5AE`, bite 0.90. */
+export const GROUND_SIZE = 600;
+export const GROUND_LIT = '#BDB5AE';
+/** DESIGN §1.3: the dot grid, 1.6 m pitch, r 0.05 m, `#9A92A3`, shaded as ground. */
+export const GRID = { pitch: 1.6, r: 0.05, tint: '#9A92A3' } as const;
+/** DESIGN §1.3 / §1.8 `groundFar`: what the ground reaches and what the dome paints below 0°. */
+export const GROUND_FAR = '#CBC5D2';
+/** DESIGN §1.3's fade, 120 → 250 m. */
+export const FADE = { start: 120, end: 250 } as const;
+
+/**
+ * ERRATA 2026-12-04 01:18 (b): the key's far plane clips the ground (K1 160, K3 240, …). A
+ * fade that ends AFTER the far plane leaves a hard edge where the plane stops and the dome's
+ * `groundFar` begins. The fade therefore ends at 94 % of the far plane when that is nearer
+ * than 250 m, and starts at 45 % of it when that is nearer than 120 m.
+ */
+export function groundFade(far: number): { start: number; end: number } {
+  const end = Math.min(FADE.end, 0.94 * far);
+  const start = Math.min(FADE.start, 0.45 * far, end - 1);
+  return { start, end };
+}
+
+/** DESIGN §1.3: the gate and the board rise and fold flat behind feed cut `4c` (T 27.0–27.6). */
+const span = (T: number, t0: number, t1: number): number => THREE.MathUtils.clamp((T - t0) / (t1 - t0), 0, 1);
+export function raises(T: number): { gate: number; board: number; cleared: boolean } {
+  const fold = 1 - span(T, 27.0, 27.6);
+  // 1e-4 snaps the float tail of a fold (T 27.599999… from V 9.2 × 3) to flat, so `cleared`
+  // hides the props on the frame they land rather than at an unreachable exact 0.
+  const g = span(T, 13.6, 15.4) * fold;
+  const b = span(T, 21.0, 22.2) * fold;
+  return { gate: g < 1e-4 ? 0 : g, board: b < 1e-4 ? 0 : b, cleared: T >= 27.0 };
+}
+
+/** The imprint's ramp (DESIGN §1.4, RULED 12-03: contact IS 18.9). */
+export const IMPRINT_T = [18.9, 19.4] as const;
+
+/** §2.5's phone: out of the waistcoat pocket mid-move (31.4 → 35.34), in the palm from 32.8. */
+export const PHONE_IN_HAND_T = 32.8;
+
+/** DESIGN §9.3 mechanism 8: LOD by camera distance to the figure, L0 < 40 m, L1 to 140 m, L2 beyond. */
+export function lodFor(distance: number): 0 | 1 | 2 {
+  return distance < 40 ? 0 : distance < 140 ? 1 : 2;
+}
+
+/** The loader's dolly-in (§4.1): 1.25 × K0's distance back along its view ray, y ≥ 1.40. */
+export const DOLLY = { back: 1.25, minY: 1.4, az0: 6 } as const;
+
+// ---------------------------------------------------------------------------
+// the ground: InkPaper plus a dot grid and a far fade
+// ---------------------------------------------------------------------------
+
+/**
+ * A ground variant of InkPaper. `mat` owns the material; until a ground variant exists there
+ * (REQUESTS, `[mat]`), road patches its own unique instance: the grid darkens `lit_lin` before
+ * the lighting law runs (so the dots are shaded as ground, terminator and shadow included), and
+ * the fade mixes the final linear colour toward `groundFar` by eye distance.
+ */
+function createGroundMaterial(): THREE.ShaderMaterial & { setFar(far: number): void } {
+  const m = createInkPaperMaterial({ lit: GROUND_LIT, bite: BITE.ground, grain: GRAIN.paper });
+  const u = {
+    uGridTint: { value: new THREE.Color(GRID.tint) },
+    uGridPitch: { value: GRID.pitch },
+    uGridR: { value: GRID.r },
+    uRdFar: { value: new THREE.Color(GROUND_FAR) },
+    uFade: { value: new THREE.Vector2(FADE.start, FADE.end) },
+  };
+  Object.assign(m.uniforms, u);
+  m.customProgramCacheKey = () => 'rcpt-ground';
+  m.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, u);
+    const decl = 'uniform vec3 uGridTint;\nuniform float uGridPitch;\nuniform float uGridR;\nuniform vec3 uRdFar;\nuniform vec2 uFade;\n';
+    let fs = shader.fragmentShader;
+    const v = fs.indexOf('varying vec3 vWorld;');
+    fs = v >= 0 ? `${fs.slice(0, v)}${decl}${fs.slice(v)}` : `${decl}${fs}`;
+    fs = fs.replace(
+      'vec3 lit_lin = uLit;',
+      `vec3 lit_lin = uLit;
+  {
+    vec2 gq = vWorld.xz / uGridPitch;
+    vec2 gf = (fract(gq + 0.5) - 0.5) * uGridPitch;
+    float gd = length(gf);
+    float gw = max(fwidth(gd), 1e-5);
+    float gdot = 1.0 - smoothstep(uGridR - gw, uGridR + gw, gd);
+    // A dot narrower than about one pixel would shimmer: fade it out instead.
+    gdot *= clamp(uGridR / gw - 0.75, 0.0, 1.0);
+    lit_lin = mix(lit_lin, uGridTint, gdot);
+  }`,
+    );
+    fs = fs.replace(
+      'gl_FragColor = vec4(max(color, 0.0), 1.0);',
+      `color = mix(color, uRdFar, smoothstep(uFade.x, uFade.y, length(vWorld - cameraPosition)));
+  gl_FragColor = vec4(max(color, 0.0), 1.0);`,
+    );
+    shader.fragmentShader = fs;
+  };
+  return Object.assign(m, {
+    setFar(far: number) {
+      const f = groundFade(far);
+      u.uFade.value.set(f.start, f.end);
+    },
+  });
+}
+
+// ---------------------------------------------------------------------------
+// the world
+// ---------------------------------------------------------------------------
+
+export interface RoadWorldOpts { tier?: Tier; mobile?: boolean; shot?: boolean }
+
+export interface RoadWorld extends World {
+  readonly rig: CameraRig;
+  /** The loader's open progress 0 → 1 (§4.1). 1 is the rig's own pose; anything less dollies. */
+  setIntroDolly(p: number): void;
+  /** Parallax off (shot mode, coarse pointer, `__parkPointer`). */
+  setParallax(on: boolean): void;
+  /** For the probe: what the glue decided at the last `setTime`. */
+  readonly debug: { T: number; printFront: number; fade: { start: number; end: number }; visible: Record<string, boolean> };
+}
+
+type Fit = OrthoFit;
+
+export function createRoadWorld(opts: RoadWorldOpts = {}): RoadWorld {
+  const mode: Mode = opts.mobile ? 'mobile' : 'desktop';
+  const shot = opts.shot === true;
+  let tier: Tier = opts.tier ?? 'high';
+
+  const scene = new THREE.Scene();
+  scene.name = 'road';
+  const bgScene = new THREE.Scene();
+  bgScene.name = 'road.bg';
+
+  const ladder = createLadder(mode);
+  const rig = createCameraRig(ladder);
+  const camera = rig.camera;
+
+  attachInkTextures();
+  const made = new Set<THREE.Material>();
+  const base = createMats();
+  const mats = { make: (p: Parameters<typeof base.make>[0]) => { const m = base.make(p); made.add(m); return m; } };
+
+  const anchors = new Map<string, THREE.Object3D>();
+  const parts: Record<string, unknown> = {};
+  const props: Array<{ dispose(): void }> = [];
+
+  function add<P extends Prop<string>>(p: P, into: THREE.Scene = scene): P {
+    into.add(p.root);
+    props.push(p);
+    parts[p.root.name] = p;
+    for (const [name, obj] of Object.entries(p.anchors)) anchors.set(obj.name || `${p.root.name}.${name}`, obj);
+    return p;
+  }
+
+  // ---- the ground ----------------------------------------------------------------------------
+  const groundMat = createGroundMaterial();
+  made.add(groundMat);
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(GROUND_SIZE, GROUND_SIZE), groundMat);
+  ground.name = 'ground';
+  ground.rotation.x = -Math.PI / 2;
+  ground.receiveShadow = true;
+  ground.castShadow = false;
+  scene.add(ground);
+
+  // ---- kits that need neither fonts nor the story --------------------------------------------
+  const printer = add(createPrinterKit(mats));
+  const tape = add(createTapeKit(mats));
+  const desk = add(createDeskKit(mats));
+  const gate = add(createGate(mats));
+  const stamp = add(createStamp(mats));
+  const board = add(createBoard(mats));
+  const plumb = add(createPlumb(mats));
+  add(createFinishTapes(mats));
+  const horizon = add(createHorizon(mats, null, 1), bgScene);
+  add(createOldRoads(mats, 1));
+  void printer;
+
+  // ---- figures -------------------------------------------------------------------------------
+  const padMatrix = padToWorld({ ...PAD_C, y: PAD_TOP_Y }, PAD_YAW, PAD_W, PAD_L);
+  const caller = createFigure(CALLER, mats) as PaperFigure;
+  seatedRest(caller, padMatrix);
+  caller.schedule(callerMoves(padMatrix));
+  const auditor = createFigure(AUDITOR, mats) as PaperFigure;
+  auditor.schedule(auditorMoves());
+  const figures = [caller, auditor];
+  const lods: Array<0 | 1 | 2> = [0, 0];
+  const lodProbe = new THREE.Vector3();
+  for (const f of figures) {
+    if (shot) f.setDrift(false);
+    scene.add(f.root);
+    parts[f.spec.id] = f;
+    for (const [name, o] of Object.entries(f.bones)) anchors.set(`${f.spec.id}.${name}`, o);
+    for (const [name, o] of Object.entries(f.sockets)) anchors.set(`${f.spec.id}.${name}`, o);
+  }
+
+  // The Auditor's phone (§2.5 beat 5). No owner built one, so road does: desk's own dimensions.
+  const phone = new THREE.Group();
+  phone.name = 'auditor.phoneProp';
+  const phoneBody = new THREE.Mesh(
+    new THREE.BoxGeometry(PHONE_W, PHONE_T, PHONE_L),
+    mats.make({ lit: '#3B3266', bite: BITE.paper, grain: GRAIN.paper }),
+  );
+  phoneBody.castShadow = true;
+  const phoneFace = new THREE.Mesh(
+    new THREE.PlaneGeometry(PHONE_W * 0.86, PHONE_L * 0.88),
+    mats.make({ lit: '#FDFBF4', bite: BITE.paper, grain: GRAIN.paper }),
+  );
+  phoneFace.rotation.x = -Math.PI / 2;
+  phoneFace.position.y = PHONE_T / 2 + 0.0006;
+  phone.add(phoneBody, phoneFace);
+  // Palm frame: the long edge runs along the hand, the screen faces out of the palm.
+  phone.rotation.set(Math.PI / 2, 0, 0);
+  auditor.attach(phone, 'handR.phone');
+  phone.visible = false;
+
+  // ---- the pad's three lines, on the pen's schedule (§2.6) -----------------------------------
+  const strokes = penSchedule(padLines(), PEN_T0).strokes;
+
+  // ---- the sun -------------------------------------------------------------------------------
+  const sun = new THREE.DirectionalLight(SUN_COLOR, SUN_INTENSITY);
+  sun.name = 'sun';
+  sun.castShadow = true;
+  const res0 = TIER_SHADOW_RES[tier];
+  sun.shadow.mapSize.set(res0, res0);
+  sun.shadow.bias = SHADOW_BIAS;
+  sun.shadow.normalBias = SHADOW_NORMAL_BIAS;
+  scene.add(sun);
+  scene.add(sun.target);
+
+  // ---- built in build() ----------------------------------------------------------------------
+  let blocks: PrintBlocksKit | null = null;
+  let spike: KitBSpikeProp | null = null;
+  let candles: { root: THREE.Object3D } | null = null;
+  let tl: ReturnType<typeof buildWorldTimeline> | null = null;
+  let built = false;
+
+  // ---- state ---------------------------------------------------------------------------------
+  let lastT = 0;
+  let dolly = 1;
+  let parallax = !shot;
+  let cssW = typeof window === 'undefined' ? 1440 : window.innerWidth;
+  let cssH = typeof window === 'undefined' ? 900 : window.innerHeight;
+  let pointer: BusMap['pointer'] | null = null;
+  let offRaf: (() => void) | null = null;
+  let offPointer: (() => void) | null = null;
+  let onDown: ((e: PointerEvent) => void) | null = null;
+  const debug: RoadWorld['debug'] = { T: 0, printFront: 0, fade: { ...FADE }, visible: {} };
+
+  const k0 = KEYS.K0;
+  const k0Look = new THREE.Vector3(...k0.look);
+  const dollyStart = (() => {
+    const pos = new THREE.Vector3(...k0.pos);
+    const v = pos.sub(k0Look).multiplyScalar(DOLLY.back).add(k0Look);
+    v.y = Math.max(v.y, DOLLY.minY);
+    return v;
+  })();
+  const dollyQ0 = (() => {
+    // A camera looks down −Z, so the start orientation is a camera's lookAt, not an Object3D's.
+    const c = new THREE.PerspectiveCamera();
+    c.position.copy(dollyStart);
+    c.lookAt(k0Look);
+    return c.quaternion.clone();
+  })();
+  const tmpQ = new THREE.Quaternion();
+
+  function placeSun(T: number): void {
+    let az: number;
+    let el: number;
+    if (T < DRIFT_T0 && dolly < 1) {
+      az = THREE.MathUtils.lerp(DOLLY.az0, sunAt(0).azDeg, dolly);
+      el = sunAt(0).elevDeg;
+    } else {
+      const s = sunAt(T);
+      az = s.azDeg;
+      el = s.elevDeg;
+    }
+    const dir = sunDirection(az, el);
+    const fit: Fit = fitShadow(rig.shadowBoxAt(T), dir, sun.shadow.mapSize.x);
+    sun.position.copy(fit.position);
+    sun.target.position.copy(fit.target);
+    const c = sun.shadow.camera;
+    c.left = fit.left; c.right = fit.right; c.bottom = fit.bottom; c.top = fit.top;
+    c.near = fit.near; c.far = fit.far;
+    c.updateProjectionMatrix();
+    sun.updateMatrixWorld(true);
+    sun.target.updateMatrixWorld(true);
+    // Position first, THEN the shader's copy, so the terminator and the shadow map agree.
+    syncSun(sun);
+    horizon.setSunDirection(dir);
+  }
+
+  function applyDolly(): void {
+    if (dolly >= 1) return;
+    const p = dolly;
+    tmpQ.copy(camera.quaternion);
+    camera.position.lerpVectors(dollyStart, camera.position, p);
+    camera.quaternion.copy(dollyQ0).slerp(tmpQ, p);
+    camera.updateMatrixWorld(true);
+  }
+
+  function applyLod(): void {
+    figures.forEach((f, i) => {
+      f.bones.pelvis.getWorldPosition(lodProbe);
+      const next = lodFor(lodProbe.distanceTo(camera.position));
+      if (next !== lods[i]) { lods[i] = next; f.setLod(next); }
+    });
+  }
+
+  function applyVisibility(T: number): void {
+    const r = raises(T);
+    gate.root.visible = !(r.cleared && r.gate <= 0);
+    board.root.visible = !(r.cleared && r.board <= 0);
+    plumb.root.visible = r.board > 0;
+    stamp.root.visible = r.gate > 0;
+    phone.visible = T >= PHONE_IN_HAND_T;
+    // An unpopped candle collapses under the ground and draws nothing, but its four instanced
+    // meshes, outlines and drops are frustumCulled false: 6 calls for no pixel before T 28.4.
+    if (candles) candles.root.visible = T >= POP_T0;
+    debug.visible = {
+      gate: gate.root.visible, board: board.root.visible, plumb: plumb.root.visible,
+      stamp: stamp.root.visible, phone: phone.visible, candles: candles?.root.visible ?? false,
+    };
+  }
+
+  function applyPad(T: number): void {
+    for (let i = 0; i < strokes.length && i < 3; i += 1) {
+      const [a, b] = strokes[i];
+      desk.pad.reveal(i as 0 | 1 | 2, span(T, a, b));
+    }
+  }
+
+  function apply(T: number): void {
+    lastT = T;
+    debug.T = T;
+    rig.setTime(T, mode);
+    applyDolly();
+    groundMat.setFar(camera.far);
+    debug.fade = groundFade(camera.far);
+    placeSun(T);
+    const pf = printFrontAt(T);
+    tape.uPrintFront.value = pf;
+    if (blocks) blocks.uPrintFront.value = pf;
+    debug.printFront = pf;
+    if (tl) tl.time(Math.min(T, tl.duration()));
+    // The imprint has TWO writers on one field over one span in `cam`'s chapters.ts:
+    // `setImprint(1 − k)` (a threshold, 1 → 0) and `setReveal('imprint', k)`, both into
+    // `reveals.imprint`. Forward the later-added reveal wins; backward (and after the priming
+    // rewind) the threshold wins, so the imprint read 1 at every T < 18.9 — printed under the
+    // stamp before it slammed — and inverted while scrubbing back through the slam. Re-asserted
+    // here, pure in T. REQUESTS [cam] drop the setImprint ramp, [kitA] give it its own field.
+    blocks?.setReveal('imprint', span(T, IMPRINT_T[0], IMPRINT_T[1]));
+    applyVisibility(T);
+    applyPad(T);
+    horizon.setTime(T);
+    for (const f of figures) f.setTime(T);
+    applyLod();
+  }
+
+  function registerAliases(): void {
+    for (const [alias, full] of Object.entries(ANCHOR_ALIASES)) {
+      const target = anchors.get(full);
+      if (!target) throw new Error(`RoadWorld: alias '${alias}' has no anchor '${full}'`);
+      anchors.set(alias, target);
+    }
+  }
+
+  const world: RoadWorld = {
+    id: 'road',
+    scene,
+    bgScene,
+    camera,
+    anchors,
+    parts,
+    rig,
+    debug,
+
+    async build(ctx: BuildCtx) {
+      if (built) return;
+      // DESIGN §5.10: the decal atlases cannot draw before the canvas families resolve.
+      const fonts = ensureCanvasFonts();
+      ctx.registry.add('PAPER', fonts, { label: () => `canvas fonts (${CANVAS_FONT_TUPLES.length})` });
+      await fonts;
+
+      blocks = add(createPrintBlocksKit(mats, tape, ctx.story, ctx.data));
+      spike = add(createSpike(mats, [...SPIKE_SLIP_NAMES], 1));
+      spike.setSprings(ctx.tier !== 'low');
+      candles = add(createCandles(mats, ctx.story));
+
+      // The board's 5 × 7 table has no comma: the slot goes in ungrouped (kitb, ERRATA).
+      board.setText(ctx.data.solMark.toFixed(2), String(ctx.data.slot));
+      gate.setCounter(ctx.data.slot, 1);
+      desk.setStory(ctx.story.tp, ctx.story.sl, ctx.data.solMark);
+
+      registerAliases();
+      tl = buildWorldTimeline(world, ladder, parts);
+      // A paused timeline has never rendered a tween that starts after T, so every prop would
+      // keep its CONSTRUCTED pose (the gate and the board stand raised) until the playhead first
+      // crossed it. One pass to the end and back writes every ramp's start value.
+      tl.progress(1);
+      tl.progress(0);
+      built = true;
+
+      ctx.registry.add('PRINTER', Promise.resolve('road.kits'));
+      ctx.registry.add('PEOPLE', Promise.resolve('road.figures'));
+      apply(lastT);
+    },
+
+    setTime(T: number) {
+      apply(T);
+    },
+
+    update(dt: number, norm: number) {
+      let moved = false;
+      if (spike && spike.step(dt)) moved = true;
+      // Head drift is applied but is never a reason to draw: the loop's forced frame (every
+      // 11th) picks it up, which is what keeps an idle hold at ≈ 5.5 rendered frames a second.
+      if (!shot) for (const f of figures) f.update(dt);
+      if (rig.update(norm, parallax ? pointer : null)) {
+        applyDolly();
+        moved = true;
+      }
+      return moved;
+    },
+
+    render(r: THREE.WebGLRenderer) {
+      const near = camera.near;
+      const far = camera.far;
+      camera.near = BG_NEAR;
+      camera.far = BG_FAR;
+      camera.updateProjectionMatrix();
+      r.render(bgScene, camera);
+      camera.near = near;
+      camera.far = far;
+      camera.updateProjectionMatrix();
+      r.clearDepth();
+      r.render(scene, camera);
+    },
+
+    resize(w: number, h: number, dpr: number) {
+      cssW = w;
+      cssH = h;
+      camera.aspect = h > 0 ? w / h : 1440 / 900;
+      camera.updateProjectionMatrix();
+      setLineResolution(w, h, dpr);
+      apply(lastT);
+    },
+
+    setTier(t: Tier) {
+      tier = t;
+      sun.shadow.mapSize.set(TIER_SHADOW_RES[t], TIER_SHADOW_RES[t]);
+      sun.shadow.map?.dispose();
+      sun.shadow.map = null;
+      setStippleEnabled(t === 'high' || t === 'mid');
+      spike?.setSprings(t !== 'low');
+    },
+
+    setData(d: IntroData) {
+      pushData(parts, d);
+    },
+
+    setIntroDolly(p: number) {
+      const next = THREE.MathUtils.clamp(p, 0, 1);
+      if (next === dolly) return;
+      dolly = next;
+      apply(lastT);
+      const stage = peekStage();
+      stage?.requestShadow();
+      stage?.requestFrame();
+    },
+
+    setParallax(on: boolean) {
+      parallax = on && !shot;
+      if (!parallax) pointer = null;
+    },
+
+    start() {
+      setStippleEnabled(tier === 'high' || tier === 'mid');
+      const stage = peekStage();
+      if (stage && !offRaf) {
+        // DESIGN §3.6's world priority 3. One rAF: a subscriber on the loop's bus.
+        offRaf = stage.bus.on('raf', ({ dt, norm }) => {
+          if (world.update(dt, norm, pointer ?? IDLE)) stage.requestFrame();
+        }, 3);
+        offPointer = stage.bus.on('pointer', (p) => { if (parallax) pointer = p; });
+      }
+      if (typeof window !== 'undefined' && !onDown) {
+        onDown = (e: PointerEvent) => {
+          if (!spike || lastT < 45) return;
+          const el = e.target as Element | null;
+          if (el?.closest?.('a,button,input,textarea,select,[role="button"]')) return;
+          const i = spike.flickAt(e.clientX, e.clientY, cssW, cssH, camera);
+          if (i >= 0) peekStage()?.requestFrame();
+        };
+        window.addEventListener('pointerdown', onDown, { passive: true });
+      }
+    },
+
+    stop() {
+      offRaf?.();
+      offRaf = null;
+      offPointer?.();
+      offPointer = null;
+      if (onDown && typeof window !== 'undefined') window.removeEventListener('pointerdown', onDown);
+      onDown = null;
+    },
+
+    dispose() {
+      world.stop();
+      tl?.kill();
+      tl = null;
+      for (const p of props) p.dispose();
+      props.length = 0;
+      for (const f of figures) { f.root.removeFromParent(); f.dispose(); }
+      phone.traverse((o) => { if (o instanceof THREE.Mesh) o.geometry.dispose(); });
+      ground.geometry.dispose();
+      sun.shadow.map?.dispose();
+      sun.dispose();
+      for (const m of made) m.dispose();
+      made.clear();
+      anchors.clear();
+      scene.clear();
+      bgScene.clear();
+    },
+  };
+
+  apply(0);
+  return world;
+}
+
+const IDLE: BusMap['pointer'] = { x: 0, y: 0, nx: 0, ny: 0, coarse: false, overHole: false };

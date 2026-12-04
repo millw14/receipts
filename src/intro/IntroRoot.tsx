@@ -1,0 +1,167 @@
+'use client';
+/**
+ * src/intro/IntroRoot.tsx — the intro's client root. Owner `road`.
+ *
+ * The visit's once-only decisions — `history.scrollRestoration = 'manual'` (§4.16 rule 1),
+ * `--r-vh`, the entry (a known `location.hash`, else `sessionStorage[RETURN_KEY]`, read once
+ * and deleted), the gate (WebGL, or the stills of §9.2 under reduced motion / the low-end gate),
+ * the load registry — are opened once on the client by `fx/introBoot.ts` and read here through
+ * `useSyncExternalStore`, so the server render and the hydrating render both see `null`. One
+ * React Profiler wraps the whole intro; its commits feed `__rcpt.commits()`.
+ *
+ * ONE VISIT, ONE TREE. Next keeps `/` alive in an `Activity` while `/app` is shown, so a client
+ * navigation back (Back, or the app's logo) reveals the old tree with its old state. The visit
+ * store is closed when the tree is hidden; on reveal the store hands out a new visit and the
+ * tree is keyed on it, so the return is a fresh intro that re-enters through `RETURN_KEY`.
+ */
+import { Profiler, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { createBus } from '@/stage/bus';
+import { startLoop, stopLoop } from '@/stage/loop';
+import { createLadder } from '@/stage/timeline/ladder';
+import { BUS_PRIORITY, INTRO_SHOT, type ChapterId, type KeyId, type WindowState } from '@/stage/types';
+import { storyFrom } from '@/stage/story';
+import { configureDirector, disposeDirector, getDirector } from '@/intro/director';
+import { Handoff, delegateHandoff } from '@/intro/Handoff';
+import { HudTape } from '@/intro/HudTape';
+import { IntroFooter } from '@/intro/IntroFooter';
+import { ManifestoTape } from '@/intro/ManifestoTape';
+import { NavCard, type NavJump } from '@/intro/NavCard';
+// @ts-expect-error -- TS5097: explicit `.tsx` (see IntroExperience.tsx).
+import { PaperWindow } from '@/intro/PaperWindow.tsx';
+import type { PaperWindowEngine } from '@/intro/paperWindow';
+import { Plies } from '@/intro/Plies';
+import { StillsFallback } from '@/intro/StillsFallback';
+import { useIntroFeed } from '@/intro/useIntroData';
+import { IntroExperience } from '@/intro/IntroExperience';
+import { FOOTER_COPY, HUD, MANIFESTO_LINES, NAV_CHAPTERS, NAV_COPY, PLIES_COPY, beatValues } from '@/intro/fx/introCopy';
+import { noteIntroCommit } from '@/intro/fx/commitSink';
+import { holdIntroBoot, readIntroBoot, readIntroBootServer, subscribeIntroBoot, type IntroBoot } from '@/intro/fx/introBoot';
+import { DOC_CSS, SkipLink, StillLayer } from '@/intro/fx/IntroDoc';
+import { reducedPx } from '@/intro/fx/scroll';
+
+export interface IntroRootProps {
+  /** The existing `ProofExplorer`, rendered by the server page with its theorem sources. */
+  proofExplorer?: ReactNode;
+}
+
+export function IntroRoot({ proofExplorer }: IntroRootProps) {
+  const boot = useSyncExternalStore(subscribeIntroBoot, readIntroBoot, readIntroBootServer);
+  useEffect(() => holdIntroBoot(), []);
+  // The first visit keeps the key the server rendered under, so hydration reuses its DOM.
+  const visit = boot && boot.id > 1 ? `v${boot.id}` : 'v1';
+
+  if (boot?.gate.path === 'stills') {
+    return <IntroStills key={visit} boot={boot} proofExplorer={proofExplorer} />;
+  }
+  return (
+    <Profiler key={visit} id="intro" onRender={noteIntroCommit}>
+      <IntroExperience start={boot?.start ?? null} proofExplorer={proofExplorer} />
+    </Profiler>
+  );
+}
+
+/**
+ * §9.2's stills path: no WebGL, no Lenis, a plain native scroll over the reduced ladder (4.6 V).
+ * One still per chapter under the paper window; the story's copy (`StillLayer`) in that window's
+ * panel; the nav, the HUD, the manifesto, the plies and the footer are the WebGL path's own
+ * components. Every chapter change is ONE cut — the still's 0.15 s blink — and the window state
+ * and the visible card change at its dark instant, imperatively: 0 React commits per chapter.
+ */
+function IntroStills({ boot, proofExplorer }: { boot: IntroBoot; proofExplorer?: ReactNode }) {
+  const start = boot.start;
+  const mode = boot.gate.mode ?? 'reduced';
+  const feed = useIntroFeed();
+  const reduced = useMemo(() => createLadder('reduced'), []);
+  const desktop = useMemo(() => createLadder('desktop'), []);
+  const keys = useMemo(() => reduced.chapters.map((c) => (c.to ?? c.from ?? 'K0') as KeyId), [reduced]);
+  const winOf = useMemo(() => new Map<ChapterId, WindowState>(reduced.chapters.map((c) => [c.id, c.window[0]?.to ?? 'nav'])), [reduced]);
+  const root = useRef<HTMLDivElement | null>(null);
+  const [engine, setEngine] = useState<PaperWindowEngine | null>(null);
+  const [handoffFrom, setHandoffFrom] = useState<HTMLElement | null>(null);
+
+  // The beat values the cards print (`?shot` pins the data set, §5.8 rule 4).
+  const data = start.shot ? INTRO_SHOT : feed.data;
+  const values = useMemo(() => beatValues(storyFrom(data.solMark, Date.parse(INTRO_SHOT.at)), data.slot, data.solMark), [data.solMark, data.slot]);
+  const featuredId = feed.data.featuredId ?? null;
+
+  // ---- the Director on the reduced ladder, fed by the native scroll ----------------------------
+  useEffect(() => {
+    const bus = createBus();
+    configureDirector({ bus, window: null, project: () => null });
+    const off = bus.on('raf', () => {
+      bus.emit('progress', reduced.at(window.scrollY / Math.max(start.rvh.px(), 1)));
+    }, BUS_PRIORITY.ladder);
+    startLoop(bus);
+    return () => { off(); stopLoop(); disposeDirector(); };
+  }, [reduced, start]);
+
+  // ---- the cut: window state and card, at the still's dark instant -----------------------------
+  const onSwap = useCallback((ch: ChapterId) => {
+    const s = winOf.get(ch);
+    if (s) engine?.set(s);
+    root.current?.querySelectorAll<HTMLElement>('.r-rd-layer').forEach((el) => {
+      if (el.dataset.ch === ch) el.dataset.live = ''; else delete el.dataset.live;
+    });
+  }, [engine, winOf]);
+
+  // ---- jumps: instant, the still's blink is the cut (§9.2) --------------------------------------
+  const go = useCallback((to: Parameters<typeof reducedPx>[0]) => {
+    const px = reducedPx(to, desktop, reduced, start.rvh.px());
+    if (px !== null) window.scrollTo({ top: Math.max(0, px), behavior: 'instant' });
+  }, [desktop, reduced, start]);
+  const onJump = useCallback((to: NavJump) => go(to.kind === 'v' ? { kind: 'v', v: to.v } : { kind: 'hash', hash: to.hash }), [go]);
+  // A keyboard focus inside a hidden chapter's card: bring that chapter on screen.
+  const onFocusChapter = useCallback((ch: ChapterId) => {
+    const c = reduced.chapters.find((x) => x.id === ch);
+    if (c) window.scrollTo({ top: Math.round((ch === 'H' ? 0 : c.v0 + 0.02) * start.rvh.px()), behavior: 'instant' });
+  }, [reduced, start]);
+
+  // ---- the entry: a hash or a return lands on its chapter, not at the top (§4.16 rule 2) --------
+  useEffect(() => {
+    if (start.entry.kind === 'cold') return undefined;
+    const raf = window.requestAnimationFrame(() => go(start.entry));
+    return () => window.cancelAnimationFrame(raf);
+  }, [start, go]);
+
+  // ---- the hand-off: an instant push, both flags written (§4.15 reduced) ------------------------
+  useEffect(() => delegateHandoff((el) => setHandoffFrom((cur) => cur ?? el)), []);
+  const openApp = useCallback(() => {
+    setHandoffFrom((cur) => cur ?? document.querySelector<HTMLElement>('#open-app a, #open-app button') ?? document.body);
+  }, []);
+  const readV = useCallback(() => {
+    const ch = getDirector().state.chapter;
+    return ch && ch !== 'H' ? desktop.vOf(ch) : 0;
+  }, [desktop]);
+
+  return (
+    <div ref={root} className="r-intro" data-r-intro="" data-r-stills-path="">
+      <SkipLink />
+      <style href="rcpt-intro-doc" precedence="rcpt-intro">{DOC_CSS}</style>
+      <StillsFallback mode={mode} keys={keys} onSwap={onSwap} />
+      <PaperWindow initial="hero" onReady={setEngine} />
+      <HudTape side="L" copy={HUD} />
+      <HudTape side="R" copy={HUD} />
+      <NavCard copy={NAV_COPY} chapters={NAV_CHAPTERS} entered onJump={onJump} onOpenApp={openApp} />
+      <ManifestoTape lines={MANIFESTO_LINES} />
+
+      {/* The reduced ladder as a document: each chapter's card in its own spacer, in story order. */}
+      <div className="r-rd-ladder" data-r-ladder="">
+        {reduced.chapters.map((c) => (
+          <div key={c.id} className="r-ch" data-ch={c.id} style={{ height: `calc(${+(c.v1 - c.v0).toFixed(4)} * var(--r-vh, 100vh))` }}>
+            <StillLayer chapter={c.id} values={values} featuredId={featuredId} live="H" onFocusChapter={onFocusChapter} />
+          </div>
+        ))}
+        <div className="r-ch" data-ch="tail" style={{ height: 'var(--r-vh, 100vh)' }} />
+      </div>
+
+      <div className="r-intro-flow" data-r-flow="" style={{ position: 'relative', zIndex: 16, background: 'var(--r-paper-lo)' }}>
+        <Plies leaderboard={feed.data.top5 ?? []} copy={PLIES_COPY} proofExplorer={proofExplorer} />
+        <IntroFooter copy={FOOTER_COPY} onOpenApp={openApp} href="/app" />
+      </div>
+
+      <Handoff from={handoffFrom} engine={null} reduced readV={readV} onTeardown={noop} />
+    </div>
+  );
+}
+
+const noop = () => {};
