@@ -35,6 +35,24 @@ export function distanceOf(k: CameraKey): number {
 
 export const KEYS: Keys = {
   // ---- Desktop: DESIGN §3.1's "Desktop keys" table, §3.4's far and AABB columns ----
+  // SHADOW BOXES, every K and M key — cam5, 2026-12-04 (ERRATA 18:10, 03:43 d: "fit the shadow
+  // box to the visible set at each K and M key"). Each box is the world AABB of the key's
+  // VISIBLE SET over its hold (7 path times across the hold chapter, the shipped rig's drawn
+  // pose — refinements on — at 1440×900 and 1920×1080 for K, 390×844 for M): every point seen
+  // through the key's hole that lies in shadow (ground y = 0 and every receiving kit surface;
+  // the figures do not receive), plus every caster surface point on the sun ray (light.ts
+  // `sunDirectionAt(T)`) that shadows it; rigid meshes ray-cast to the triangle, a figure's
+  // skinned verts boxed by dominant bone, RoadWorld's draw rules (gate / board drawn from 13.3 /
+  // 20.7, raises, candles from 28.4). Padded 0.5 m and rounded out to 0.5 m; the floor stays
+  // y 0. What moved and why, against the hand-set boxes: K1 / M1 reach back to z −16.5 / −13,
+  // because the printer's shadow lies across the ground seen behind the desk (the old boxes
+  // stopped at z −2, so that shadow was cut at the box edge); K3 / M3 reach the printer and the
+  // desk behind the Auditor; K6 / M6 shrink from 130 m wide to 30 (nothing seen east of x 21
+  // is shadowed); K7 reaches the tape and the Auditor's contact shadow seen beyond the spike
+  // (0.8 → 3.9 cm texels: the cost of not cutting them); M4's set is the spike's shadow alone
+  // (the candles do not cast); M7's is the spike's own shaded flank. Lab and log:
+  // $SCR/out/cam5/lab/shadowfit2.mjs + shadowbox.mjs, $SCR/out/cam5/shadowbox.log. mat5 owns
+  // the filtering and the map resolution.
   // K0 RE-SOLVED 2026-12-03 under DESIGN §3.1:704's bounded exception (orchestrator ruling
   // 16:05). `f` 75 and `pos.y` 2.70 are unchanged; `pos` and `look` move. Against the HERO
   // hole at 1440×900 the printed key missed `base L/R` fy by 0.0339 — 1.69 × DESIGN's ±0.02 —
@@ -51,7 +69,7 @@ export const KEYS: Keys = {
   // well inside the test's tolerance, which is the true claim, and 3.599943 was never a value
   // this ladder produced. DESIGN §3.1:719-720 still prints the old pair and its 51.4296°
   // quaternion figure; both are filed for the orchestrator.
-  K0: { id: 'K0', pos: [10.10, 2.70, 103.26], look: [0.18, 10.29, 0.87], f: 75, hole: 'hero',  far: 420, shadowBox: [[-14, 0, -20], [22, 14, 104]] },
+  K0: { id: 'K0', pos: [10.10, 2.70, 103.26], look: [0.18, 10.29, 0.87], f: 75, hole: 'hero',  far: 420, shadowBox: [[-10, 0, -20], [21.5, 15, 61.5]] },
   // K1: LOOK-ONLY re-aim by the `cam2` polisher, 2026-12-03 (art-direction MAJOR: "the held
   // subject sits below centre under an empty field"). pos, f and the distance to the lookAt
   // (5.248409) are DESIGN's; the aim pitches 2.88° further down and 0.13° right. Graded on the
@@ -70,7 +88,15 @@ export const KEYS: Keys = {
   // and phone rows now read (.4817, .5575) / (.6537, .5371): worst 0.1029 (phone fy), FILED.
   // Aim sensitivity at 1440×900 per +0.01 m of head: z → fx +.00290, y → fy −.00526, x → fx
   // +.00358 (1920×1080: +.00273 / −.00557 / +.00336). Previous look: (−8.0708, 1.0163, 9.2474).
-  K1: { id: 'K1', pos: [-11.82, 1.40, 12.90], look: [-8.0628, 0.9216, 9.2668], f: 55, hole: 'textR', far: 160, shadowBox: [[-14, 0, -2],  [6, 10, 15]] },
+  // cam5, 2026-12-04 (ERRATA 18:10; 03:43 a on fig5's MERGED Caller): her head moved to (−8.4000,
+  // 1.0892, 8.5947) at T 10.8 (it was 1.0045 m high, 8.6606 deep), and the shipped look read it at
+  // (.4106, .3640). LOOK-ONLY again, pos / f / the 5.2484 m look distance held: cam4's provisional
+  // re-aim, re-solved by Newton on the head at 1440×900 to the same look within 1e-4 m. Head
+  // (.4300, .4100) at 1440×900 and 1280×800, (.4487, .4101) at 1920×1080 and 1366×768 (16:9 dfy
+  // −0.0242 kept: it re-solves to −0.0243); pad (.5006, .6034) and phone (.6725, .5832) — worst
+  // 0.0568 at 1440×900 and 0.0465 at 16:9 (phone fy), down from 0.1029 / 0.0953.
+  // Previous look (cam4): (−8.0628, 0.9216, 9.2668).
+  K1: { id: 'K1', pos: [-11.82, 1.40, 12.90], look: [-8.0857, 1.006, 9.2332], f: 55, hole: 'textR', far: 160, shadowBox: [[-10, 0, -16.5], [4, 8, 10.5]] },
   // K2 RE-SOLVED by `cam3`, 2026-12-03, under ERRATA 21:17 (the POSITION lever reopened):
   // pos.x >= −6.0 so the gate's left leg and the slot counter clear every RECEIPTS glyph; the
   // beam >= 3 % inside the hole top or cropped off by >= 3 %; the right leg >= 12 px off every
@@ -94,7 +120,7 @@ export const KEYS: Keys = {
   // 0.0626 (Auditor fx). NOT MET, FILED: 21:17's literal "pos.x >= −6.0" (it contradicts 01:16 c
   // at 38 mm), the right leg >= 12 px off every silo (−15 … −46 px: a silo stands behind it), and
   // §3.1's anchors. Previous (cam3): pos (−6.0, 4.4899, 64.2915), look (−3.0556, 4.3287, 30.3949).
-  K2: { id: 'K2', pos: [-12.15, 2.4, 64.5], look: [-3.523, 4.3826, 24.904], f: 38, hole: 'textL', far: 300, shadowBox: [[-11, 0, -19], [13, 16.5, 44]] },
+  K2: { id: 'K2', pos: [-12.15, 2.4, 64.5], look: [-3.523, 4.3826, 24.904], f: 38, hole: 'textL', far: 300, shadowBox: [[-10, 0, -19.5], [40, 16.5, 34]] },
   // K3 RE-SOLVED by `cam3` under ERRATA 21:17: DESIGN's station orbited +5.974° in azimuth
   // about the old look (toward +x, the board's right: the stamp stands clear of the printer),
   // then a look-only re-aim. Measured at T 26.4 (key and 3b's −6° tilt end, 1440×900 and
@@ -128,7 +154,34 @@ export const KEYS: Keys = {
   // >= .05 needs 55° of azimuth); 21:17's "+4° to +6°" orbit (26°–38° puts the Caller and the
   // desk behind him); plumb ↔ desk .014 of hole width (>= .03); the board's left end at fx
   // −.018 (>= .06). Previous (cam3): pos (11.7713, 1.42, 42.3533), look (2.5167, 3.7833, 27.3233).
-  K3: { id: 'K3', pos: [10.095, 1.35, 43.7483], look: [2.6364, 3.9772, 26.8026], f: 42, hole: 'textR', far: 240, shadowBox: [[-7, 0, 21],   [11, 10, 45]] },
+  // cam5, 2026-12-04 (integration round), ERRATA 18:10 K3, in its priority order. (1) The
+  // Auditor's head at fy .70 ± .02 through T 25.2 and <= .76 to the end of 3b (through the −6°
+  // tilt), wholly in the hole: cam4's look sat 18.7 m out, so 3b's tilt — an orbit about the look
+  // point — dropped the camera's view of HIM (head .7183 → .7799 at 1440×900, .7237 → .7890 at
+  // 1920×1080). The look point moves IN along the aim to 16.8 m (the tilt's pivot nearer him, so
+  // his head drifts .03 instead of .06), and the station orbits +3.1° of azimuth about him and
+  // steps .16 m back (24.5° at 14.7 m, eye on the 1.35 floor): head (.8094, .7100) at 1440×900 and
+  // (.8050, .7150) at 1920×1080 held (16:9 dfy −0.0371 unchanged), .7397 / .7464 / .7467 at the
+  // tilt's end (1440 / 1920 / 1366), >= 131.9 px inside the hole. (2) No RECEIPTS glyph clipped at
+  // the hole's edges: at 21.4° the R straddled the hole's left edge (−19.0 / −4.9 / −3.5 px); at
+  // 24.5° the whole word stands outside it, >= 59.6 / 55.1 / 39.2 px clear on 1440 / 1920 / 1366
+  // for T 24.0–27.0 (TRADE CALL clipped 0). What these trade against, all still held: the price
+  // row (panel top >= 8 px under the HUD tape, cam4's REGRESSION) >= 10.9 px (1366×768) — it is
+  // why the head sits .01–.015 under .70's centre and why the station cannot come nearer; price
+  // ink >= 23.4 px; Caller 75.3 px and desk 53.9 px clear (>= 40); figure.test.ts's "K3 from
+  // behind" left-arm gap 10 / 9.5 / 9 px at T 24 / 25.6 / 27 (>= 9; 14.9 m reads 8.5). (3) NOT
+  // MET, FILED: the stamp >= 8 px clear of the board panel (−166.6 / −208.5 / −148.4 px). Its
+  // foot (y 5.50, z <= 27.1) hangs behind the panel (y 4.10–6.30, x ±4.5, front z 28.97): from
+  // this eye the foot's rays cross the panel's front plane at y <= 4.96, x −0.77–4.22, inside it,
+  // so no look, f or lens shift parts them. On the 1.35 m line (sampled x ±40, z 30–90) only eyes
+  // 78.7°–88.3° off the board's normal do (this one is 36.4°); at this (x, z) the eye must rise to
+  // 12.76 m to part them at T 24 and to 13.49–13.80 m for 8 px. The kit's rest is the lever: its lowest point >= 7.66–7.69 m
+  // passes (solve.mjs's positive control; lab $SCR/out/cam5/p2/). Advisory rows that moved (filed,
+  // solve.mjs §K3): §3.1's worst 0.0328 at 1440×900 (plumb.bob fy .8972; was .0217 at head .7195) and
+  // 0.0501 at 16:9 (blocks.entry fx .4301; was .0276); the board's left end now passes (fx .0815
+  // / .1215 against >= .06; was −.046). Lab: $SCR/out/cam5/lab/k3fin.mjs.
+  // Previous (cam4): pos (10.095, 1.35, 43.7483), look (2.6364, 3.9772, 26.8026).
+  K3: { id: 'K3', pos: [10.8832, 1.35, 43.5868], look: [3.3903, 3.6437, 28.7262], f: 42, hole: 'textR', far: 240, shadowBox: [[-10, 0, -1], [7, 11.5, 33]] },
   // K4 RE-SOLVED by `cam3` under ERRATA 21:17: raised to y 42.2 at pitch −8.97°, 85 mm, so the
   // candles stand against the ground, the road reads 27.3 px at z 55 (1440×900; 25.7 px at
   // 1920×1080 scaled to 1440) and the horizon is off the top of the hole (fy −.235) far above
@@ -147,7 +200,7 @@ export const KEYS: Keys = {
   // 21:16 is per HOLE, and K4 wants its own); pitch is −7.76° against 21:17's "about −10°"
   // (the 25–30 px road and DESIGN's span fix it). Previous (cam3): pos (−200.7194, 42.2246,
   // 80.4297), look (−5.9259, 10.9156, 43.3651).
-  K4: { id: 'K4', pos: [-180.579, 37.2135, 22.4827], look: [0, 12.4682, 42.3719], f: 85, hole: 'textL', far: 420, shadowBox: [[-6, 0, 30],   [8, 16, 86]] },
+  K4: { id: 'K4', pos: [-180.579, 37.2135, 22.4827], look: [0, 12.4682, 42.3719], f: 85, hole: 'textL', far: 420, shadowBox: [[-1, 0, 28.5], [23, 16, 93]] },
   // K5 RE-SOLVED by `cam3` under ERRATA 21:18 (the printer cropped decisively; the figure and
   // the phone are the subject). Head (.26, .42) exactly at 1440×900 and 1920×1080; figure 463 px
   // tall at 1440×900; apex out of the hole by >= 8 % of its height; RECEIPTS out of frame;
@@ -183,20 +236,21 @@ export const KEYS: Keys = {
   // own ">= 24 px inside the hole"
   // holds at the key on all four boards (62.7 / 54.0 / 38.4 / 55.7 px) and at 5b's end reads
   // 37.8 / 23.0 / 16.2 / 33.6 px.
-  K5: { id: 'K5', pos: [8.9097, 1.35, 44.5226], look: [4.8214, 1.5721, 30.1961], f: 55, hole: 'textL', far: 260, shadowBox: [[-9, 0, -20],  [13, 14, 44]] },
-  K6: { id: 'K6', pos: [0, 152, 33], look: [7.18, -0.98, 41.19], f: 35, up: [1, 0, 0], hole: 'nav', far: 520, shadowBox: [[-60, 0, -30], [70, 14, 110]] },
+  K5: { id: 'K5', pos: [8.9097, 1.35, 44.5226], look: [4.8214, 1.5721, 30.1961], f: 55, hole: 'textL', far: 260, shadowBox: [[-8, 0, -32], [11.5, 15, 33]] },
+  K6: { id: 'K6', pos: [0, 152, 33], look: [7.18, -0.98, 41.19], f: 35, up: [1, 0, 0], hole: 'nav', far: 520, shadowBox: [[-9.5, 0, -32], [20.5, 15.5, 93]] },
   // K7 RE-SOLVED by `cam3` under ERRATA 21:17: the slips must show their faces — >= 12 of the
   // 25 decals at |n·v| >= 0.35 — with ERRATA 18:10's graded span kept (base fy .96, pin top
   // fy .07, band midpoint fx .50). A raised eye, 21.2 m above the lookAt at pitch −18.7°: 16 of
   // 25 decals face at >= .35 (cam2's station had 0; it was edge-on at |n·v| <= .19). Anchors:
   // base .9497, pin top .0803 (worst 0.0103) at 1440×900; worst 0.0155 at 1920×1080.
   // Previous: pos (−60.8458, 8.40, 92.00), look (−0.1701, 8.4566, 87.4536).
-  K7: { id: 'K7', pos: [11.6231, 27.4011, 146.0507], look: [-6.4096, 6.2430, 86.1096], f: 70, hole: 'textL', far: 260, shadowBox: [[-4, 0, 86],   [6, 16, 98]] },
+  K7: { id: 'K7', pos: [11.6231, 27.4011, 146.0507], look: [-6.4096, 6.2430, 86.1096], f: 70, hole: 'textL', far: 260, shadowBox: [[-2, 0, 14], [10.5, 15.5, 93.5]] },
 
   // ---- Mobile: DESIGN §3.1's "Mobile keys" table (390 × 844) ----
   // DESIGN tabulates no `far` or shadow AABB for the mobile keys, because each M-key frames
   // the SAME subject and the same shadow casters as its desktop twin from a portrait station
-  // point. Each therefore inherits its twin's box and far plane. The one exception is M6:
+  // point. Each therefore inherited its twin's box and far plane (the boxes are now fitted per
+  // key, cam5 — see the shadow-box note at the top of KEYS). The one far-plane exception is M6:
   // K6's 520 m far leaves 366 m of depth beyond its 153.4 m lookAt distance, and M6 stands at
   // 253.0 m, so 253 + 366 = 619 -> 620.
   // RE-SOLVED by `cam3`, 2026-12-03, against the LIVE mobile band (ERRATA 19:05: 322 px =
@@ -225,14 +279,20 @@ export const KEYS: Keys = {
   // .3306) and leaves c0 off the left (fx −1.44; the three-anchor minimax is .6266 and puts the
   // other two out of frame instead); M7 holds the pin on the centre column but the spike spans
   // fy −.30 → 1.31 (.3642) and only 2 of 25 slips face it at |n·v| >= .35 (01:16 i). All FILED.
-  M0: { id: 'M0', pos: [0, 3.7, 66], look: [0.4337, 16.2823, 0.5155], f: 40, hole: 'mobileHero', far: 420, shadowBox: [[-14, 0, -20], [22, 14, 104]] },
-  M1: { id: 'M1', pos: [-10.42, 1.38, 11.52], look: [-8.6544, 0.4319, 8.9442], f: 30, hole: 'mobile',     far: 160, shadowBox: [[-14, 0, -2],  [6, 10, 15]] },
-  M2: { id: 'M2', pos: [-4, 9, 56],           look: [0.2513, -1.6648, 26.5998], f: 24, hole: 'mobile',  far: 300, shadowBox: [[-11, 0, -19], [13, 16.5, 44]] },
-  M3: { id: 'M3', pos: [10.52, 2.52, 36.42], look: [-1.1589, 0.1749, 27.7738], f: 22, hole: 'mobile', far: 240, shadowBox: [[-7, 0, 21],   [11, 10, 45]] },
-  M4: { id: 'M4', pos: [-10, 9.5, 30.5], look: [3.7662, 0.1111, 69.8841], f: 24, hole: 'mobile', far: 420, shadowBox: [[-6, 0, 30],   [8, 16, 86]] },
-  M5: { id: 'M5', pos: [6.42, 1.54, 35.12], look: [5.1479, 0.7297, 30.1701], f: 30, hole: 'mobile',  far: 260, shadowBox: [[-9, 0, -20],  [13, 14, 44]] },
-  M6: { id: 'M6', pos: [0, 250, 33], look: [-1.7921, 2.0155, 83.1467], f: 30, up: [0, 0, -1], hole: 'mobile',  far: 620, shadowBox: [[-60, 0, -30], [70, 14, 110]] },
-  M7: { id: 'M7', pos: [4.80, 6.60, 108], look: [0.012, 5.2755, 92.04], f: 34, hole: 'mobile', far: 260, shadowBox: [[-4, 0, 86],   [6, 16, 98]] },
+  // cam5, integration round (ERRATA 18:10 "fix M4 and M1 if a key change reaches them"): it
+  // does not, so both stay and are FILED with the merged tree's numbers. M1 look-only minimax
+  // .1903 on all three (Δyaw −6.53°, Δpitch +5.27°: pad and head given up for the hanging face)
+  // and .0610 without the face (Δyaw −0.59°, Δpitch +0.73°) against the shipped .0813; M4
+  // .6218 (Δyaw +19.00°, Δpitch +3.63°, c39 and c31top thrown out at fx 1.31 / 1.22). With
+  // kitB4's fanned slips M7 now faces 23 of 25 at |n·v| >= .35 (12th .4818): 01:16 (i) passes.
+  M0: { id: 'M0', pos: [0, 3.7, 66], look: [0.4337, 16.2823, 0.5155], f: 40, hole: 'mobileHero', far: 420, shadowBox: [[-10, 0, -20], [13, 14.5, 44]] },
+  M1: { id: 'M1', pos: [-10.42, 1.38, 11.52], look: [-8.6544, 0.4319, 8.9442], f: 30, hole: 'mobile',     far: 160, shadowBox: [[-10, 0, -13], [2, 8, 10]] },
+  M2: { id: 'M2', pos: [-4, 9, 56],           look: [0.2513, -1.6648, 26.5998], f: 24, hole: 'mobile',  far: 300, shadowBox: [[-9.5, 0, -19.5], [28.5, 16.5, 41.5]] },
+  M3: { id: 'M3', pos: [10.52, 2.52, 36.42], look: [-1.1589, 0.1749, 27.7738], f: 22, hole: 'mobile', far: 240, shadowBox: [[-9.5, 0, 8.5], [7, 13, 34]] },
+  M4: { id: 'M4', pos: [-10, 9.5, 30.5], look: [3.7662, 0.1111, 69.8841], f: 24, hole: 'mobile', far: 420, shadowBox: [[-1.5, 0, 78], [17, 15.5, 93]] },
+  M5: { id: 'M5', pos: [6.42, 1.54, 35.12], look: [5.1479, 0.7297, 30.1701], f: 30, hole: 'mobile',  far: 260, shadowBox: [[-9.5, 0, -1.5], [7, 10.5, 31.5]] },
+  M6: { id: 'M6', pos: [0, 250, 33], look: [-1.7921, 2.0155, 83.1467], f: 30, up: [0, 0, -1], hole: 'mobile',  far: 620, shadowBox: [[-9, 0, -31.5], [19.5, 15.5, 93]] },
+  M7: { id: 'M7', pos: [4.80, 6.60, 108], look: [0.012, 5.2755, 92.04], f: 34, hole: 'mobile', far: 260, shadowBox: [[-0.5, 0, 91], [1, 13, 93]] },
 };
 
 export const KEY_IDS: readonly KeyId[] = Object.keys(KEYS) as KeyId[];
@@ -363,6 +423,8 @@ export const HOLE_K_16_9: Partial<Record<HoleName, number>> = { hero: 1.155, tex
  * .72), K5 −0.0259 (Auditor head fy .4380). K0, K6 and K7 are unchanged.
  * cam4 polish, same day: K3 −0.0371 (Auditor head fy .7250 from the station behind him, where
  * the HUD tape clears the board panel) and K5 −0.0260 (head fy .4395 from 16° of azimuth).
+ * cam5, integration round (ERRATA 18:10): K3 stays −0.0371 — from cam5's station it reads the
+ * Auditor's head at fy .7150 at 1920×1080 against .7100 at 1440×900.
  */
 export const KEY_DFY_16_9: Partial<Record<KeyId, number>> = {
   K0: 0.0115, K1: -0.0242, K2: -0.0320, K3: -0.0371, K4: -0.0243, K5: -0.0260, K6: -0.0303, K7: -0.0305,
@@ -433,7 +495,10 @@ export function aspectLens(
 /** DESIGN §3.4's measured shadow texel sizes at 2048², in centimetres. */
 export const TEXEL_2048_CM: Record<string, number> = {
   // K2 3.1: ERRATA 21:20 extends its AABB to z −19 so the printer casts at K2 (63 m / 2048).
-  K0: 6.1, K1: 0.9, K2: 3.1, K3: 1.2, K4: 2.7, K5: 3.0, K6: 6.8, K7: 0.8,
+  // cam5 (ERRATA 2026-12-04 18:10, 03:43 d): re-measured on the visible-set boxes — K0 3.98,
+  // K1 1.32, K2 2.61, K3 1.66, K4 3.15, K5 3.17, K6 6.10, K7 3.88 (was 6.1 / 0.9 / 3.1 / 1.2 /
+  // 2.7 / 3.0 / 6.8 / 0.8). All stay <= 7 cm.
+  K0: 4.0, K1: 1.3, K2: 2.6, K3: 1.7, K4: 3.2, K5: 3.2, K6: 6.1, K7: 3.9,
 };
 
 /** The AABB's largest world extent, in metres. */
