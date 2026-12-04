@@ -16,8 +16,9 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createMats } from '../materials/InkPaperMaterial';
 import { INTRO_SHOT, type IntroData } from '../types';
 import { exampleData } from '@/intro/fx/introCopy';
-import { createBoard } from './board';
-import { EXAMPLE_MARK_LINE, isExampleData } from './example';
+import { ROW2_PITCH_GLYPHS, TYPE_W, createBoard } from './board';
+import { createDeskKit } from './desk';
+import { EXAMPLE_MARK_LINE, EXAMPLE_SOURCE, LIVE_SOURCE, isExampleData } from './example';
 import { createGate, fadingPaperLineMaterial, paperLineMaterial } from './gate';
 import { ABSENT_SLOT, imprintLine } from './printBlocks';
 import { createSpike } from './spike';
@@ -25,10 +26,14 @@ import { createSpike } from './spike';
 /** A live read: today's slot and mark, the server's clock. */
 const LIVE: IntroData = { ...INTRO_SHOT, slot: 312_501_118, solMark: 61.2, at: '2026-12-04T18:02:11.000Z', source: 'live' };
 
+/** Every string a canvas of the fake document was asked to print, in order. */
+const printed: string[] = [];
+
 function fakeDocument() {
   const ctx = new Proxy({} as Record<string, unknown>, {
     get(t, k) {
       if (k in t) return t[k as string];
+      if (k === 'fillText') return (s: unknown) => { printed.push(String(s)); };
       if (k === 'measureText') return (s: string) => ({ width: 10 * String(s).length, actualBoundingBoxAscent: 7 });
       if (k === 'getImageData') return () => ({ data: new Uint8ClampedArray(4) });
       return () => undefined;
@@ -84,6 +89,63 @@ describe('ERRATA 18:15 — the example says it is the example', () => {
     expect(board.example).toBe(false);
     expect(board.metrics().row1).toBe('SOL-PERP  61.20');
     expect(board.metrics().row2).toBe(`PHOENIX MARK · SLOT ${LIVE.slot}`);
+    board.dispose();
+  });
+
+  it('the desk phone\'s screen: EXAMPLE under the example\'s mark, PHOENIX under a live one (kit5 polish)', () => {
+    const desk = createDeskKit(createMats());
+    // Road passes isExampleData(ctx.data); the example's frozen call and the ?shot=1 payload both say so.
+    printed.length = 0;
+    desk.setStory(153.69, 136.62, exampleData(LIVE).solMark, isExampleData(exampleData(LIVE)));
+    expect(desk.screenRows()).toEqual(['SOL-PERP', '142.31', EXAMPLE_SOURCE]);
+    expect(printed).toContain(EXAMPLE_SOURCE);
+    expect(printed).not.toContain(LIVE_SOURCE);
+    // A caller that passes only the mark (the dev worlds before this round) still gets EXAMPLE under 142.31.
+    desk.setStory(153.69, 136.62, 0);
+    printed.length = 0;
+    desk.setStory(153.69, 136.62, INTRO_SHOT.solMark);
+    expect(desk.screenRows()[2]).toBe(EXAMPLE_SOURCE);
+    expect(printed).toContain(EXAMPLE_SOURCE);
+    // POSITIVE CONTROL: a live read prints the venue, and the flag alone re-draws the screen
+    // (a live read that shares the example's price is still live).
+    printed.length = 0;
+    desk.setStory(153.69, 136.62, LIVE.solMark, isExampleData(LIVE));
+    expect(desk.screenRows()).toEqual(['SOL-PERP', '61.20', LIVE_SOURCE]);
+    expect(printed).toContain(LIVE_SOURCE);
+    expect(printed).not.toContain(EXAMPLE_SOURCE);
+    printed.length = 0;
+    desk.setStory(153.69, 136.62, INTRO_SHOT.solMark, isExampleData({ ...LIVE, solMark: INTRO_SHOT.solMark }));
+    expect(desk.screenRows()).toEqual(['SOL-PERP', '142.31', LIVE_SOURCE]);
+    expect(printed).toContain(LIVE_SOURCE);
+    desk.dispose();
+  });
+
+  it('the board\'s second row keeps §1.3\'s 29-glyph pitch on the example and is centred (kit5 polish)', () => {
+    const board = createBoard(createMats());
+    const pitch29 = TYPE_W / (6 * ROW2_PITCH_GLYPHS - 1);
+    board.setData(exampleData(LIVE));
+    const ex = board.metrics();
+    expect(ex.row2.length).toBe(20);
+    expect(ex.row2Pitch).toBeCloseTo(pitch29, 12);
+    expect(ex.row2Width).toBeCloseTo((6 * 20 - 1) * pitch29, 12);
+    // Centred: as much panel left of the row as right of it.
+    expect(ex.row2X0).toBeCloseTo(-ex.row2Width / 2, 12);
+    // Live data is 29 glyphs: the same pitch, the full type width, and the same left edge as before.
+    board.setData(LIVE);
+    const live = board.metrics();
+    expect(live.row2.length).toBe(29);
+    expect(live.row2Pitch).toBeCloseTo(pitch29, 12);
+    expect(live.row2Width).toBeCloseTo(TYPE_W, 12);
+    expect(live.row2X0).toBeCloseTo(-TYPE_W / 2, 12);
+    // A 10-digit slot (30 glyphs) is still fitted inside the type width.
+    board.setData({ ...LIVE, slot: 1_312_501_118 });
+    expect(board.metrics().row2Width).toBeCloseTo(TYPE_W, 12);
+    expect(board.metrics().row2Pitch).toBeLessThan(pitch29);
+    // POSITIVE CONTROL: fitting the example's own 20 glyphs to TYPE_W (what the board did before)
+    // is a pitch 45 % wider than the live board's — the stretch the verifier saw.
+    const stretched = TYPE_W / (6 * 20 - 1);
+    expect(stretched / pitch29).toBeGreaterThan(1.4);
+    expect(Math.abs(ex.row2Pitch - stretched)).toBeGreaterThan(0.02);
     board.dispose();
   });
 

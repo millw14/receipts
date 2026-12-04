@@ -1025,10 +1025,11 @@ describe('horizon: the spindles are receipt spikes, not masts (ERRATA 2026-12-04
 
   it('stands every spindle at DESIGN §1.5\'s 250–500 m and every roll at its 380–620 m', () => {
     for (const [x, z] of SPINDLE_TABLE) { const r = Math.hypot(x, z); expect(r).toBeGreaterThanOrEqual(SPINDLE.near); expect(r).toBeLessThanOrEqual(SPINDLE.far); }
-    // The roll table reads §1.5's 380–620 m as |z| (its header); row 3, moved in the polish, is held to the
-    // stricter reading as well: 480 m from the origin.
+    // The roll table reads §1.5's 380–620 m as |z| (its header) for rows 0 and 1; rows 2, 3 and 4, moved
+    // since, are held to §1.5's literal reading: 380–620 m from the origin (row 3 480 m, rows 2 and 4
+    // 580 m and 440 m east of the printer since the kit5 polish).
     SILO_TABLE.forEach(([x, z], n) => {
-      const r = n === 3 ? Math.hypot(x, z) : Math.abs(z);
+      const r = n >= 2 ? Math.hypot(x, z) : Math.abs(z);
       expect(r).toBeGreaterThanOrEqual(SILO.near);
       expect(r).toBeLessThanOrEqual(SILO.far);
     });
@@ -1177,6 +1178,44 @@ describe('horizon: polish 2 placements (the hero roll at M0, cloud 0 at K3)', ()
     expect(k2LegLap([235.8, -410.9])).toBeGreaterThan(40);         // 54.5 px of the roll behind the leg
     expect(k2Out([235.8, -410.9])).toBeLessThan(-100);
     expect(k2Out([137.1, -522.9])).toBeLessThan(-100);
+  });
+
+  /**
+   * The kit5 polish's 2a must-fix, held without a camera (cam5 owns 2a's framing): from every eye on
+   * the K0 → K1 → K2 path (the 1a and 2a moves' end stations and 9 points between each pair), the
+   * horizontal angular gap, degrees, between a roll's footprint (x ±15, z ±12.5) and a spindle's
+   * (the 8.6 m slip pile) or the other roll's. Negative when they share a bearing. 1° is 27.3 CSS px
+   * at K2's 38 mm and 39.5 at K1's 55 mm (frame centre, 1440 wide, FILM_GAUGE 35), so >= 1° keeps the
+   * boxes >= 20 px apart at any yaw of the pan.
+   */
+  const bearingGap = (a: readonly number[], b: readonly number[], bRoll: boolean): number => {
+    const eyes: THREE.Vector3[] = [];
+    const path = [KEYS.K0.pos, KEYS.K1.pos, KEYS.K2.pos].map((p) => new THREE.Vector3(...p));
+    for (let s = 0; s < 2; s += 1) for (let k = 0; k <= 10; k += 1) eyes.push(path[s].clone().lerp(path[s + 1], k / 10));
+    const span = (e: THREE.Vector3, [x, z]: readonly number[], hx: number, hz: number): [number, number] => {
+      const az: number[] = [];
+      for (const dx of [-hx, hx]) for (const dz of [-hz, hz]) az.push((Math.atan2(x + dx - e.x, -(z + dz - e.z)) * 180) / Math.PI);
+      return [Math.min(...az), Math.max(...az)];
+    };
+    let gap = Infinity;
+    for (const e of eyes) {
+      const p = span(e, a, 15, 12.5); const q = bRoll ? span(e, b, 15, 12.5) : span(e, b, 8.6, 8.6);
+      gap = Math.min(gap, Math.max(p[0] - q[1], q[0] - p[1]));
+    }
+    return gap;
+  };
+  const rollsGap = (r2: readonly number[], r4: readonly number[]): number => Math.min(
+    ...[r2, r4].flatMap((r) => SPINDLE_TABLE.map((s) => bearingGap(r, s, false))),
+    bearingGap(r2, r4, true),
+  );
+
+  it('stands rolls 2 and 4 off every spindle\'s bearing and off each other\'s, from every eye of 1a and 2a (kit5 polish)', () => {
+    expect(rollsGap(SILO_TABLE[2], SILO_TABLE[4])).toBeGreaterThanOrEqual(1);
+  });
+
+  it('POSITIVE CONTROL: the integration round\'s (395, −430) / (370, −385) shared spindle 2\'s bearing (the 2a stack)', () => {
+    expect(rollsGap([395, -430], [370, -385])).toBeLessThan(-1);
+    expect(bearingGap([395, -430], SPINDLE_TABLE[2], false)).toBeLessThan(0);
   });
 
   it('keeps cloud 0 inside the drift band, so the wrap never moves it during the intro', () => {

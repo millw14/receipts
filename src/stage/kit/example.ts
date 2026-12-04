@@ -22,3 +22,21 @@ export const EXAMPLE_MARK_LINE = 'EXAMPLE · ENTRY MARK';
 export function isExampleData(d: Pick<IntroData, 'solMark' | 'at'>): boolean {
   return d.solMark === INTRO_SHOT.solMark && d.at === INTRO_SHOT.at;
 }
+
+/**
+ * The source line under a price on the Caller's phone (desk.ts `drawScreen`): `PHOENIX` under a live
+ * mark, `EXAMPLE` under the example's (ERRATA 18:15: "an example price is never paired with … the
+ * word PHOENIX"; the kit5 verifier found the phone printing 142.31 over PHOENIX). Same length, so the
+ * screen's layout does not move.
+ */
+export const EXAMPLE_SOURCE = 'EXAMPLE';
+export const LIVE_SOURCE = 'PHOENIX';
+
+/**
+ * The fallback when a caller passes a mark alone (`DeskKit.setStory`'s old three-argument form): the
+ * example's mark IS the example. A live read can equal 142.31 only by coincidence, and then the phone
+ * says EXAMPLE under a live number, which breaks no rule; the world passes `isExampleData` instead.
+ */
+export function isExampleMark(mark: number): boolean {
+  return mark === INTRO_SHOT.solMark;
+}

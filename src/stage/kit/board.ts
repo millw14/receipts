@@ -31,6 +31,10 @@
  * from the pitch: at a column pitch of 0.0905 m a dot of r 0.06 is 0.12 m across and the
  * dots in a word merge into a bar, so r is `0.42 × min(pitch)` and §1.3's 0.06 is read as a
  * cap. `metrics()` reports every derived figure for the record.
+ *
+ * Row 2 is fitted to §1.3's 29 glyphs, not to its own length (`ROW2_PITCH_GLYPHS`): a shorter
+ * row keeps the 29-glyph pitch and is centred, so the example's 20-glyph row does not print at a
+ * wider face than the live board's (kit5 polish).
  * ---------------------------------------------------------------------------------------
  *
  * The 0.15 s per-dot re-burn of §4.7 ("the changed dots re-burn") is NOT implemented: the
@@ -74,6 +78,13 @@ export const CARD_T = 0.04;
 /** DESIGN §1.3's two glyph heights. */
 export const ROW1_GLYPH_H = 1.0;
 export const ROW2_GLYPH_H = 0.35;
+/**
+ * Row 2's pitch is the one §1.3's own row sets: `PHOENIX MARK · SLOT {slot}` with a 9-digit slot
+ * is 29 glyphs fitted to TYPE_W. A shorter row 2 (the example's `EXAMPLE · ENTRY MARK`, 20 glyphs)
+ * keeps that pitch and is centred, instead of being stretched 45 % wider than every live board
+ * (kit5 polish, verifier visual note "board row 2 pitch"). A longer one is fitted to TYPE_W.
+ */
+export const ROW2_PITCH_GLYPHS = 29;
 /** DESIGN §1.3: dot radius, read as a cap — see the header. */
 export const DOT_R_MAX = 0.06;
 /** The type area: the 9.0 m panel less a 0.2 m margin each side. */
@@ -175,6 +186,8 @@ export interface KitBBoardProp extends BoardProp {
     dots: number; unknown: string[];
     row1Pitch: number; row1DotR: number; row1Width: number;
     row2Pitch: number; row2DotR: number; row2Width: number;
+    /** Row 2's left edge, in panel-local x: `-row2Width / 2`, centred (kit5 polish). */
+    row2X0: number;
   };
   state(): {
     raise: number; lock: number; flat: boolean; solidVisible: boolean; cardVisible: boolean; hingeDeg: number;
@@ -325,7 +338,7 @@ export const createBoard = ((m: Mats): KitBBoardProp => {
   dots.count = 0;
   solid.add(dots);
 
-  interface RowMetrics { pitch: number; dotR: number; width: number }
+  interface RowMetrics { pitch: number; dotR: number; width: number; x0: number }
   // The absent-data state, in the only dashes a 5 × 7 dot table HAS. §5.8's `———,———,———`
   // is an em-dash string and the board's table defines no em dash and no comma (§1.3: those
   // two rows "are its only content"), so the hyphen cell stands in until `setText` lands.
@@ -335,8 +348,8 @@ export const createBoard = ((m: Mats): KitBBoardProp => {
   let example = false;
   let dotCount = 0;
   let unknown: string[] = [];
-  let r1: RowMetrics = { pitch: 0, dotR: 0, width: 0 };
-  let r2: RowMetrics = { pitch: 0, dotR: 0, width: 0 };
+  let r1: RowMetrics = { pitch: 0, dotR: 0, width: 0, x0: 0 };
+  let r2: RowMetrics = { pitch: 0, dotR: 0, width: 0, x0: 0 };
   /** Row 1's price span, in panel-local x, so the lock bracket knows what to bracket. */
   let priceSpan: [number, number] = [0, 0];
 
@@ -346,13 +359,18 @@ export const createBoard = ((m: Mats): KitBBoardProp => {
   const _p = new THREE.Vector3();
 
   /** Lay one row out and write its lit dots into the instance buffer from `at`. */
-  function layRow(text: string, glyphH: number, cy: number, at: number): { next: number; metrics: RowMetrics } {
+  function layRow(
+    text: string, glyphH: number, cy: number, at: number, pitchGlyphs = 0,
+  ): { next: number; metrics: RowMetrics } {
     const n = text.length;
     const units = ADVANCE_UNITS * n - 1;          // no trailing letterspace
-    const colPitch = units > 0 ? TYPE_W / units : 0;
+    // The pitch is fitted to `max(n, pitchGlyphs)` glyphs; a shorter line keeps that pitch and
+    // is centred (row 2: ROW2_PITCH_GLYPHS, see the header). Row 1 passes 0: fitted and flush left.
+    const fitUnits = ADVANCE_UNITS * Math.max(n, pitchGlyphs) - 1;
+    const colPitch = fitUnits > 0 ? TYPE_W / fitUnits : 0;
     const rowPitch = glyphH / (ROWS - 1);
     const dotR = Math.min(DOT_R_MAX, 0.42 * Math.min(colPitch, rowPitch));
-    const x0 = -TYPE_W / 2;
+    const x0 = pitchGlyphs > 0 ? -(units * colPitch) / 2 : -TYPE_W / 2;
     let i = at;
     for (let c = 0; c < n; c += 1) {
       const glyph = FONT[text[c]];
@@ -374,7 +392,7 @@ export const createBoard = ((m: Mats): KitBBoardProp => {
         }
       }
     }
-    return { next: i, metrics: { pitch: colPitch, dotR, width: units * colPitch } };
+    return { next: i, metrics: { pitch: colPitch, dotR, width: units * colPitch, x0 } };
   }
 
   function layout(): void {
@@ -385,7 +403,7 @@ export const createBoard = ((m: Mats): KitBBoardProp => {
     const r1cy = PANEL_CY + 0.30;
     const r2cy = PANEL_CY - 0.62;
     const a = layRow(row1Text, ROW1_GLYPH_H, r1cy, 0);
-    const b = layRow(row2Text, ROW2_GLYPH_H, r2cy, a.next);
+    const b = layRow(row2Text, ROW2_GLYPH_H, r2cy, a.next, ROW2_PITCH_GLYPHS);
     r1 = a.metrics;
     r2 = b.metrics;
     dotCount = b.next;
@@ -494,7 +512,7 @@ export const createBoard = ((m: Mats): KitBBoardProp => {
       return {
         row1: row1Text, row2: row2Text, dots: dotCount, unknown: [...unknown],
         row1Pitch: r1.pitch, row1DotR: r1.dotR, row1Width: r1.width,
-        row2Pitch: r2.pitch, row2DotR: r2.dotR, row2Width: r2.width,
+        row2Pitch: r2.pitch, row2DotR: r2.dotR, row2Width: r2.width, row2X0: r2.x0,
       };
     },
     state() {

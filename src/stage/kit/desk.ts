@@ -32,6 +32,7 @@ import { edgeLinesFor, WIDTH } from '../materials/EdgeLines';
 import { BITE, GRAIN } from '../materials/InkPaperMaterial';
 import { canvasFont, ensureCanvasFonts, PRINT_INK } from '../textures/canvasText';
 import { INK_SELECT, applyInkSelectors, liveDecal } from './printBlocks';
+import { EXAMPLE_SOURCE, LIVE_SOURCE, isExampleMark } from './example';
 import type { CreateDeskSet, DeskSetProp, Mats } from '../types';
 // fig's put-down point and grip yaw: the desk stands its mug on them (ERRATA 2026-12-04 18:10).
 // `figure/moves.ts` imports nothing from `kit/`, so this adds no cycle.
@@ -594,7 +595,13 @@ export interface DeskKit extends DeskSetProp {
    * `world.parts.desk as DeskKit` at build time, the way the contract's own comment says to
    * narrow (`world.parts.spike as SpikeProp`).
    */
-  setStory(tp: number, sl: number, mark: number): void;
+  setStory(tp: number, sl: number, mark: number, example?: boolean): void;
+  /**
+   * The phone screen's three rows as drawn: `SOL-PERP`, the mark, and its source — `EXAMPLE` when
+   * `setStory` was told the mark is the example call's (its 4th argument; by default when the mark
+   * is the pinned example's 142.31), `PHOENIX` otherwise (ERRATA 2026-12-04 18:15).
+   */
+  screenRows(): [string, string, string];
   /** The mug's own group: its mesh and its outline. A child of `root`, placed in world space. */
   readonly mug: THREE.Object3D;
   /**
@@ -853,6 +860,13 @@ export function createDeskKit(m: Mats): DeskKit {
 
   // ---- the phone's screen: three Doto rows on paper-hi (the sheet's screen cell) --------------
   let screenMark = 0;
+  /**
+   * The third row names the price's source: `PHOENIX` under a live mark, `EXAMPLE` under the
+   * example call's (ERRATA 2026-12-04 18:15; the intro always builds on `exampleData`, so the
+   * intro's phone says EXAMPLE under 142.31).
+   */
+  let screenExample = false;
+  const screenSource = () => (screenExample ? EXAMPLE_SOURCE : LIVE_SOURCE);
   const drawScreen = () => {
     const ctx = sheetCtx;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -874,7 +888,7 @@ export function createDeskKit(m: Mats): DeskKit {
     ctx.fillText('SOL-PERP', 10, 60);
     drawRuns(ctx, splitDotoNum(screenMark, { frac: 2 }), 10, 98, px);
     ctx.font = canvasFont('mono', 500, 11);
-    ctx.fillText('PHOENIX', 10, 128);
+    ctx.fillText(screenSource(), 10, 128);
     ctx.restore();
     sheetTex.needsUpdate = true;
   };
@@ -979,12 +993,14 @@ export function createDeskKit(m: Mats): DeskKit {
       },
     },
     revealOf(line) { return reveals[line]; },
-    setStory(tp: number, sl: number, mark: number) {
+    screenRows() { return ['SOL-PERP', screenMark.toFixed(2), screenSource()]; },
+    setStory(tp: number, sl: number, mark: number, example: boolean = isExampleMark(mark)) {
       const padSame = tp === padTp && sl === padSl;
-      const screenSame = mark === screenMark;
+      const screenSame = mark === screenMark && example === screenExample;
       padTp = tp;
       padSl = sl;
       screenMark = mark;
+      screenExample = example;
       if (!padSame) drawPad();
       if (!screenSame) drawScreen();
     },

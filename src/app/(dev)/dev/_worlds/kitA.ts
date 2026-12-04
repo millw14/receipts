@@ -72,6 +72,7 @@ import type { TapeKit } from '@/stage/kit/tape';
 import { createPrintBlocksKit, TICK_COUNT } from '@/stage/kit/printBlocks';
 import type { PrintBlocksKit } from '@/stage/kit/printBlocks';
 import { createDeskKit } from '@/stage/kit/desk';
+import { isExampleData } from '@/stage/kit/example';
 import type { DeskKit } from '@/stage/kit/desk';
 import { tickWindow } from '@/stage/timeline/chapters';
 import type { WorldOpts } from './test';
@@ -335,7 +336,7 @@ export default async function createWorld(opts: WorldOpts): Promise<World> {
         blocks = createPrintBlocksKit(mats, tape, ctx.story, ctx.data);
         register(blocks);
       }
-      desk.setStory(ctx.story.tp, ctx.story.sl, ctx.data.solMark);
+      desk.setStory(ctx.story.tp, ctx.story.sl, ctx.data.solMark, isExampleData(ctx.data));
       registerAliases();
       if (!q.glow) killGlow(scene);
       ctx.registry.add('PRINTER', Promise.resolve('printer'));

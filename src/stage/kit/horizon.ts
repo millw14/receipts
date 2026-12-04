@@ -237,9 +237,8 @@ export const SILO_SINK = 3;
  *   - two rolls overlap or touch (< 20 px) in any frame.
  * Row 0 is the HERO roll: the one roll in the K0 frame, right of K0's look line (CSS x 1148–1286
  * at 1440 × 900 since polish 2), clear of the Caller at −11.1° and 200 px clear of the printer. It
- * sits wholly behind the printer at M0 and at cam4's K2. Rows 1–4 are out of the K0 frame and
- * dress K2, K3, K5 and K7 (rows 2 and 4 stand outside every desktop hold window since the
- * integration round: see the last note).
+ * sits wholly behind the printer at M0 and at cam4's K2. Rows 1–4 are out of the K0 frame; rows 2
+ * and 4 stand east of the printer, in no graded frame, since the kit5 polish (see the last notes).
  *
  * ROW 0 WAS MOVED BACK in the kitC4 polish, from (46.7, −420.0) to (52.2, −498.5): ×1.15 along
  * the ray from K0's eye (10.10, 2.70, 103.26), so it stands on the same screen column at K0. At
@@ -284,17 +283,40 @@ export const SILO_SINK = 3;
  * No roll can stand whole in the K2 window clear of both the legs and the spindles: every (x step
  * 5, |z| 380–620) gives 0 positions once spindle 1's slip pile (8.6 m) is counted; the one slot
  * clear of the legs by 24 px (x 315–324, z −511 … −528) puts the roll on spindle 1's slips (seen
- * in a render). So both rows now stand OUT of every desktop hole at every dumped hold of the four
- * artboards (row 2 by >= 25 CSS px, row 4 by >= 47) and are unseen by the 390 px mobile ladder
- * (in the M1 / M2 window only, hidden there with >= 16 px to spare). Both keep the −X flank (x > 0)
- * and |z| inside 380–620; `horizon.test.ts` holds them out of K2's window on the box model.
+ * in a render). So both rows went OUT of every desktop K hold window.
+ *
+ * ROWS 2 AND 4 WERE MOVED AGAIN in the kit5 polish (the verifier's REGRESSION at stop 2a), from
+ * (395, −430) and (370, −385) to (558, −160) and (439, −31): 580 m at 74.0° and 440 m at 86.0°
+ * right of −Z. At (395, −430) / (370, −385) the two rows stood on spindle 2's bearing (42.6° and
+ * 43.9° against its 44.0°, from the origin) and 51 m apart, so the 2a pan (K1's 45.5° look turning
+ * to K2's 12°) swept all three into one frame at V 5.05: at 1440 × 900 roll 2 [558, 376, 676, 468],
+ * roll 4 [589, 369, 718, 470] and spindle 2 [614, 365, 684, 462], overlapping by 87, 62 and 93 px
+ * (one notched roll with a spike through it), and the same at 1920, 1366 and 1280, under cam4's 2a
+ * waypoint AND cam5's straight pull-back (e366797). `scr/out/kit5/p4/tools/rolls.mjs` graded every
+ * (r 380–620, azimuth 2° steps) on the dumped cameras and main-pass masks of the 20 desktop stops
+ * (+ V 5.0 / 5.1 / 5.9 / 6.9) at the four artboards and the 22 mobile stops, under both key sets:
+ * out of K2's window by >= 20 px; no roll seen at K0 / M0; where seen, whole and >= 20 px clear of
+ * every roll and spindle box in the hole. The left flank has no position that passes (rows 1 and
+ * 3, spindle 0, the hero frame); right of −Z, 0°–50° is in the K2 window or on spindle 1 / 2's
+ * bearing in 2a, and 50°–70° is seen only at 2a, cut by the frame edge. From 72° on a roll is in
+ * no stop's frame of either key set (0 of 228 frames). Both rows stand there, 12° apart in azimuth
+ * and 140 m apart in depth: from every eye of the 1a and 2a moves they are >= 4.5° apart and >= 25.7°
+ * off every spindle (`horizon.test.ts`, camera-free), so no yaw of either pan can stack them. They
+ * are in no graded frame, which is the ruling's ask (K2's window and the gate's legs) and the 2a
+ * must-fix's (off spindle 2's bearing, >= 20 px from each other and from every spindle box at every
+ * stop). A dense sweep (V 0.6–17.0 step 0.1, 1440 and 1920, worktree keys and cam5's) puts neither
+ * row's box in the hole in any of 660 frames; the old rows are in it in 61–64 per set.
+ *
+ * THE DISTANCE READING. DESIGN §1.5 says "5 at 380–620 m"; this table has read it as |z| (row 1
+ * stands 781.8 m out), and row 3 as the distance from the origin. Rows 2 and 4, now east of the
+ * printer, are read the way row 3 is: 580 m and 440 m from the origin (|z| 160 and 31).
  */
 export const SILO_TABLE: ReadonlyArray<readonly [number, number]> = [
   [55.1, -617.5],
   [-499.6, -601.3],
-  [395, -430],
+  [558, -160],
   [-407.1, -254.4],
-  [370, -385],
+  [439, -31],
 ];
 /**
  * The roll's two tones (§1.5's "flat two-tone shading", art direction 1b-b-r). The BODY is

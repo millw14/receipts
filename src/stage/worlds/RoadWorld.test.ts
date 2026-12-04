@@ -1,11 +1,45 @@
 /**
  * src/stage/worlds/RoadWorld.test.ts — the glue RoadWorld owns, measured in node. Owner `road`.
  */
+import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { KEYS } from '@/stage/camera/keys';
+import { AUDITOR } from '@/stage/figure';
+import { createMats } from '@/stage/materials/InkPaperMaterial';
 import { printFrontAt } from '@/stage/kit/tape';
 import { ANCHOR_ALIASES } from '@/stage/types';
-import { BOARD_DRAW_T, FADE, FLAT_FADE_T, GATE_DRAW_T, IMPRINT_T, drawnFlat, flatFade, groundFade, raises } from './RoadWorld';
+import {
+  AUDITOR_PHONE_LIT, BOARD_DRAW_T, FADE, FLAT_FADE_T, GATE_DRAW_T, IMPRINT_T, buildAuditorPhone, drawnFlat, flatFade,
+  groundFade, raises,
+} from './RoadWorld';
+
+/** CIE L* of an sRGB hex. */
+function lStar(hex: string): number {
+  const c = new THREE.Color(hex); // three stores linear: r, g, b are already linear here
+  const y = 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
+  return y > 216 / 24389 ? 116 * Math.cbrt(y) - 16 : (24389 / 27) * y;
+}
+
+describe('the Auditor\'s phone (kit5 polish, B5: "the phone is invisible, dark back on violet vest")', () => {
+  it('is paper with the prop ink outline, and stands 40+ L* off his waistcoat', () => {
+    const phone = buildAuditorPhone(createMats());
+    const body = phone.getObjectByName('auditor.phoneBody') as THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
+    const lines = phone.getObjectByName('auditor.phoneLines') as THREE.Object3D & { geometry?: THREE.BufferGeometry };
+    expect(body).toBeTruthy();
+    expect(lines).toBeTruthy();
+    // A box outlines at 12 edges (35° threshold): the outline is real geometry, not an empty draw.
+    const segs = (lines.geometry as THREE.BufferGeometry & { instanceCount?: number }).instanceCount ?? 0;
+    expect(segs).toBe(12);
+    const lit = body.material.uniforms.uLit.value as THREE.Color;
+    expect(lit.getHexString()).toBe(new THREE.Color(AUDITOR_PHONE_LIT).getHexString());
+    const vest = AUDITOR.palette.top2;
+    expect(vest).toBe('#5B5590');
+    expect(lStar(AUDITOR_PHONE_LIT) - lStar(vest)).toBeGreaterThan(40);
+    // POSITIVE CONTROL: the old body `#3B3266` is darker than the vest it was held against, by
+    // less than 20 L*, and has no outline — the verifier's invisible phone.
+    expect(Math.abs(lStar('#3B3266') - lStar(vest))).toBeLessThan(20);
+  });
+});
 
 describe('ground fade (ERRATA 01:18 b)', () => {
   it('ends before every desktop key far plane, so the plane never shows a hard edge', () => {
