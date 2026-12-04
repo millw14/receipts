@@ -148,6 +148,8 @@ const SPIKE_BAND: BeatCardProps = {
  */
 const spikeBandOpen = (ch: ChapterId, p: number): boolean =>
   ch === '7c' || (ch === '7b' && (p < MANIFESTO_SCREEN_P[0] || (p > MANIFESTO_SCREEN_P[1] && p < 0.97)));
+/** Its closes at the manifesto's edges (either way across p 0.10 / 0.77) yield; the p 0.97 close holds. */
+const spikeBandYield = (ch: ChapterId, p: number): boolean => ch === '7b' && p <= MANIFESTO_SCREEN_P[1];
 
 export function IntroExperience({ start, proofExplorer }: IntroExperienceProps) {
   // The feed, narrowed to the two fields this tree prints. A poll that changes neither (the
@@ -270,6 +272,49 @@ export function IntroExperience({ start, proofExplorer }: IntroExperienceProps) 
     if (!booted || !engine || mode !== 'mobile') return undefined;
     const off = booted.stage.bus.on('raf', () => { engine.setBandHeight(readMobileBandInset()); }, BUS_PRIORITY.ladder + 0.5);
     return () => { off(); engine.setBandHeight(null); };
+  }, [booted, engine, mode]);
+
+  // ---- the spike's band never under the manifesto -----------------------------------------------
+  // ERRATA 2026-12-04 14:55: at 7b the manifesto and the spike's copy never overlap. The band yields
+  // at 7b p 0.10 and feeds down in 0.4 s, but the tape prints on the SCROLL: at 1 V/s its rows reach
+  // the band's edge (512 px at 390 × 844 by V 14.80, 391 px at 360 × 640 by V 14.77, measured)
+  // before a time-based feed is out of the way. So once the Director has seeked the tape this frame,
+  // a band still on screen is pushed down to stay PUSH_GAP under the printed paper's bottom edge, as
+  // the paper feeding out of the slot pushes the receipt below it, and the hole follows the band.
+  useEffect(() => {
+    if (!booted || !engine || mode !== 'mobile') return undefined;
+    const PUSH_GAP = 8;
+    let pushed = 0;
+    const set = (band: HTMLElement, px: number) => {
+      if (px === pushed) return;
+      pushed = px;
+      band.style.translate = px > 0 ? `0 ${px.toFixed(1)}px` : '';
+      engine.setBandHeight(readMobileBandInset());
+    };
+    const off = booted.stage.bus.on('raf', () => {
+      const band = document.querySelector<HTMLElement>('[data-r-mobile-band][data-beat="6"]');
+      if (!band) return;
+      const tape = document.querySelector<HTMLElement>('.r-mf-tape');
+      const drop = document.querySelector<HTMLElement>('.r-mf-drop');
+      // A torn tape keeps pushing only while the band is still feeding out (a fast scroll tears
+      // before the 0.4 s yield ends: 2 V/s, measured): the falling paper carries the band off with
+      // it. Once the band feeds back in at p 0.77 the fall has left the frame and lets it go.
+      const torn = tape?.style.getPropertyValue('--torn').trim() === '1';
+      if (!tape || !drop || getDirector().state.chapter !== '7b' || drop.style.visibility === 'hidden'
+        || (torn && band.getAttribute('data-open') !== '0') || getComputedStyle(band).visibility === 'hidden') {
+        set(band, 0);
+        return;
+      }
+      const r = band.getBoundingClientRect();
+      const paper = tape.getBoundingClientRect().bottom;
+      const want = Math.min(Math.max(0, paper + PUSH_GAP - (r.top - pushed)), r.height + 2);
+      set(band, Math.round(want * 10) / 10);
+    }, BUS_PRIORITY.director + 0.5);
+    return () => {
+      off();
+      const band = document.querySelector<HTMLElement>('[data-r-mobile-band][data-beat="6"]');
+      if (band) band.style.translate = '';
+    };
   }, [booted, engine, mode]);
 
   // ---- shot mode with no loader: the window starts on the ladder -----------------------------
@@ -455,7 +500,7 @@ export function IntroExperience({ start, proofExplorer }: IntroExperienceProps) 
             {/* The band's ticket prints the order's amounts, leverage and fee, none of the example's
                 numbers, so it carries no EXAMPLE caption (ERRATA 04:30 tags what quotes the call). */}
             <MobileBand trigger={['5c', '5b']} beat={bandProps(B5, 'L', '5c', '5b', v, featuredId, undefined, <MobileTicket />)} />
-            <MobileBand trigger={['7c', '7b']} openAt={spikeBandOpen} beat={SPIKE_BAND} />
+            <MobileBand trigger={['7c', '7b']} openAt={spikeBandOpen} yieldAt={spikeBandYield} beat={SPIKE_BAND} />
           </>
         ) : null}
       </div>

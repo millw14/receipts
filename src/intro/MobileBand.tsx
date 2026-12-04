@@ -93,6 +93,12 @@ export interface MobileBandProps {
    * drops, and closes before the plies feed in over it.
    */
   openAt?: (chapter: ChapterId, p: number) => boolean;
+  /**
+   * Optional: a close inside its chapters where this holds is a YIELD (the paper feeds down at
+   * once, 0.4 s, no hold): the spike's band making way for the manifesto as the tape starts to
+   * print. Every other close keeps the reversed reveal's hold.
+   */
+  yieldAt?: (chapter: ChapterId, p: number) => boolean;
 }
 
 /** §9.1: the reveal is time-based, 1.4 s. */
@@ -178,9 +184,44 @@ export function readMobileBandInset(): number {
  * the edges 17 px apart there (measured). Each mounted band is measured with its min-height
  * released, on mount, on resize and once the fonts have loaded; the answer is one custom
  * property, `--mb-fit`, that every band's sheet takes as its min-height (still capped at 40 %).
+ *
+ * THE BODY PRINTS WHOLE OR NOT AT ALL (ERRATA 2026-12-04 14:55: no body copy is clipped). The body
+ * is the desktop body's first sentence, verbatim (ERRATA 2026-12-03 19:03), so it cannot be cut to
+ * fit: B5's runs to three lines below 409 px ('…stop / attached.'), and an ellipsis there dropped
+ * the clause that says what a copy IS (measured at 390 × 844: 62 px of text in a 42 px box). The
+ * measure reads each body's natural line count; a body longer than `--mb-body-max` lines, or one
+ * that would lift its band past the 40 % cap, is left out (`data-nobody`), the way the ≤ 700 px tier
+ * leaves every body out; a body that keeps a third line also tightens its band's proof block by
+ * 10u (`data-body-lines="3"`), which is what holds B5 under the cap at 360–390 px.
  */
 const mounted = new Set<HTMLElement>();
 let fitRaf = 0;
+/** The serration's share of the band's `max-height`: 5 px tall, 1 px tucked under the sheet. */
+const SERR_PX = 4;
+
+/** `cap`: the sheet's most height under the band's 40 % guard, read before the measure lifts it. */
+function fitBody(el: HTMLElement, sheet: HTMLElement, cap: number): number {
+  const body = el.querySelector<HTMLElement>('.mb-body');
+  el.removeAttribute('data-nobody');
+  el.removeAttribute('data-body-lines');
+  if (!body || getComputedStyle(body).display === 'none') return sheet.getBoundingClientRect().height;
+  // The natural line count, read with the clamp released (data-measure lifts it).
+  const lh = parseFloat(getComputedStyle(body).lineHeight);
+  const lines = lh > 0 ? Math.round(body.scrollHeight / lh) : 1;
+  const most = parseInt(getComputedStyle(el).getPropertyValue('--mb-body-max'), 10) || 2;
+  if (lines > most) {
+    el.setAttribute('data-nobody', '');
+    return sheet.getBoundingClientRect().height;
+  }
+  el.setAttribute('data-body-lines', String(lines));
+  const h = sheet.getBoundingClientRect().height;
+  if (Number.isFinite(cap) && h > cap + 0.5) {
+    el.setAttribute('data-nobody', '');
+    el.removeAttribute('data-body-lines');
+    return sheet.getBoundingClientRect().height;
+  }
+  return h;
+}
 
 function fitBands(): void {
   fitRaf = 0;
@@ -188,8 +229,9 @@ function fitBands(): void {
   for (const el of mounted) {
     const sheet = el.querySelector<HTMLElement>('.mb-sheet');
     if (!sheet) continue;
+    const cap = parseFloat(getComputedStyle(el).maxHeight) - SERR_PX;
     el.setAttribute('data-measure', '');
-    max = Math.max(max, sheet.getBoundingClientRect().height);
+    max = Math.max(max, fitBody(el, sheet, cap));
     el.removeAttribute('data-measure');
   }
   const root = document.documentElement.style;
@@ -346,13 +388,14 @@ const glyphCount = (s: string) => [...s].length;
 // the band
 // ---------------------------------------------------------------------------
 
-export function MobileBand({ beat, trigger, openAt }: MobileBandProps) {
+export function MobileBand({ beat, trigger, openAt, yieldAt }: MobileBandProps) {
   const root = useRef<HTMLElement | null>(null);
   const reduced = useReducedMotion();
   const uid = useId().replace(/:/g, '');
   const key = typeof trigger === 'string' ? trigger : trigger.join(',');
   const when = useRef(openAt);
-  useEffect(() => { when.current = openAt; });
+  const yields = useRef(yieldAt);
+  useEffect(() => { when.current = openAt; yields.current = yieldAt; });
 
   useEffect(() => {
     const el = root.current;
@@ -362,10 +405,14 @@ export function MobileBand({ beat, trigger, openAt }: MobileBandProps) {
     const open = () => {
       isOpen = true;
       el.removeAttribute('inert');
+      el.removeAttribute('data-yield');
       el.setAttribute('data-open', '1');
     };
-    const close = () => {
+    // `yieldTo`: the band closes inside its own chapters where `yieldAt` holds (the spike's band
+    // making way for the manifesto): the paper feeds down at once instead of holding.
+    const close = (yieldTo = false) => {
       isOpen = false;
+      if (yieldTo) el.setAttribute('data-yield', '1'); else el.removeAttribute('data-yield');
       el.setAttribute('data-open', '0');
       el.setAttribute('inert', '');
     };
@@ -374,9 +421,10 @@ export function MobileBand({ beat, trigger, openAt }: MobileBandProps) {
     // threshold, and a run of chapters is ONE open (no close/open flicker at the inner boundary).
     // Nothing here sets React state, so a band still costs 0 commits.
     const off = getDirector().onFrame((s) => {
-      const want = chapters.has(s.chapter) && (when.current ? when.current(s.chapter, s.p) : true);
+      const inside = chapters.has(s.chapter);
+      const want = inside && (when.current ? when.current(s.chapter, s.p) : true);
       if (want === isOpen) return;
-      if (want) open(); else close();
+      if (want) open(); else close(inside && !!yields.current?.(s.chapter, s.p));
     });
     const unfit = watchFit(el);
     return () => { off(); unfit(); close(); };
@@ -624,6 +672,9 @@ const FEED_OUT = feedLinear(8, true);
 /** Close: the content leaves first (0 – 0.5 s), then the paper feeds down. */
 const CLOSE_FEED_AT_S = 0.5;
 const CLOSE_FEED_S = 0.5;
+/** A yield (closing inside its own chapters): the paper feeds down at once, in 0.4 s. */
+export const MOBILE_BAND_YIELD_S = 0.4;
+const YIELD_S = MOBILE_BAND_YIELD_S;
 
 /*
  * Timeline, open (data-open 0 → 1):
@@ -640,6 +691,9 @@ const CLOSE_FEED_S = 0.5;
  * Close (1 → 0): note un-writes 0–0.2, stamps lift 0–0.15, CTA 0.1–0.3, receipt and
  * body un-burn 0.15–0.4, title un-burns 0.2–0.5, eyebrow 0.25–0.45, paper feeds down
  * 0.5–1.0 on the time-reversed feed(8); hidden at 1.0.
+ *
+ * Yield (1 → 0 inside the band's own chapters, `data-yield`): the same un-burns, but the paper
+ * feeds down from 0 to 0.4 at once; hidden at 0.4.
  */
 const BAND_CSS = `
 .mb {
@@ -656,6 +710,9 @@ const BAND_CSS = `
      (fitBands above). This is the line before the first measurement: B3 at 390 × 844 with its
      EXAMPLE caption and its two-line note row, 326.8 px of sheet. */
   --mb-minh: calc(327 * var(--r-um));
+  /* The most lines a body prints (fitBody above): §9.1's two, and the third B5's verbatim first
+     sentence needs below 409 px. A longer body, or one that would break the 40 % cap, is left out. */
+  --mb-body-max: 3;
 
   position: fixed;
   left: 0;
@@ -679,7 +736,16 @@ const BAND_CSS = `
     transform ${FEED_S}s ${FEED_IN} 0s,
     visibility 0s linear 0s;
 }
-/* fitBands(): the sheet's natural height, read with the shared min-height released */
+/* Yielding inside its own chapters (the spike's band, as the manifesto starts to print): the paper
+   feeds down at once, its ink un-burning on the way, with no hold first. */
+.mb[data-motion="full"][data-open="0"][data-yield="1"] {
+  transition:
+    transform ${YIELD_S}s ${FEED_OUT} 0s,
+    visibility 0s linear ${YIELD_S}s;
+}
+/* fitBands(): the sheet's natural height, read with the shared min-height AND the 40 % guard
+   released (under the guard a band that overflows measures exactly the cap) */
+.mb[data-measure] { max-height: none !important; }
 .mb[data-measure] .mb-sheet { min-height: 0 !important; }
 .mb-serr { display: block; flex: none; width: 100%; height: 5px; margin-bottom: -1px; }
 .mb-sheet {
@@ -750,7 +816,8 @@ const BAND_CSS = `
   line-height: 1;
 }
 
-/* body — Newsreader, two lines at most */
+/* body — Newsreader, the first sentence whole (fitBody): never clamped mid-sentence. The clamp is
+   only the guard for a frame before the first measure. */
 .mb-body {
   margin: var(--s2) 0 0;
   font-family: var(--r-ff-news), Georgia, serif;
@@ -759,10 +826,18 @@ const BAND_CSS = `
   color: var(--r-ink-2);
   display: -webkit-box;
   -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  line-clamp: 2;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
   overflow: hidden;
   max-width: 34em;
+}
+.mb[data-nobody] .mb-body { display: none; }
+/* A body on its third line buys it back from the proof block under it: the ticket's top margin,
+   padding and row gap give up 10u in all, so B5 stays under the 40 % cap at 360–390 px. */
+.mb[data-body-lines="3"] .mb-ticket {
+  margin-top: var(--s1);
+  padding-block: calc(6 * var(--r-um));
+  gap: calc(6 * var(--r-um));
 }
 
 /* the one receipt line — Martian, a dotted leader between label and value (§4.4) */
@@ -1044,13 +1119,14 @@ const BAND_CSS = `
 
 /* ---- short viewports: the 40 % cap is a share of the VISIBLE height, and Safari's
    toolbars take 100–180 px of an 844 px phone. Two tiers, each measured:
-   ≤ 760 px (toolbars collapsed, ~745): one body line and tighter gaps;
+   ≤ 760 px (toolbars collapsed, ~745): tighter gaps, and a body prints only where it fits
+   whole under the cap (fitBody: at 390 × 750 B2, B4 and the spike's do; the rest go blank
+   rather than end on an ellipsis);
    ≤ 700 px (toolbars showing, ~664): no body — §9.1's "two lines maximum" admits zero,
    and the title, receipt line and CTA still carry the beat. ---------------------------- */
 @media (max-height: 760px) {
   .mb { --mb-minh: calc(303 * var(--r-um)); }
   .mb-sheet { padding-top: var(--s2); }
-  .mb-body { -webkit-line-clamp: 1; line-clamp: 1; }
   .mb-eyebrow { margin-bottom: var(--s1); }
 }
 @media (max-height: 700px) {

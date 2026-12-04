@@ -371,12 +371,18 @@ const CSS = String.raw`
   pointer-events: none;
   color: var(--r-ink);
 }
+/* The column hangs under the right HUD tape, as the mobile one does: the tape rides the hole at
+   ht + 14u (floored under the nav card) and is max(32u, 24 px) tall (intro.css .r-hud), and at the
+   hole's top the slot bar and the RECEIPTS row ran under it (1440 × 900: 10.5 px, 8 glyphs). The
+   bar's top (the column's top less its 10u lip) sits 8u under the tape's bottom edge. */
 .r-mf-col {
+  --m-hud-b: calc(max(calc(var(--m-hole-top) + 14 * var(--m-u)), calc(38 * var(--m-u) + 64px)) + max(calc(32 * var(--m-u)), 24px));
+  --m-top: max(var(--m-hole-top), calc(var(--m-hud-b) + 18 * var(--m-u)));
   position: absolute;
-  top: var(--m-hole-top);
+  top: var(--m-top);
   left: calc((var(--m-zone-l) + var(--m-zone-r) - var(--m-w)) / 2);
   width: var(--m-w);
-  height: calc(100% - var(--m-hole-top));
+  height: calc(100% - var(--m-top));
 }
 .r-mf-slot {
   position: absolute;

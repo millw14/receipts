@@ -15,8 +15,8 @@
  *         first frame (ERRATA 2026-12-04 04:31, closed 14:55): the `NAV` strip at the real
  *         nav's pixels and tones (one shared constant, tokens.ts) — `--r-paper-hi` with its
  *         8 / 4 teeth on the `--r-paper` dot-grid ground, the logo mark, the wordmark, and the
- *         CTA's frame (>= 1240 px) or the Menu button (below, where /app's strip is 48 px and
- *         carries no CTA) — then /app's slot bar and three receipt-column skeletons, drawn by
+ *         Connect and Post-a-call frames (>= 1240 px) or the Menu button (below, where /app's
+ *         strip is 48 px and carries no CTA) — then /app's slot bar and three receipt-column skeletons, drawn by
  *         /app's own `LoadingSlot` where /app's tape puts it, so no frame of the feed is blank
  *         and the push swaps like for like
  *   1.22  the sheet covers the viewport; `sessionStorage[RETURN_KEY] = V`,
@@ -88,11 +88,15 @@ const SHEET_VARS = {
  * THE SHEET IS /app's FIRST FRAME (ERRATA 2026-12-04 04:31 / 14:55). The strip copies
  * `chrome.css`'s `.r-nav` rules (DESIGN §8.1) — not imported, the intro does not load the app
  * chrome — and its breakpoint: /app's strip turns compact below 1240 px, so the sheet does too
- * (which covers 14:55's "below 768 px"). The body is /app's tape column: the `.shell` gutters
- * (24 / 16 px), the 1016 px column beside the 336 px rail from 1280 px, and the slot bar at the
- * y /app's tape head leaves it, measured on /app's loading frame: 250.9 px at >= 1240
- * (64 + 48 + 138.9), 234.9 at 768-1239 where the controls fit one row (48 + 48 + 138.9), and
- * 358.5 below 768 (48 + 40 + 270.5: the title on two lines, the controls on two rows).
+ * (which covers 14:55's "below 768 px"). At >= 1240 it draws BOTH of /app's CTA frames, Connect
+ * (147.53 px, measured: the disconnected ConnectButton's label and icon cell, at app scale) and Post a call
+ * (NAV.ctaW), 12 px apart as `.r-nav-cta` sets them, so neither frame pops in at the swap. The body
+ * is /app's tape column: the `.shell` gutters (24 / 16 px), the 1016 px column beside the 336 px
+ * rail from 1280 px, and the slot bar at the y /app's tape head leaves it. That y follows how
+ * /app's title and controls wrap, so it is measured on /app's loading frame at every width where
+ * it changes (the feed API held, 1 px steps at each edge): 250.9 px at >= 1240; 234.9 at 817-1239
+ * (the controls on one row); 274.9 at 768-816 (they wrap); and below 768, where the title wraps
+ * too, 253.1 at 569-767, 293.1 at 544-568, 315.4 at 409-543 and 358.5 below 409.
  */
 /**
  * /app lays the §5.7 grain over its whole viewport (`#r-grain`, the seeded 384 px tile); the
@@ -107,6 +111,9 @@ function grainTile(): string | null {
   return grainUrl || null;
 }
 
+/** /app's Connect frame at >= 1240 px: the disconnected `ConnectButton` (label + 40 px icon cell). */
+const CONNECT_W = 147.53;
+
 const SHEET_CSS = `
 .r-ho-sheet{position:fixed;inset:0;z-index:4;visibility:hidden;overflow:hidden;will-change:transform;color:var(--r-ink);background-color:var(--r-paper);background-image:var(--r-dot-grid);background-size:16px 16px;background-position:0 0;box-shadow:0 4px 0 rgb(34 29 43 / .10)}
 .r-ho-sheet::after{content:"";position:absolute;inset:0;z-index:2;pointer-events:none;background-image:var(--ho-grain,none);background-repeat:repeat;background-position:0 0}
@@ -116,7 +123,9 @@ const SHEET_CSS = `
 .r-ho-brand{display:inline-flex;align-items:center;gap:9px;flex:0 0 var(--ho-logo-w);width:var(--ho-logo-w)}
 .r-ho-brand>svg{flex:none}
 .r-ho-word{font-family:var(--r-ff-doto),ui-monospace,monospace;font-size:var(--ho-brand);font-weight:850;font-variation-settings:"ROND" 40;line-height:1;letter-spacing:0;white-space:nowrap}
-.r-ho-cta{box-sizing:border-box;width:var(--ho-cta-w);height:var(--ho-cta-h);border:1px solid var(--r-ink);box-shadow:3px 3px 0 rgb(34 29 43 / .12);background:var(--r-paper-hi)}
+.r-ho-ctas{display:flex;align-items:center;gap:12px}
+.r-ho-cta,.r-ho-conn{box-sizing:border-box;width:var(--ho-cta-w);height:var(--ho-cta-h);border:1px solid var(--r-ink);box-shadow:3px 3px 0 rgb(34 29 43 / .12);background:var(--r-paper-hi)}
+.r-ho-conn{width:${CONNECT_W}px}
 .r-ho-menu{display:none}
 .r-ho-body{position:absolute;z-index:0;left:0;right:0;top:250.9px;max-width:1440px;margin-inline:auto;padding-inline:24px}
 .r-ho-grid{display:grid;grid-template-columns:minmax(0,1fr);column-gap:40px}
@@ -124,11 +133,15 @@ const SHEET_CSS = `
 @media (max-width:1239.98px){
   .r-ho-nav{height:var(--ho-h-c)}
   .r-ho-nav-in{padding-inline:var(--ho-px-m)}
-  .r-ho-cta{display:none}
+  .r-ho-ctas{display:none}
   .r-ho-menu{display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;width:40px;height:40px;border:1.5px solid var(--r-ink);background:var(--r-paper-hi);box-shadow:var(--r-sh-1);color:var(--r-ink)}
   .r-ho-body{top:234.9px}
 }
-@media (max-width:767.98px){.r-ho-body{top:358.5px;padding-inline:16px}}
+@media (max-width:816.98px){.r-ho-body{top:274.9px}}
+@media (max-width:767.98px){.r-ho-body{top:253.1px;padding-inline:16px}}
+@media (max-width:568.98px){.r-ho-body{top:293.1px}}
+@media (max-width:543.98px){.r-ho-body{top:315.4px}}
+@media (max-width:408.98px){.r-ho-body{top:358.5px}}
 `;
 
 const SLIT_STYLE: CSSProperties = {
@@ -246,7 +259,10 @@ export function Handoff({ from, engine, reduced, readV, onTeardown }: HandoffPro
               <Glyph name="logo" size={NAV.logoGlyph} />
               <span className="r-ho-word">{NAV_COPY.brand}</span>
             </span>
-            <span className="r-ho-cta" />
+            <span className="r-ho-ctas">
+              <span className="r-ho-conn" />
+              <span className="r-ho-cta" />
+            </span>
             <span className="r-ho-menu"><Glyph name="menu" size={20} /></span>
           </div>
         </div>

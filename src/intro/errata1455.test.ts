@@ -40,7 +40,7 @@ describe('ERRATA 14:55 — the intro nav row fits a 360 px screen', () => {
   const narrow = blockWith(css, 'max-width: 379.98px', '.r-navcard');
   it('shrinks the CTA below 380 px and keeps an 8 px right margin', () => {
     expect(narrow).toContain('.r-navcard-in { grid-template-columns: 1fr auto; padding-right: 8px; }');
-    expect(narrow).toContain('.r-navcard-cta .btn { --r-btn-pad: 10px; }');
+    expect(narrow).toContain('.r-navcard-cta .btn { --r-btn-pad: 8px; }');
     expect(narrow).toContain('.r-navcard-cta .btn-ico { width: 40px; flex-basis: 40px; }');
   });
   it('never touches the Menu target or the pill height', () => {
@@ -81,7 +81,7 @@ describe('ERRATA 04:31 / 14:55 — the hand-off sheet is /app\'s first frame', (
     const app = read('components', 'chrome', 'chrome.css');
     expect(app).toContain('@media (max-width: 1239.98px) {\n  .r-nav,');
     expect(tsx).toMatch(/@media \(max-width:1239\.98px\)\{\s*\.r-ho-nav\{height:var\(--ho-h-c\)\}/);
-    expect(tsx).toMatch(/\.r-ho-cta\{display:none\}/);
+    expect(tsx).toMatch(/\.r-ho-ctas\{display:none\}/);
     expect(tsx).toMatch(/\.r-ho-menu\{display:inline-flex;[^}]*width:40px;height:40px;border:1\.5px solid var\(--r-ink\)/);
   });
   it('carries /app\'s slot bar and three receipt-column skeletons', () => {

@@ -38,6 +38,17 @@ import { holdIntroBoot, readIntroBoot, readIntroBootServer, subscribeIntroBoot, 
 import { DOC_CSS, SkipLink, StillLayer } from '@/intro/fx/IntroDoc';
 import { keepVPx, reducedPx } from '@/intro/fx/scroll';
 
+/** The mobile artboard (§9.1, §9.6): below 1240 CSS px. */
+const NARROW_MQ = '(max-width: 1239.98px)';
+const narrowNow = () => typeof window !== 'undefined' && window.matchMedia(NARROW_MQ).matches;
+/**
+ * The reduced ladder names DESKTOP window states. Below 1240 px the paper is the mobile artboard's
+ * (§9.1): `mobileHero` for the hero and `mobile` (64 px top, 1-cell sides) for every other chapter,
+ * so the HUD tapes hang under the 48 px nav as on the WebGL phone path, not half under it (a
+ * desktop `textR` hole put them at 32.8 px on a 390 px phone, measured on 11 of 12 frames).
+ */
+const stateFor = (s: WindowState): WindowState => (narrowNow() ? (s === 'hero' ? 'mobileHero' : 'mobile') : s);
+
 export interface IntroRootProps {
   /** The existing `ProofExplorer`, rendered by the server page with its theorem sources. */
   proofExplorer?: ReactNode;
@@ -76,6 +87,8 @@ function IntroStills({ boot, proofExplorer }: { boot: IntroBoot; proofExplorer?:
   const winOf = useMemo(() => new Map<ChapterId, WindowState>(reduced.chapters.map((c) => [c.id, c.window[0]?.to ?? 'nav'])), [reduced]);
   const root = useRef<HTMLDivElement | null>(null);
   const [engine, setEngine] = useState<PaperWindowEngine | null>(null);
+  const engineRef = useRef<PaperWindowEngine | null>(null);
+  useEffect(() => { engineRef.current = engine; }, [engine]);
   const [handoffFrom, setHandoffFrom] = useState<HTMLElement | null>(null);
 
   // The beat values the cards print: the EXAMPLE call's own numbers (ERRATA 04:30) beside the one
@@ -94,7 +107,10 @@ function IntroStills({ boot, proofExplorer }: { boot: IntroBoot; proofExplorer?:
     startLoop(bus);
     // ERRATA 2026-12-04 14:55: below 1240 px the 7b panel yields while the manifesto tape is on
     // screen — a phone cannot hold both (390 × 844: the tape's last rows ran 155 px into it).
-    const narrow = window.matchMedia('(max-width: 1239.98px)');
+    // While it yields, the hole opens to the foot (the band inset 0) so the tape hangs over the
+    // spike's still, as on the WebGL phone path where the band has fed away; otherwise the mobile
+    // hole keeps its default 40 % foot over the card.
+    const narrow = window.matchMedia(NARROW_MQ);
     let yielding = false;
     const offYield = getDirector().onFrame((s) => {
       const want = narrow.matches && s.chapter === '7b' && s.p >= MANIFESTO_SCREEN_P[0] && s.p <= MANIFESTO_SCREEN_P[1];
@@ -103,6 +119,7 @@ function IntroStills({ boot, proofExplorer }: { boot: IntroBoot; proofExplorer?:
       if (!el) return;
       yielding = want;
       if (want) el.dataset.yield = ''; else delete el.dataset.yield;
+      engineRef.current?.setBandHeight(want ? 0 : null);
     });
     // ERRATA 04:40 (a): a height change of ≥ 120 px rewrites `--r-vh`; keep the reader's V.
     const offRvh = start.rvh.onChange((next, prev) => {
@@ -114,10 +131,23 @@ function IntroStills({ boot, proofExplorer }: { boot: IntroBoot; proofExplorer?:
   // ---- the cut: window state and card, at the still's dark instant -----------------------------
   const onSwap = useCallback((ch: ChapterId) => {
     const s = winOf.get(ch);
-    if (s) engine?.set(s);
+    if (s) engine?.set(stateFor(s));
     root.current?.querySelectorAll<HTMLElement>('.r-rd-layer').forEach((el) => {
       if (el.dataset.ch === ch) el.dataset.live = ''; else delete el.dataset.live;
     });
+  }, [engine, winOf]);
+  // The first paint (PaperWindow starts on `hero`) and a window resized across 1240 px take the
+  // current chapter's state on the right artboard.
+  useEffect(() => {
+    if (!engine) return undefined;
+    const mq = window.matchMedia(NARROW_MQ);
+    const apply = () => {
+      const s = winOf.get(getDirector().state.chapter) ?? 'hero';
+      engine.set(stateFor(s));
+    };
+    apply();
+    mq.addEventListener('change', apply);
+    return () => mq.removeEventListener('change', apply);
   }, [engine, winOf]);
 
   // ---- jumps: instant, the still's blink is the cut (§9.2) --------------------------------------
