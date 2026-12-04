@@ -236,7 +236,8 @@ export function createRoadWorld(opts: RoadWorldOpts = {}): RoadWorld {
   add(createFinishTapes(mats));
   const horizon = add(createHorizon(mats, null, 1), bgScene);
   add(createOldRoads(mats, 1));
-  void printer;
+  // kitA4 / ERRATA 04:37: the tape's outline rides in the printer's one line draw.
+  printer.adoptOutline(tape);
 
   // ---- figures -------------------------------------------------------------------------------
   const padMatrix = padToWorld({ ...PAD_C, y: PAD_TOP_Y }, PAD_YAW, PAD_W, PAD_L);
@@ -246,6 +247,8 @@ export function createRoadWorld(opts: RoadWorldOpts = {}): RoadWorld {
   const auditor = createFigure(AUDITOR, mats) as PaperFigure;
   auditor.schedule(auditorMoves());
   const figures = [caller, auditor];
+  // kitA4 / ERRATA 04:38 (b): the mug is its own mesh; the Caller's sip carries it.
+  desk.attachMug(caller.sockets['handL.mug'] ?? null);
   const lods: Array<0 | 1 | 2> = [0, 0];
   const lodProbe = new THREE.Vector3();
   for (const f of figures) {
@@ -416,6 +419,7 @@ export function createRoadWorld(opts: RoadWorldOpts = {}): RoadWorld {
     applyPad(T);
     horizon.setTime(T);
     for (const f of figures) f.setTime(T);
+    desk.setMugTime(T);
     applyLod();
   }
 
