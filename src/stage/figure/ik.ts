@@ -176,6 +176,12 @@ export function solveArmToTip(
    * wrist's closed form below runs unchanged.
    */
   handFloor?: HandFloor,
+  /**
+   * ERRATA 23:37: a swivel about shoulder→tip GIVEN rather than searched — `buildPaper`'s
+   * rate-limited envelope of this function's own least swivels (`SWIVEL_RATE_DEG_S`). The tip
+   * stays exact (the axis passes through it); the floors are the caller's responsibility.
+   */
+  forceSwivelDeg?: number,
 ): ArmSolve {
   const upperName = (side === 'L' ? 'upperArmL' : 'upperArmR') as Exclude<BoneName, 'root'>;
   const foreName = (side === 'L' ? 'forearmL' : 'forearmR') as Exclude<BoneName, 'root'>;
@@ -229,8 +235,14 @@ export function solveArmToTip(
   // ---- the wrist-above-the-paper constraint -------------------------------
   let swivelDeg = 0;
   let wristShort = 0;
-  if (minWristY !== undefined || handFloor) {
-    const s = handFloor
+  if (forceSwivelDeg !== undefined || minWristY !== undefined || handFloor) {
+    const s = forceSwivelDeg !== undefined
+      ? {
+        deg: forceSwivelDeg,
+        rot: new THREE.Quaternion().setFromAxisAngle(tip.clone().sub(shoulder).normalize(), forceSwivelDeg * DEG),
+        short: 0,
+      }
+      : handFloor
       ? swivelForHandFloor(rig, side, shoulder, tip, minWristY ?? -Infinity, handFloor)
       : swivelForWristY(rig, side, shoulder, tip, minWristY!);
     swivelDeg = s.deg;
@@ -571,7 +583,8 @@ export function palmFromDownDeg(rig: Rig, side: 'L' | 'R'): number {
  * the hand's own X, toward the palm) by the least angle that sets the mitten's lowest point
  * (`points`, hand-local, `handLocalPoints`) down on `floorY`, so the hand rests on the desk with
  * the wrist where ERRATA 20:30 put it. Bisection to 0.01°; never more than `maxDeg`. Returns the
- * flex, degrees (0 when the mitten already touches or is below the floor).
+ * flex, degrees (0 when the mitten already touches; NEGATIVE — an extension — when it starts
+ * below the floor, fig4 round 4).
  */
 export function flexToFloor(
   rig: Rig, side: 'L' | 'R', points: readonly THREE.Vector3[], floorY: number, maxDeg = 40,
@@ -586,7 +599,19 @@ export function flexToFloor(
     for (const q of points) m = Math.min(m, p.copy(q).applyMatrix4(hand.matrixWorld).y);
     return m;
   };
-  if (lowAt(0) <= floorY) { hand.quaternion.copy(q0); hand.updateWorldMatrix(false, false); return 0; }
+  const low0 = lowAt(0);
+  if (low0 < floorY - 1e-6) {
+    // ERRATA 23:34's point is 3.6 mm out of reach once her 12.6–14.5 turn has carried the left
+    // shoulder back (measured), so the arm locks, points DOWN at the desk and the mitten went
+    // 28.2 mm under its top. The same least-angle law the other way: EXTEND the wrist until
+    // the lowest point is back on the floor (returned negative).
+    let lo = -maxDeg; let hi = 0;
+    if (lowAt(lo) < floorY) { lowAt(lo); return lo; }
+    while (hi - lo > 0.01) { const mid = (lo + hi) / 2; if (lowAt(mid) < floorY) hi = mid; else lo = mid; }
+    lowAt(lo);
+    return lo;
+  }
+  if (low0 <= floorY) { hand.quaternion.copy(q0); hand.updateWorldMatrix(false, false); return 0; }
   let lo = 0; let hi = maxDeg;
   if (lowAt(hi) > floorY) { lowAt(hi); return hi; }
   while (hi - lo > 0.01) { const mid = (lo + hi) / 2; if (lowAt(mid) > floorY) lo = mid; else hi = mid; }

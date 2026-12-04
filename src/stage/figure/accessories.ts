@@ -179,6 +179,24 @@ export const VISOR = {
  *  hat brim round the ears. */
 export const brimWidth = (a: number): number => VISOR.brim * (0.12 + 0.88 * Math.sin(a));
 
+/**
+ * ERRATA 23:35: the brim's underside and its leading edge (the 4 mm front rim) carry the world
+ * ink `#3E2F8F` printed over the visor's `#E6E1EC` card at this coverage, so the brim reads
+ * against the dawn sky instead of melting into it. Coverage mixes REFLECTANCE (linear light,
+ * Murray–Davies), not sRGB bytes: 0.75 gives a lit colour of L* 55.0 (`visorInkLit`), 5 L*
+ * under the ruled 60, the margin the grain's ± spread needs; the law's own shade of that ink
+ * (bite 0.55) is darker still, so the underside is ≤ 60 lit or not. The minimum that meets 60
+ * exactly is 0.678. The top of the brim, the band and the two brim ends stay bare card.
+ */
+export const VISOR_INK_DENSITY = 0.75;
+
+/** The brim-underside ink as a lit hex: `mix(visor, WORLD_INK, VISOR_INK_DENSITY)` in linear. */
+export function visorInkLit(visor: THREE.ColorRepresentation, ink: readonly [number, number, number]): string {
+  const c = new THREE.Color(visor);
+  c.lerp(new THREE.Color().setRGB(ink[0], ink[1], ink[2], THREE.LinearSRGBColorSpace), VISOR_INK_DENSITY);
+  return `#${c.getHexString(THREE.SRGBColorSpace)}`;
+}
+
 /** §2.3's nose wedge: 0.052 long, base 0.030 × 0.022, at head-local (0, +0.010, +0.038). */
 export const NOSE = { len: 0.052, w: 0.030, h: 0.022, at: [0, 0.010, 0.038] as const } as const;
 
@@ -261,51 +279,137 @@ function triOut(pos: number[], idx: number[], p0: THREE.Vector3, p1: THREE.Vecto
 }
 
 /**
- * The Caller's bob (ERRATA 20:25): the shell, its crown fan, and the rim strips that close the
- * hem, the fringe and the two ear-plane cuts back to the head. One flat-shaded geometry.
+ * ERRATA 23:32: "the face window is bounded by the fringe line (+0.052) across the top, and by two
+ * straight vertical cuts at |x| = 0.62 × the local head rx down to the hem at chin level". The
+ * window's half-width at centre-relative `y` — 0.62 × the head surface's ±X half-width there
+ * (`headSurfaceR`, the circumradius the hex's ±X vertex sits on). Read per ring: the cuts run
+ * straight between rings, 0.0485 m at the fringe, 0.0536 at the widest ring, 0.0375 at the chin.
+ */
+export const BOB_WINDOW_K = 0.62;
+export const bobWindowX = (y: number): number => BOB_WINDOW_K * headSurfaceR(y);
+
+/** Where the front half (z > 0) of a polygon at one y crosses x = `x`. */
+function frontCrossing(vert: (k: number) => THREE.Vector3, sides: number, x: number): THREE.Vector3 {
+  for (let k = 0; k < sides / 2; k += 1) {
+    const a = vert(k); const b = vert(k + 1);
+    if ((a.x - x) * (b.x - x) <= 0 && a.x !== b.x) return a.clone().lerp(b, (a.x - x) / (a.x - b.x));
+  }
+  throw new Error(`bob: no front crossing at x ${x}`);
+}
+
+export interface BobCut {
+  /** The shell's cut ring, from the +x window edge round the back to the −x window edge. */
+  shell: THREE.Vector3[];
+  /** The head-surface point (2 mm in) each shell point closes onto, for the hem rim. */
+  head: THREE.Vector3[];
+  /** The window across the front, +x edge to −x edge: shell, and the head points under it. */
+  winShell: THREE.Vector3[];
+  winHead: THREE.Vector3[];
+}
+
+/**
+ * A shell ring cut by the face window: a FIXED-TOPOLOGY polyline (the same point count on every
+ * ring, so consecutive rings band quad for quad): C+, the front vertices on the +x side (clamped to
+ * C+ when they fall inside the window), v0, the back, v(n/2), the front vertices on the −x side
+ * (clamped to C−), C−. A clamped pair is a zero-area quad, which `triOut` drops.
+ */
+export function bobCut(ring: ShellRing, sides = HEAD_SIDES, proud = 0): BobCut {
+  const half = sides / 2;
+  const c = bobWindowX(ring.y);
+  const S = (k: number) => shellPoint(ring, k, sides, proud);
+  const H = (k: number) => headInner(ring.y, k, sides);
+  const cp = frontCrossing(S, sides, c); const cm = frontCrossing(S, sides, -c);
+  const hp = frontCrossing(H, sides, c); const hm = frontCrossing(H, sides, -c);
+  const shell: THREE.Vector3[] = [cp]; const head: THREE.Vector3[] = [hp];
+  // A curtain vertex closes onto ITS head vertex unless that one sits inside the window (the
+  // head is narrower than the shell: at the chin H1 is at x 0.029 against the cut's 0.0375),
+  // where it closes onto the cut's own head point instead, so no rim reaches into the window.
+  for (let k = half - 1; k >= 1; k -= 1) {
+    const v = S(k); const inCurtain = v.x > c;
+    shell.push(inCurtain ? v : cp.clone()); head.push(inCurtain && H(k).x > c ? H(k) : hp.clone());
+  }
+  for (let k = sides; k >= half; k -= 1) { shell.push(S(k % sides)); head.push(H(k % sides)); }
+  for (let k = half - 1; k >= 1; k -= 1) {
+    const v = S(k); const inCurtain = v.x < -c;
+    shell.push(inCurtain ? v : cm.clone()); head.push(inCurtain && H(k).x < -c ? H(k) : hm.clone());
+  }
+  shell.push(cm); head.push(hm);
+  const winShell: THREE.Vector3[] = [cp]; const winHead: THREE.Vector3[] = [hp];
+  for (let k = 1; k < half; k += 1) {
+    const v = S(k);
+    if (Math.abs(v.x) < c) { winShell.push(v); winHead.push(H(k)); }
+  }
+  winShell.push(cm); winHead.push(hm);
+  return { shell, head, winShell, winHead };
+}
+
+/**
+ * The Caller's bob, ERRATA 23:32 over 20:25: the shell runs to the chin-level hem ALL ROUND, and
+ * the face window — fringe across the top, two vertical cuts at ±`bobWindowX` — is the only
+ * opening, so in front of the ear plane the shell continues as two side curtains. Rims close the
+ * hem (straight, all round), the fringe across the window and both window sides back to the head
+ * surface. The shell above the fringe, its offset, widening and crown are 20:25's, unchanged.
  */
 export function hairMesh(sides = HEAD_SIDES): THREE.Mesh {
   const rings = shellRings(sides);
   const fi = rings.findIndex((r) => r.t === FRINGE_T);
-  const half = sides / 2;
   const pos: number[] = [];
   const idx: number[] = [];
   const P = (j: number, k: number) => shellPoint(rings[j], k, sides);
-  const I = (j: number, k: number) => headInner(rings[j].y, k, sides);
   const radial = (a: THREE.Vector3, b: THREE.Vector3, c: THREE.Vector3) => {
     const m = a.clone().add(b).add(c).multiplyScalar(1 / 3);
     return new THREE.Vector3(m.x, 0, m.z);
   };
-  // The shell: the back half (faces k ≥ n/2) from the hem up, the front half from the fringe.
-  for (let j = 0; j + 1 < rings.length; j += 1) {
+  const quad = (a: THREE.Vector3, b: THREE.Vector3, c: THREE.Vector3, d: THREE.Vector3, ref?: THREE.Vector3) => {
+    triOut(pos, idx, a, c, b, ref ?? radial(a, b, c));
+    triOut(pos, idx, b, c, d, ref ?? radial(b, c, d));
+  };
+  const cuts = rings.slice(0, fi + 1).map((r) => bobCut(r, sides));
+  // The curtains and the back, hem to fringe: cut ring to cut ring.
+  for (let j = 0; j < fi; j += 1) {
+    const A = cuts[j].shell; const B = cuts[j + 1].shell;
+    for (let i = 0; i + 1 < A.length; i += 1) quad(A[i], A[i + 1], B[i], B[i + 1]);
+  }
+  // The full shell, fringe to crown. Its first band's lower edge is the fringe ring, which the
+  // window's two corners (C±) split where they fall on a ring edge: that quad becomes a fan from
+  // the ring above over the split edge, so the fringe line carries no T-junction (fig4 round 4:
+  // without it the cut's C+ → C− and the shell's S1 → S2 left 4 unshared, colinear edges).
+  const corners = [cuts[fi].winShell[0], cuts[fi].winShell.at(-1)!];
+  for (let j = fi; j + 1 < rings.length; j += 1) {
     for (let k = 0; k < sides; k += 1) {
-      const front = k < half;
-      if (front && j < fi) continue;
-      const a = P(j, k); const b = P(j, k + 1); const c = P(j + 1, k); const d = P(j + 1, k + 1);
-      triOut(pos, idx, a, c, b, radial(a, b, c));
-      triOut(pos, idx, b, c, d, radial(b, c, d));
+      const a = P(j, k); const b = P(j, k + 1);
+      const ab = b.clone().sub(a);
+      const on = j === fi ? corners
+        .map((c) => ({ c, t: c.clone().sub(a).dot(ab) / ab.lengthSq() }))
+        .filter(({ c, t }) => t > 1e-9 && t < 1 - 1e-9 && a.clone().addScaledVector(ab, t).distanceTo(c) < 1e-9)
+        .sort((u, v) => u.t - v.t)
+        .map(({ c }) => c) : [];
+      if (on.length === 0) { quad(a, b, P(j + 1, k), P(j + 1, k + 1)); continue; }
+      const fan = [a, ...on, b];
+      const apexUp = P(j + 1, k);
+      for (let i = 0; i + 1 < fan.length; i += 1) {
+        triOut(pos, idx, fan[i], fan[i + 1], apexUp, radial(fan[i], fan[i + 1], apexUp));
+      }
+      triOut(pos, idx, b, P(j + 1, k + 1), apexUp, radial(b, P(j + 1, k + 1), apexUp));
     }
   }
   // The crown: the head's raised fan.
   const top = rings.length - 1;
   const apex = shellApex(sides);
   for (let k = 0; k < sides; k += 1) triOut(pos, idx, P(top, k), P(top, k + 1), apex, new THREE.Vector3(0, 1, 0));
-  // Rims. The hem (back half of ring 0) and the fringe (front half of the fringe ring) face down.
+  // Rims. The hem (straight, all round ring 0's cut) and the fringe (across the window) face down.
   const down = new THREE.Vector3(0, -1, 0);
-  for (let k = half; k < sides; k += 1) {
-    triOut(pos, idx, P(0, k), P(0, k + 1), I(0, k + 1), down);
-    triOut(pos, idx, P(0, k), I(0, k + 1), I(0, k), down);
-  }
-  for (let k = 0; k < half; k += 1) {
-    triOut(pos, idx, P(fi, k), P(fi, k + 1), I(fi, k + 1), down);
-    triOut(pos, idx, P(fi, k), I(fi, k + 1), I(fi, k), down);
-  }
-  // The ear-plane cuts, hem to fringe, at k 0 (+X) and k n/2 (−X): the back half's front face.
-  const fwd = new THREE.Vector3(0, 0, 1);
-  for (const k of [0, half]) {
+  const strip = (S: THREE.Vector3[], H: THREE.Vector3[], ref: THREE.Vector3) => {
+    for (let i = 0; i + 1 < S.length; i += 1) quad(S[i], S[i + 1], H[i], H[i + 1], ref);
+  };
+  strip(cuts[0].shell, cuts[0].head, down);
+  strip(cuts[fi].winShell, cuts[fi].winHead, down);
+  // The window's two sides, hem to fringe, facing into the window.
+  for (const [end, ref] of [[0, new THREE.Vector3(-1, 0, 0)], [-1, new THREE.Vector3(1, 0, 0)]] as const) {
     for (let j = 0; j < fi; j += 1) {
-      triOut(pos, idx, P(j, k), P(j + 1, k), I(j + 1, k), fwd);
-      triOut(pos, idx, P(j, k), I(j + 1, k), I(j, k), fwd);
+      const a = cuts[j].shell.at(end)!; const b = cuts[j + 1].shell.at(end)!;
+      const c = cuts[j].head.at(end)!; const d = cuts[j + 1].head.at(end)!;
+      quad(a, c, b, d, ref);
     }
   }
   const g = flatIndexed(pos, idx.map((_, i) => i));
@@ -437,7 +541,8 @@ function flatIndexed(pos: number[], idx: number[]): THREE.BufferGeometry {
  * The eyeshade visor, about the head centre: a ring band (inner 0.082, outer 0.104) from
  * y +0.085 to +0.129, and a brim off the band's bottom edge over the FRONT half — bearing
  * a ∈ [0, π] with z = sin a ≥ 0, centred on +Z (the first build ran −π/2 → π/2, which centres
- * on +X and stuck the brim out of his left ear) — tilted 15° down, 4 mm of card.
+ * on +X and stuck the brim out of his left ear) — tilted 15° down, 4 mm of card. Two groups:
+ * 0 the card (band, brim top, brim ends), 1 the inked brim underside and leading edge (23:35).
  */
 export function visorMesh(): THREE.Mesh {
   const seg = 16;
@@ -485,15 +590,20 @@ export function visorMesh(): THREE.Mesh {
     innerU.push(push(cx * r0, yB - VISOR.thick, cz * r0));
     outerU.push(push(cx * r1, yB - w * tilt - VISOR.thick, cz * r1));
   }
-  for (let i = 0; i < bs; i += 1) {
-    quad(inner[i], outer[i], outer[i + 1], inner[i + 1]);         // brim top
-    quad(innerU[i + 1], outerU[i + 1], outerU[i], innerU[i]);     // brim underside
-    quad(outer[i], outerU[i], outerU[i + 1], outer[i + 1]);       // brim front rim
-  }
+  for (let i = 0; i < bs; i += 1) quad(inner[i], outer[i], outer[i + 1], inner[i + 1]);   // brim top
   quad(inner[0], innerU[0], outerU[0], outer[0]);                 // the two brim ends
   quad(inner[bs], outer[bs], outerU[bs], innerU[bs]);
+  // ERRATA 23:35: the inked faces go LAST, as group 1, so one geometry keeps one set of edge
+  // dihedrals (the brim's front crease is not split into two open boundaries).
+  const card = idx.length;
+  for (let i = 0; i < bs; i += 1) {
+    quad(innerU[i + 1], outerU[i + 1], outerU[i], innerU[i]);     // brim underside
+    quad(outer[i], outerU[i], outerU[i + 1], outer[i + 1]);       // brim front rim (leading edge)
+  }
 
   const g = flatIndexed(pos, idx);
+  g.addGroup(0, card, 0);
+  g.addGroup(card, idx.length - card, 1);
   g.name = 'visor';
   const mesh = new THREE.Mesh(g);
   mesh.name = 'visor';

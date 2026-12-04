@@ -54,10 +54,34 @@ export const HEX_SIDES = 6;
  */
 export const HEAD_SIDES: number = 6;
 
+/**
+ * ERRATA 23:33: "the head and neck (only) move to 8-sided sections" if the K1/K5 crops still read
+ * as robots after the chin and shoulder changes. The neck follows the head's count.
+ */
+export const NECK_SIDES: number = HEAD_SIDES;
+
 /** Sides of a bone's rings. */
 export function sidesOf(bone: Exclude<BoneName, 'root'>): number {
-  return bone === 'head' ? HEAD_SIDES : HEX_SIDES;
+  if (bone === 'head') return HEAD_SIDES;
+  if (bone === 'neck') return NECK_SIDES;
+  return HEX_SIDES;
 }
+
+/**
+ * ERRATA 23:33: "a shoulder slope ring between chest and neck at 60 % of chest r, so the shoulder
+ * line falls about 25° from horizontal". It REPLACES the neck's t = 0 ring, which sat in the
+ * chest-top plane and made the 0.178 → 0.058 annulus a flat shelf. The slope ring stands
+ * `(1 − 0.6) · r_chest · tan 25°` above the chest top (0.0332 m on the Caller, neck t 0.369;
+ * 0.0315 on the Auditor, t 0.334), so the band from the chest's top ring to it runs at exactly
+ * 25°. Weighted 50/50 chest/neck like the joint ring it replaces.
+ *
+ * Above it, the neck's own r@0 comes back as a NECK-BASE ring (the collar line) where a steeper
+ * 35° from the slope ring reaches it (neck t 0.75 Caller, 0.69 Auditor) — the trapezius is flatter
+ * at the shoulder tip and steeper at the neck. Both slope bands are in the torso's top slot
+ * (sweater; his shirt collar), so skin starts at the collar, not at 60 % of the chest: a slope
+ * band in skin read at K1 as a 0.21 m-wide neck cone (viewed). 1.0 to the neck.
+ */
+export const SHOULDER_SLOPE = { k: 0.6, deg: 25, neckDeg: 35 } as const;
 
 /** How far the pelvis tube runs BELOW the thigh roots, metres (the sheets' 0.03 m). */
 export const PELVIS_BURY = 0.03;
@@ -208,6 +232,48 @@ export function planRings(rig: Rig, spec: FigureSpec, chain: ChainName): RingPla
     }
 
     for (const t of ts) {
+      // ERRATA 23:33's shoulder slope ring stands in for the neck's t = 0 ring.
+      if (bone === 'neck' && t === 0 && prev === 'chest') {
+        const rc = boneRadiusAt('chest', ringsOf('chest'), 1);
+        const r = SHOULDER_SLOPE.k * rc;
+        // The rise is measured from the chest's OWN top ring, along the neck's axis: the
+        // Auditor's scaled neck sits below the chest's t 1 (measured: from the neck origin his
+        // slope came out 17.7°, the Caller's 25.0°).
+        const top = [...out].reverse().find((x) => x.bone === 'chest');
+        const axis = seg.dir.clone().applyMatrix4(rot).normalize();
+        const origin = new THREE.Vector3().setFromMatrixPosition(world);
+        const base = top ? top.center.clone().sub(origin).dot(axis) : 0;
+        const dy = base + (rc - r) * Math.tan(SHOULDER_SLOPE.deg * Math.PI / 180);
+        out.push({
+          bone,
+          t: dy / seg.len,
+          center: seg.dir.clone().multiplyScalar(dy).applyMatrix4(world),
+          a1: a1.clone().applyMatrix4(rot),
+          a2: a2.clone().applyMatrix4(rot),
+          r,
+          zScale: zScaleOf(bone),
+          b1: rig.boneIndex[bone], w1: 0.5, b2: rig.boneIndex.chest, w2: 0.5,
+          slot: slotOfBand(id, 'chest', 1),
+          fillet: true,
+          sides: sidesOf(bone),
+        });
+        const r0 = boneRadiusAt(bone, rr, 0);
+        const dy2 = dy + (r - r0) * Math.tan(SHOULDER_SLOPE.neckDeg * Math.PI / 180);
+        out.push({
+          bone,
+          t: dy2 / seg.len,
+          center: seg.dir.clone().multiplyScalar(dy2).applyMatrix4(world),
+          a1: a1.clone().applyMatrix4(rot),
+          a2: a2.clone().applyMatrix4(rot),
+          r: r0,
+          zScale: zScaleOf(bone),
+          b1: rig.boneIndex[bone], w1: 1, b2: rig.boneIndex[bone], w2: 0,
+          slot: slotOfBand(id, bone, 0),
+          fillet: false,
+          sides: sidesOf(bone),
+        });
+        continue;
+      }
       // A joint's second ring: skip it when the parent's last ring already covers it.
       if (t === 0 && prev !== null) {
         const pseg = rig.segment[prev];

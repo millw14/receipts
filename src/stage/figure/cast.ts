@@ -213,7 +213,9 @@ export const CALLER_RINGS: Record<Exclude<BoneName, 'root'>, readonly [number, n
   spine: [0.150, 0.146, 0.142],
   chest: [0.142, 0.165, 0.178],
   neck: [0.058, 0.056, 0.054],
-  head: [0.050, 0.0865, 0.044],
+  // ERRATA 23:33: the chin ring (r@0) ≥ the neck's top ring + 6 mm, both figures: 0.0605 against
+  // 0.054 (the Auditor's ×0.988 / ×0.95 give 0.0598 against 0.0513). §2.3's 0.050 was 4 mm UNDER it.
+  head: [0.0605, 0.0865, 0.044],
   clavL: [0.052, 0.048, 0.044],
   clavR: [0.052, 0.048, 0.044],
   upperArmL: [0.050, 0.044, 0.038],
@@ -381,17 +383,47 @@ export const CALLER_REST: Pose = {
 };
 
 /**
+ * ERRATA 23:36 — "a relaxed contrapposto stride: weight on the right leg; the left foot sits
+ * 0.22 m forward of the right (heel to heel) and 0.04 m out, knee bent 8°, both feet on the
+ * ground (no float, no sink). Held through every move."
+ *
+ * Solved on this rig (Newton on pelvis Z and both thighs' X/Z, with the pelvis yawed −4° so the
+ * free hip comes forward with its foot): the right leg is straight under its hip (shin 0), the
+ * left knee bends 8° (shin X +8), the ankles (= heels: the foot hangs forward from the ankle)
+ * sit 0.2200 m apart along his facing and 0.2422 m across — §2.2's 0.2022 rest gap + 0.04 — at
+ * one height, and each foot is turned level and straight along the root's facing. A straight
+ * leg is 0.9996 m and the bent one 0.9972 m, and the free foot's 0.22 m reach lowers its ankle,
+ * so the free hip drops: pelvis Z −5.72° (left hip DOWN — §2.2's old +2 raised it, which is
+ * weight on the LEFT leg). The spine takes the exact inverse of the pelvis rotation, so the
+ * chest, the arms and every authored torso move above it are where they were (chest axis tilt
+ * 0.000°). The soles' lowest vertex is then −0.03601 m, so the root lifts by that much.
+ */
+export const AUDITOR_STANCE_BONES: Pose['bones'] = {
+  pelvis: [0, -4, -5.724],
+  spine: [-0.400, 3.980, 5.738],
+  thighR: [1.312, 0, 5.632], shinR: [0, 0, 0], footR: [-1.313, 4.129, 0.095],
+  thighL: [-14.626, 0, 8.785], shinL: [8, 0, 0], footL: [6.655, 1.785, -2.779],
+};
+/** The root lift that puts both soles' lowest vertex on y 0 under the stance above. */
+export const AUDITOR_STANCE_LIFT = 0.03601;
+
+/** ERRATA 23:36's targets, heel to heel along his facing and across it. */
+export const AUDITOR_STRIDE = { forward: 0.22, out: 0.04, kneeDeg: 8 } as const;
+
+/**
  * DESIGN §2.2's "Auditor standing rest pose", with ERRATA 20:27's crossed arms. The figure faces
  * +Z with its left at +X, so inward for the LEFT arm is a negative yaw and for the RIGHT a
  * positive one (§2.2's `Y ∓`).
  */
 export const AUDITOR_REST: Pose = {
-  rootPos: [4.80, 0, 30.20],
+  // ERRATA 23:36: lifted by `AUDITOR_STANCE_LIFT` so the soles stand ON the ground (y 0). §2.2's
+  // offsets hung the ankles at y −0.004 / −0.011 with the soles 43 / 50 mm under it (measured).
+  rootPos: [4.80, AUDITOR_STANCE_LIFT, 30.20],
   rootYaw: -90,
   bones: {
-    pelvis: [0, 0, 2],
-    // ERRATA 20:27 — see `AUDITOR_ARMS_AS_WRITTEN` below for why these are not its numbers,
-    // and `AUDITOR_ARMS_FIG2` for the fig2 pose the round-2 art pass rejected as a tray.
+    ...AUDITOR_STANCE_BONES,
+    // ERRATA 23:31 / 20:27 — see `AUDITOR_ARMS_AS_WRITTEN` below for why these are not its
+    // numbers, and `AUDITOR_ARMS_FIG2` for the fig2 pose the round-2 art pass rejected as a tray.
     upperArmL: [-20, -65, -14], upperArmR: [-20, 55, 22],
     forearmL: [-80, 0, 0], forearmR: [-85, 0, 0],
     handL: [20, 25, -50], handR: [20, -25, 50],

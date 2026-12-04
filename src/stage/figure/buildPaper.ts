@@ -30,7 +30,7 @@
  * helpers so the count is a property of the data and not a comment.
  */
 import * as THREE from 'three';
-import { GRAIN } from '../materials/InkPaperMaterial';
+import { GRAIN, WORLD_INK_LINEAR } from '../materials/InkPaperMaterial';
 import { silhouetteFor } from '../materials/Silhouette';
 import { WIDTH } from '../materials/EdgeLines';
 import type {
@@ -46,12 +46,12 @@ import {
   type SkinPoint,
 } from './lines';
 import {
-  BAND, CUP, FRINGE_T, GARTER, HEAD_CENTRE_Y, VISOR, bandMesh, bandPath, brimWidth, cropMesh,
-  cupMesh, garterMesh, hairMesh, noseMesh, penClipMesh, penMesh, pencilMesh, shellPoint, shellRings,
-  visorMesh,
+  BAND, CUP, FRINGE_T, GARTER, HEAD_CENTRE_Y, VISOR, bandMesh, bandPath, bobCut, brimWidth, cropMesh,
+  cupMesh, garterMesh, hairMesh, noseMesh, penClipMesh, penMesh, pencilMesh, shellRings,
+  visorInkLit, visorMesh,
 } from './accessories';
 import { evalPose } from './pose';
-import { axisOverlaps } from './moves';
+import { axisOverlaps, type EasedIKTrack } from './moves';
 import {
   flexToFloor, palmFromDownDeg, rollPalmDown, solveArmToTip, solveArmToWrist, type HandFloor,
 } from './ik';
@@ -139,10 +139,11 @@ const slotMaterial = (m: Mats, spec: FigureSpec, slot: Slot): THREE.ShaderMateri
 });
 
 /**
- * The Caller's head score lines' segment counts: §2.3's fringe 16 and band 12, and ERRATA
- * 20:25's new hem line on the bob's back cut, 16 — the fringe's own count.
+ * The Caller's head score lines' segment counts: §2.3's fringe 16 and band 12, ERRATA 20:25's hem
+ * line, 16 — the fringe's own count — and ERRATA 23:32's two window sides, 8 each (hem to fringe,
+ * one segment per head band and a split on the longer ones).
  */
-export const SCORE = { fringe: 16, hem: 16, band: 12 } as const;
+export const SCORE = { fringe: 16, hem: 16, band: 12, side: 8 } as const;
 
 /**
  * Score rings sit this far proud of the ring they decorate, as a FACTOR of its radius (the art
@@ -161,6 +162,17 @@ export function resampleCorners(pts: THREE.Vector3[], n: number): THREE.Vector3[
   // Hand the remainder to the edges with the largest leftover share.
   const order = lens.map((l, i) => ({ i, rem: (l / total) * n - counts[i] })).sort((a, b) => b.rem - a.rem);
   for (let r = n - counts.reduce((a, b) => a + b, 0), q = 0; r > 0; r -= 1, q += 1) counts[order[q % order.length].i] += 1;
+  // The one-segment floor can OVER-allot (fig4 round 4: ERRATA 23:32's hem starts and ends on
+  // a 2.1 mm stub at each window corner, which took 17 of the hem's 16). Take the surplus back
+  // from the most finely cut edges, so a line is always exactly `n` when it has ≤ n edges.
+  for (let over = counts.reduce((a, b) => a + b, 0) - n; over > 0; over -= 1) {
+    let k = -1;
+    for (let e = 0; e < counts.length; e += 1) {
+      if (counts[e] > 1 && (k < 0 || lens[e] / counts[e] < lens[k] / counts[k])) k = e;
+    }
+    if (k < 0) break;
+    counts[k] -= 1;
+  }
   const out: THREE.Vector3[] = [pts[0].clone()];
   for (let e = 0; e < lens.length; e += 1) {
     for (let s2 = 1; s2 <= counts[e]; s2 += 1) out.push(pts[e].clone().lerp(pts[e + 1], s2 / counts[e]));
@@ -183,16 +195,20 @@ function scorePoints(rig: Rig, spec: FigureSpec, headCentre: THREE.Object3D): Sk
     // "cuff rings at forearm 92 %, both arms" — 24 each.
     pts.push(...ringPoints(rig, 'forearmL', 0.92, r('forearmL', 0.92) * SCORE_PROUD, 24));
     pts.push(...ringPoints(rig, 'forearmR', 0.92, r('forearmR', 0.92) * SCORE_PROUD, 24));
-    // ERRATA 20:25: "Both cut edges carry the score lines (the fringe and the hem)." The fringe
-    // is §2.3's 16 segments, ON the shell's front cut (ring at +0.052, vertices +X → front →
-    // −X), 1 mm proud; the hem is the same 16 on the back cut at chin level (−X → back → +X).
+    // ERRATA 23:32: "Score lines run on the fringe, on both window sides and on the hem." All
+    // on the shell's cut edges, 1 mm proud: the fringe across the face window (§2.3's 16), each
+    // window side from the hem up to the fringe (8), and the hem round the whole cut ring 0,
+    // window edge → back → window edge (20:25's 16).
     {
       const rings = shellRings(HEAD_SIDES);
       const fi = rings.findIndex((x) => x.t === FRINGE_T);
-      const half = HEAD_SIDES / 2;
-      const fr = Array.from({ length: half + 1 }, (_, k) => shellPoint(rings[fi], k, HEAD_SIDES, 0.001));
-      pts.push(...polylinePoints(rig, 'head', headCentre, resampleCorners(fr, SCORE.fringe)));
-      const hem = Array.from({ length: half + 1 }, (_, k) => shellPoint(rings[0], half + k, HEAD_SIDES, 0.001));
+      const cuts = rings.slice(0, fi + 1).map((rg) => bobCut(rg, HEAD_SIDES, 0.001));
+      pts.push(...polylinePoints(rig, 'head', headCentre, resampleCorners(cuts[fi].winShell, SCORE.fringe)));
+      for (const end of [0, -1]) {
+        const side = cuts.map((ct) => ct.shell.at(end)!);
+        pts.push(...polylinePoints(rig, 'head', headCentre, resampleCorners(side, SCORE.side)));
+      }
+      const hem = cuts[0].shell.filter((p, i, a) => i === 0 || p.distanceTo(a[i - 1]) > 1e-9);
       pts.push(...polylinePoints(rig, 'head', headCentre, resampleCorners(hem, SCORE.hem)));
     }
     // "headphone band arc" — 12. On the band's crest (the band's path + its tube + 1 mm), from
@@ -334,8 +350,15 @@ export function handLocalPoints(rig: Rig, meshes: readonly THREE.SkinnedMesh[], 
  * the art pass's stated outcome:
  * `HANDL_ELBOW_FLOOR`, and the anchor being HELD every frame (`setRestHand`) the way the
  * writing hand's floor is, so the lean cannot push the resting hand through the desk.
+ *
+ * ERRATA 23:34 RE-RULES IT to (−8.25, 0.784, 9.02): 5 cm inboard and 12 cm out along the desk,
+ * so the elbow stops winging out past her shoulder at K1. The elbow floor, the palm-down roll
+ * and the flex onto the desk are unchanged; `figure.test.ts` grades elbow-outboard, palm, floor
+ * and the mug against this point and against fig3's (`HANDL_REST_TARGET_FIG3`).
  */
-export const HANDL_REST_TARGET = new THREE.Vector3(-8.20, 0.75 + CALLER_RINGS.handL[1], 8.90);
+export const HANDL_REST_TARGET = new THREE.Vector3(-8.25, 0.75 + CALLER_RINGS.handL[1], 9.02);
+/** fig3's target, (−8.20, 0.784, 8.90): kept as the positive control of ERRATA 23:34's grade. */
+export const HANDL_REST_TARGET_FIG3 = new THREE.Vector3(-8.20, 0.75 + CALLER_RINGS.handL[1], 8.90);
 
 /**
  * The resting LEFT elbow's floor: desk top `TOP_Y` 0.75 + the forearm's ring radius at its
@@ -349,6 +372,27 @@ export const HANDL_ELBOW_FLOOR = 0.75 + CALLER_RINGS.forearmL[0];
  * lowest point on (`flexToFloor`), + 1 mm so the contact does not z-fight the desk's own top.
  */
 export const HANDL_DESK_Y = 0.75 + 0.001;
+
+/**
+ * ERRATA 23:37's per-frame step — no joint more than 10 mm between consecutive 1/60 s samples —
+ * for the WRITING arm. The mitten floor's least swivel (`ik.ts` `swivelForHandFloor`) is a
+ * steep function of the tip: as a hover lands it climbs 5° a frame (11.25 → 11.35, the elbow
+ * 12.6 mm a frame), and on line 2 §2.6's 2.2 mm baseline wave swings it ±4° at the wave's
+ * 15 Hz (the wrist 13.1 mm a frame at 9.133). Measured before this, not predicted.
+ *
+ * So the swivel the arm USES is the smallest `SWIVEL_RATE_DEG_S`-Lipschitz curve that is never
+ * short of the least one: the least swivel sampled at `SWIVEL_HZ` over every `armR` IK move
+ * (+ `SWIVEL_TAIL_S`), each sample solved with both floors raised `SWIVEL_MARGIN_M` (the linear
+ * interpolation's allowance), then one forward and one backward pass. It only turns FURTHER
+ * than the least swivel, toward clearance — in practice it starts each turn earlier and lets
+ * the wave's dips go — so every floor still holds where it held, the line-3 frames keep their
+ * best-slack pose, and the tip is untouched (the axis runs through it). Pure in T: a table,
+ * rebuilt when the schedule, rest, write plane or hand floor change.
+ */
+export const SWIVEL_RATE_DEG_S = 60;
+export const SWIVEL_HZ = 120;
+export const SWIVEL_TAIL_S = 1;
+export const SWIVEL_MARGIN_M = 0.0005;
 
 export function seatedRest(fig: PaperFigure, padMatrix: THREE.Matrix4): Pose {
   const base = restFor(fig.spec);
@@ -490,7 +534,15 @@ export const createFigure: CreateFigure = (spec: FigureSpec, m: Mats): Figure =>
     addAccessory(penClipMesh(), rig.sockets['handR.pen'], 'accent', true);
   } else {
     addAccessory(cropMesh(), headCentre, 'hair');
-    addAccessory(visorMesh(), headCentre, 'visor', true);
+    const visor = visorMesh();
+    addAccessory(visor, headCentre, 'visor', true);
+    // ERRATA 23:35: group 1 (brim underside + leading edge) prints the world ink over the card.
+    visor.material = [visor.material as THREE.ShaderMaterial, m.make({
+      lit: visorInkLit(spec.palette.visor, WORLD_INK_LINEAR),
+      bite: SLOT_BITE[spec.id].visor,
+      grain: GRAIN.figure,
+      receiveShadow: false,
+    })];
     addAccessory(noseMesh(), headCentre, 'skin');
     addAccessory(garterMesh(rig, 'L'), rig.bones.upperArmL, 'accent', true);
     addAccessory(garterMesh(rig, 'R'), rig.bones.upperArmR, 'accent', true);
@@ -573,16 +625,13 @@ export const createFigure: CreateFigure = (spec: FigureSpec, m: Mats): Figure =>
   let restFlexDeg: number | null = null;
   const handPointsL = handLocalPoints(rig, meshes, 'handL');
 
-  // §2.2's standing note "feet 0.22 apart" is NOT applied as a pose change: §2.2's own thigh
-  // offset ±0.085 scaled by his 1.19 already puts his feet 0.2023 m apart, and moving a bone
-  // off its tabled rest offset would move `auditor.head`, which `core` aliases. The 18 mm is
-  // reported, not patched. `figure.test.ts` measures the gap.
+  // §2.2's standing note "feet 0.22 apart" is NOT applied as an offset change: §2.2's own thigh
+  // offset ±0.085 scaled by his 1.19 puts his hips 0.2023 m apart. ERRATA 23:36's contrapposto
+  // stride is a POSE (cast.ts `AUDITOR_STANCE_BONES`): heels 0.22 m apart along his facing and
+  // 0.2422 m across, soles on y 0 through every move. `figure.test.ts` measures both.
 
-  const apply = () => {
-    const ev = evalPose(rest, scheduled, T);
-    restPalmDeg = null;
-    restFlexDeg = null;
-
+  /** The Euler half of a pose: root, every bone from rest ∘ moves, and (optionally) drift. */
+  const poseEulers = (ev: ReturnType<typeof evalPose>, drift: boolean) => {
     rig.bones.root.position.set(rest.rootPos[0], rest.rootPos[1], rest.rootPos[2]);
     rig.bones.root.rotation.set(0, ev.rootYaw * DEG, 0);
 
@@ -594,13 +643,74 @@ export const createFigure: CreateFigure = (spec: FigureSpec, m: Mats): Figure =>
     }
 
     // §2.4 rule 7's drift rides on top of the authored head pose.
-    if (driftOn && (driftYaw !== 0 || driftPitch !== 0)) {
+    if (drift && driftOn && (driftYaw !== 0 || driftPitch !== 0)) {
       const h = rig.bones.head;
       h.rotation.y += driftYaw * DEG;
       h.rotation.x += driftPitch * DEG;
     }
 
     root.updateMatrixWorld(true);
+  };
+
+  /** The held resting left arm (fig2 + fig4): wrist on its target, elbow floor, palm down. */
+  const holdRestHand = (hand: { target: THREE.Vector3; minElbowY?: number }) => {
+    solveArmToWrist(rig, 'L', hand.target, hand.minElbowY);
+    // fig4: and lay the mitten palm-down on the desk instead of on its edge (`rollPalmDown`),
+    // its lowest point on the desk top rather than 19 mm over it (`flexToFloor`).
+    rollPalmDown(rig, 'L');
+    restFlexDeg = flexToFloor(rig, 'L', handPointsL, HANDL_DESK_Y);
+    restPalmDeg = palmFromDownDeg(rig, 'L');
+    root.updateMatrixWorld(true);
+  };
+
+  // ERRATA 23:37 — the writing arm's swivel, rate-limited (see `SWIVEL_RATE_DEG_S`).
+  const swivel = { dirty: true, a: 0, deg: null as Float64Array | null };
+  const writingFloor = (margin: number): HandFloor | undefined => (handFloorY !== null
+    ? { y: handFloorY + margin, points: handPointsR } : undefined);
+  const buildSwivel = () => {
+    swivel.dirty = false;
+    swivel.deg = null;
+    const writing = scheduled.filter((mv) => mv.ik?.chain === 'armR');
+    if (handFloorY === null || writing.length === 0) return;
+    const a = Math.min(...writing.map((mv) => mv.t0));
+    const b = Math.max(...writing.map((mv) => mv.t1)) + SWIVEL_TAIL_S;
+    const n = Math.ceil((b - a) * SWIVEL_HZ) + 1;
+    const env = new Float64Array(n);
+    const plane = writePlaneY === null ? undefined : writePlaneY + SWIVEL_MARGIN_M;
+    for (let i = 0; i < n; i += 1) {
+      const ev = evalPose(rest, scheduled, a + i / SWIVEL_HZ);
+      const k = ev.ik.find((x) => x.chain === 'armR');
+      if (!k) continue;
+      poseEulers(ev, false);
+      // Every least swivel of §2.5's script turns the elbow UP and OUT, one way (measured
+      // −139.5° … 0°), so the envelope is taken on −deg; a positive one would be clipped to 0.
+      env[i] = Math.max(0, -solveArmToTip(rig, 'R', k.move.ik!.target(k.t), undefined, plane,
+        writingFloor(SWIVEL_MARGIN_M)).swivelDeg);
+    }
+    const step = SWIVEL_RATE_DEG_S / SWIVEL_HZ;
+    for (let i = 1; i < n; i += 1) env[i] = Math.max(env[i], env[i - 1] - step);
+    for (let i = n - 2; i >= 0; i -= 1) env[i] = Math.max(env[i], env[i + 1] - step);
+    swivel.a = a;
+    swivel.deg = env;
+  };
+  const swivelAt = (t: number): number | undefined => {
+    const d = swivel.deg;
+    if (!d) return undefined;
+    const x = (t - swivel.a) * SWIVEL_HZ;
+    if (x < 0 || x > d.length - 1) return undefined;
+    const i = Math.min(Math.floor(x), d.length - 2);
+    const f = x - i;
+    return -(d[i] * (1 - f) + d[i + 1] * f);
+  };
+  const invalidate = () => { swivel.dirty = true; };
+
+  const apply = () => {
+    if (swivel.dirty) buildSwivel();
+    const ev = evalPose(rest, scheduled, T);
+    restPalmDeg = null;
+    restFlexDeg = null;
+
+    poseEulers(ev, true);
 
     // The IK runs after the Eulers, because it needs the torso's final transform.
     for (const { chain, move, t } of ev.ik) {
@@ -608,10 +718,10 @@ export const createFigure: CreateFigure = (spec: FigureSpec, m: Mats): Figure =>
       const target = move.ik!.target(t);
       // The writing arm carries the paper plane; the mug arm (armL) does not — its target is
       // the wrist's own point, 22 cm above the desk, and it has no hand frame to swivel.
-      const floor: HandFloor | undefined = chain === 'armR' && handFloorY !== null
-        ? { y: handFloorY, points: handPointsR } : undefined;
+      const floor = chain === 'armR' ? writingFloor(0) : undefined;
       const res = solveArmToTip(rig, side, target, undefined,
-        chain === 'armR' ? writePlaneY ?? undefined : undefined, floor);
+        chain === 'armR' ? writePlaneY ?? undefined : undefined, floor,
+        chain === 'armR' ? swivelAt(T) : undefined);
       if (chain === 'armR') { ikResidual = res.residual; wristSwivelDeg = res.swivelDeg; }
       // A later euler move on one of the chain's bones wins over the solve (the pen-to-rest).
       for (const b of ev.ikOverride) {
@@ -619,6 +729,21 @@ export const createFigure: CreateFigure = (spec: FigureSpec, m: Mats): Figure =>
         if (e) rig.bones[b].rotation.set(e[0] * DEG, e[1] * DEG, e[2] * DEG);
       }
       root.updateMatrixWorld(true);
+      // ERRATA 23:37: an eased IK move starts FROM the held resting arm (the mug lift).
+      const w = THREE.MathUtils.smoothstep(t, move.t0, move.t1);
+      if (restHand && (move.ik as EasedIKTrack).easeFromRest && w < 1) {
+        const chainBones = side === 'L'
+          ? (['upperArmL', 'forearmL', 'handL'] as const) : (['upperArmR', 'forearmR', 'handR'] as const);
+        const solved = chainBones.map((b) => rig.bones[b].quaternion.clone());
+        for (const b of chainBones) {
+          const e = ev.bones.get(b) ?? rest.bones[b] ?? [0, 0, 0];
+          rig.bones[b].rotation.set(e[0] * DEG, e[1] * DEG, e[2] * DEG);
+        }
+        root.updateMatrixWorld(true);
+        holdRestHand(restHand);
+        chainBones.forEach((b, i) => rig.bones[b].quaternion.slerp(solved[i], w));
+        root.updateMatrixWorld(true);
+      }
     }
 
     // The resting left hand, held (fig2). Only while no IK move has taken `armL` and no euler
@@ -626,13 +751,7 @@ export const createFigure: CreateFigure = (spec: FigureSpec, m: Mats): Figure =>
     if (restHand && !ev.ik.some((k) => k.chain === 'armL')
       && !scheduled.some((mv) => T >= mv.t0 && mv.bones
         && (mv.bones.upperArmL || mv.bones.forearmL || mv.bones.handL))) {
-      solveArmToWrist(rig, 'L', restHand.target, restHand.minElbowY);
-      // fig4: and lay the mitten palm-down on the desk instead of on its edge (`rollPalmDown`),
-      // its lowest point on the desk top rather than 19 mm over it (`flexToFloor`).
-      rollPalmDown(rig, 'L');
-      restFlexDeg = flexToFloor(rig, 'L', handPointsL, HANDL_DESK_Y);
-      restPalmDeg = palmFromDownDeg(rig, 'L');
-      root.updateMatrixWorld(true);
+      holdRestHand(restHand);
     }
 
     rig.skeleton.update();
@@ -656,8 +775,8 @@ export const createFigure: CreateFigure = (spec: FigureSpec, m: Mats): Figure =>
     /** The crease-angle range the 65° edge pass measured — §1.7's "a hex crease is 60°". */
     creaseRange() { return [creaseMin, creaseMax] as [number, number]; },
 
-    setWritePlane(y) { writePlaneY = y; apply(); },
-    setHandFloor(y) { handFloorY = y; apply(); },
+    setWritePlane(y) { writePlaneY = y; invalidate(); apply(); },
+    setHandFloor(y) { handFloorY = y; invalidate(); apply(); },
     get handFloorY() { return handFloorY; },
     get handPointsR() { return handPointsR; },
     get restPalmDeg() { return restPalmDeg; },
@@ -669,7 +788,7 @@ export const createFigure: CreateFigure = (spec: FigureSpec, m: Mats): Figure =>
     get writePlaneY() { return writePlaneY; },
     get wristSwivelDeg() { return wristSwivelDeg; },
 
-    setRest(p) { rest = p; apply(); },
+    setRest(p) { rest = p; invalidate(); apply(); },
 
     /**
      * §2.4 rule 9's invariant, enforced per (bone, AXIS) and not per bone. A per-bone test
@@ -687,6 +806,7 @@ export const createFigure: CreateFigure = (spec: FigureSpec, m: Mats): Figure =>
         );
       }
       scheduled.push(...moves);
+      invalidate();
       apply();
     },
 
