@@ -2568,11 +2568,11 @@ describe('ERRATA 12-04 03:36 — the pen in a curled mitten', () => {
     for (const p of f.handPointsR) tipMost = Math.min(tipMost, p.y);     // the hand runs along −Y
     expect(tipMost).toBeCloseTo(-0.161, 3);
     // `PEN_EXIT` is where the barrel crosses the mitten's skin, between thumb and index edge.
-    expect(PEN_EXIT[1] / tipMost).toBeGreaterThan(2 / 3);               // measured 0.764 of its length
+    expect(PEN_EXIT[1] / tipMost).toBeGreaterThan(2 / 3);               // measured 0.892 of its length (0.764 before polish 2)
     const tip = new THREE.Vector3(...PEN_TIP_LOCAL);
     expect(tip.clone().sub(new THREE.Vector3(...PEN_EXIT)).normalize().distanceTo(PEN_AXIS)).toBeLessThan(1e-12);
     // 89 mm of the 140 are below the exit (in the grip and down to the paper), 51 mm above it;
-    // the back end is 130 mm down the hand from the wrist — nowhere near the cuff band at y 0.
+    // the back end is 163 mm down the hand from the wrist (130 before polish 2) — nowhere near the cuff band at y 0.
     const back = tip.clone().sub(PEN_AXIS.clone().multiplyScalar(PEN.len));
     expect(tip.distanceTo(new THREE.Vector3(...PEN_EXIT))).toBeCloseTo(0.0892, 4);
     expect(back.y).toBeLessThan(-0.12);
@@ -2580,6 +2580,44 @@ describe('ERRATA 12-04 03:36 — the pen in a curled mitten', () => {
     // the forearm side of the wrist, inside the cuff band.
     const fig4Back = new THREE.Vector3(0.014, 0.059, 0.015);
     expect(fig4Back.y).toBeGreaterThan(0);
+    f.dispose();
+  });
+
+  /**
+   * fig5 polish 2: "about 45° to the pad" held over the WRITE, not one frame. Every pen-down sample
+   * of T 7.4–12.02 (tip within 0.5 mm of the pad, 0.02 s apart): measured 137 samples, mean 45.36°,
+   * min 44.6°, max 46.3°; 43.5° / 45.5° / 45.9° at T 9.0 / 9.5 / 11.8 (T 9.0 is between strokes,
+   * nib up). The exit before polish 2 gave a mean of 49.91° (min 48.5°, max 51.2°) on the same
+   * wrist. The pen test above (barrel px ≥ 18 at K1) is the guard that the turn did not shorten
+   * the stub: 18.7 / 19.5 / 19.3 css px, against 18.1 / 18.7 / 18.6 before.
+   */
+  it('holds the barrel about 45° to the pad over the pen-down samples of the write', () => {
+    const f = caller();
+    f.setDrift(false);
+    const sock = f.sockets['handR.pen'];
+    const elevOf = (axis: THREE.Vector3) => THREE.MathUtils.radToDeg(Math.asin(axis.clone().negate().transformDirection(sock.matrixWorld).y));
+    const tipLocal = new THREE.Vector3(...PEN_TIP_LOCAL);
+    // POSITIVE CONTROL: the exit before polish 2, on the same 81° wrist.
+    const OLD_AXIS = tipLocal.clone().sub(new THREE.Vector3(-0.030, -0.123, 0.017)).normalize();
+    const now: number[] = []; const old: number[] = [];
+    for (let k = 0; k <= 231; k += 1) {
+      const T = 7.4 + k * 0.02;
+      f.setTime(T);
+      f.root.updateMatrixWorld(true);
+      if (f.penTip().y - PAD_TOP_Y >= 0.0005) continue;
+      now.push(elevOf(PEN_AXIS)); old.push(elevOf(OLD_AXIS));
+    }
+    const mean = (a: number[]) => a.reduce((p, q) => p + q, 0) / a.length;
+    expect(now.length).toBeGreaterThan(120);                                  // measured 137
+    expect(Math.abs(mean(now) - 45)).toBeLessThan(1);                         // measured 45.36
+    expect(Math.min(...now)).toBeGreaterThan(43);                             // measured 44.6
+    expect(Math.max(...now)).toBeLessThan(48);                                // measured 46.3
+    expect(mean(old) - 45).toBeGreaterThan(3);                                // measured 49.91
+    for (const [T, want] of [[9.0, 43.5], [9.5, 45.5], [11.8, 45.9]] as const) {
+      f.setTime(T);
+      f.root.updateMatrixWorld(true);
+      expect(elevOf(PEN_AXIS), `@${T}`).toBeCloseTo(want, 0);
+    }
     f.dispose();
   });
 });

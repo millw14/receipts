@@ -263,7 +263,7 @@ export const PEN = { r: 0.0045, len: 0.14, cone: 0.012, clipLen: 0.030, clipW: 0
  * as "barrel px leave the mitten silhouette in its distal third, no barrel px inside the cuff
  * band". The exit is on the thumb-side skin of the curled mitten (`skin.ts` `MITTEN_CURL`), 76 %
  * of the way down its 0.161 m (−Y), so 89 mm of the pen is grip and nib and 51 mm stands out of
- * the fist; the back end is at hand-local y −0.130, the far end of the hand from the cuff.
+ * the fist; the back end is at hand-local y −0.130 (−0.163 since polish 2, below), the far end of the hand from the cuff.
  * Measured on the rolled wrist (`rig.ts` `WRIST_ROLL_DEG`): 44.1° / 47.6° / 46.7° off the pad at
  * T 9.0 / 9.5 / 11.8, penBack y 0.859 / 0.860 / 0.859, and on the `?ids=1` mask at K1 T 9.5 the
  * pen's px leave the mitten at 0.71–0.78 of its length with 0 px on or touching the forearm.
@@ -271,8 +271,21 @@ export const PEN = { r: 0.0045, len: 0.14, cone: 0.012, clipLen: 0.030, clipW: 0
  * What it replaced. fig4 leaned a pen whose tip stood 0.13 m off a flat palm back into the heel
  * of the fist (back end at hand-local (0.014, +0.059, 0.015), 61.4° off the pad): at K1 that read
  * as a stylus through the wrist — 30 of its px touched the forearm on the same mask.
+ *
+ * fig5 polish 2: the exit was (−0.030, −0.123, 0.017) until the writing wrist's roll came down to
+ * 81° (`rig.ts` `WRIST_ROLL_DEG`) for the elbow floor; on that wrist the same barrel stood 46.1° /
+ * 49.5° / 49.0° at T 9.0 / 9.5 / 11.8, and 49.9° on average over the 137 pen-down samples of the
+ * write (T 7.4–12.02 every 0.02 s, tip within 0.5 mm of the pad; min 48.5, max 51.2). The barrel
+ * is now turned about the TIP — the tip, the IK and the hand are untouched — down to 45.5° at
+ * T 9.5 and 20° round world up toward the fingertips: pen-down mean 45.4° (min 44.6, max 46.3),
+ * 43.5° / 45.5° / 45.9° at the three frames, 63.0° at the hold after her turn (was 66.8°).
+ * Straight down alone (heading kept) cost the stub 2 px at K1 (16.0 / 16.5 / 16.5 css px of
+ * unoccluded barrel at 1440 × 900, against 18.1 / 18.7 / 18.6); with the 20° the stub shows 18.7 /
+ * 19.5 / 19.3. The exit moves 21.8 mm along the thumb side toward the curled fingers, at the same
+ * 89.2 mm from the tip (so the same 51 mm stands out of the fist), and on the `?ids=1` mask at K1
+ * T 9.5 the pen's px leave the mitten at 0.84–0.89 of its length, 0 px on or touching the forearm.
  */
-export const PEN_EXIT = [-0.030, -0.123, 0.017] as const;
+export const PEN_EXIT = [-0.0319, -0.1436, 0.0238] as const;
 export const PEN_AXIS = new THREE.Vector3(
   PEN_TIP_LOCAL[0] - PEN_EXIT[0], PEN_TIP_LOCAL[1] - PEN_EXIT[1], PEN_TIP_LOCAL[2] - PEN_EXIT[2],
 ).normalize();
