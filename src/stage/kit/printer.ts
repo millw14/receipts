@@ -26,14 +26,25 @@
  * and the arc reads exactly 9.000. The arc is the quoted datum for "front top edge y 9.0" and
  * the thing the accept measures, so that is what this function returns.
  *
- * DRAW CALLS: four, which is DESIGN §9.3's budget for this prop — one merged body (shell,
- * feet, barrels, panel scribes, throat), one instanced tear bar, one instanced badge, one
- * merged controls group. Plus two LINE draws: the merged 1.1 px prop outline and the 0.9 px
- * roll-end spiral, which is a separate draw because DESIGN §1.3 cue 2 specifies a different
- * width and `LineMaterial` keys a program on its width.
+ * DRAW CALLS: FOUR IN ALL, ERRATA 2026-12-04 04:37's "printer ≤ 4" (road measured 6). One
+ * merged body (shell, skirt, feet, barrels, throat AND the 36 teeth, which share its material),
+ * one instanced badge, one merged controls group, and ONE line draw: the 1.1 px prop outline
+ * with cue 2's spiral and cue 7's scribes appended to it. The spiral was its own 0.9 px draw
+ * because §1.3 cue 2 names 0.9 and `LineMaterial` keys a program on its width; it now prints
+ * at the prop's 1.1 (a 0.2 device-px deviation from cue 2, filed). `adoptOutline(tape)` folds
+ * the tape's outline into the same draw, so the tape is one call too (its target is 1).
+ *
+ * THE SKIRT (kitA4). The body stands on four 1.2 m feet with a 0.3 m gap under it (note 10).
+ * At the hero's low sun (elevation 8–10°) that gap is a 0.3 m slot the light passes straight
+ * through, and the printer's 70 m shadow carried a lit streak along its length — kitC measured
+ * it at az −13 inside the K0 hole. A skirt from the ground to the underside on all four outer
+ * faces closes the caster. It stands flush with the body, not inset: an inset ring leaves the
+ * corners open to a ray that cuts across them. The feet are still built (inside the skirt) so
+ * note 10's geometry is unchanged; `createPrinterKit(m, { skirt: false })` is the positive
+ * control the sliver measurement runs against.
  */
 import * as THREE from 'three';
-import { edgeLinesFor, outlineMaterial, WIDTH } from '../materials/EdgeLines';
+import { edgeLinesFor, WIDTH } from '../materials/EdgeLines';
 import { BITE, GRAIN } from '../materials/InkPaperMaterial';
 import { LineSegments2 } from '../materials/lines/LineSegments2';
 import { LineSegmentsGeometry } from '../materials/lines/LineSegmentsGeometry';
@@ -482,18 +493,29 @@ export interface PrinterKit extends PrinterProp {
    * Outlines and anchors are excluded on purpose. The anchors are empty `Object3D`s and the
    * `LineSegments2` outlines are a SCREEN-space expansion of edges the meshes already own, so
    * including either would measure something other than the geometry. Visibility is ignored
-   * too: `setLod` hides the teeth, the controls and the badge, and the box must not move when
+   * too: `setLod` hides the controls and the badge, and the box must not move when
    * the tier does.
    */
   worldAABB(): THREE.Box3;
   /** DESIGN §9.3 mechanism 8. L2 drops the FEED, the LED and the badge detail. */
   setLod(level: 0 | 1 | 2): void;
   readonly triangles: number;
+  /**
+   * Fold another prop's outline into this one's single line draw and empty theirs (kitA4,
+   * ERRATA 04:37: "printer ≤ 4, tape 1"). For the tape, which never moves and draws its
+   * outline at the same 1.1 px. Returns the segments taken; a second call takes none.
+   */
+  adoptOutline(other: { outlines: THREE.Object3D | null }): number;
 }
 
 export const createPrinter: CreatePrinter = (m: Mats) => createPrinterKit(m);
 
-export function createPrinterKit(m: Mats): PrinterKit {
+export interface PrinterOpts {
+  /** The ground skirt that closes the 0.3 m underside gap. Default true; false is the control. */
+  skirt?: boolean;
+}
+
+export function createPrinterKit(m: Mats, opts: PrinterOpts = {}): PrinterKit {
   const root = new THREE.Object3D();
   root.name = 'printer';
 
@@ -604,6 +626,17 @@ export function createPrinterKit(m: Mats): PrinterKit {
     }
   }
 
+  // ---- kitA4: the skirt, flush with the four outer faces, ground to underside --------------
+  if (opts.skirt !== false) {
+    const D = DEPTH;
+    const Hw = HALF_W;
+    const u = UNDERSIDE_Y;
+    body.quad(V(Hw, 0, 0), V(Hw, 0, -D), V(Hw, u, -D), V(Hw, u, 0));        // +X
+    body.quad(V(-Hw, 0, -D), V(-Hw, 0, 0), V(-Hw, u, 0), V(-Hw, u, -D));    // −X
+    body.quad(V(-Hw, 0, 0), V(Hw, 0, 0), V(Hw, u, 0), V(-Hw, u, 0));        // +Z, the front
+    body.quad(V(Hw, 0, -D), V(-Hw, 0, -D), V(-Hw, u, -D), V(Hw, u, -D));    // −Z, the back
+  }
+
   // ---- cue 3: the two hinge barrels ------------------------------------------------------
   const seamY = topArcY(LID_SEAM_Z);
   for (const sx of [-1, 1]) barrel(body, sx * BARREL_X, seamY, LID_SEAM_Z, BARREL_R, BARREL_L);
@@ -617,45 +650,33 @@ export function createPrinterKit(m: Mats): PrinterKit {
   // clean. The front face keeps its real 0.06 V-groove (profile P2–P4), so the seam still
   // turns the corner as geometry where it is seen face-on.
 
+  // ---- cue 4: the 36-tooth tear bar, in the BODY's buffer -----------------------------------
+  // Same material as the body, so instancing it bought nothing but a draw call (kitA4: 04:37's
+  // printer ≤ 4). 36 × 8 triangles. `setLod` can no longer drop them; they are 288 triangles.
+  const toothLip = filletY(SLOT_Z0);
+  for (let i = 0; i < TEETH; i += 1) {
+    const x = -TEAR_BAR_W / 2 + TOOTH_BASE * (i + 0.5);
+    const hb = TOOTH_BASE / 2;
+    const z0 = SLOT_Z0 - TOOTH_THICK / 2;
+    const z1 = SLOT_Z0 + TOOTH_THICK / 2;
+    const A = V(x - hb, toothLip, z1);
+    const B = V(x + hb, toothLip, z1);
+    const C = V(x, toothLip + TOOTH_H, z1);
+    const D = V(x - hb, toothLip, z0);
+    const E = V(x + hb, toothLip, z0);
+    const F = V(x, toothLip + TOOTH_H, z0);
+    body.tri(A, B, C);
+    body.tri(E, D, F);
+    body.quad(D, E, B, A);                 // base
+    body.quad(B, E, F, C);                 // right flank
+    body.quad(D, A, C, F);                 // left flank
+  }
   const bodyMat = m.make({ lit: PRINTER_LIT, bite: BITE.structure, grain: GRAIN.clean });
   const bodyMesh = new THREE.Mesh(body.geometry('printer.body'), bodyMat);
   bodyMesh.name = 'printer.bodyMesh';
   bodyMesh.castShadow = true;
   bodyMesh.receiveShadow = true;
   root.add(bodyMesh);
-
-  // ---- cue 4: the 36-tooth tear bar, instanced (§9.3 rule 7) ------------------------------
-  const toothLip = filletY(SLOT_Z0);
-  const tooth = new Mesher();
-  {
-    const hb = TOOTH_BASE / 2;
-    const z0 = SLOT_Z0 - TOOTH_THICK / 2;
-    const z1 = SLOT_Z0 + TOOTH_THICK / 2;
-    const A = V(-hb, 0, z1);
-    const B = V(hb, 0, z1);
-    const C = V(0, TOOTH_H, z1);
-    const D = V(-hb, 0, z0);
-    const E = V(hb, 0, z0);
-    const F = V(0, TOOTH_H, z0);
-    tooth.tri(A, B, C);
-    tooth.tri(E, D, F);
-    tooth.quad(D, E, B, A);                 // base
-    tooth.quad(B, E, F, C);                 // right flank
-    tooth.quad(D, A, C, F);                 // left flank
-  }
-  const teeth = new THREE.InstancedMesh(tooth.geometry('printer.tooth'), bodyMat, TEETH);
-  teeth.name = 'printer.teeth';
-  teeth.castShadow = true;
-  teeth.receiveShadow = true;
-  {
-    const mx = new THREE.Matrix4();
-    for (let i = 0; i < TEETH; i += 1) {
-      const x = -TEAR_BAR_W / 2 + TOOTH_BASE * (i + 0.5);
-      teeth.setMatrixAt(i, mx.makeTranslation(x, toothLip, 0));
-    }
-    teeth.instanceMatrix.needsUpdate = true;
-  }
-  root.add(teeth);
 
   // ---- cue 5: FEED and LED ----------------------------------------------------------------
   const controls = new Mesher();
@@ -725,40 +746,35 @@ export function createPrinterKit(m: Mats): PrinterKit {
   for (const a of Object.values(anchors)) root.add(a);
 
   // ---- outlines ---------------------------------------------------------------------------
-  // One merged LineSegments2 at §1.7's 1.1 device px for the whole prop, plus cue 2's spiral
-  // at 0.9 px. Two line draws, because the width is part of a LineMaterial's program key and
-  // §1.3 cue 2 specifies 0.9 explicitly.
+  // ONE merged LineSegments2 at §1.7's 1.1 device px: the body's and controls' edges, cue 7's
+  // two scribes, cue 2's spiral, and — once `adoptOutline` has run — the tape's.
   const outlines = new THREE.Object3D();
   outlines.name = 'printer.outlines';
   root.add(outlines);
   root.updateWorldMatrix(false, true);
   // `edgeLinesFor` is typed as an Object3D and returns a LineSegments2 (EdgeLines.ts).
-  const merged = edgeLinesFor([bodyMesh, teeth, controlMesh], { widthPx: WIDTH.prop }) as LineSegments2;
+  const merged = edgeLinesFor([bodyMesh, controlMesh], { widthPx: WIDTH.prop }) as LineSegments2;
+  const segs = (): number[] => {
+    const start = merged.geometry.attributes.instanceStart as THREE.InterleavedBufferAttribute | undefined;
+    return start ? Array.from(start.data.array as Float32Array) : [];
+  };
   {
-    // Cue 7's scribe, appended to the same merged draw: from the V-groove's tip on each side
-    // panel (z −GROOVE, where the panel's own contour sits at y 7.6) to the back face. The
-    // segments lie ON the panel; the outline material's polygon offset is what every other
-    // coplanar edge in this outline already relies on.
-    const start = merged.geometry.attributes.instanceStart as THREE.InterleavedBufferAttribute;
-    const flat = Array.from(start.data.array as Float32Array);
+    const flat = segs();
+    // Cue 7's scribe: from the V-groove's tip on each side panel (z −GROOVE, where the
+    // panel's own contour sits at y 7.6) to the back face. The segments lie ON the panel; the
+    // outline material's polygon offset is what every other coplanar edge here relies on.
     for (const sx of [-1, 1]) {
       flat.push(sx * HALF_W, PANEL_SEAM_Y, -GROOVE, sx * HALF_W, PANEL_SEAM_Y, -DEPTH);
     }
+    // Cue 2's spiral, in the same draw at the prop's 1.1 px (it was a 0.9 px draw of its own).
+    for (const v of rollEndSpiral()) flat.push(v);
     merged.geometry.setPositions(flat);
     merged.userData.segments = flat.length / 6;
   }
+  merged.name = 'printer.outline';
   outlines.add(merged);
 
-  const spiralGeo = new LineSegmentsGeometry();
-  spiralGeo.setPositions(rollEndSpiral());
-  const spiral = new LineSegments2(spiralGeo, outlineMaterial(WIDTH.slip));
-  spiral.name = 'printer.rollEndSpiral';
-  spiral.renderOrder = 1;
-  spiral.castShadow = false;
-  spiral.receiveShadow = false;
-  outlines.add(spiral);
-
-  const triangles = body.triangles + tooth.triangles * TEETH + controls.triangles
+  const triangles = body.triangles + controls.triangles
     + (dotGeo.index ? dotGeo.index.count / 3 : 0) * dots.length;
 
   const prop: PrinterKit = {
@@ -771,24 +787,50 @@ export function createPrinterKit(m: Mats): PrinterKit {
     worldAABB() {
       root.updateWorldMatrix(true, true);
       const box = new THREE.Box3();
-      for (const o of [bodyMesh, teeth, controlMesh, badge]) box.expandByObject(o);
+      for (const o of [bodyMesh, controlMesh, badge]) box.expandByObject(o);
       return box;
     },
     setLod(level) {
       const detail = level < 2;
       controlMesh.visible = detail;
       badge.visible = detail;
-      spiral.visible = detail;
-      teeth.visible = level === 0;
+    },
+    adoptOutline(other: { outlines: THREE.Object3D | null }) {
+      if (!other.outlines || other.outlines === outlines) return 0;
+      root.updateWorldMatrix(true, false);
+      const toRoot = new THREE.Matrix4().copy(root.matrixWorld).invert();
+      const flat = segs();
+      const before = flat.length / 6;
+      const v = new THREE.Vector3();
+      const lines: THREE.Object3D[] = [];
+      other.outlines.updateWorldMatrix(true, true);
+      other.outlines.traverse((o) => {
+        const g = (o as LineSegments2).geometry as LineSegmentsGeometry | undefined;
+        const start = g?.attributes?.instanceStart as THREE.InterleavedBufferAttribute | undefined;
+        if (!(o as LineSegments2).isLineSegments2 || !start) return;
+        const m4 = toRoot.clone().multiply(o.matrixWorld);
+        const a = start.data.array as Float32Array;
+        for (let i = 0; i < a.length; i += 3) {
+          v.set(a[i], a[i + 1], a[i + 2]).applyMatrix4(m4);
+          flat.push(v.x, v.y, v.z);
+        }
+        lines.push(o);
+      });
+      if (!lines.length) return 0;
+      for (const o of lines) {
+        o.removeFromParent();
+        ((o as LineSegments2).geometry as LineSegmentsGeometry).dispose();
+      }
+      merged.geometry.setPositions(flat);
+      merged.userData.segments = flat.length / 6;
+      return flat.length / 6 - before;
     },
     dispose() {
       bodyMesh.geometry.dispose();
-      teeth.geometry.dispose();
-      teeth.dispose();
       controlMesh.geometry.dispose();
       badge.geometry.dispose();
       badge.dispose();
-      spiralGeo.dispose();
+      merged.geometry.dispose();
       root.clear();
     },
   };

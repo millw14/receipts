@@ -310,6 +310,8 @@ export default async function createWorld(opts: WorldOpts): Promise<World> {
   register(printer);
   register(tape);
   register(desk);
+  // ERRATA 04:37: the tape's outline rides in the printer's one line draw (tape target 1).
+  printer.adoptOutline(tape);
 
   /**
    * The two of `ANCHOR_ALIASES`' seven that this world can supply. The other five name props
@@ -334,7 +336,7 @@ export default async function createWorld(opts: WorldOpts): Promise<World> {
     placeSun(T);
     if (blocks) {
       blocks.uPrintFront.value = printFrontAt(T);
-      blocks.setImprint(ramp(T, REVEAL.imprint));
+      // ONE writer for the imprint (ERRATA 04:38 (b)): `setImprint` is now a shim onto it.
       blocks.setReveal('imprint', ramp(T, REVEAL.imprint));
       blocks.setReveal('entry', ramp(T, REVEAL.entry));
       blocks.setReveal('result', ramp(T, REVEAL.result));

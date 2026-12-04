@@ -12,20 +12,26 @@
  * handwriting to the pen's u-progress, which is how "the ink matches the hand without
  * per-glyph IK" — the hand is `fig`'s IK and the ink is this canvas.
  *
- * FIVE MESH DRAWS AND ONE LINE DRAW, which is DESIGN §9.3's "desk set 6": the furniture
- * merged into one mesh, the paper props merged into a second, the pad's writing, the phone's
- * screen, the mug's violet band, and the merged 1.1 px outline.
+ * THREE MESH DRAWS AND TWO LINE DRAWS, inside §9.3's six: the furniture merged into one mesh;
+ * the paper props (the pad and the phone) merged into a second that ALSO carries everything
+ * printed on them — the pad's page and the phone's screen share one sheet canvas (`SHEET`)
+ * mapped onto the two bodies' top faces, so neither needs a quad, a material or a draw of its
+ * own (kitA4 polish: they were two of the seven); the furniture's and paper's merged 1.1 px
+ * outline; and THE MUG, its own mesh with its own outline since kitA4 (ERRATA 04:38 (b): "a
+ * separate mug mesh on the Caller's handL.mug socket so the sip lifts the mug"), its violet band
+ * printed on its own decal. `attachMug(socket)` + `setMugTime(T)` carry it from the desk to the
+ * hand over `MUG_GRAB` and back over `MUG_RELEASE`; `fig` owns the hand and the socket.
  *
- * ONE LIMITATION, filed in REQUESTS and shared with `printBlocks`: `mat`'s `PRINT_DECAL` path
- * hard-codes the decal ink to `printInk` `#201C2C`, so §2.6's violet `#443493` handwriting
- * and the phone's Doto rows print in printInk. The alternative — a non-decal material — has
- * no alpha channel at all and would draw a solid rectangle.
+ * INKS. `mat`'s `PRINT_DECAL` path hard-codes printInk `#201C2C`; the sheet and the mug go
+ * through `printBlocks`' ink selectors instead, so §2.6's handwriting is its violet `#443493`
+ * and the screen is §1.3's paper-hi, each a pure channel of the one canvas.
  */
 import * as THREE from 'three';
 import { splitDotoNum, dotoWeight, type DotoRun } from '@/design/DotoNum';
 import { edgeLinesFor, WIDTH } from '../materials/EdgeLines';
 import { BITE, GRAIN } from '../materials/InkPaperMaterial';
 import { canvasFont, ensureCanvasFonts, PRINT_INK } from '../textures/canvasText';
+import { INK_SELECT, applyInkSelectors, liveDecal } from './printBlocks';
 import type { CreateDeskSet, DeskSetProp, Mats } from '../types';
 
 // ---- §1.3's dimensions ----------------------------------------------------
@@ -116,6 +122,26 @@ export const MUG_C = { x: -7.95, y: 0.75, z: 9.15 } as const;
 export const MUG_R = 0.045;
 export const MUG_H = 0.095;
 export const HANDL_REST: readonly [number, number, number] = [-8.2, 0.77, 8.92];
+
+/**
+ * The mug's yaw: its handle (the mug's local +X) turned toward the seated `handL` rest, so the
+ * left hand meets the handle and not the far wall. atan2 of the rest's offset from the mug.
+ */
+export const MUG_YAW = Math.atan2(-(HANDL_REST[2] - MUG_C.z), HANDL_REST[0] - MUG_C.x);
+/** The handle's grip point in the mug's own frame: the outside of the loop, at 55 % height. */
+export const MUG_GRIP: readonly [number, number, number] = [MUG_R + 0.022, 0.55 * MUG_H, 0];
+/** The band: 17 % of the mug's height, centred at 70 % — the band mesh's old extent. */
+export const MUG_BAND: readonly [number, number] = [0.615, 0.785];
+/**
+ * The pick-up and the put-down, path-seconds: weights 0 → 1 and 1 → 0 on a smoothstep. Fitted
+ * by sweeping the integrated intro's `handL.mug` socket at 0.25 s over T 37.5–46 (kitA4):
+ * the socket comes closest to the handle (5.6 cm, mostly height) at T 40.0–40.25 inside
+ * `caller.mugLift` (38.0 → 41.16), and in `caller.mugLower` (42.0 → 45.2) the held mug's base
+ * meets the desk top at T 43.3 (0.757 m at 43.25, 0.736 at 43.5) — after which the socket goes
+ * on down to y 0.700, so the release must finish there or the mug sinks 5 cm into the top.
+ */
+export const MUG_GRAB: readonly [number, number] = [39.7, 40.3];
+export const MUG_RELEASE: readonly [number, number] = [42.8, 43.3];
 
 // ---- §1.8's palette -------------------------------------------------------
 /** The furniture takes `printer` `#D8D3CC` at the paper bite: §1.8 tabulates no desk row. */
@@ -219,22 +245,119 @@ class Mesher {
   get triangles(): number { return this.idx.length / 3; }
 }
 
-/** A flat quad in the X-Z plane at `y`, facing +Y, with UVs for a canvas read from +Z. */
-function tableQuad(w: number, d: number, y: number): THREE.BufferGeometry {
-  const hw = w / 2;
-  const hd = d / 2;
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute([
-    -hw, y, hd, hw, y, hd, hw, y, -hd, -hw, y, -hd,
-  ], 3));
-  g.setAttribute('normal', new THREE.Float32BufferAttribute([0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0], 3));
-  // §2.6's page space: u -> +X, v -> −Z toward her, with v 0 at the TOP (far, +Z) edge.
-  // `CanvasTexture` flips Y, so texture v 1 is the canvas's first row, which is the far edge.
-  g.setAttribute('uv', new THREE.Float32BufferAttribute([0, 0, 1, 0, 1, 1, 0, 1], 2));
-  g.setIndex([0, 1, 2, 0, 2, 3]);
-  g.computeBoundingSphere();
+// ---------------------------------------------------------------------------
+// The paper sheet: the pad's page and the phone's screen in ONE canvas
+// ---------------------------------------------------------------------------
+
+/** A cell of the paper sheet, canvas px from its top-left. */
+export interface SheetRect { readonly x: number; readonly y: number; readonly w: number; readonly h: number }
+
+/**
+ * The paper props' one canvas (kitA4 polish: the desk set was 7 main-pass draws against §9.3's
+ * 6, and the pad's ink quad and the phone's screen quad were two of them). The pad's 512 × 768
+ * page (§1.3) and the phone's screen sit side by side with a 16 px gutter; the screen cell is the
+ * phone's WHOLE top face at 1.78 k px/m both ways, so its 0.072 × 0.150 m maps with square
+ * texels, and the lit screen is the inner 86 % × 90 % of it — the old screen quad's extent. Every other
+ * face of the two bodies samples `bare`, a texel no ink ever reaches.
+ */
+export const SHEET = {
+  w: 672,
+  h: 768,
+  pad: { x: 0, y: 0, w: PAD_PX_W, h: PAD_PX_H },
+  screen: { x: 528, y: 0, w: 128, h: 267 },
+  /** The screen's lit area inside its cell, as fractions of the cell. */
+  screenInset: { x: 0.07, y: 0.05 },
+  bare: { x: 600, y: 700 },
+} as const;
+
+/**
+ * The phone's lit screen as a decal-UV rect (u0, v0, u1, v1) on the sheet: the screen cell's
+ * inner `screenInset`, which `drawScreen` fills with the paper-hi selector. `CanvasTexture` flips
+ * Y, so canvas row r is v 1 − r / H. Pure, for `desk.test.ts`.
+ */
+export function screenLitRect(): [number, number, number, number] {
+  const c = SHEET.screen;
+  const sx = c.w * SHEET.screenInset.x;
+  const sy = c.h * SHEET.screenInset.y;
+  return [
+    (c.x + sx) / SHEET.w, 1 - (c.y + c.h - sy) / SHEET.h,
+    (c.x + c.w - sx) / SHEET.w, 1 - (c.y + sy) / SHEET.h,
+  ];
+}
+
+/**
+ * A box `w × h × d` with its TOP face at local y 0, as a non-indexed buffer with UVs: the top
+ * face samples `top` (a sheet cell) and the five other faces the bare texel.
+ *
+ * The top face's mapping is the one the pad's and the screen's own quads had (`tableQuad` until
+ * kitA4): canvas x 0 at −X, canvas row 0 at −Z, so a reader at +Z looking −Z — the camera at K1
+ * — reads the canvas upright. `CanvasTexture` flips Y, so canvas row r is texture v 1 − r / H.
+ */
+export function sheetBox(w: number, h: number, d: number, top: SheetRect | null): THREE.BufferGeometry {
+  const g = new THREE.BoxGeometry(w, h, d).toNonIndexed();
+  g.translate(0, -h / 2, 0);
+  const p = g.getAttribute('position') as THREE.BufferAttribute;
+  const n = g.getAttribute('normal') as THREE.BufferAttribute;
+  const uv = g.getAttribute('uv') as THREE.BufferAttribute;
+  const bu = (SHEET.bare.x + 0.5) / SHEET.w;
+  const bv = 1 - (SHEET.bare.y + 0.5) / SHEET.h;
+  for (let i = 0; i < p.count; i += 1) {
+    if (top && n.getY(i) > 0.5) {
+      const fu = (p.getX(i) + w / 2) / w;
+      const fr = (p.getZ(i) + d / 2) / d;
+      uv.setXY(i, (top.x + fu * top.w) / SHEET.w, 1 - (top.y + fr * top.h) / SHEET.h);
+    } else {
+      uv.setXY(i, bu, bv);
+    }
+  }
   return g;
 }
+
+/**
+ * The paper props' ONE buffer: the pad's body (its top face at `PAD_TOP_Y`, the plane §2.6's
+ * pen rides and `fig`'s own dev view already draws it at) and the phone's body, each at its §1.3
+ * place and yaw, their tops mapped to `SHEET.pad` and `SHEET.screen`. Pure, for `desk.test.ts`.
+ */
+export function buildPaperGeometry(): THREE.BufferGeometry {
+  const parts: [THREE.BufferGeometry, THREE.Matrix4][] = [
+    [sheetBox(PAD_W, PAD_T, PAD_L, SHEET.pad),
+      new THREE.Matrix4().makeRotationY(PAD_YAW).setPosition(PAD_C.x, PAD_TOP_Y, PAD_C.z)],
+    [sheetBox(PHONE_W, PHONE_T, PHONE_L, SHEET.screen),
+      new THREE.Matrix4().makeRotationY(PHONE_YAW).setPosition(PHONE_C.x, PHONE_C.y, PHONE_C.z)],
+  ];
+  const pos: number[] = [];
+  const nor: number[] = [];
+  const uvs: number[] = [];
+  for (const [g, mx] of parts) {
+    g.applyMatrix4(mx);
+    pos.push(...(g.getAttribute('position').array as Float32Array));
+    nor.push(...(g.getAttribute('normal').array as Float32Array));
+    uvs.push(...(g.getAttribute('uv').array as Float32Array));
+    g.dispose();
+  }
+  const out = new THREE.BufferGeometry();
+  out.name = 'desk.paper';
+  out.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  out.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  out.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  out.computeBoundingSphere();
+  return out;
+}
+
+/**
+ * ERRATA 04:41's score line and cut edge on the pad, in the pad cell's px. A legal pad's head:
+ * the binding strip across the top, the perforated score line the sheets tear along under it,
+ * the torn stubs of the sheets already taken, and a hairline round the cut page. The first
+ * written line's cap top is at v 0.051 (§2.6: baseline 0.060, cap 0.009), so all of it sits above.
+ */
+export const PAD_HEAD = {
+  /** The binding strip, metres from the page's top edge. */
+  binding: 0.016,
+  /** The score line's centre. */
+  score: 0.024,
+  /** The torn stubs' depth below the binding. */
+  stub: 0.0035,
+} as const;
 
 function anchorAt(name: string, x: number, y: number, z: number): THREE.Object3D {
   const o = new THREE.Object3D();
@@ -268,13 +391,14 @@ function drawRuns(ctx: CanvasRenderingContext2D, runs: readonly DotoRun[], x0: n
 
 export interface DeskFurniture {
   readonly geometry: THREE.BufferGeometry;
-  /** Triangles per §1.3 row: the desk (top, legs, stretchers), the chair, the mug's body. */
-  readonly tris: { readonly desk: number; readonly chair: number; readonly mug: number };
+  /** Triangles per §1.3 row: the desk (top, legs, stretchers) and the chair. */
+  readonly tris: { readonly desk: number; readonly chair: number };
 }
 
 /**
- * The one merged furniture mesh's geometry. Split out of `createDeskKit` because it touches no
- * canvas, so `desk.test.ts` can grade the shipped geometry under vitest's `node` environment.
+ * The one merged furniture mesh's geometry: the desk and the chair. Split out of
+ * `createDeskKit` because it touches no canvas, so `desk.test.ts` can grade the shipped
+ * geometry under vitest's `node` environment. The mug left this buffer in kitA4.
  */
 export function buildDeskFurniture(): DeskFurniture {
   const f = new Mesher();
@@ -349,25 +473,75 @@ export function buildDeskFurniture(): DeskFurniture {
   }
   const chairTris = f.triangles - deskTris;
 
-  // ---- the mug: a lathe with a handle -----------------------------------------------------
-  const mugGeo = new THREE.CylinderGeometry(MUG_R, MUG_R * 0.92, MUG_H, 12, 1, false);
-  f.merge(mugGeo, mx.makeTranslation(MUG_C.x, MUG_C.y + MUG_H / 2, MUG_C.z));
-  const handleGeo = new THREE.TorusGeometry(0.028, 0.006, 5, 10, Math.PI * 1.25);
-  f.merge(handleGeo, new THREE.Matrix4()
-    .makeRotationY(Math.PI / 2)
-    .setPosition(MUG_C.x + MUG_R - 0.004, MUG_C.y + MUG_H * 0.55, MUG_C.z));
-  const mugTris = f.triangles - deskTris - chairTris;
-
   legGeo.dispose();
   loopGeo.dispose();
   postGeo.dispose();
-  mugGeo.dispose();
-  handleGeo.dispose();
 
   return {
     geometry: f.geometry('desk.furniture'),
-    tris: { desk: deskTris, chair: chairTris, mug: mugTris },
+    tris: { desk: deskTris, chair: chairTris },
   };
+}
+
+/** A texel the mug's decal leaves bare: the caps and the handle map here. */
+const MUG_BARE_UV: readonly [number, number] = [0.5, 0.02];
+
+/**
+ * The mug in its OWN frame — base centre at the origin, handle on +X — as one non-indexed
+ * buffer with UVs: a 12-sided lathe (wall UVs run u around, v up) and a half-torus handle whose
+ * ends sink into the wall. The caps and the handle take `MUG_BARE_UV`, so only the wall's band
+ * prints. Pure, for `desk.test.ts`.
+ */
+export function buildMugGeometry(): THREE.BufferGeometry {
+  const body = new THREE.CylinderGeometry(MUG_R, MUG_R * 0.92, MUG_H, 12, 1, false);
+  body.translate(0, MUG_H / 2, 0);
+  const handle = new THREE.TorusGeometry(0.028, 0.006, 5, 10, Math.PI);
+  // The arc runs from +X CCW; turned −90° about Z it runs bottom → outside → top, on +X.
+  handle.rotateZ(-Math.PI / 2);
+  handle.translate(MUG_R - 0.006, 0.55 * MUG_H, 0);
+  const parts: THREE.BufferGeometry[] = [];
+  const bodyNI = body.toNonIndexed();
+  {
+    // CylinderGeometry's groups: 0 the wall, 1 the top cap, 2 the bottom cap.
+    const uv = bodyNI.getAttribute('uv') as THREE.BufferAttribute;
+    const wall = body.groups[0];
+    for (let i = wall.count; i < uv.count; i += 1) uv.setXY(i, MUG_BARE_UV[0], MUG_BARE_UV[1]);
+  }
+  parts.push(bodyNI);
+  const handleNI = handle.toNonIndexed();
+  {
+    const uv = handleNI.getAttribute('uv') as THREE.BufferAttribute;
+    for (let i = 0; i < uv.count; i += 1) uv.setXY(i, MUG_BARE_UV[0], MUG_BARE_UV[1]);
+  }
+  parts.push(handleNI);
+  const pos: number[] = [];
+  const nor: number[] = [];
+  const uvs: number[] = [];
+  for (const g of parts) {
+    pos.push(...(g.getAttribute('position').array as Float32Array));
+    nor.push(...(g.getAttribute('normal').array as Float32Array));
+    uvs.push(...(g.getAttribute('uv').array as Float32Array));
+    g.dispose();
+  }
+  body.dispose();
+  handle.dispose();
+  const out = new THREE.BufferGeometry();
+  out.name = 'desk.mug';
+  out.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  out.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  out.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  out.computeBoundingSphere();
+  return out;
+}
+
+/** The mug's weight in the hand at T: 0 on the desk, 1 in the hand. Smoothstep in and out. */
+export function mugHold(T: number, grab: readonly [number, number] = MUG_GRAB,
+  release: readonly [number, number] = MUG_RELEASE): number {
+  const ss = (a: number, b: number, x: number) => {
+    const t = Math.min(Math.max((x - a) / (b - a), 0), 1);
+    return t * t * (3 - 2 * t);
+  };
+  return ss(grab[0], grab[1], T) * (1 - ss(release[0], release[1], T));
 }
 
 // ---------------------------------------------------------------------------
@@ -390,6 +564,18 @@ export interface DeskKit extends DeskSetProp {
    * narrow (`world.parts.spike as SpikeProp`).
    */
   setStory(tp: number, sl: number, mark: number): void;
+  /** The mug's own group: its mesh and its outline. A child of `root`, placed in world space. */
+  readonly mug: THREE.Object3D;
+  /**
+   * Hand the mug to a socket (`fig`'s `handL.mug`). From then on `setMugTime(T)` places it: on
+   * the desk at hold 0, with its handle's grip point ON the socket at hold 1, upright and at
+   * its desk yaw in between, on `mugHold(T, grab, release)`. `null` returns it to the desk.
+   */
+  attachMug(socket: THREE.Object3D | null, schedule?: { grab?: readonly [number, number]; release?: readonly [number, number] }): void;
+  /** Place the mug for T. Call after the figure's own `setTime(T)` so the socket is current. */
+  setMugTime(T: number): void;
+  /** The mug's current hold (0..1) and world position, for a probe. */
+  mugState(): { hold: number; pos: [number, number, number] };
 }
 
 export const createDeskSet: CreateDeskSet = (m: Mats) => createDeskKit(m);
@@ -399,24 +585,19 @@ export function createDeskKit(m: Mats): DeskKit {
   root.name = 'desk';
 
   const furniture = buildDeskFurniture();
-  const paper = new Mesher();
 
-  // ---- the paper props: the pad's body and the phone's body --------------------------------
-  const padBody = new Mesher();
-  padBody.box(0, -PAD_T / 2, 0, PAD_W, PAD_T, PAD_L);
-  const padRoot = new THREE.Object3D();
-  padRoot.name = 'desk.padRoot';
-  padRoot.position.set(PAD_C.x, PAD_C.y, PAD_C.z);
-  padRoot.rotation.y = PAD_YAW;
-  paper.merge(padBody.geometry('pad.body'), new THREE.Matrix4()
-    .makeRotationY(PAD_YAW)
-    .setPosition(PAD_C.x, PAD_C.y, PAD_C.z));
-
-  const phoneBody = new Mesher();
-  phoneBody.box(0, -PHONE_T / 2, 0, PHONE_W, PHONE_T, PHONE_L);
-  paper.merge(phoneBody.geometry('phone.body'), new THREE.Matrix4()
-    .makeRotationY(PHONE_YAW)
-    .setPosition(PHONE_C.x, PHONE_C.y, PHONE_C.z));
+  // ---- the paper props: the pad and the phone, their page and screen on ONE sheet canvas ----
+  const sheet = document.createElement('canvas');
+  sheet.width = SHEET.w;
+  sheet.height = SHEET.h;
+  const sheetCtx = sheet.getContext('2d');
+  if (!sheetCtx) throw new Error('desk: no 2d context for the paper sheet');
+  const sheetTex = new THREE.CanvasTexture(sheet);
+  sheetTex.name = 'desk.sheet';
+  // The channels are ink SELECTORS (printBlocks' `applyInkSelectors`), not colour.
+  sheetTex.colorSpace = THREE.NoColorSpace;
+  sheetTex.anisotropy = 4;
+  const paperGeo = buildPaperGeometry();
 
   const furnitureMat = m.make({ lit: FURNITURE_LIT, bite: BITE.paper, grain: GRAIN.paper });
   const furnitureMesh = new THREE.Mesh(furniture.geometry, furnitureMat);
@@ -425,34 +606,70 @@ export function createDeskKit(m: Mats): DeskKit {
   furnitureMesh.receiveShadow = true;
   root.add(furnitureMesh);
 
-  const paperMat = m.make({ lit: PAPER_LIT, bite: BITE.paper, grain: GRAIN.paper });
-  const paperMesh = new THREE.Mesh(paper.geometry('desk.paper'), paperMat);
+  // ONE draw for both paper props and everything printed on them. Three inks by selector:
+  // red = the screen's paper-hi (§1.3 "screen in paper-hi"; `tape.glow`'s albedo, which the
+  // separate screen quad carried as its `lit`), green = §2.6's violet handwriting (`#443493` —
+  // the decal path alone could only print printInk, filed since kitA2), blue = printInk.
+  const paperMat = m.make({
+    lit: PAPER_LIT,
+    bite: BITE.paper,
+    grain: GRAIN.paper,
+    decal: { map: sheetTex, printFront: { value: 1 }, s0: 0, s1: 1 },
+  });
+  liveDecal(paperMat, sheetTex);
+  const paperInks = applyInkSelectors(paperMat, { r: SCREEN_LIT, g: VIOLET_LIT, b: PRINT_INK });
+  // §1.3's screen is LIT paper-hi: the one rect of this mesh that takes no cast shadow, as the
+  // separate screen quad it replaced did (receiveShadow false). The pad and both bodies still
+  // receive: at B1 the Caller's shadow lies across them and the screen stays bright in it.
+  paperInks.uLitRect.value.set(...screenLitRect());
+  const paperMesh = new THREE.Mesh(paperGeo, paperMat);
   paperMesh.name = 'desk.paper';
   paperMesh.castShadow = true;
   paperMesh.receiveShadow = true;
   root.add(paperMesh);
 
-  // The mug's violet band. §1.8's `sweater` row, which is one of the explicit-shade materials.
-  const bandGeo = new THREE.CylinderGeometry(MUG_R * 1.005, MUG_R * 0.99, MUG_H * 0.17, 12, 1, true);
-  const bandMat = m.make({ lit: VIOLET_LIT, shade: VIOLET_SHADE, grain: GRAIN.paper });
-  const band = new THREE.Mesh(bandGeo, bandMat);
-  band.name = 'desk.mugBand';
-  band.position.set(MUG_C.x, MUG_C.y + MUG_H * 0.7, MUG_C.z);
-  band.castShadow = false;
-  band.receiveShadow = true;
-  root.add(band);
+  // ---- the mug: its own mesh, so the hand can take it -------------------------------------
+  // The violet band is §1.8's `sweater` ink printed on the mug's wall through the ink selectors
+  // (green channel → `VIOLET_LIT`), not a third mesh. `VIOLET_SHADE`'s explicit shade is not
+  // reproduced: the band takes the mug's own paper shade law on its shadow side.
+  const mugCanvas = document.createElement('canvas');
+  mugCanvas.width = 64;
+  mugCanvas.height = 64;
+  const mugCtx = mugCanvas.getContext('2d');
+  if (!mugCtx) throw new Error('desk: no 2d context for the mug');
+  mugCtx.fillStyle = INK_SELECT.g;
+  // CanvasTexture flips Y: wall v 1 (the rim) is canvas row 0.
+  mugCtx.fillRect(0, (1 - MUG_BAND[1]) * 64, 64, (MUG_BAND[1] - MUG_BAND[0]) * 64);
+  const mugTex = new THREE.CanvasTexture(mugCanvas);
+  mugTex.name = 'desk.mugBand';
+  mugTex.colorSpace = THREE.NoColorSpace;
+  mugTex.generateMipmaps = false;
+  mugTex.minFilter = THREE.LinearFilter;
+  const mugMat = m.make({
+    lit: FURNITURE_LIT,
+    bite: BITE.paper,
+    grain: GRAIN.paper,
+    decal: { map: mugTex, printFront: { value: 1 }, s0: 0, s1: 1 },
+  });
+  liveDecal(mugMat, mugTex);
+  applyInkSelectors(mugMat, { r: VIOLET_LIT, g: VIOLET_LIT, b: PRINT_INK });
+  const mugGeo = buildMugGeometry();
+  const mugMesh = new THREE.Mesh(mugGeo, mugMat);
+  mugMesh.name = 'desk.mugBody';
+  mugMesh.castShadow = true;
+  mugMesh.receiveShadow = true;
+  const mug = new THREE.Group();
+  mug.name = 'desk.mug';
+  mug.add(mugMesh);
+  const mugRestPos = new THREE.Vector3(MUG_C.x, MUG_C.y, MUG_C.z);
+  mug.position.copy(mugRestPos);
+  mug.rotation.y = MUG_YAW;
+  root.add(mug);
+  mug.updateWorldMatrix(true, true);
+  mug.add(edgeLinesFor([mugMesh], { widthPx: WIDTH.prop }));
+  void VIOLET_SHADE;
 
-  // ---- the pad's canvas -------------------------------------------------------------------
-  const padCanvas = document.createElement('canvas');
-  padCanvas.width = PAD_PX_W;
-  padCanvas.height = PAD_PX_H;
-  const padCtx = padCanvas.getContext('2d');
-  if (!padCtx) throw new Error('desk: no 2d context for the pad canvas');
-  const padTex = new THREE.CanvasTexture(padCanvas);
-  padTex.name = 'desk.pad';
-  padTex.colorSpace = THREE.SRGBColorSpace;
-  padTex.anisotropy = 4;
-
+  // ---- the pad's page (the sheet's pad cell) --------------------------------------------------
   /** Pixels per metre on the pad canvas. 512 / 0.21 across, 768 / 0.30 along. */
   const PPM_U = PAD_PX_W / PAD_W;
   const PPM_V = PAD_PX_H / PAD_L;
@@ -471,13 +688,74 @@ export function createDeskKit(m: Mats): DeskKit {
   let padTp = 0;
   let padSl = 0;
 
+  /** ERRATA 04:41 on the pad: binding, score line, torn stubs and the cut page's hairline. */
+  const drawPadHead = (ctx: CanvasRenderingContext2D) => {
+    const W = PAD_PX_W;
+    const yB = PAD_HEAD.binding * PPM_V;
+    ctx.fillStyle = INK_SELECT.b;
+    ctx.strokeStyle = INK_SELECT.b;
+    // The binding: a solid strip of the dark ink across the head.
+    ctx.globalAlpha = 0.86;
+    ctx.fillRect(0, 0, W, yB);
+    // The torn stubs under it: the sheets already torn off left a serrated paper edge, the DOM
+    // cards' 8 / 4 serration at this canvas's scale (a 4 mm period, half as deep).
+    const period = 0.004 * PPM_U;
+    const depth = PAD_HEAD.stub * PPM_V;
+    ctx.globalAlpha = 0.5;
+    ctx.beginPath();
+    ctx.moveTo(0, yB);
+    for (let x = 0; x <= W + period; x += period) {
+      ctx.lineTo(x + period / 2, yB + depth);
+      ctx.lineTo(x + period, yB);
+    }
+    ctx.lineTo(W, yB);
+    ctx.closePath();
+    ctx.fill();
+    // The score line: the DOM `.perf` (dash and gap equal, a punched hole on every period) at
+    // the pad's scale, so the page reads as torn from a pad and not cut from a block.
+    const ys = PAD_HEAD.score * PPM_V;
+    const dash = 0.0028 * PPM_U;
+    ctx.globalAlpha = 0.55;
+    ctx.lineWidth = Math.max(0.0005 * PPM_V, 1);
+    ctx.setLineDash([dash, dash]);
+    ctx.beginPath();
+    ctx.moveTo(0, ys);
+    ctx.lineTo(W, ys);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.lineWidth = Math.max(0.0004 * PPM_V, 1);
+    for (let x = dash * 1.5; x < W; x += dash * 2) {
+      ctx.beginPath();
+      ctx.arc(x, ys, 0.0007 * PPM_U, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    // The cut page: a hairline just inside its three cut sides, like the cards' 1 px --r-hair.
+    const inset = 0.0012 * PPM_U;
+    ctx.globalAlpha = 0.4;
+    ctx.lineWidth = Math.max(0.0005 * PPM_V, 1);
+    ctx.beginPath();
+    ctx.moveTo(inset, yB + depth);
+    ctx.lineTo(inset, PAD_PX_H - inset);
+    ctx.lineTo(W - inset, PAD_PX_H - inset);
+    ctx.lineTo(W - inset, yB + depth);
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+  };
+
   const drawPad = () => {
-    const ctx = padCtx;
+    const ctx = sheetCtx;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.clearRect(0, 0, PAD_PX_W, PAD_PX_H);
+    const c = SHEET.pad;
+    ctx.clearRect(c.x, c.y, c.w, c.h);
+    ctx.save();
+    ctx.translate(c.x, c.y);
+    ctx.beginPath();
+    ctx.rect(0, 0, c.w, c.h);
+    ctx.clip();
+    drawPadHead(ctx);
 
     // The rules. A 14 mm pitch from the first baseline to the foot of the page.
-    ctx.strokeStyle = PRINT_INK;
+    ctx.strokeStyle = INK_SELECT.b;
     ctx.globalAlpha = 0.3;
     ctx.lineWidth = Math.max(PPM_V * 0.0004, 1);
     for (let v = PAD_LINES_V[0]; v < PAD_L - 0.012; v += PAD_RULE_PITCH) {
@@ -493,8 +771,9 @@ export function createDeskKit(m: Mats): DeskKit {
     // with the 0.012 em stroke that CSS gets from `-webkit-text-stroke`.
     const capPx = PAD_CAP * PPM_V;
     const fontPx = Math.round(capPx / 0.72);
-    ctx.fillStyle = PRINT_INK;
-    ctx.strokeStyle = PRINT_INK;
+    // §2.6: the pen's violet `#443493`, through the green selector.
+    ctx.fillStyle = INK_SELECT.g;
+    ctx.strokeStyle = INK_SELECT.g;
     ctx.textBaseline = 'alphabetic';
     for (let i = 0; i < 3; i += 1) {
       const u = reveals[i];
@@ -515,10 +794,18 @@ export function createDeskKit(m: Mats): DeskKit {
         x += drawRuns(ctx, [{ t: 'mono', s: '/' }], x, y, fontPx * 0.78);
         drawRuns(ctx, splitDotoNum(padSl, { frac: 2 }), x, y, fontPx * 0.78);
       } else {
+        // §2.6 gives each line BOTH a cap (9 mm) and a length (3.5 / 2.0 cm), and the pen's
+        // stroke covers that length. Nanum Pen Script at a 9 mm cap sets 'SOL ↑ long' wider
+        // than 3.5 cm, so the u-clip cut it to 'SOL ↑ lc' at u 1. The line keeps its cap and
+        // its length and the hand writes narrower: x-only condense to the §2.6 length.
+        const s = padText(line, padTp, padSl);
         ctx.font = canvasFont('hand', 400, fontPx);
+        const k = Math.min(1, w / Math.max(ctx.measureText(s).width, 1));
+        ctx.translate(x0, y);
+        ctx.scale(k, 1);
         ctx.lineWidth = Math.max(0.012 * fontPx, 0.5);
-        ctx.fillText(padText(line, padTp, padSl), x0, y);
-        ctx.strokeText(padText(line, padTp, padSl), x0, y);
+        ctx.fillText(s, 0, 0);
+        ctx.strokeText(s, 0, 0);
       }
       ctx.restore();
     }
@@ -529,42 +816,27 @@ export function createDeskKit(m: Mats): DeskKit {
     // `setLens` records the request and draws nothing: a radial hover would be the one form
     // §2.6 explicitly rules out.
     void lens;
-    padTex.needsUpdate = true;
+    ctx.restore();
+    sheetTex.needsUpdate = true;
   };
 
-  const padQuadGeo = tableQuad(PAD_W, PAD_L, 0);
-  const padMat = m.make({
-    lit: PAPER_LIT,
-    bite: BITE.paper,
-    grain: GRAIN.paper,
-    decal: { map: padTex, printFront: { value: 1 }, s0: 0, s1: 1 },
-  });
-  padMat.polygonOffset = true;
-  padMat.polygonOffsetFactor = -2;
-  padMat.polygonOffsetUnits = -2;
-  const padInk = new THREE.Mesh(padQuadGeo, padMat);
-  padInk.name = 'desk.padInk';
-  padInk.position.set(0, PAD_TOP_Y - PAD_C.y, 0);
-  padInk.userData.noOutline = true;
-  padRoot.add(padInk);
-  root.add(padRoot);
-
-  // ---- the phone's screen: three Doto rows -------------------------------------------------
-  const scrCanvas = document.createElement('canvas');
-  scrCanvas.width = 128;
-  scrCanvas.height = 256;
-  const scrCtx = scrCanvas.getContext('2d');
-  if (!scrCtx) throw new Error('desk: no 2d context for the phone screen');
-  const scrTex = new THREE.CanvasTexture(scrCanvas);
-  scrTex.name = 'desk.phoneScreen';
-  scrTex.colorSpace = THREE.SRGBColorSpace;
-
+  // ---- the phone's screen: three Doto rows on paper-hi (the sheet's screen cell) --------------
   let screenMark = 0;
   const drawScreen = () => {
-    const ctx = scrCtx;
+    const ctx = sheetCtx;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.clearRect(0, 0, 128, 256);
-    ctx.fillStyle = PRINT_INK;
+    const c = SHEET.screen;
+    ctx.clearRect(c.x, c.y, c.w, c.h);
+    ctx.save();
+    // The lit screen is the cell's inner 86 % × 90 %, laid out on the 128 × 256 grid the
+    // separate screen canvas used, so the three rows keep their size and place.
+    const sx = c.w * SHEET.screenInset.x;
+    const sy = c.h * SHEET.screenInset.y;
+    ctx.translate(c.x + sx, c.y + sy);
+    ctx.scale((c.w - 2 * sx) / 128, (c.h - 2 * sy) / 256);
+    ctx.fillStyle = INK_SELECT.r;
+    ctx.fillRect(0, 0, 128, 256);
+    ctx.fillStyle = INK_SELECT.b;
     ctx.textBaseline = 'alphabetic';
     const px = 26;
     ctx.font = canvasFont('mono', 500, 13);
@@ -572,25 +844,9 @@ export function createDeskKit(m: Mats): DeskKit {
     drawRuns(ctx, splitDotoNum(screenMark, { frac: 2 }), 10, 98, px);
     ctx.font = canvasFont('mono', 500, 11);
     ctx.fillText('PHOENIX', 10, 128);
-    scrTex.needsUpdate = true;
+    ctx.restore();
+    sheetTex.needsUpdate = true;
   };
-
-  const scrGeo = tableQuad(PHONE_W * 0.86, PHONE_L * 0.9, 0);
-  const scrMat = m.make({
-    lit: SCREEN_LIT,
-    bite: BITE.paper,
-    grain: GRAIN.clean,
-    decal: { map: scrTex, printFront: { value: 1 }, s0: 0, s1: 1 },
-  });
-  scrMat.polygonOffset = true;
-  scrMat.polygonOffsetFactor = -2;
-  scrMat.polygonOffsetUnits = -2;
-  const screen = new THREE.Mesh(scrGeo, scrMat);
-  screen.name = 'desk.phoneScreen';
-  screen.position.set(PHONE_C.x, PHONE_C.y + 0.0012, PHONE_C.z);
-  screen.rotation.y = PHONE_YAW;
-  screen.userData.noOutline = true;
-  root.add(screen);
 
   drawPad();
   drawScreen();
@@ -612,7 +868,18 @@ export function createDeskKit(m: Mats): DeskKit {
   outlines.name = 'desk.outlines';
   root.add(outlines);
   root.updateWorldMatrix(false, true);
-  outlines.add(edgeLinesFor([furnitureMesh, paperMesh, band], { widthPx: WIDTH.prop }));
+  outlines.add(edgeLinesFor([furnitureMesh, paperMesh], { widthPx: WIDTH.prop }));
+
+  // ---- the mug's schedule --------------------------------------------------------------------
+  let mugSocket: THREE.Object3D | null = null;
+  let mugGrab: readonly [number, number] = MUG_GRAB;
+  let mugRelease: readonly [number, number] = MUG_RELEASE;
+  let mugHoldNow = 0;
+  const gripLocal = new THREE.Vector3(...MUG_GRIP);
+  const mugQuat = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), MUG_YAW);
+  const sockWorld = new THREE.Vector3();
+  const inHand = new THREE.Vector3();
+  const toRoot = new THREE.Matrix4();
 
   const mugReach = Math.hypot(
     MUG_C.x - HANDL_REST[0], MUG_C.y - HANDL_REST[1], MUG_C.z - HANDL_REST[2],
@@ -622,37 +889,80 @@ export function createDeskKit(m: Mats): DeskKit {
     root,
     anchors,
     outlines,
-    triangles: furniture.tris.desk + furniture.tris.chair + furniture.tris.mug
-      + paper.triangles + 2 + 2
-      + (bandGeo.index ? bandGeo.index.count / 3 : bandGeo.getAttribute('position').count / 3),
+    triangles: furniture.tris.desk + furniture.tris.chair
+      + paperGeo.getAttribute('position').count / 3
+      + mugGeo.getAttribute('position').count / 3,
     mugReach,
+    mug,
+    attachMug(socket, schedule) {
+      mugSocket = socket;
+      mugGrab = schedule?.grab ?? MUG_GRAB;
+      mugRelease = schedule?.release ?? MUG_RELEASE;
+      if (!socket) {
+        mugHoldNow = 0;
+        mug.position.copy(mugRestPos);
+      }
+    },
+    setMugTime(T: number) {
+      const hold = mugSocket ? mugHold(T, mugGrab, mugRelease) : 0;
+      mugHoldNow = hold;
+      if (hold <= 0 || !mugSocket) {
+        mug.position.copy(mugRestPos);
+        return;
+      }
+      mugSocket.updateWorldMatrix(true, false);
+      sockWorld.setFromMatrixPosition(mugSocket.matrixWorld);
+      // The mug's position in WORLD space with its grip on the socket, then into root's frame.
+      inHand.copy(gripLocal).applyQuaternion(mugQuat);
+      inHand.subVectors(sockWorld, inHand);
+      root.updateWorldMatrix(true, false);
+      toRoot.copy(root.matrixWorld).invert();
+      inHand.applyMatrix4(toRoot);
+      mug.position.lerpVectors(mugRestPos, inHand, hold);
+      // Never through the desk top: the mug's base is at its rest height or above.
+      if (mug.position.y < mugRestPos.y) mug.position.y = mugRestPos.y;
+    },
+    mugState() {
+      mug.updateWorldMatrix(true, false);
+      const p = new THREE.Vector3().setFromMatrixPosition(mug.matrixWorld);
+      return { hold: mugHoldNow, pos: [p.x, p.y, p.z] };
+    },
+    // The sheet redraws, and so re-uploads its 672 × 768 canvas with mips, ONLY when what it
+    // shows changes: road calls `reveal` three times on every setTime, and before this each
+    // call redrew and uploaded (+3 texture versions per setTime at every T; kitA4v r1).
     pad: {
       /** §2.6: clip line `line`'s ink to the pen's u-progress on that line. */
       reveal(line: 0 | 1 | 2, u: number) {
-        reveals[line] = Math.min(Math.max(u, 0), 1);
+        const v = Math.min(Math.max(Number.isFinite(u) ? u : 0, 0), 1);
+        if (reveals[line] === v) return;
+        reveals[line] = v;
         drawPad();
       },
       setLens(uv: [number, number] | null, r: number) {
-        lens = uv ? { uv, r } : null;
+        const next = uv ? { uv, r } : null;
+        const same = next === null ? lens === null
+          : lens !== null && lens.r === next.r && lens.uv[0] === next.uv[0] && lens.uv[1] === next.uv[1];
+        if (same) return;
+        lens = next;
         drawPad();
       },
     },
     revealOf(line) { return reveals[line]; },
     setStory(tp: number, sl: number, mark: number) {
+      const padSame = tp === padTp && sl === padSl;
+      const screenSame = mark === screenMark;
       padTp = tp;
       padSl = sl;
       screenMark = mark;
-      drawPad();
-      drawScreen();
+      if (!padSame) drawPad();
+      if (!screenSame) drawScreen();
     },
     dispose() {
       furnitureMesh.geometry.dispose();
       paperMesh.geometry.dispose();
-      bandGeo.dispose();
-      padQuadGeo.dispose();
-      scrGeo.dispose();
-      padTex.dispose();
-      scrTex.dispose();
+      mugGeo.dispose();
+      mugTex.dispose();
+      sheetTex.dispose();
       root.clear();
     },
   };

@@ -1,64 +1,64 @@
 /**
  * src/stage/kit/printBlocks.ts — the print on the tape. Owner `kitA`.
  *
- * DESIGN §1.4, which is both the content table and the mechanism. Two mechanisms, and keeping
- * them apart is the whole point of the 2026-12-03 ruling:
+ * DESIGN §1.4, as amended by ERRATA 2026-12-04 01:11, 04:37, 04:38 (b) and 04:41.
  *
- *   1. THE PRINT FRONT. `uPrintFront` is metres along the tape path, held at 6.0 through the
- *      hero and CLAMPED AT 24.5. It governs ONLY the blocks at z <= 24.5 — header, B1, B2,
- *      B3 note, barcode. `tape.ts`'s `printFrontAt(T)` is the authored tween and its windows
- *      are not quoted here; they fall out of the front crossing each block's near and far
- *      edge, which is why the §1.4 table's "printed at" column reproduces exactly.
- *   2. THE FIVE BLOCKS PAST THE CLAMP are not printed by the printer. Each carries its own
- *      `uReveal` in [0, 1] driven over §1.4's own window: the imprint by the stamp, the ENTRY
- *      line by the plumb, the ticks by their candles, the result by candle 31's snap.
- *      `setReveal(block, k, i)` moves them. THE 24.5 m CLAMP IS NEVER RAISED TO REACH THEM —
- *      structurally, not by convention: `uPrintFront` below is an accessor that clamps on
- *      write, so no consumer can push it past 24.5 even by accident. See the note on
- *      `uPrintFront` for what that does to BUILD-PLAN §5's first check.
+ * ONE ATLAS, ONE MATERIAL, ONE DRAW (ERRATA 04:37: "print blocks ≤ 8, 2 once passed"). Until
+ * kitA4 this prop was 13 decal quads, each with its own canvas and its own material, and road
+ * counted 12 of its main-pass calls here. Every row of §1.4's table is now a quad in ONE
+ * `BufferGeometry`, mapped into ONE canvas atlas (`packAtlas`), drawn by ONE InkPaper decal
+ * material. The canvases' pixel total went DOWN (13 canvases ≈ 2.56 M px → one atlas, see
+ * `ATLAS_W` × the packed height), so DESIGN §9.3 item 5's 14.7 MB line still covers it; the
+ * spike's slips set the precedent for an atlas over that item's per-canvas 1024 × 256.
  *
- * HOW A REVEAL IS IMPLEMENTED ON `mat`'s SHIPPED SHADER. `InkPaperParams.decal` carries
- * `{ map, printFront, s0, s1 }` and `inkpaper.glsl.ts` masks the decal with
+ * THE REVEALS ARE GEOMETRY, NOT A SHADER MASK. `mat`'s decal mask is one uniform per material,
+ * so with one material it can no longer tell B1 from the result. Each row's quad is rewritten
+ * instead (`rowExtent`), on the CPU, whenever the front or a reveal moves:
  *
- *     fed = smoothstep(uDecalS0, mix(uDecalS0, uDecalS1, 0.02), uPrintFront)
+ *   - FRONT rows (header-to-barcode, z <= 24.5) are clipped at the print front: the visible part
+ *     of a row is `z0 .. min(z1, front)`, UVs clipped with it, so a line comes out of the
+ *     printer as the paper feeds — which is what the 2 %-of-span ramp could only approximate.
+ *   - THE PAST-CLAMP BLOCKS (imprint, entry, ticks, result) keep `setReveal`. Entry, ticks and
+ *     the result line WIPE left to right as k rises; the two stamps (the violet slot imprint
+ *     and the green round stamp) appear at k > 0 and DISSOLVE IN through a Worley threshold —
+ *     §1.4's "the stamp's own Worley threshold", which the shipped decal path could not do.
+ *   - THE 24.5 m CLAMP IS STILL STRUCTURAL: `uPrintFront` is an accessor that clamps on write,
+ *     and `tape.uPrintFront` is re-pointed at it, so both props hold ONE object.
  *
- * so `s1`'s ONLY role is to set the ramp width, which is 2 % of `s1 − s0`. The front-driven
- * blocks therefore pass their true near and far edges and step on when the front reaches
- * them, one row at a time, which is what makes the printing read as printing. The four
- * past-clamp blocks pass a PRIVATE `printFront` object of their own (the contract says the
- * decal's uniform is "the caller's own object") with `s1 = s0 + span / 0.02`, so the 2 % ramp
- * is exactly the block's own span and `setReveal(k)` fades it in over k = 0 -> 1.
+ * INK SELECTORS (ERRATA 01:11: "the round stamp in GREEN"; §1.4: the imprint "in world
+ * violet"). `mat`'s decal path hard-codes printInk. The atlas is therefore drawn in three PURE
+ * channels — red = outcome green, green = world violet, blue = printInk — and the material's
+ * fragment is patched in `onBeforeCompile` (`patchPrintInk`) to map the normalised channel mix
+ * to the three inks. If `mat` ever rewrites the lines the patch looks for, the patch is skipped,
+ * `inkPatched()` reads false, the console says so once, and everything prints in printInk —
+ * the pre-kitA4 look, never a magenta one. REQUESTS asks `mat` for a native `decal.inks`.
  *
- * FOUR THINGS THIS FILE CANNOT DO WITH THE SHIPPED MATERIAL, all filed in REQUESTS:
- *   - every decal prints in `printInk` `#201C2C`, which the fragment shader hard-codes. §1.4's
- *     imprint "in world violet" and §4's green round stamp are drawn in printInk.
- *   - the imprint's reveal is a uniform alpha ramp over a canvas whose speckle is baked in,
- *     not §1.4's per-pixel Worley threshold: there is no threshold uniform on the decal path.
- *   - §1.4's "fade in over 0.4 m of front with feed(6) stepping" is a 2 %-of-span ramp.
- *   - the ticks' per-tick reveal is a per-tick vertex SCALE in one merged draw, not a
- *     per-instance shader attribute.
+ * THE HERO RECEIPT (ERRATA 01:11): four lines — `TARGET 153.69`, `ENTRY 142.31`,
+ * `RESULT +8.00 %` and the round stamp in GREEN. 'ON RECORD', 'FIRST TOUCH' and the venue tail
+ * are gone (the DOM cards carry them). Each label/value line is FITTED to the printed column
+ * (`fitLine`): label, exactly ONE Martian Mono cell (ERRATA 04:38 (b)), value — so the line is
+ * PRINT_W wide and TARGET can never meet its digits. `layout()` reports every line's world
+ * cap height, extents and gap in cells, which is how the K4 and K6 cap heights are measured.
  */
 import * as THREE from 'three';
-import { splitDotoNum, dotoWeight, type DotoRun } from '@/design/DotoNum';
+import { splitDotoNum, dotoWeight, THIN_SPACE, type DotoRun } from '@/design/DotoNum';
 import { BITE, GRAIN } from '../materials/InkPaperMaterial';
-import { canvasFont, ensureCanvasFonts, PRINT_INK } from '../textures/canvasText';
+import { canvasFont, ensureCanvasFonts, PRINT_INK, type CanvasFamily } from '../textures/canvasText';
 import { CANDLE_COUNT } from '../story';
-import {
-  PRINT_FRONT_CLAMP, PRINT_FRONT_START, S_HANG_BOTTOM, S_HANG_TOP, TAPE_W, HANG_Z,
-} from './tape';
+import { GREEN } from './candles';
+import { PRINT_FRONT_CLAMP, PRINT_FRONT_START, TAPE_W, HANG_Z } from './tape';
 import type {
   CreatePrintBlocks, IntroData, Mats, PrintBlocksProp, RevealBlock, StoryValues, TapeProp,
 } from '../types';
 
-/** §1.4: "Each block is a separate quad at y 0.03". */
+/** §1.4: "Each block is a separate quad at y 0.03" — now one buffer of quads, still at 0.03. */
 export const DECAL_Y = 0.03;
 /** The hanging face's decals stand the same 0.01 off the sheet, in +Z. */
 export const DECAL_HANG_Z = HANG_Z + 0.01;
 /** The printable width used by the road blocks: the 8.0 m tape less a 0.4 m margin each side. */
 export const PRINT_W = TAPE_W - 0.8;
-
-/** The ramp divisor in `mat`'s decal mask: `mix(s0, s1, 0.02)`. */
-const RAMP = 0.02;
+/** The column's left edge (the reader's left: −X). */
+const COL_X0 = -PRINT_W / 2;
 
 /** §1.4's table of tape positions, as z spans. The one place a block's extent is written. */
 export const SPANS = {
@@ -80,11 +80,8 @@ export const B2_CAP = 1.1;
  * §1.4: the ticks sit at x −3.6, "beside every 5th candle". 40 candles gives eight.
  *
  * x −3.6 is the print margin (`PRINT_W` leaves 0.4 m each side of the 8 m tape), and the label
- * is LEFT-ALIGNED on it, reading inward toward its candle. Until kitA3 the quad was 2.0 m wide
- * CENTRED on −3.6, so it ran from x −4.6 — 0.6 m past the tape's near edge at −4.0. `mat`'s
- * decal is opaque paper wherever the canvas is bare, so every tick printed a paper notch over
- * the ground and through the near-edge outline (the K4 hairline and the K6 aerial both show
- * eight of them). The quad now starts at `TICK_X0`, 0.1 m inside that edge.
+ * is LEFT-ALIGNED on it, reading inward toward its candle. The quad starts at `TICK_X0`, 0.1 m
+ * inside the tape's near edge, so it never prints a paper notch over the ground (kitA3).
  */
 export const TICK_X = -3.6;
 export const TICK_EVERY = 5;
@@ -94,11 +91,8 @@ export const TICK_X0 = -TAPE_W / 2 + 0.1;
 /** The quad's width across the tape: x −3.9 .. −1.5, clear of the candle bodies at |x| <= 0.5. */
 export const TICK_W = 2.4;
 export const TICK_L = 0.9;
-/** The label's font size, metres. 0.62 of `TICK_L`, the size the shared canvas drew at. */
+/** The label's font size, metres. */
 export const TICK_FONT_M = 0.62 * TICK_L;
-/** The atlas: all eight labels on one 1024 × 256 canvas, four across and two down. */
-const TICK_COLS = 4;
-const TICK_ROWS = Math.ceil(TICK_COUNT / TICK_COLS);
 
 /**
  * Tick i's label: the time of the candle it stands beside, `candles[5i].t` (§1.4 `{hh:mm}`).
@@ -108,14 +102,7 @@ export function tickLabels(st: Pick<StoryValues, 'candles'>): string[] {
   return Array.from({ length: TICK_COUNT }, (_, i) => st.candles[i * TICK_EVERY]?.t ?? '——:——');
 }
 
-/**
- * §1.3's candle stations, `z_i = 34 + 1.1·i`, so candle 0 is at z 34 and candle 31 at 68.1.
- *
- * Written from DESIGN rather than imported: the candles are `kitB`'s prop and the only module
- * that carries this formula today is `src/stage/stub/kit.ts`, which the integrator deletes in
- * the merge that lands `kit/candles.ts` (BUILD-PLAN §1 rule 11). An import of a stub constant
- * is an import with a deletion date.
- */
+/** §1.3's candle stations, `z_i = 34 + 1.1·i` (written from DESIGN; see kitA3's note). */
 export const CANDLE_Z0 = 34;
 export const CANDLE_DZ = 1.1;
 export function candleZ(i: number): number { return CANDLE_Z0 + CANDLE_DZ * i; }
@@ -123,114 +110,594 @@ export function candleZ(i: number): number { return CANDLE_Z0 + CANDLE_DZ * i; }
 /** §1.4: §5.8's absent slot is printed as em dashes, never as a silently wrong 0. */
 export const ABSENT_SLOT = '———,———,———';
 
-/** The canvas budget of §9.3 item 5: no print canvas exceeds 1024 × 256 pixels. */
-const CANVAS_MAX_W = 1024;
-const CANVAS_MAX_H = 256;
-
 // ---------------------------------------------------------------------------
-// Canvas text
+// Inks
 // ---------------------------------------------------------------------------
 
 /**
- * A canvas sized to the quad's own aspect, so nothing is stretched, inside §9.3's cap.
+ * The three inks, by the atlas channel that selects them.
  *
- * `worldW` is across the tape (the reading direction) and `worldL` along it.
+ * - `green`: ERRATA 01:11's "round stamp in GREEN (a win, so outcome ink)" — the world's outcome
+ *   green, candles' `GREEN.lit`, so the stamp and candle 31 are the same ink. It prints only
+ *   from T 31.5, after §1.7's beat-4 colour rule has released green.
+ * - `violet`: §1.4's imprint "in world violet" — §1.7's violet stand-in, `--r-violet` `#443493`,
+ *   which is also the DOM's `--r-stamp-violet`.
+ * - `print`: §5.10's printInk `#201C2C`, the shader's own hard-coded ink.
  */
-function sizeFor(worldW: number, worldL: number): [number, number] {
-  const aspect = worldW / worldL;
-  let h = CANVAS_MAX_H;
-  let w = Math.round(h * aspect);
-  if (w > CANVAS_MAX_W) {
-    w = CANVAS_MAX_W;
-    h = Math.round(w / aspect);
+export const INK_HEX = { green: GREEN.lit, violet: '#443493', print: PRINT_INK } as const;
+export type Ink = keyof typeof INK_HEX;
+/** The atlas paints each ink as a pure channel; the patched fragment maps it back. */
+const SEL: Record<Ink, string> = { green: '#ff0000', violet: '#00ff00', print: '#0000ff' };
+
+/**
+ * The four lines of `inkpaper.glsl.ts`'s fragment the ink patch rewrites. Exported so a test
+ * pins them against `INKPAPER_FRAG`: if `mat` edits one, the test fails before the world
+ * silently falls back to printInk.
+ */
+export const PRINT_INK_NEEDLES = {
+  decl: 'uniform sampler2D uDecalMap;',
+  main: 'void main() {',
+  cov: 'inkCov = a * fed;',
+  ink: 'lit_lin = mix(lit_lin, vec3(0.0144, 0.0116, 0.0252), inkCov);',
+  /** The shade law's first line: the cast shadow (and its stipple) is final by here. */
+  law: 'float ndl   = dot(N, L);',
+} as const;
+
+const PRINT_INK_DECL = `uniform sampler2D uDecalMap;
+  uniform vec3 uInkR;
+  uniform vec3 uInkG;
+  uniform vec3 uInkB;
+  uniform vec4 uDisA;
+  uniform float uDisAk;
+  uniform vec4 uDisB;
+  uniform float uDisBk;
+  uniform vec4 uLitRect;`;
+
+/**
+ * The unshadowed rect (kitA4 polish r2). `uLitRect` is a decal-UV rect (u0, v0, u1, v1) whose
+ * texels take no cast shadow, exactly as a mesh with `receiveShadow = false` takes none; outside
+ * it the shadow is untouched, and the default rect is empty. It exists for the desk's phone:
+ * §1.3's "screen in paper-hi" is a lit screen, and since the polish merged it into the paper
+ * mesh (which must receive the Caller's shadow on the pad), at B1 the Caller's shadow shaded the
+ * screen to its body's lavender (kitA4v r1: mean sRGB 99,94,138 against 247,245,239 unshadowed).
+ * Applied where the law starts, after the stipple, so neither the hard edge nor its dots land.
+ */
+const PRINT_INK_LAW = `#ifdef PRINT_DECAL
+  if ( vDecalUv.x >= uLitRect.x && vDecalUv.x <= uLitRect.z && vDecalUv.y >= uLitRect.y && vDecalUv.y <= uLitRect.w ) shadow = 1.0;
+#endif
+  float ndl   = dot(N, L);`;
+
+/**
+ * The stamp dissolve. `r` is a UV rect (u0, v0, u1, v1); outside it the print is untouched.
+ * Inside, coverage follows the shared Worley field (bright at its feature points) through a
+ * threshold that falls as k rises, so the stamp arrives as specks that grow and join — §1.4's
+ * "the stamp's own Worley threshold". Sampled on WORLD xz at 0.6 tiles per metre (8 cells a
+ * tile, so ~0.21 m specks), and before the branch so the derivatives stay defined.
+ */
+const PRINT_INK_FN = /* glsl */ `
+float rcptDissolve( vec2 uv, vec4 r, float k, float w ) {
+  if ( k >= 0.999 ) return 1.0;
+  if ( uv.x < r.x || uv.x > r.z || uv.y < r.y || uv.y > r.w ) return 1.0;
+  return smoothstep( 1.0 - k, 1.0 - k + 0.08, w );
+}
+void main() {`;
+
+const PRINT_INK_COV = `float rcptW = texture2D( uWorleyTex, fract( vWorld.xz * 0.6 ) ).r;
+  inkCov = a * fed * rcptDissolve( vDecalUv, uDisA, uDisAk, rcptW ) * rcptDissolve( vDecalUv, uDisB, uDisBk, rcptW );`;
+
+const PRINT_INK_MIX = `vec3 rcptSel = texture2D( uDecalMap, vDecalUv ).rgb;
+  float rcptSum = rcptSel.r + rcptSel.g + rcptSel.b;
+  vec3 rcptInk = rcptSum > 1e-3 ? ( rcptSel.r * uInkR + rcptSel.g * uInkG + rcptSel.b * uInkB ) / rcptSum : uInkB;
+  lit_lin = mix( lit_lin, rcptInk, inkCov );`;
+
+/**
+ * The fragment with the ink selectors and the stamp dissolve, or `null` if any needle is not
+ * found exactly once (then the material keeps `mat`'s shader and prints in printInk).
+ */
+export function patchPrintInk(frag: string): string | null {
+  for (const n of Object.values(PRINT_INK_NEEDLES)) {
+    const i = frag.indexOf(n);
+    if (i < 0 || frag.indexOf(n, i + 1) >= 0) return null;
   }
-  return [Math.max(w, 8), Math.max(h, 8)];
+  return frag
+    .replace(PRINT_INK_NEEDLES.decl, PRINT_INK_DECL)
+    .replace(PRINT_INK_NEEDLES.main, PRINT_INK_FN)
+    .replace(PRINT_INK_NEEDLES.cov, PRINT_INK_COV)
+    .replace(PRINT_INK_NEEDLES.ink, PRINT_INK_MIX)
+    .replace(PRINT_INK_NEEDLES.law, PRINT_INK_LAW);
 }
 
-interface Sheet {
-  canvas: HTMLCanvasElement;
-  ctx: CanvasRenderingContext2D;
-  tex: THREE.CanvasTexture;
-  /** Pixels per metre across the tape. */
+let inkPatchState: boolean | null = null;
+/** `true` once a print material compiled with the ink patch; `false` if the needles moved. */
+export function inkPatched(): boolean | null { return inkPatchState; }
+
+/**
+ * The uniforms `applyInkSelectors` adds: three inks, the two stamp-dissolve rects, and the
+ * unshadowed rect (`uLitRect`, empty unless the owner sets it; see `PRINT_INK_LAW`).
+ */
+export interface InkSelectorUniforms {
+  uInkR: { value: THREE.Color };
+  uInkG: { value: THREE.Color };
+  uInkB: { value: THREE.Color };
+  uDisA: { value: THREE.Vector4 };
+  uDisAk: { value: number };
+  uDisB: { value: THREE.Vector4 };
+  uDisBk: { value: number };
+  uLitRect: { value: THREE.Vector4 };
+}
+
+/** A `uLitRect` no decal UV falls in: u0 > u1. */
+export const NO_LIT_RECT: readonly [number, number, number, number] = [2, 2, -1, -1];
+
+/**
+ * Give an InkPaper DECAL material three inks, selected per texel by the decal canvas's pure red,
+ * green and blue (and the two dissolve rects, inert at k 1). Every material patched here shares
+ * one program: the patch is a pure function of `mat`'s source and the cache key is constant.
+ */
+export function applyInkSelectors(
+  mat: THREE.ShaderMaterial,
+  inks: { r: THREE.ColorRepresentation; g: THREE.ColorRepresentation; b: THREE.ColorRepresentation },
+): InkSelectorUniforms {
+  const u: InkSelectorUniforms = {
+    uInkR: { value: new THREE.Color(inks.r) },
+    uInkG: { value: new THREE.Color(inks.g) },
+    uInkB: { value: new THREE.Color(inks.b) },
+    uDisA: { value: new THREE.Vector4() },
+    uDisAk: { value: 1 },
+    uDisB: { value: new THREE.Vector4() },
+    uDisBk: { value: 1 },
+    uLitRect: { value: new THREE.Vector4(...NO_LIT_RECT) },
+  };
+  Object.assign(mat.uniforms, u);
+  mat.customProgramCacheKey = () => 'rcpt-print-ink-2';
+  mat.onBeforeCompile = (shader) => {
+    const next = patchPrintInk(shader.fragmentShader);
+    if (next === null) {
+      if (inkPatchState !== false && typeof console !== 'undefined') {
+        console.warn('[printBlocks] the InkPaper decal lines moved; every ink prints as printInk');
+      }
+      inkPatchState = false;
+      return;
+    }
+    shader.fragmentShader = next;
+    inkPatchState = true;
+  };
+  return u;
+}
+
+/**
+ * Re-point a decal material at the caller's OWN texture, so a canvas redraw reaches the GPU.
+ *
+ * `createInkPaperMaterial` builds its uniforms with `THREE.UniformsUtils.merge`, which CLONES
+ * every texture value: the material samples a copy of `decal.map`, and `map.needsUpdate = true`
+ * bumps the original's version, not the copy's. The copy is uploaded once, at its first draw,
+ * and never again — so every redraw after the first frame was invisible: the pad's handwriting
+ * (revealed T 9.4 → 11.4, after the desk's first frame) never appeared on the page, and a live
+ * `setData` never reached the tape. Seen by kitA4's polish on the kitA world: the pad's canvas
+ * held all three handwritten lines while the rendered pad showed only the rules drawn at build.
+ * Filed to `mat` (the clone is in InkPaperMaterial); this is the owner-side fix, idempotent.
+ */
+export function liveDecal(mat: THREE.ShaderMaterial, tex: THREE.Texture): void {
+  const u = mat.uniforms.uDecalMap as { value: THREE.Texture | null } | undefined;
+  if (!u || u.value === tex) return;
+  const copy = u.value;
+  u.value = tex;
+  // The copy shares the canvas (`Source`) and was never uploaded: drop it without touching tex.
+  if (copy && copy !== tex) copy.dispose();
+}
+
+/** A canvas fill that selects ink `k` through `applyInkSelectors`. */
+export const INK_SELECT: Readonly<Record<'r' | 'g' | 'b', string>> = { r: '#ff0000', g: '#00ff00', b: '#0000ff' };
+
+// ---------------------------------------------------------------------------
+// The atlas
+// ---------------------------------------------------------------------------
+
+export const ATLAS_W = 2048;
+/** Space between atlas cells, px: one texel survives to mip level 3. */
+export const ATLAS_GUTTER = 8;
+/** The pixel budget: the 13 canvases this atlas replaced came to 2.56 M px. */
+export const ATLAS_MAX_PX = 2_560_000;
+
+export interface AtlasItem { key: string; w: number; h: number }
+export interface AtlasRect { x: number; y: number; w: number; h: number }
+
+/**
+ * The atlas's columns, left to right; each is a list of shelves, top to bottom; a shelf holds
+ * one cell or a few side by side. Written out rather than searched for, because the three
+ * widths here are not a packing problem: two columns of full-width rows (7.2 m at 116 px/m)
+ * and one of the round stamp over the ticks. `packAtlas` throws if a
+ * cell is missing, doubled, or the columns overrun `ATLAS_W`.
+ */
+export const ATLAS_COLUMNS: ReadonlyArray<ReadonlyArray<ReadonlyArray<string>>> = [
+  [['header'], ['b1.0'], ['b1.1'], ['perf'], ['b2.0'], ['b2.1'], ['b2.2']],
+  [['b2.3'], ['b2.4'], ['barcode'], ['note'], ['imprint'], ['entry'], ['result.0']],
+  [['result.1'], ['tick.0'], ['tick.1'], ['tick.2'], ['tick.3'], ['tick.4'], ['tick.5'], ['tick.6'], ['tick.7']],
+];
+
+/**
+ * Place `items` by `columns`. Pure, so the budget and the no-overlap rule are graded in vitest.
+ * Every cell keeps `gutter` px of clear canvas on each side, from its neighbours and the edge.
+ */
+export function packAtlas(
+  items: readonly AtlasItem[],
+  columns: ReadonlyArray<ReadonlyArray<ReadonlyArray<string>>> = ATLAS_COLUMNS,
+  width = ATLAS_W,
+  gutter = ATLAS_GUTTER,
+): { rects: Record<string, AtlasRect>; height: number } {
+  const byKey = new Map(items.map((it) => [it.key, it]));
+  const rects: Record<string, AtlasRect> = {};
+  let x = 0;
+  let height = 0;
+  for (const col of columns) {
+    let y = 0;
+    let colW = 0;
+    for (const shelf of col) {
+      let sx = x;
+      let shelfH = 0;
+      for (const key of shelf) {
+        const it = byKey.get(key);
+        if (!it) throw new Error(`packAtlas: no item '${key}'`);
+        if (rects[key]) throw new Error(`packAtlas: '${key}' placed twice`);
+        rects[key] = { x: sx + gutter, y: y + gutter, w: it.w, h: it.h };
+        sx += it.w + 2 * gutter;
+        shelfH = Math.max(shelfH, it.h + 2 * gutter);
+      }
+      colW = Math.max(colW, sx - x);
+      y += shelfH;
+    }
+    x += colW;
+    height = Math.max(height, y);
+  }
+  if (x > width) throw new Error(`packAtlas: columns are ${x} px, the atlas ${width}`);
+  for (const it of items) if (!rects[it.key]) throw new Error(`packAtlas: '${it.key}' has no column`);
+  return { rects, height: Math.ceil(height / 16) * 16 };
+}
+
+// ---------------------------------------------------------------------------
+// The rows: §1.4's table as quads
+// ---------------------------------------------------------------------------
+
+type BlockId = 'header' | 'b1' | 'b2' | 'note' | 'barcode' | 'imprint' | 'entry' | 'ticks' | 'result' | 'perf';
+
+/**
+ * How a row is gated.
+ *  - `always`: the header (printed during the loader).
+ *  - `front`: clipped at the print front along z.
+ *  - `wipe`: clipped along x by `(k − k0) / (k1 − k0)` of its block's reveal (tick `i` for ticks).
+ *  - `stamp`: whole while k > k0, dissolving in over k0 .. k1 (`dissolve` is that fraction).
+ */
+export type Gate =
+  | { kind: 'always' }
+  | { kind: 'front' }
+  | { kind: 'wipe'; block: RevealBlock; k0: number; k1: number; tick?: number }
+  | { kind: 'stamp'; block: RevealBlock; k0: number; k1: number };
+
+export interface RowSpec {
+  id: string;
+  block: BlockId;
+  /** `road` quads lie at y DECAL_Y facing +Y; the `hang` quad stands at z DECAL_HANG_Z facing +Z. */
+  face: 'road' | 'hang';
+  x0: number;
+  x1: number;
+  /** Along the tape: z for a road row (a0 nearer the printer), y for the hanging row (a0 low). */
+  a0: number;
+  a1: number;
+  /** Atlas texels per metre. Square texels: the canvas is never stretched. */
   ppm: number;
-}
-
-function sheet(worldW: number, worldL: number, label: string, px?: readonly [number, number]): Sheet {
-  const [w, h] = px ?? sizeFor(worldW, worldL);
-  const canvas = document.createElement('canvas');
-  canvas.width = w;
-  canvas.height = h;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) throw new Error(`printBlocks: no 2d context for ${label}`);
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.name = `blocks.${label}`;
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 4;
-  return { canvas, ctx, tex, ppm: w / worldW };
+  /** The atlas cell this row samples; rows that print the same art share one. */
+  art: string;
+  /**
+   * The part of the art cell's width this row prints, as fractions left to right (the whole
+   * cell when absent): perf.4's two halves each print their own stretch of the shared rule.
+   */
+  artU?: readonly [number, number];
+  gate: Gate;
 }
 
 /**
- * Draw one `splitDotoNum` run list at `px`, returning the advance.
- *
- * §7.13 / §5.10's glyph policy, which is why no canvas here ever contains a raw Doto `.` or
- * `%`: a `doto` run is Doto at `dotoWeight(px)`, a `dp` run is a SQUARE of side 0.16 em with
- * its bottom on the baseline, and a `mono` run (the units and the symbols `%`, `×`, `/`, `:`,
- * `$`) is Martian Mono 500 at 0.62 em.
+ * The texel density of every full-width row: 7.2 m at 116 px/m is 835 px, two to a 2048 atlas.
+ * The 13 canvases this replaced ran 51 (result) to 128 (B2) px/m.
  */
-function drawRuns(ctx: CanvasRenderingContext2D, runs: readonly DotoRun[], x0: number, y: number, px: number): number {
-  let x = x0;
-  for (const run of runs) {
-    if (run.t === 'dp') {
-      const side = 0.16 * px;
-      ctx.fillRect(x, y - side, side, side);
-      x += side * 1.35;
-      continue;
-    }
-    if (run.t === 'mono') {
-      ctx.font = canvasFont('mono', 500, Math.round(0.62 * px));
-      // A symbol run carries §7.13's 0.08 em space before it.
-      x += 0.08 * px;
-      ctx.fillText(run.s, x, y);
-      x += ctx.measureText(run.s).width;
-      continue;
-    }
-    ctx.font = canvasFont('doto', dotoWeight(px), px);
-    ctx.fillText(run.s, x, y);
-    x += ctx.measureText(run.s).width;
+export const ROW_PPM = 116;
+
+/** The header quad's extent on the hanging face, y metres. */
+export const HEADER_Y0 = 4.6;
+export const HEADER_Y1 = 9.0;
+
+/** The result's line wipes over the first 55 % of its reveal; the stamp lands over the rest. */
+export const RESULT_LINE_K1 = 0.55;
+
+/**
+ * The round stamp: centre and radius, world metres. Beside the candle row, not on it, and the
+ * RESULT line beyond both: at the K6 aerial the post-target candles (kitB, centres z 69.2–76.9
+ * on x 0 ± 0.53) stand up toward the camera and their tops project over the tape out to
+ * ground-z ~81.5 on that band. kitA4's first K6 render had the line at z 78–79 and the stamp at
+ * (1.2, 81.05) r 1.55: the candles covered RESULT's 'T' and the stamp's lower third. So the
+ * stamp moves off the band (x 0.65 .. 3.55) and the line to z 81.9–82.9, past the projection.
+ */
+export const STAMP_C = { x: 2.1, z: 79.75 } as const;
+export const STAMP_R = 1.45;
+/** The RESULT line's band along z: the last printed row, 0.75 m short of the tear teeth. */
+export const RESULT_LINE_Z: readonly [number, number] = [81.9, 82.9];
+
+/**
+ * The printed perforation (ERRATA 04:41's score line), world metres. Sized for the frame the
+ * art pass grades it at, the K6 aerial at 1440 × 900, where the tape's print column is ~9.6
+ * CSS px per metre (the verifier's `__vis` box of a 7.2 m line: 69 px): the kitA4 rule (0.022 m
+ * dashes, 0.07 m rings) came to 0.2 and 0.7 px there and read as a faint hairline, against the
+ * art pass's ≥ 1.5 px of stroke and ≥ 3 px rings. So the stroke is 0.17 m and the rings 0.38 m
+ * across: 1.6 and 3.6 CSS px at K6. Dash and gap follow the DOM `.perf`'s proportions (a ringed
+ * hole in every gap), with NINE rings — one at each column edge — and eight dashes between.
+ */
+export const PERF = (() => {
+  const ringD = 0.38;
+  const periods = 8;
+  return {
+    /** The dash's stroke across the rule. */
+    stroke: 0.17,
+    /** A ring's outer diameter, and its line. */
+    ringD,
+    ringW: 0.07,
+    /** The clear run each ring sits in. */
+    gap: 0.5,
+    periods,
+    /** The first ring's centre from the column's left edge, and the ring pitch. */
+    x0: ringD / 2,
+    pitch: (PRINT_W - ringD) / periods,
+    /** The rule's ink coverage (the DOM draws it in `--r-rule`, lighter than text) and the hole's. */
+    ruleCov: 0.8,
+    holeCov: 0.2,
+    /** The row's depth along the tape: the ring plus a margin. */
+    row: 0.5,
+  } as const;
+})();
+
+/**
+ * perf.4's break across the candle column (kitA4 polish r2), as the half-width of the gap, world
+ * x either side of the tape's centre line.
+ *
+ * perf.4 sits between the last candle's footprint and the stamp, but at the K6 aerial the
+ * post-target candles stand 4.7–13.5 m up toward the camera and their silhouette projects over
+ * the tape at perf.4's z: x −0.56 … +0.56 at 13230 (1440 × 900) and −0.50 … +0.54 at 15876
+ * (1920 × 1080), measured in page off a candles-only silhouette pass. The candles are hatched, so
+ * a rule under them shows through the gaps: kitA4's full-width perf.4 put 44 and 48 device px of
+ * dash and ring inside that band, its centre ring at exactly x 0 (kitA4v r1). So perf.4 stops at
+ * ring 3 and starts again at ring 5: each half ends on a whole ring, the cut midway between the
+ * ring's outer edge (±0.6625) and where the next dash would begin (±0.6025), 0.07 m clear of the
+ * band. The candles stand over the gap at K6; anywhere else it reads as a rule that stops short
+ * of the candle column on both sides, ends punched like the rule's own two ends.
+ */
+export const PERF4_GAP = -(COL_X0 + PERF.x0 + 3 * PERF.pitch + (PERF.ringD / 2 + PERF.gap / 2) / 2);
+/** The candle column's half-width over the tape at perf.4's z, K6, the wider of 1440 and 1920. */
+export const K6_CANDLE_BAND_X = 0.56;
+
+/**
+ * §1.4's table, row by row. Pure: the world positions every test and `layout()` read.
+ *
+ * Bands along z leave each line its own ruled row, and the separators (`perf.*`) sit in the
+ * gaps between blocks — the DOM card's perforation, printed (ERRATA 04:41's score lines).
+ */
+export function rowSpecs(): RowSpec[] {
+  const L = COL_X0;
+  const R = -COL_X0;
+  const rows: RowSpec[] = [];
+  const road = (id: string, block: BlockId, a0: number, a1: number, ppm: number, gate: Gate, art = id,
+    x0 = L, x1 = R): void => {
+    rows.push({ id, block, face: 'road', x0, x1, a0, a1, ppm, art, gate });
+  };
+  // The header on the hanging face: x −3 .. 3, y 4.6 .. 9 — the print's own extent (the 6 × 6 m
+  // quad's lower 1.6 m was bare paper). 640 px across, 107 px/m: K5 sees this face at ~75 CSS
+  // px/m, so the 42.7 px/m sheet it replaced was magnified 3.5× at dpr 2.
+  rows.push({
+    id: 'header', block: 'header', face: 'hang', x0: -3, x1: 3, a0: HEADER_Y0, a1: HEADER_Y1, ppm: 640 / 6,
+    art: 'header', gate: { kind: 'always' },
+  });
+  // B1, two lines inside z 4 .. 7, both behind the front's 6.0 hold.
+  road('b1.0', 'b1', 4.15, 4.95, ROW_PPM, { kind: 'front' });
+  road('b1.1', 'b1', 5.1, 5.9, ROW_PPM, { kind: 'front' });
+  const perf = (id: string, zc: number, gate: Gate) => road(id, 'perf', zc - PERF.row / 2, zc + PERF.row / 2,
+    ROW_PPM, gate, 'perf');
+  perf('perf.1', 6.7, { kind: 'front' });
+  // B2, five lines on a 2 m pitch; each band 1.0 m centred in its pitch.
+  for (let i = 0; i < B2_LINES; i += 1) {
+    const c = SPANS.b2[0] + B2_PITCH * (i + 0.5);
+    road(`b2.${i}`, 'b2', c - 0.5, c + 0.5, ROW_PPM, { kind: 'front' });
   }
-  return x - x0;
+  road('note', 'note', 17.4, 18.6, ROW_PPM, { kind: 'front' });
+  perf('perf.2', 20.1, { kind: 'front' });
+  road('barcode', 'barcode', 21.6, 24.45, 88, { kind: 'front' });
+  // Past the clamp: the stamp's imprint, the plumb's ENTRY, the candles' ticks, the result.
+  road('imprint', 'imprint', 25.2, 26.8, ROW_PPM, { kind: 'stamp', block: 'imprint', k0: 0, k1: 1 });
+  perf('perf.3', 27.7, { kind: 'wipe', block: 'entry', k0: 0, k1: 0.5 });
+  road('entry', 'entry', 28.3, 29.3, ROW_PPM, { kind: 'wipe', block: 'entry', k0: 0, k1: 1 });
+  for (let i = 0; i < TICK_COUNT; i += 1) {
+    const zc = candleZ(i * TICK_EVERY);
+    road(`tick.${i}`, 'ticks', zc - TICK_L / 2, zc + TICK_L / 2, 90,
+      { kind: 'wipe', block: 'ticks', k0: 0, k1: 1, tick: i }, `tick.${i}`, TICK_X0, TICK_X0 + TICK_W);
+  }
+  // Past candle 39's footprint (z 76.4 .. 77.4) and short of the stamp's cell (78.25), in two
+  // halves either side of the candle column (`PERF4_GAP`). The wipe stays ONE wipe across the
+  // column: each half's k-range is its own stretch of the 0 .. 0.25 sweep, the gap included.
+  {
+    const zc = 77.75;
+    const K1 = 0.25;
+    const f = (x: number) => (x - L) / (R - L);
+    road('perf.4a', 'perf', zc - PERF.row / 2, zc + PERF.row / 2, ROW_PPM,
+      { kind: 'wipe', block: 'result', k0: 0, k1: K1 * f(-PERF4_GAP) }, 'perf', L, -PERF4_GAP);
+    rows[rows.length - 1].artU = [0, f(-PERF4_GAP)];
+    road('perf.4b', 'perf', zc - PERF.row / 2, zc + PERF.row / 2, ROW_PPM,
+      { kind: 'wipe', block: 'result', k0: K1 * f(PERF4_GAP), k1: K1 }, 'perf', PERF4_GAP, R);
+    rows[rows.length - 1].artU = [f(PERF4_GAP), 1];
+  }
+  road('result.0', 'result', RESULT_LINE_Z[0], RESULT_LINE_Z[1], ROW_PPM,
+    { kind: 'wipe', block: 'result', k0: 0, k1: RESULT_LINE_K1 });
+  road('result.1', 'result', STAMP_C.z - STAMP_R - 0.05, STAMP_C.z + STAMP_R + 0.05, 100,
+    { kind: 'stamp', block: 'result', k0: RESULT_LINE_K1, k1: 1 }, 'result.1',
+    STAMP_C.x - STAMP_R - 0.05, STAMP_C.x + STAMP_R + 0.05);
+  return rows;
 }
 
-function runsWidth(ctx: CanvasRenderingContext2D, runs: readonly DotoRun[], px: number): number {
+/** A row's atlas cell, in px: its world size at its own ppm. Shared art is listed once. */
+export function atlasItems(rows: readonly RowSpec[]): AtlasItem[] {
+  const seen = new Map<string, AtlasItem>();
+  for (const r of rows) {
+    if (seen.has(r.art)) continue;
+    const span = r.artU ? r.artU[1] - r.artU[0] : 1;
+    seen.set(r.art, { key: r.art, w: Math.round(((r.x1 - r.x0) * r.ppm) / span), h: Math.round((r.a1 - r.a0) * r.ppm) });
+  }
+  return [...seen.values()];
+}
+
+export interface GateState {
+  front: number;
+  reveals: Record<RevealBlock, number>;
+  ticks: readonly number[];
+}
+
+/**
+ * What of a row shows: `along` and `across` are the visible fractions (0 hides the row), and
+ * `dissolve` the stamp threshold in 0..1 (1 = solid).
+ */
+export function rowExtent(row: RowSpec, s: GateState): { along: number; across: number; dissolve: number } {
+  const clamp01 = (v: number) => Math.min(Math.max(v, 0), 1);
+  const g = row.gate;
+  if (g.kind === 'always') return { along: 1, across: 1, dissolve: 1 };
+  if (g.kind === 'front') {
+    return { along: clamp01((s.front - row.a0) / (row.a1 - row.a0)), across: 1, dissolve: 1 };
+  }
+  const k = g.block === 'ticks' && g.kind === 'wipe' && g.tick !== undefined
+    ? s.ticks[g.tick] ?? 0
+    : s.reveals[g.block];
+  if (g.kind === 'wipe') return { along: 1, across: clamp01((k - g.k0) / (g.k1 - g.k0)), dissolve: 1 };
+  const on = k > g.k0 + 1e-6;
+  return { along: on ? 1 : 0, across: on ? 1 : 0, dissolve: clamp01((k - g.k0) / (g.k1 - g.k0)) };
+}
+
+// ---------------------------------------------------------------------------
+// Fitting a line to the column
+// ---------------------------------------------------------------------------
+
+/** Width of `s` set in `fam` at `wght` and `px`. The canvas measures; a test passes a fake. */
+export type Measure = (fam: CanvasFamily, wght: number, px: number, s: string) => number;
+
+/** §7.13's run metrics: `dp` is a square of 0.16 em advancing 1.35 × its side; symbols are 0.62 em mono after 0.08 em. */
+export function runsWidth(measure: Measure, runs: readonly DotoRun[], px: number): number {
   let w = 0;
   for (const run of runs) {
     if (run.t === 'dp') { w += 0.16 * px * 1.35; continue; }
-    if (run.t === 'mono') {
-      ctx.font = canvasFont('mono', 500, Math.round(0.62 * px));
-      w += 0.08 * px + ctx.measureText(run.s).width;
+    if (run.t === 'mono' || run.t === 'dash') {
+      w += 0.08 * px + measure('mono', 500, 0.62 * px, run.s);
       continue;
     }
-    ctx.font = canvasFont('doto', dotoWeight(px), px);
-    w += ctx.measureText(run.s).width;
+    w += measureDoto(measure, run.s, px);
   }
   return w;
 }
 
-/** A label in Martian Mono. §5.10: ink printed onto paper is `--r-print-ink`, never `--r-ink`. */
-function label(ctx: CanvasRenderingContext2D, s: string, x: number, y: number, px: number, weight = 500): number {
-  ctx.font = canvasFont('mono', weight, px);
-  ctx.fillText(s, x, y);
-  return ctx.measureText(s).width;
+/**
+ * The Doto weight of every printed numeral: `dotoWeight` of the size the print is READ at, not
+ * of the canvas size. A tape value's cap is 6–8 CSS px on screen at K6 (and a canvas px of
+ * ~80), and §5.10's ladder gives 850 below 32 px. At the canvas size's 760 the dot matrix
+ * minifies to a pale grey at the aerial; the measured K6 crop at kitA4's first pass read the
+ * labels and lost the values.
+ */
+export const PRINT_DOTO_WEIGHT = dotoWeight(8);
+
+/** Doto with §5.8's thin-space groups: the space is 0.28 em, not whatever the fallback face says. */
+function measureDoto(measure: Measure, s: string, px: number): number {
+  const parts = s.split(THIN_SPACE);
+  let w = 0;
+  parts.forEach((p, i) => {
+    if (i > 0) w += 0.28 * px;
+    if (p) w += measure('doto', PRINT_DOTO_WEIGHT, px, p);
+  });
+  return w;
 }
 
-/** §1.4: "dotted leaders double as lane dashes". */
-function leader(ctx: CanvasRenderingContext2D, x0: number, x1: number, y: number, px: number): void {
-  const r = Math.max(px * 0.045, 1);
-  const gap = r * 4.5;
-  ctx.beginPath();
-  for (let x = x0; x < x1; x += gap) ctx.arc(x, y - px * 0.18, r, 0, Math.PI * 2);
-  ctx.fill();
+export interface LineSpec {
+  label: string;
+  /** 500 for a key, 600 for a lone heading (SOL-PERP, LONG). */
+  weight: number;
+  /** Doto/mono runs, right-aligned; empty for a heading. */
+  runs: readonly DotoRun[];
 }
+
+export interface LineFit {
+  px: number;
+  /** One Martian Mono cell at `px` (the face is monospaced). */
+  cell: number;
+  labelW: number;
+  valueW: number;
+  /** The space between the label's last glyph and the value's first, px. */
+  gap: number;
+}
+
+/** The px at which `label · one cell · value` is exactly `width` px. Two passes: Doto's weight steps with size. */
+export function fitLine(measure: Measure, line: LineSpec, width: number): number {
+  let px = 100;
+  for (let pass = 0; pass < 3; pass += 1) {
+    const total = measure('mono', line.weight, px, line.label)
+      + (line.runs.length ? measure('mono', line.weight, px, '0') + runsWidth(measure, line.runs, px) : 0);
+    px = (px * width) / total;
+  }
+  return px;
+}
+
+/** The metrics of `line` set at `px` in a column `width` px wide, value flush right. */
+export function lineAt(measure: Measure, line: LineSpec, px: number, width: number): LineFit {
+  const labelW = measure('mono', line.weight, px, line.label);
+  const valueW = line.runs.length ? runsWidth(measure, line.runs, px) : 0;
+  return { px, cell: measure('mono', line.weight, px, '0'), labelW, valueW, gap: width - labelW - valueW };
+}
+
+/** A set of lines on ONE size: the largest at which every line keeps at least one cell. */
+export function fitShared(measure: Measure, lines: readonly LineSpec[], width: number): number {
+  return Math.min(...lines.map((l) => fitLine(measure, l, width)));
+}
+
+// ---------------------------------------------------------------------------
+// createPrintBlocks
+// ---------------------------------------------------------------------------
+
+/** One line's world placement, for `layout()`. Metres; z grows away from the printer. */
+export interface LineLayout {
+  row: string;
+  text: string;
+  /** Cap top and baseline along z (road) or y (hang). */
+  capTop: number;
+  baseline: number;
+  /** The ink's x extent. */
+  x0: number;
+  x1: number;
+  /** Font size, metres. */
+  em: number;
+  /** Space between label and value in Martian Mono cells (NaN for a line with no value). */
+  gapCells: number;
+  ink: Ink;
+}
+
+export interface PrintBlocksKit extends PrintBlocksProp {
+  /**
+   * The print front, in metres along the tape path. The SAME object the tape holds —
+   * `tape.uPrintFront === blocks.uPrintFront` — and IT CLAMPS ON WRITE to `[6.0, 24.5]`.
+   * Writing it re-clips the front rows.
+   */
+  readonly uPrintFront: { value: number };
+  /** The current reveal of a past-clamp block, 0..1. `i` selects the tick. */
+  revealOf(block: RevealBlock, i?: number): number;
+  /** DESIGN §9.3 mechanism 8. The print is the road's content and is never dropped. */
+  setLod(level: 0 | 1 | 2): void;
+  readonly triangles: number;
+  /** The draw calls this prop adds to the main pass: one. */
+  readonly decalDraws: number;
+  /** Every printed line's world placement, as last drawn (empty before the first draw). */
+  layout(): LineLayout[];
+  /** The atlas's size in px, for the texture budget. */
+  readonly atlasSize: { w: number; h: number };
+}
+
+export const createPrintBlocks: CreatePrintBlocks = (m, tape, s, d) => createPrintBlocksKit(m, tape, s, d);
 
 /** A 32-bit FNV-1a, so the barcode is a deterministic function of the memo it stands for. */
 function hash32(s: string): number {
@@ -242,98 +709,13 @@ function hash32(s: string): number {
   return h >>> 0;
 }
 
-// ---------------------------------------------------------------------------
-// Block plumbing
-// ---------------------------------------------------------------------------
-
-type BlockId = 'header' | 'b1' | 'b2' | 'note' | 'barcode' | 'imprint' | 'entry' | 'ticks' | 'result';
-
-interface Block {
-  id: BlockId;
-  /** The sub-index, for B2's five lines. */
-  row: number;
-  sheet: Sheet;
-  mesh: THREE.Mesh | THREE.InstancedMesh;
-  /** `null` for the five front-driven blocks: they share the tape's one front. */
-  own: { value: number } | null;
-  s0: number;
-  s1: number;
-  /** World metres this sheet covers, across the tape then along it. */
-  w: number;
-  l: number;
-  draw(sh: Sheet, d: IntroData, s: StoryValues): void;
+/** `{date} {time} UTC` from `IntroData.at`, which §5.8 types as an ISO 8601 UTC string. */
+function stampOf(iso: string): string {
+  const t = Date.parse(iso);
+  if (!Number.isFinite(t)) return '————-——-—— ——:—— UTC';
+  const z = new Date(t).toISOString();
+  return `${z.slice(0, 10)} ${z.slice(11, 16)} UTC`;
 }
-
-/** A road quad at y 0.03, with UVs oriented for a reader at z +inf looking −Z. */
-function roadQuad(x: number, w: number, z0: number, z1: number): THREE.BufferGeometry {
-  const hw = w / 2;
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute([
-    x - hw, DECAL_Y, z1, x + hw, DECAL_Y, z1, x + hw, DECAL_Y, z0, x - hw, DECAL_Y, z0,
-  ], 3));
-  g.setAttribute('normal', new THREE.Float32BufferAttribute([
-    0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0,
-  ], 3));
-  // Screen-right on the road is +X and screen-DOWN is +Z, so the canvas's top row (v 1) is
-  // the far edge. `CanvasTexture` flips Y, so v 1 is the canvas's first row.
-  g.setAttribute('uv', new THREE.Float32BufferAttribute([0, 0, 1, 0, 1, 1, 0, 1], 2));
-  g.setIndex([0, 1, 2, 0, 2, 3]);
-  g.computeBoundingSphere();
-  return g;
-}
-
-/** The header's quad: on the hanging face at z 0.9, upright in the x-y plane, facing +Z. */
-function hangQuad(w: number, y0: number, y1: number): THREE.BufferGeometry {
-  const hw = w / 2;
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute([
-    -hw, y0, DECAL_HANG_Z, hw, y0, DECAL_HANG_Z, hw, y1, DECAL_HANG_Z, -hw, y1, DECAL_HANG_Z,
-  ], 3));
-  g.setAttribute('normal', new THREE.Float32BufferAttribute([
-    0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1,
-  ], 3));
-  g.setAttribute('uv', new THREE.Float32BufferAttribute([0, 0, 1, 0, 1, 1, 0, 1], 2));
-  g.setIndex([0, 1, 2, 0, 2, 3]);
-  g.computeBoundingSphere();
-  return g;
-}
-
-function anchorAt(name: string, x: number, y: number, z: number): THREE.Object3D {
-  const o = new THREE.Object3D();
-  o.name = `blocks.${name}`;
-  o.position.set(x, y, z);
-  return o;
-}
-
-// ---------------------------------------------------------------------------
-// createPrintBlocks
-// ---------------------------------------------------------------------------
-
-export interface PrintBlocksKit extends PrintBlocksProp {
-  /**
-   * The print front, in metres along the tape path. The SAME object the tape and every
-   * front-driven decal material hold, so one write through either prop moves all of them —
-   * `tape.uPrintFront === blocks.uPrintFront` is `true`, and the line in `createPrintBlocksKit`
-   * that re-points the tape's property is what makes that so.
-   *
-   * IT CLAMPS ON WRITE, to `[6.0, 24.5]`. DESIGN §1.4's clamp is an invariant of the
-   * mechanism, not a convention for consumers to keep, and the five past-clamp blocks have
-   * `setReveal`. So READING this back after a tween cannot fail — the setter has already
-   * clamped — and BUILD-PLAN §5's accept was re-pointed on 12-03 to WRITE PAST IT instead:
-   * assign 99 and read 24.5. The other half that can fail is `setReveal('entry', k)` moving
-   * its own block while the front reads 24.5 at both T values.
-   */
-  readonly uPrintFront: { value: number };
-  /** The current reveal of a past-clamp block, 0..1. `i` selects the tick. */
-  revealOf(block: RevealBlock, i?: number): number;
-  /** DESIGN §9.3 mechanism 8: at L2 the print decals stop updating. */
-  setLod(level: 0 | 1 | 2): void;
-  readonly triangles: number;
-  /** The decal draw calls this prop adds to the main pass. */
-  readonly decalDraws: number;
-}
-
-export const createPrintBlocks: CreatePrintBlocks = (m, tape, s, d) => createPrintBlocksKit(m, tape, s, d);
 
 export function createPrintBlocksKit(
   m: Mats,
@@ -345,36 +727,23 @@ export function createPrintBlocksKit(
   root.name = 'blocks';
 
   let live: IntroData = data;
-  let lod: 0 | 1 | 2 = 0;
 
-  /**
-   * §1.4's clamp, enforced where it cannot be bypassed.
-   *
-   * `tape.ts` publishes a plain `{ value }` so the tape module has no opinion about §1.4, and
-   * the block set — which owns §1.4 — wraps it in an accessor that clamps on write.
-   *
-   * THE TAPE'S PROPERTY IS THEN RE-POINTED AT THAT ACCESSOR, with `defineProperty` rather than
-   * by writing through it. This matters and it was wrong until 12-03: `types.ts:311` declares
-   * `uPrintFront` on **TapeProp** and not on `PrintBlocksProp`, so a §4-conforming consumer
-   * reaches it as `tape.uPrintFront` — and `tape.uPrintFront.value = x` assigns into the plain
-   * object `tape.ts` published, which nothing reads, while the live accessor is a local only
-   * `blocks` receives. The road printed nothing. There is now exactly ONE object:
-   * `tape.uPrintFront === blocks.uPrintFront` is `true`, and a write through either reaches
-   * every print decal and takes the clamp.
-   *
-   * The descriptor keeps the attributes the object literal in `tape.ts` gave the property
-   * (writable, enumerable, configurable), so this replaces the property's VALUE and changes
-   * nothing else about the prop's shape. Nothing in `tape.ts` captures the old object — the
-   * tape's own mesh material has no decal — so the plain `{ value }` is unreachable after this
-   * line and the two props cannot drift apart.
-   */
-  const frontCell = { v: PRINT_FRONT_START };
+  // ---- the clamped front, shared with the tape (see kitA2's note: ONE object) --------------
+  const state: GateState & { reveals: Record<RevealBlock, number>; ticks: number[] } = {
+    front: PRINT_FRONT_START,
+    reveals: { imprint: 0, entry: 0, ticks: 0, result: 0 },
+    ticks: new Array<number>(TICK_COUNT).fill(0),
+  };
+  let refresh: () => void = () => {};
   const uPrintFront = {
-    get value(): number { return frontCell.v; },
+    get value(): number { return state.front; },
     set value(n: number) {
-      frontCell.v = Number.isFinite(n)
+      const v = Number.isFinite(n)
         ? Math.min(Math.max(n, PRINT_FRONT_START), PRINT_FRONT_CLAMP)
         : PRINT_FRONT_START;
+      if (v === state.front) return;
+      state.front = v;
+      refresh();
     },
   };
   Object.defineProperty(tape, 'uPrintFront', {
@@ -384,436 +753,547 @@ export function createPrintBlocksKit(
     configurable: true,
   });
 
-  const reveals: Record<RevealBlock, number> = { imprint: 0, entry: 0, ticks: 0, result: 0 };
-  const tickReveals = new Array<number>(TICK_COUNT).fill(0);
-  const blocks: Block[] = [];
-
-  // ---- the drawing routines, one per §1.4 table row ------------------------------------
-  const clear = (sh: Sheet) => {
-    sh.ctx.setTransform(1, 0, 0, 1, 0, 0);
-    sh.ctx.clearRect(0, 0, sh.canvas.width, sh.canvas.height);
-    sh.ctx.fillStyle = PRINT_INK;
-    sh.ctx.textBaseline = 'alphabetic';
-    sh.ctx.textAlign = 'left';
+  // ---- the atlas -----------------------------------------------------------------------------
+  const rows = rowSpecs();
+  const pack = packAtlas(atlasItems(rows));
+  const canvas = document.createElement('canvas');
+  canvas.width = ATLAS_W;
+  canvas.height = pack.height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('printBlocks: no 2d context for the atlas');
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.name = 'blocks.atlas';
+  // The channels are ink SELECTORS, not colour: no sRGB decode, so 1.0 stays 1.0 down the mips.
+  tex.colorSpace = THREE.NoColorSpace;
+  tex.anisotropy = 8;
+  const H = pack.height;
+  const uvRect = (key: string) => {
+    const r = pack.rects[key];
+    // CanvasTexture flips Y: v 1 is the canvas's first row.
+    return { u0: r.x / ATLAS_W, u1: (r.x + r.w) / ATLAS_W, vTop: 1 - r.y / H, vBot: 1 - (r.y + r.h) / H };
   };
 
-  /** `{date} {time} UTC` from `IntroData.at`, which §5.8 types as an ISO 8601 UTC string. */
-  const stamp = (iso: string): string => {
-    const t = Date.parse(iso);
-    if (!Number.isFinite(t)) return '————-——-—— ——:—— UTC';
-    const z = new Date(t).toISOString();
-    return `${z.slice(0, 10)} ${z.slice(11, 16)} UTC`;
+  // ---- drawing --------------------------------------------------------------------------------
+  const measure: Measure = (fam, wght, px, s) => {
+    ctx.font = canvasFont(fam, wght, px);
+    return ctx.measureText(s).width;
   };
+  const lines: LineLayout[] = [];
 
-  const drawHeader = (sh: Sheet) => {
-    clear(sh);
-    const { ctx, canvas } = sh;
-    const px = Math.round(canvas.width * 0.14);
-    // `RECEIPTS` across the top of the hanging face, a dashed rule, then `TRADE CALL`.
-    ctx.textAlign = 'center';
-    label(ctx, 'RECEIPTS', canvas.width / 2, canvas.height * 0.3, px, 600);
-    ctx.textAlign = 'left';
-    const y = canvas.height * 0.45;
+  /** Run `fn` in row `id`'s cell, px from the cell's top-left, clipped to the cell. */
+  const inCell = (art: string, fn: (w: number, h: number) => void) => {
+    const r = pack.rects[art];
     ctx.save();
-    ctx.strokeStyle = PRINT_INK;
-    ctx.lineWidth = Math.max(canvas.height * 0.012, 1);
-    ctx.setLineDash([canvas.width * 0.035, canvas.width * 0.025]);
+    ctx.translate(r.x, r.y);
     ctx.beginPath();
-    ctx.moveTo(canvas.width * 0.08, y);
-    ctx.lineTo(canvas.width * 0.92, y);
-    ctx.stroke();
-    ctx.restore();
-    ctx.textAlign = 'center';
-    label(ctx, 'TRADE CALL', canvas.width / 2, canvas.height * 0.68, Math.round(px * 0.72), 500);
+    ctx.rect(0, 0, r.w, r.h);
+    ctx.clip();
+    ctx.fillStyle = SEL.print;
+    ctx.strokeStyle = SEL.print;
+    ctx.textBaseline = 'alphabetic';
     ctx.textAlign = 'left';
+    fn(r.w, r.h);
+    ctx.restore();
   };
 
-  const drawB1 = (sh: Sheet, dd: IntroData) => {
-    clear(sh);
-    const { ctx, canvas } = sh;
-    const px = Math.round(canvas.height * 0.26);
-    label(ctx, 'CALLER 8xQm…3fRa', canvas.width * 0.06, canvas.height * 0.44, px, 600);
-    label(ctx, stamp(dd.at), canvas.width * 0.06, canvas.height * 0.84, Math.round(px * 0.8));
+  const rowById = new Map(rows.map((r) => [r.id, r]));
+  /** Record a drawn line in world metres. `y` px are from the cell's top. */
+  const record = (rowId: string, text: string, capTopPx: number, basePx: number, x0Px: number, x1Px: number,
+    px: number, gapCells: number, ink: Ink) => {
+    const r = rowById.get(rowId)!;
+    const toA = (p: number) => (r.face === 'hang' ? r.a1 - p / r.ppm : r.a0 + p / r.ppm);
+    lines.push({
+      row: rowId, text, capTop: toA(capTopPx), baseline: toA(basePx),
+      x0: r.x0 + x0Px / r.ppm, x1: r.x0 + x1Px / r.ppm, em: px / r.ppm, gapCells, ink,
+    });
   };
 
-  /** One of B2's five lines. §1.4: `SOL-PERP` / `LONG` / `TARGET {tp}` / `STOP {sl}` / `HORIZON 24H`. */
-  const drawB2Row = (row: number) => (sh: Sheet, _dd: IntroData, st: StoryValues) => {
-    void _dd;
-    clear(sh);
-    const { ctx, canvas } = sh;
-    // Cap 1.1 m of a 2.0 m row: the cap height is measured ALONG the tape, which is the
-    // canvas's height, so the font size is that fraction of it.
-    const px = Math.round(canvas.height * (B2_CAP / B2_PITCH) * 0.92);
-    const y = Math.round(canvas.height * 0.78);
-    const x0 = Math.round(canvas.width * 0.05);
-    const xEnd = Math.round(canvas.width * 0.95);
-    if (row === 0) { label(ctx, 'SOL-PERP', x0, y, px, 600); return; }
-    if (row === 1) { label(ctx, 'LONG', x0, y, px, 600); return; }
-    if (row === 4) { label(ctx, 'HORIZON 24H', x0, y, px, 500); return; }
-    const key = row === 2 ? 'TARGET' : 'STOP';
-    const value = row === 2 ? st.tp : st.sl;
-    const runs = splitDotoNum(value, { frac: 2 });
-    const kw = label(ctx, key, x0, y, px, 500);
-    const vw = runsWidth(ctx, runs, px);
-    leader(ctx, x0 + kw + px * 0.4, xEnd - vw - px * 0.3, y, px);
-    drawRuns(ctx, runs, xEnd - vw, y, px);
+  /** Cap height of the mono face and of Doto's figures at `px`, the taller of the two. */
+  const capOf = (px: number, weight: number) => {
+    ctx.font = canvasFont('mono', weight, px);
+    const a = ctx.measureText('H').actualBoundingBoxAscent;
+    ctx.font = canvasFont('doto', PRINT_DOTO_WEIGHT, px);
+    const b = ctx.measureText('8').actualBoundingBoxAscent;
+    return Math.max(a || 0.72 * px, b || 0.72 * px);
   };
 
-  const drawNote = (sh: Sheet) => {
-    clear(sh);
-    const { ctx, canvas } = sh;
-    const px = Math.round(canvas.height * 0.5);
-    // §1.4: the note is italic. §5.10: Newsreader is the only canvas family with an italic,
-    // and the style slot must come FIRST in the shorthand or `ctx.font` rejects the string.
+  /** Draw runs at `px` from x, baseline y. §5.10/§7.13: no raw Doto `.` or `%` ever reaches the canvas. */
+  const drawRuns = (runs: readonly DotoRun[], x0: number, y: number, px: number): number => {
+    let x = x0;
+    for (const run of runs) {
+      if (run.t === 'dp') {
+        const side = 0.16 * px;
+        ctx.fillRect(x, y - side, side, side);
+        x += side * 1.35;
+        continue;
+      }
+      if (run.t === 'mono' || run.t === 'dash') {
+        ctx.font = canvasFont('mono', 500, 0.62 * px);
+        x += 0.08 * px;
+        ctx.fillText(run.s, x, y);
+        x += ctx.measureText(run.s).width;
+        continue;
+      }
+      ctx.font = canvasFont('doto', PRINT_DOTO_WEIGHT, px);
+      run.s.split(THIN_SPACE).forEach((part, i) => {
+        if (i > 0) x += 0.28 * px;
+        if (!part) return;
+        ctx.fillText(part, x, y);
+        x += ctx.measureText(part).width;
+      });
+    }
+    return x - x0;
+  };
+
+  /** §1.4: "dotted leaders double as lane dashes". */
+  const leader = (x0: number, x1: number, y: number, px: number) => {
+    const r = Math.max(px * 0.045, 1);
+    const pitch = r * 4.5;
+    ctx.beginPath();
+    for (let x = x0 + r; x <= x1 - r; x += pitch) {
+      ctx.moveTo(x + r, y - px * 0.18);
+      ctx.arc(x, y - px * 0.18, r, 0, Math.PI * 2);
+    }
+    ctx.fill();
+  };
+
+  /**
+   * One label/value line across the whole cell: label flush left, value flush right, the
+   * baseline placed so the cap is centred in the cell. Leaders fill a gap of two cells or more.
+   */
+  const ruledLine = (rowId: string, line: LineSpec, px: number, ink: Ink = 'print') => {
+    const r = rowById.get(rowId)!;
+    inCell(r.art, (w, h) => {
+      ctx.fillStyle = SEL[ink];
+      const fit = lineAt(measure, line, px, w);
+      const cap = capOf(px, line.weight);
+      const base = (h + cap) / 2;
+      ctx.font = canvasFont('mono', line.weight, px);
+      ctx.fillText(line.label, 0, base);
+      if (line.runs.length) {
+        const xv = w - fit.valueW;
+        if (fit.gap >= 2 * fit.cell) leader(fit.labelW + 0.5 * fit.cell, xv - 0.5 * fit.cell, base, px);
+        drawRuns(line.runs, xv, base, px);
+      }
+      const x1 = line.runs.length ? w : fit.labelW;
+      record(rowId, line.label + (line.runs.length ? ` ${line.runs.map((q) => (q.t === 'dp' ? '.' : q.s)).join('')}` : ''),
+        base - cap, base, 0, x1, px, line.runs.length ? fit.gap / fit.cell : NaN, ink);
+    });
+  };
+
+  /** Knock speckle out of the current cell's alpha, so the ink reads as a rubber stamp's. */
+  const speckle = (w: number, h: number, seed: number, ppm: number, density = 1) => {
+    let s = seed >>> 0;
+    const rnd = () => { s = (Math.imul(s, 1664525) + 1013904223) >>> 0; return s / 0x100000000; };
+    ctx.save();
+    ctx.globalCompositeOperation = 'destination-out';
+    const n = Math.round(((w * h) / 160) * density);
+    const rMax = Math.max(ppm * 0.022, 1.2);
+    for (let i = 0; i < n; i += 1) {
+      ctx.globalAlpha = 0.35 + rnd() * 0.5;
+      ctx.beginPath();
+      ctx.arc(rnd() * w, rnd() * h, 0.5 + rnd() * rMax, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  };
+
+  /** `RECEIPTS` · dashed rule · `TRADE CALL`, at the world positions the 6 × 6 m sheet drew them. */
+  const drawHeader = () => inCell('header', (w) => {
+    const ppm = w / 6;
+    const yPx = (y: number) => (HEADER_Y1 - y) * ppm;
+    ctx.textAlign = 'center';
+    ctx.font = canvasFont('mono', 600, 0.84 * ppm);
+    ctx.fillText('RECEIPTS', w / 2, yPx(7.2));
+    ctx.lineWidth = 0.072 * ppm;
+    ctx.setLineDash([0.21 * ppm, 0.15 * ppm]);
+    ctx.beginPath();
+    ctx.moveTo(w * 0.08, yPx(6.3));
+    ctx.lineTo(w * 0.92, yPx(6.3));
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.font = canvasFont('mono', 500, 0.605 * ppm);
+    ctx.fillText('TRADE CALL', w / 2, yPx(4.92));
+  });
+
+  /**
+   * A printed perforation: the DOM's `.perf` (a dashed rule with a punched, ringed hole every
+   * period, the hole a shade of paper-lo) at world scale — ERRATA 04:41's score line on the tape,
+   * sized by `PERF` so it RESOLVES where the art pass grades it (see there).
+   */
+  const drawPerf = () => inCell('perf', (w, h) => {
+    const ppm = w / PRINT_W;
+    const y = h / 2;
+    const ringR = (PERF.ringD - PERF.ringW) / 2;
+    // The dashes, between the rings, butt-capped (the DOM's rule is a square-ended gradient).
+    ctx.globalAlpha = PERF.ruleCov;
+    ctx.lineWidth = PERF.stroke * ppm;
+    ctx.lineCap = 'butt';
+    ctx.beginPath();
+    for (let k = 0; k < PERF.periods; k += 1) {
+      const xa = (PERF.x0 + k * PERF.pitch + PERF.gap / 2) * ppm;
+      const xb = (PERF.x0 + (k + 1) * PERF.pitch - PERF.gap / 2) * ppm;
+      ctx.moveTo(xa, y);
+      ctx.lineTo(xb, y);
+    }
+    ctx.stroke();
+    // The holes: a paper-lo disc ringed in ink, one on every period boundary, both ends included.
+    for (let k = 0; k <= PERF.periods; k += 1) {
+      const x = (PERF.x0 + k * PERF.pitch) * ppm;
+      ctx.globalAlpha = PERF.holeCov;
+      ctx.beginPath();
+      ctx.arc(x, y, ringR * ppm, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.globalAlpha = 1;
+      ctx.lineWidth = PERF.ringW * ppm;
+      ctx.beginPath();
+      ctx.arc(x, y, ringR * ppm, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+  });
+
+  const drawB1 = (dd: IntroData) => {
+    // CALLER and its key on one ruled line (one cell apart at the fitted size); the date line
+    // on the same size beneath it. The size is the larger that fits both lines in the column.
+    const key = '8xQm…3fRa';
+    const when = stampOf(dd.at);
+    const w = pack.rects['b1.0'].w;
+    const px = Math.min(
+      (w / (measure('mono', 600, 100, 'CALLER0') + measure('mono', 500, 100, key))) * 100,
+      (w / measure('mono', 500, 100, when)) * 100,
+    );
+    inCell('b1.0', (cw, ch) => {
+      const cap = capOf(px, 600);
+      const base = (ch + cap) / 2;
+      ctx.font = canvasFont('mono', 600, px);
+      ctx.fillText('CALLER', 0, base);
+      const lw = ctx.measureText('CALLER').width;
+      ctx.font = canvasFont('mono', 500, px);
+      const kw = ctx.measureText(key).width;
+      ctx.fillText(key, cw - kw, base);
+      record('b1.0', `CALLER ${key}`, base - cap, base, 0, cw, px, (cw - lw - kw) / measure('mono', 500, px, '0'), 'print');
+    });
+    inCell('b1.1', (_cw, ch) => {
+      const cap = capOf(px, 500);
+      const base = (ch + cap) / 2;
+      ctx.font = canvasFont('mono', 500, px);
+      ctx.fillText(when, 0, base);
+      record('b1.1', when, base - cap, base, 0, ctx.measureText(when).width, px, NaN, 'print');
+    });
+  };
+
+  /** B2's five lines on one size, fitted so the widest keeps exactly one cell. */
+  const b2Lines = (st: StoryValues): LineSpec[] => [
+    { label: 'SOL-PERP', weight: 600, runs: [] },
+    { label: 'LONG', weight: 600, runs: [] },
+    { label: 'TARGET', weight: 500, runs: splitDotoNum(st.tp, { frac: 2 }) },
+    { label: 'STOP', weight: 500, runs: splitDotoNum(st.sl, { frac: 2 }) },
+    { label: 'HORIZON', weight: 500, runs: [{ t: 'mono', s: '24H' }] },
+  ];
+
+  const drawB2 = (st: StoryValues) => {
+    const ls = b2Lines(st);
+    const w = pack.rects['b2.0'].w;
+    // Only the label/value lines set the size; a lone heading is narrower by construction.
+    const px = fitShared(measure, ls.filter((l) => l.runs.length > 0), w);
+    ls.forEach((l, i) => ruledLine(`b2.${i}`, l, px));
+  };
+
+  const drawNote = () => inCell('note', (w, h) => {
+    const ppm = w / PRINT_W;
+    const px = 0.95 * ppm;
+    // §1.4: italic. Newsreader is the only canvas family with one, and the style slot comes first.
     ctx.font = canvasFont('news', 400, px, 'italic');
-    ctx.fillText('“breakout retest”', Math.round(canvas.width * 0.06), Math.round(canvas.height * 0.68));
-  };
+    const s = '“breakout retest”';
+    const base = h * 0.72;
+    ctx.fillText(s, 0, base);
+    record('note', s, base - 0.7 * px, base, 0, ctx.measureText(s).width, px, NaN, 'print');
+  });
 
-  const drawBarcode = (sh: Sheet, dd: IntroData, st: StoryValues) => {
-    clear(sh);
-    const { ctx, canvas } = sh;
-    // §2.6's memo is what the signature actually carries; the bars stand for its hash, so the
-    // barcode is a deterministic function of the call rather than decoration.
+  const drawBarcode = (dd: IntroData, st: StoryValues) => inCell('barcode', (w, h) => {
+    // §2.6's memo is what the signature carries; the bars stand for its hash.
     const memo = `RCPT1 {"m":"SOL","d":"long","tp":${st.tp},"sl":${st.sl},"h":86400,"n":"breakout retest"}|${dd.slot}`;
-    let h = hash32(memo);
-    const quiet = canvas.width * 0.06;
-    const y0 = Math.round(canvas.height * 0.1);
-    const y1 = Math.round(canvas.height * 0.76);
-    const unit = Math.max((canvas.width - 2 * quiet) / 180, 1);
-    let x = quiet;
+    let hh = hash32(memo);
+    const y0 = Math.round(h * 0.04);
+    const y1 = Math.round(h * 0.74);
+    const unit = Math.max(w / 180, 1);
+    let x = 0;
     let bar = true;
-    // Code-128-style: modules of 1–4 units, bars and spaces alternating, with the thin bars
-    // §1.4 asks for. Guard patterns top and tail it.
     const guard = [2, 1, 1, 4, 1, 2];
     const emit = (mods: number, ink: boolean) => {
-      const w = mods * unit;
-      if (ink && x + w <= canvas.width - quiet) ctx.fillRect(Math.round(x), y0, Math.max(Math.round(w), 1), y1 - y0);
-      x += w;
+      const bw = mods * unit;
+      if (ink && x + bw <= w) ctx.fillRect(Math.round(x), y0, Math.max(Math.round(bw), 1), y1 - y0);
+      x += bw;
     };
     guard.forEach((mods, i) => emit(mods, i % 2 === 0));
-    while (x < canvas.width - quiet - 10 * unit) {
-      const mods = 1 + (h & 3);
-      h = Math.imul(h, 0x01000193) >>> 0;
+    while (x < w - 10 * unit) {
+      const mods = 1 + (hh & 3);
+      hh = Math.imul(hh, 0x01000193) >>> 0;
       emit(mods, bar);
       bar = !bar;
     }
     guard.forEach((mods, i) => emit(mods, i % 2 === 0));
-    // The human-readable line under the bars, in Martian Mono.
-    label(ctx, memo.slice(0, 18).toUpperCase(), quiet, canvas.height * 0.96, Math.round(canvas.height * 0.1));
-  };
+    const px = h * 0.13;
+    ctx.font = canvasFont('mono', 500, px);
+    ctx.fillText(memo.slice(0, 18).toUpperCase(), 0, h * 0.95);
+  });
 
-  const drawImprint = (sh: Sheet, dd: IntroData) => {
-    clear(sh);
-    const { ctx, canvas } = sh;
-    const px = Math.round(canvas.height * 0.4);
-    const y = Math.round(canvas.height * 0.62);
-    let x = Math.round(canvas.width * 0.08);
-    x += label(ctx, 'ON RECORD', x, y, px, 600);
-    x += label(ctx, ' · SLOT ', x, y, Math.round(px * 0.8));
-    // §5.8: slot 0 is UNKNOWN and prints as em dashes, never as a silently wrong 0. The
-    // sentinel is mapped HERE, by the consumer, exactly as the DotoNum contract says.
-    if (dd.slot > 0) {
-      drawRuns(ctx, splitDotoNum(dd.slot, { group: true, frac: 0 }), x, y, px);
-    } else {
-      label(ctx, ABSENT_SLOT, x, y, Math.round(px * 0.8));
-    }
-    // §1.4: "speckled". Baked into the canvas's alpha, because the shipped decal path has no
-    // threshold uniform to dissolve with — see the header.
-    speckle(ctx, canvas, 0x4f1d);
-  };
+  /**
+   * The stamp's imprint, in world violet: `SLOT {slot}` in a speckled double-rule frame, a
+   * degree off square because a hand stamped it. 'ON RECORD' is dropped (ERRATA 01:11).
+   */
+  const drawImprint = (dd: IntroData) => inCell('imprint', (w, h) => {
+    const ppm = w / PRINT_W;
+    ctx.fillStyle = SEL.violet;
+    ctx.strokeStyle = SEL.violet;
+    ctx.translate(w / 2, h / 2);
+    ctx.rotate((-0.8 * Math.PI) / 180);
+    ctx.translate(-w / 2, -h / 2);
+    const rr = (inset: number, lw: number, rad: number) => {
+      ctx.lineWidth = lw;
+      ctx.beginPath();
+      ctx.roundRect(inset, inset, w - 2 * inset, h - 2 * inset, rad);
+      ctx.stroke();
+    };
+    rr(0.12 * ppm, 0.11 * ppm, 0.06 * ppm);
+    rr(0.29 * ppm, 0.045 * ppm, 0.03 * ppm);
+    const pad = 0.55 * ppm;
+    const inner = w - 2 * pad;
+    const runs: DotoRun[] = dd.slot > 0
+      ? splitDotoNum(dd.slot, { group: true, frac: 0, sep: THIN_SPACE })
+      : [{ t: 'dash', s: ABSENT_SLOT }];
+    const line: LineSpec = { label: 'SLOT', weight: 600, runs };
+    const px = Math.min(fitLine(measure, line, inner), 0.95 * ppm);
+    const fit = lineAt(measure, line, px, inner);
+    const cap = capOf(px, 600);
+    const base = (h + cap) / 2;
+    ctx.font = canvasFont('mono', 600, px);
+    ctx.fillText('SLOT', pad, base);
+    drawRuns(runs, pad + inner - fit.valueW, base, px);
+    record('imprint', `SLOT ${dd.slot > 0 ? dd.slot : ABSENT_SLOT}`, base - cap, base, pad, pad + inner,
+      px, fit.gap / fit.cell, 'violet');
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    const r = pack.rects.imprint;
+    ctx.translate(r.x, r.y);
+    speckle(w, h, 0x4f1d, ppm, 0.7);
+  });
 
-  const drawEntry = (sh: Sheet, dd: IntroData) => {
-    clear(sh);
-    const { ctx, canvas } = sh;
-    const px = Math.round(canvas.height * 0.52);
-    const y = Math.round(canvas.height * 0.68);
-    let x = Math.round(canvas.width * 0.06);
-    x += label(ctx, 'ENTRY ', x, y, px, 600);
-    x += drawRuns(ctx, splitDotoNum(dd.solMark, { frac: 2 }), x, y, px);
-    label(ctx, ' · PHOENIX MARK', x, y, Math.round(px * 0.72));
+  const entryLine = (st: StoryValues): LineSpec => ({
+    label: 'ENTRY', weight: 500, runs: splitDotoNum(st.entry, { frac: 2 }),
+  });
+  const resultLine = (st: StoryValues): LineSpec => ({
+    label: 'RESULT', weight: 500, runs: splitDotoNum(st.ret, { pct: true, unit: '%', sign: 'always' }),
+  });
+
+  /** Tick i: `candles[5i].t`, a mono time (no clock grammar in Doto), on the margin. */
+  const drawTicks = (st: StoryValues) => {
+    tickLabels(st).forEach((t, i) => inCell(`tick.${i}`, (w, h) => {
+      const ppm = w / TICK_W;
+      const x0 = (TICK_X - TICK_X0) * ppm;
+      const room = (TICK_W - (TICK_X - TICK_X0) - 0.2) * ppm;
+      let px = TICK_FONT_M * ppm;
+      const wide = measure('mono', 500, px, t);
+      if (wide > room) px = (px * room) / wide;
+      const cap = capOf(px, 500);
+      const base = (h + cap) / 2;
+      ctx.font = canvasFont('mono', 500, px);
+      ctx.fillText(t, x0, base);
+      record(`tick.${i}`, t, base - cap, base, x0, x0 + ctx.measureText(t).width, px, NaN, 'print');
+    }));
   };
 
   /**
-   * The eight tick labels, one atlas cell each (`TICK_COLS` × `TICK_ROWS` on 1024 × 256).
-   *
-   * Tick i prints `candles[5i].t`, the candle it stands beside. Until kitA3 one shared canvas
-   * drew `candles[0].t` and the instanced quad repeated it, so the K6 aerial read `23:20`
-   * eight times down a 40-minute series.
-   *
-   * §5.10 puts `:` in Martian Mono, and `splitDotoNum` has no clock grammar —
-   * `splitDotoNum('12:34')` throws by design — so a time label is a mono string, not a Doto
-   * numeral. Everything outside the glyphs stays `clearRect` transparent.
-   *
-   * A cell is 256 × 128 px for 2.4 × 0.9 m, so its texels are not square (106.7 px/m across,
-   * 142.2 along). The labels are set in along-tape pixels and squeezed across by the ratio,
-   * so the glyphs keep their proportions on the road.
+   * §4's round stamp, in outcome GREEN (ERRATA 01:11): a double ring, `TARGET` over `HIT` in the
+   * stencil face, speckled, at −8° — DESIGN §7.12's default stamp angle.
    */
-  const drawTicks = (sh: Sheet, _dd: IntroData, st: StoryValues) => {
-    void _dd;
-    clear(sh);
-    const { ctx, canvas } = sh;
-    const cw = canvas.width / TICK_COLS;
-    const ch = canvas.height / TICK_ROWS;
-    const ppmX = cw / TICK_W;
-    const ppmZ = ch / TICK_L;
-    const x0 = (TICK_X - TICK_X0) * ppmZ;          // the margin, in along-tape px
-    const room = (TICK_W - (TICK_X - TICK_X0) - 0.2) * ppmZ;
-    const base = Math.round(ch * 0.76);
-    tickLabels(st).forEach((t, i) => {
-      const c = i % TICK_COLS;
-      const r = Math.floor(i / TICK_COLS);
-      ctx.setTransform(ppmX / ppmZ, 0, 0, 1, c * cw, r * ch);
-      let px = Math.round(TICK_FONT_M * ppmZ);
-      ctx.font = canvasFont('mono', 500, px);
-      const wide = ctx.measureText(t).width;
-      if (wide > room) px = Math.floor((px * room) / wide);
-      label(ctx, t, x0, base, px);
-    });
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-  };
-
-  const drawResult = (sh: Sheet, _dd: IntroData, st: StoryValues) => {
-    void _dd;
-    clear(sh);
-    const { ctx, canvas } = sh;
-    const px = Math.round(canvas.height * 0.17);
-    const y = Math.round(canvas.height * 0.3);
-    let x = Math.round(canvas.width * 0.06);
-    x += label(ctx, 'TARGET HIT  ', x, y, px, 600);
-    drawRuns(ctx, splitDotoNum(st.ret, { pct: true, unit: '%', sign: 'always' }), x, y, px);
-    const y2 = Math.round(canvas.height * 0.5);
-    let x2 = Math.round(canvas.width * 0.06);
-    x2 += label(ctx, 'FIRST TOUCH ', x2, y2, Math.round(px * 0.74));
-    x2 += label(ctx, st.t31, x2, y2, Math.round(px * 0.74));
-    x2 += label(ctx, ' · HIGH ', x2, y2, Math.round(px * 0.74));
-    drawRuns(ctx, splitDotoNum(st.h31, { frac: 2 }), x2, y2, Math.round(px * 0.74));
-    // §4's green round stamp. Drawn in printInk, not candle green: `mat`'s decal path writes
-    // one hard-coded ink. REQUESTS carries the ask for a `uDecalInk`.
-    const r = Math.round(canvas.height * 0.19);
-    const cx = Math.round(canvas.width * 0.5);
-    const cy = Math.round(canvas.height * 0.78);
-    ctx.save();
-    ctx.strokeStyle = PRINT_INK;
-    ctx.lineWidth = Math.max(canvas.height * 0.014, 1.5);
+  const drawStamp = () => inCell('result.1', (w, h) => {
+    const ppm = w / (2 * STAMP_R + 0.1);
+    const cx = w / 2;
+    const cy = h / 2;
+    ctx.fillStyle = SEL.green;
+    ctx.strokeStyle = SEL.green;
+    ctx.translate(cx, cy);
+    ctx.rotate((-8 * Math.PI) / 180);
+    const R = STAMP_R * ppm;
+    ctx.lineWidth = 0.16 * ppm;
     ctx.beginPath();
-    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.arc(0, 0, R - 0.08 * ppm, 0, Math.PI * 2);
     ctx.stroke();
+    ctx.lineWidth = 0.06 * ppm;
     ctx.beginPath();
-    ctx.arc(cx, cy, r * 0.86, 0, Math.PI * 2);
+    ctx.arc(0, 0, R * 0.83, 0, Math.PI * 2);
     ctx.stroke();
-    ctx.restore();
+    // The two words share one size: the larger of the two fits the inner ring's chord.
+    const chord = 2 * Math.sqrt((R * 0.84) ** 2 - (0.42 * R) ** 2) * 0.9;
+    const px = Math.min(chord / (measure('stencil', 800, 100, 'TARGET') / 100), 0.62 * R);
     ctx.textAlign = 'center';
-    label(ctx, 'TARGET', cx, cy - r * 0.08, Math.round(r * 0.34), 600);
-    label(ctx, 'HIT', cx, cy + r * 0.42, Math.round(r * 0.34), 600);
-    ctx.textAlign = 'left';
-  };
-
-  /** Knock holes in a drawn canvas's alpha, so the ink reads as a rubber stamp's. */
-  function speckle(ctx: CanvasRenderingContext2D, canvas: HTMLCanvasElement, seed: number): void {
-    let h = seed >>> 0;
-    const rnd = () => { h = (Math.imul(h, 1664525) + 1013904223) >>> 0; return h / 0x100000000; };
-    ctx.save();
-    ctx.globalCompositeOperation = 'destination-out';
-    const n = Math.round((canvas.width * canvas.height) / 220);
-    for (let i = 0; i < n; i += 1) {
-      const r = 0.6 + rnd() * 2.2;
-      ctx.globalAlpha = 0.35 + rnd() * 0.45;
+    ctx.font = canvasFont('stencil', 800, px);
+    const cap = ctx.measureText('T').actualBoundingBoxAscent || 0.7 * px;
+    ctx.fillText('TARGET', 0, -0.08 * R);
+    ctx.fillText('HIT', 0, -0.08 * R + cap + 0.2 * R);
+    // A rule between the words, and two stars on the ring's waist.
+    ctx.lineWidth = 0.03 * ppm;
+    ctx.beginPath();
+    ctx.moveTo(-0.45 * R, -0.08 * R + 0.1 * R);
+    ctx.lineTo(0.45 * R, -0.08 * R + 0.1 * R);
+    ctx.stroke();
+    for (const sx of [-0.62, 0.62]) {
       ctx.beginPath();
-      ctx.arc(rnd() * canvas.width, rnd() * canvas.height, r, 0, Math.PI * 2);
+      ctx.arc(sx * R, -0.08 * R + 0.1 * R, 0.05 * ppm, 0, Math.PI * 2);
       ctx.fill();
     }
+    ctx.textAlign = 'left';
+    record('result.1', 'TARGET HIT', cy - 0.08 * R - cap, cy - 0.08 * R, cx - chord / 2, cx + chord / 2, px, NaN, 'green');
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    const r = pack.rects['result.1'];
+    ctx.translate(r.x, r.y);
+    // Round the cell's corners out, then speckle what is left.
+    ctx.save();
+    ctx.globalCompositeOperation = 'destination-in';
+    ctx.beginPath();
+    ctx.arc(cx, cy, R, 0, Math.PI * 2);
+    ctx.fill();
     ctx.restore();
-  }
+    speckle(w, h, 0x2f7f, ppm, 0.6);
+  });
 
-  // ---- build the blocks ------------------------------------------------------------------
-  const add = (
-    id: BlockId,
-    row: number,
-    geo: THREE.BufferGeometry,
-    w: number,
-    l: number,
-    s0: number,
-    s1: number,
-    own: { value: number } | null,
-    draw: Block['draw'],
-    count = 0,
-    px?: readonly [number, number],
-  ): Block => {
-    const sh = sheet(w, l, row > 0 || id === 'b2' ? `${id}${row}` : id, px);
-    draw(sh, live, story);
-    sh.tex.needsUpdate = true;
-    const mat = m.make({
-      lit: 0xf3f0e8,
-      bite: BITE.paper,
-      grain: GRAIN.paper,
-      decal: { map: sh.tex, printFront: own ?? uPrintFront, s0, s1 },
-      /*
-       * A decal quad is a patch of the SAME sheet, 0.01 m proud, so it has to answer the light
-       * the same way the sheet does. §1.3 gives `tape.glow` to the hanging face only, and the
-       * header is the one block that lives there; on the road blocks (+Y, lit at every T in
-       * §1.6's table) `back` is 0 and the request is inert. Without it the header's bare paper
-       * is a dark rectangle punched through the glowing sheet. Measured at
-       * `?world=kitA&key=K0&T=0&shot=1`, 1440 × 900, renderer dpr 1.8, with only this quad's
-       * `uGlow` zeroed: the quad's paper L* 32.92 against the sheet's 97.47 just below it.
-       * With it: 97.02 against 97.47 — one sheet.
-       *
-       * THE GLOW SPARES THE INK (fixed by `mat` at the Wave 1b-b merge). `inkpaper.glsl.ts`
-       * composites it as `mix(color, uGlowColor, uGlow * back * (1.0 - inkCov))`. Before that
-       * it was `uGlow * back` — a REPLACEMENT that ran after the decal's ink and overwrote
-       * `RECEIPTS` / the dashed rule / `TRADE CALL` with flat #FDFBF4, which is why this
-       * paragraph used to say the face was blank. A backlit sheet glows where the paper is
-       * bare and its print reads dark, as a till receipt held to a window does. Same URL and
-       * size: the header rect now reads 9.44 : 1 (a two-class Otsu split of the rect, ink
-       * L* 22.6 on paper L* 96.2). `_worlds/kitA.ts`'s `&glow=0` knob zeroes the glow on the
-       * whole sheet and the same read falls to 1.70 : 1 — the sheet drops to the world ink.
-       *
-       * NOT §1.8's 11.82 : 1, which an earlier version of this comment quoted here. That row
-       * is `tape.glow` against the PRINTER'S BACK FACES (floor ≥ 6.0 : 1), not the header's
-       * print against its own paper; nothing on this quad is graded against it.
-       */
-      glow: id === 'header',
-    });
-    const mesh = count > 0
-      ? new THREE.InstancedMesh(geo, mat, count)
-      : new THREE.Mesh(geo, mat);
-    mesh.name = `blocks.${id}${count > 0 ? '' : row > 0 ? `.${row}` : ''}`;
-    // It casts nothing — a 0.03 m decal casting its own shadow would only double the sheet's.
-    mesh.castShadow = false;
-    /**
-     * It RECEIVES, though, because it is a patch of a sheet that receives. Shipped with
-     * `false`, the printer's 71 m shadow at T 0 fell on the tape and not on the print, so
-     * every block floated over the shadowed road as a bright band: measured at K0, tape under
-     * the shadow L* 50.31 against the B2 quad sitting on it at L* 95.24, with the unshadowed
-     * road beyond at 95.89. Six of those bands across the road is the striping it produced.
-     * Acne is not a risk here: the quad stands 0.03 m ABOVE the only thing near it, so the
-     * sheet cannot shadow it, and §1.6's normalBias 0.02 covers the rest.
-     */
-    mesh.receiveShadow = true;
-    // A decal quad is coplanar with the sheet it prints on: offset it toward the lens rather
-    // than relying on the 0.01 m it already stands off, which is under a shadow-map texel.
-    mat.polygonOffset = true;
-    mat.polygonOffsetFactor = -2;
-    mat.polygonOffsetUnits = -2;
-    // It is print, not an object: it takes no outline of its own (§1.7's `userData.noOutline`).
-    mesh.userData.noOutline = true;
-    root.add(mesh);
-    const b: Block = { id, row, sheet: sh, mesh, own, s0, s1, w, l, draw };
-    blocks.push(b);
-    return b;
-  };
-
-  /** A past-clamp block's private front: `s1` set so `mat`'s 2 % ramp spans the block exactly. */
-  const privateSpan = (span: number): [number, number, { value: number }] => {
-    const s0 = 0;
-    return [s0, s0 + span / RAMP, { value: s0 }];
-  };
-
-  // 1 — the header, on the hanging face. Its `s` is negative, so the front (>= 6.0 at every T)
-  // has always passed it: §1.4's "During the loader, by the open".
-  add('header', 0, hangQuad(6.0, 3.0, 9.0), 6.0, 6.0, S_HANG_TOP, S_HANG_BOTTOM, null, drawHeader);
-
-  // 2 — B1, front-driven over its own z span.
-  add('b1', 0, roadQuad(0, PRINT_W, SPANS.b1[0], SPANS.b1[1]), PRINT_W, SPANS.b1[1] - SPANS.b1[0],
-    SPANS.b1[0], SPANS.b1[1], null, drawB1);
-
-  // 3..7 — B2's five lines, each its own quad and its own 2 m of front, so the call prints
-  // line by line across T 2.77 -> 6.44 rather than appearing as a block.
-  for (let i = 0; i < B2_LINES; i += 1) {
-    const z0 = SPANS.b2[0] + i * B2_PITCH;
-    const z1 = z0 + B2_PITCH;
-    add('b2', i, roadQuad(0, PRINT_W, z0, z1), PRINT_W, B2_PITCH, z0, z1, null, drawB2Row(i));
-  }
-
-  // 8 — the B3 note.
-  add('note', 0, roadQuad(0, PRINT_W, SPANS.note[0], SPANS.note[1]), PRINT_W,
-    SPANS.note[1] - SPANS.note[0], SPANS.note[0], SPANS.note[1], null, drawNote);
-
-  // 9 — the barcode, the last block the print front reaches, at exactly the 24.5 m clamp.
-  add('barcode', 0, roadQuad(0, PRINT_W, SPANS.barcode[0], SPANS.barcode[1]), PRINT_W,
-    SPANS.barcode[1] - SPANS.barcode[0], SPANS.barcode[0], SPANS.barcode[1], null, drawBarcode);
-
-  // 10..13 — the four past-clamp blocks, each on its own private front.
-  const mkReveal = (id: 'imprint' | 'entry' | 'result', draw: Block['draw']) => {
-    const [z0, z1] = SPANS[id];
-    const [s0, s1, own] = privateSpan(z1 - z0);
-    return add(id, 0, roadQuad(0, PRINT_W, z0, z1), PRINT_W, z1 - z0, s0, s1, own, draw);
-  };
-  const imprintB = mkReveal('imprint', drawImprint);
-  const entryB = mkReveal('entry', drawEntry);
-  const resultB = mkReveal('result', drawResult);
-
-  /*
-   * The ticks: ONE draw for all eight, as one merged geometry of eight quads over one atlas.
-   *
-   * They were an `InstancedMesh` of one quad, which is why all eight printed the same label:
-   * instances share UVs, and `mat`'s shader has no per-instance UV offset to pick a cell
-   * with. Eight quads in one buffer, each mapped to its own cell, keep the single draw and
-   * give each tick its own candle's time.
-   *
-   * The per-tick reveal stays geometric — `mat`'s decal mask is a uniform, so there is no
-   * per-tick shader reveal on the shipped material. `setReveal('ticks', k, i)` rewrites tick
-   * i's four vertices scaled by k about its own margin point (TICK_X, candleZ(5i)); k 0 is a
-   * zero-area quad that rasterises nothing. The old instance scale was about x 0, so a tick
-   * at k 0.5 stood at x −1.8 and slid out from under the candles as it grew.
-   *
-   * DEPTH. The quad is opaque paper wherever the canvas is bare, and the tape's near-edge
-   * outline runs 0.1 m outside it — under a pixel at K4. So the ticks write NO depth, and they
-   * draw at renderOrder 0.5: after the tape and every other renderOrder-0 opaque (the
-   * `oldRoads.ts` lesson: a decal that leaves no depth behind is painted over by a road that
-   * sorts after it), before the outlines at `OUTLINE_RENDER_ORDER` 1. Their depth TEST is
-   * untouched, so a candle or a figure in front of a tick still hides it.
-   */
-  const tickPos = new Float32Array(TICK_COUNT * 12);
-  const tickUv = new Float32Array(TICK_COUNT * 8);
-  const tickIdx: number[] = [];
-  for (let i = 0; i < TICK_COUNT; i += 1) {
-    const c = i % TICK_COLS;
-    const r = Math.floor(i / TICK_COLS);
-    const u0 = c / TICK_COLS;
-    const u1 = (c + 1) / TICK_COLS;
-    const vFar = 1 - r / TICK_ROWS;          // the cell's top row (CanvasTexture flips Y)
-    const vNear = 1 - (r + 1) / TICK_ROWS;
-    // roadQuad's corner order: near-left, near-right, far-right, far-left.
-    tickUv.set([u0, vNear, u1, vNear, u1, vFar, u0, vFar], i * 8);
-    const o = i * 4;
-    tickIdx.push(o, o + 1, o + 2, o, o + 2, o + 3);
-  }
-  const tickGeo = new THREE.BufferGeometry();
-  const tickPosAttr = new THREE.BufferAttribute(tickPos, 3);
-  tickPosAttr.setUsage(THREE.DynamicDrawUsage);
-  tickGeo.setAttribute('position', tickPosAttr);
-  tickGeo.setAttribute('normal', new THREE.Float32BufferAttribute(
-    Array.from({ length: TICK_COUNT * 4 }, () => [0, 1, 0]).flat(), 3));
-  tickGeo.setAttribute('uv', new THREE.BufferAttribute(tickUv, 2));
-  tickGeo.setIndex(tickIdx);
-  const writeTicks = () => {
-    for (let i = 0; i < TICK_COUNT; i += 1) {
-      const k = tickReveals[i];
-      const zc = candleZ(i * TICK_EVERY);
-      const xa = TICK_X + k * (TICK_X0 - TICK_X);
-      const xb = TICK_X + k * (TICK_X0 + TICK_W - TICK_X);
-      const za = zc - k * (TICK_L / 2);
-      const zb = zc + k * (TICK_L / 2);
-      tickPos.set([xa, DECAL_Y, zb, xb, DECAL_Y, zb, xb, DECAL_Y, za, xa, DECAL_Y, za], i * 12);
+  const redraw = () => {
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    lines.length = 0;
+    drawHeader();
+    drawPerf();
+    drawB1(live);
+    drawB2(story);
+    drawNote();
+    drawBarcode(live, story);
+    drawImprint(live);
+    // ENTRY and RESULT: each its own block, each fitted to the column with exactly one cell.
+    {
+      const w = pack.rects.entry.w;
+      ruledLine('entry', entryLine(story), fitLine(measure, entryLine(story), w));
+      const wr = pack.rects['result.0'].w;
+      ruledLine('result.0', resultLine(story), fitLine(measure, resultLine(story), wr));
     }
-    tickPosAttr.needsUpdate = true;
+    drawTicks(story);
+    drawStamp();
+    tex.needsUpdate = true;
   };
-  // Bound the FULL-size layout once; a reveal only shrinks a quad inside it.
-  tickReveals.fill(1);
-  writeTicks();
-  tickGeo.computeBoundingBox();
-  tickGeo.computeBoundingSphere();
-  tickReveals.fill(0);
-  writeTicks();
-  const [ts0, ts1, tickOwn] = privateSpan(TICK_L);
-  const ticksB = add('ticks', 0, tickGeo, TICK_W * TICK_COLS, TICK_L * TICK_ROWS, ts0, ts1, tickOwn,
-    drawTicks, 0, [CANVAS_MAX_W, CANVAS_MAX_H]);
-  tickOwn.value = ts0 + TICK_L;        // the private front is fully past; the geometry is the gate
-  const tickMat = ticksB.mesh.material as THREE.Material;
-  tickMat.depthWrite = false;
-  ticksB.mesh.renderOrder = 0.5;
+  redraw();
 
-  // ---- anchors ---------------------------------------------------------------------------
+  // ---- the material -------------------------------------------------------------------------
+  const mat = m.make({
+    lit: 0xf3f0e8,
+    bite: BITE.paper,
+    grain: GRAIN.paper,
+    // The mask is the geometry now: a private front of 1 over s 0..1 reads fed = 1 everywhere.
+    decal: { map: tex, printFront: { value: 1 }, s0: 0, s1: 1 },
+    // The header is on the hanging face and must glow with the sheet (kitA2); on the road (+Y,
+    // lit at every T) `back` is 0 and the glow is inert, so one material serves both faces.
+    glow: true,
+  });
+  liveDecal(mat, tex);
+  const inkU = applyInkSelectors(mat, { r: INK_HEX.green, g: INK_HEX.violet, b: INK_HEX.print });
+  for (const [key, u] of [['imprint', inkU.uDisA], ['result.1', inkU.uDisB]] as const) {
+    const q = uvRect(key);
+    u.value.set(q.u0, q.vBot, q.u1, q.vTop);
+  }
+  mat.polygonOffset = true;
+  mat.polygonOffsetFactor = -2;
+  mat.polygonOffsetUnits = -2;
+  // Print writes no depth and draws after the renderOrder-0 opaques (the tape, every prop), so
+  // a bare-paper texel never punches the tape's near-edge outline; its depth TEST stands, so a
+  // candle or a figure in front of the print still hides it. Outlines are at renderOrder 1.
+  mat.depthWrite = false;
+
+  // ---- the geometry -------------------------------------------------------------------------
+  const n = rows.length;
+  const pos = new Float32Array(n * 12);
+  const uv = new Float32Array(n * 8);
+  const nrm = new Float32Array(n * 12);
+  const idx: number[] = [];
+  rows.forEach((r, i) => {
+    const nv = r.face === 'hang' ? [0, 0, 1] : [0, 1, 0];
+    for (let k = 0; k < 4; k += 1) nrm.set(nv, i * 12 + k * 3);
+    const o = i * 4;
+    idx.push(o, o + 1, o + 2, o, o + 2, o + 3);
+  });
+  const geo = new THREE.BufferGeometry();
+  const posAttr = new THREE.BufferAttribute(pos, 3).setUsage(THREE.DynamicDrawUsage);
+  const uvAttr = new THREE.BufferAttribute(uv, 2).setUsage(THREE.DynamicDrawUsage);
+  geo.setAttribute('position', posAttr);
+  geo.setAttribute('normal', new THREE.BufferAttribute(nrm, 3));
+  geo.setAttribute('uv', uvAttr);
+  geo.setIndex(idx);
+
+  const write = (r: RowSpec, i: number, along: number, across: number) => {
+    const cell = uvRect(r.art);
+    const [f0, f1] = r.artU ?? [0, 1];
+    const q = { ...cell, u0: cell.u0 + f0 * (cell.u1 - cell.u0), u1: cell.u0 + f1 * (cell.u1 - cell.u0) };
+    const p = i * 12;
+    const t = i * 8;
+    if (along <= 0 || across <= 0) {
+      pos.fill(0, p, p + 12);
+      const [x, y, z] = r.face === 'hang' ? [r.x0, r.a0, DECAL_HANG_Z] : [r.x0, DECAL_Y, r.a0];
+      for (let k = 0; k < 4; k += 1) pos.set([x, y, z], p + k * 3);
+      uv.fill(0, t, t + 8);
+      return;
+    }
+    const x1 = r.x0 + across * (r.x1 - r.x0);
+    const u1 = q.u0 + across * (q.u1 - q.u0);
+    if (r.face === 'hang') {
+      // Upright, facing +Z: the canvas's top is the quad's top (y a1).
+      pos.set([r.x0, r.a0, DECAL_HANG_Z, x1, r.a0, DECAL_HANG_Z, x1, r.a1, DECAL_HANG_Z, r.x0, r.a1, DECAL_HANG_Z], p);
+      uv.set([q.u0, q.vBot, u1, q.vBot, u1, q.vTop, q.u0, q.vTop], t);
+      return;
+    }
+    // Flat, facing +Y, read from +Z: the canvas's top row is the printer side (z a0), its left
+    // is −X. The visible part runs a0 .. a0 + along·(a1 − a0) and x0 .. x0 + across·(x1 − x0).
+    const za = r.a0 + along * (r.a1 - r.a0);
+    const va = q.vTop - along * (q.vTop - q.vBot);
+    pos.set([r.x0, DECAL_Y, za, x1, DECAL_Y, za, x1, DECAL_Y, r.a0, r.x0, DECAL_Y, r.a0], p);
+    uv.set([q.u0, va, u1, va, u1, q.vTop, q.u0, q.vTop], t);
+  };
+
+  const dis = { imprint: 1, stamp: 1 };
+  refresh = () => {
+    rows.forEach((r, i) => {
+      const e = rowExtent(r, state);
+      write(r, i, e.along, e.across);
+      if (r.id === 'imprint') dis.imprint = e.dissolve;
+      if (r.id === 'result.1') dis.stamp = e.dissolve;
+    });
+    inkU.uDisAk.value = dis.imprint;
+    inkU.uDisBk.value = dis.stamp;
+    posAttr.needsUpdate = true;
+    uvAttr.needsUpdate = true;
+  };
+  // Bound the FULL layout once; a reveal only shrinks quads inside it.
+  rows.forEach((r, i) => write(r, i, 1, 1));
+  geo.computeBoundingBox();
+  geo.computeBoundingSphere();
+  refresh();
+
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.name = 'blocks.print';
+  // A 0.03 m decal casting its own shadow would only double the sheet's.
+  mesh.castShadow = false;
+  // It RECEIVES, as the sheet it is a patch of does (kitA2: otherwise the printer's shadow
+  // falls on the tape and not on the print, and every block floats as a bright band).
+  mesh.receiveShadow = true;
+  mesh.renderOrder = 0.5;
+  // Print is not an object: it takes no outline of its own (§1.7's `userData.noOutline`).
+  mesh.userData.noOutline = true;
+  root.add(mesh);
+
+  // ---- anchors --------------------------------------------------------------------------------
+  const anchorAt = (name: string, x: number, y: number, z: number) => {
+    const o = new THREE.Object3D();
+    o.name = `blocks.${name}`;
+    o.position.set(x, y, z);
+    return o;
+  };
   const mid = (sp: readonly [number, number]) => (sp[0] + sp[1]) / 2;
   const anchors = {
     b1: anchorAt('b1', 0, DECAL_Y, mid(SPANS.b1)),
@@ -827,84 +1307,63 @@ export function createPrintBlocksKit(
   };
   for (const a of Object.values(anchors)) root.add(a);
 
-  const applyReveal = (b: Block, k: number) => {
-    if (!b.own) return;
-    b.own.value = b.s0 + Math.min(Math.max(k, 0), 1) * b.l;
-  };
-
-  const redrawAll = () => {
-    for (const b of blocks) {
-      b.draw(b.sheet, live, story);
-      b.sheet.tex.needsUpdate = true;
-    }
-  };
-
   /**
-   * §5.10: no decal may draw before the five canvas families resolve, and `next/font` hashes
-   * the family names so an unresolved variable silently draws a fallback face.
-   *
-   * The loader's PAPER line awaits `ensureCanvasFonts()`, so in the real intro the first draw
-   * above is already on the real faces and this redraw is a no-op. A harness that forgot to
-   * await gets the right faces one microtask later instead of a thrown error in a texture
-   * bake, which is why this is a redraw and not `assertCanvasFonts`.
+   * §5.10: no decal may draw before the five canvas families resolve. The loader's PAPER line
+   * awaits `ensureCanvasFonts()`, so in the real intro the first draw is already on the real
+   * faces and this is a no-op; a harness that forgot to await gets them a microtask later.
    */
-  void ensureCanvasFonts().then(redrawAll).catch(() => {});
+  void ensureCanvasFonts().then(redraw).catch(() => {});
 
-  // Index count / 3 per draw, times its instances: the ticks are one draw of eight quads.
-  const triangles = blocks.reduce(
-    (n, b) => n + ((b.mesh.geometry.index?.count ?? 0) / 3)
-      * (b.mesh instanceof THREE.InstancedMesh ? b.mesh.count : 1),
-    0,
-  );
+  const clamp01 = (k: number) => Math.min(Math.max(Number.isFinite(k) ? k : 0, 0), 1);
 
   const prop: PrintBlocksKit = {
     root,
     anchors,
-    // Print is not an object: §1.7 gives outlines to props, and a decal quad opts out.
     outlines: null,
     uPrintFront,
-    triangles,
-    decalDraws: blocks.length,
+    triangles: idx.length / 3,
+    decalDraws: 1,
+    atlasSize: { w: ATLAS_W, h: pack.height },
+    layout: () => lines.map((l) => ({ ...l })),
     setData(next: IntroData) {
       live = next;
-      redrawAll();
+      redraw();
     },
-    /** §1.4: the stamp's own Worley threshold, 1 -> 0 over T 18.9..19.4. */
+    /**
+     * DEPRECATED (ERRATA 04:38 (b)): the stamp's threshold, 1 → 0, is the imprint's reveal
+     * run backwards. It forwards to `setReveal('imprint', 1 − k)`, so the two writers in
+     * `chapters.ts` agree instead of fighting over one field.
+     */
     setImprint(k: number) {
-      reveals.imprint = Math.min(Math.max(k, 0), 1);
-      applyReveal(imprintB, reveals.imprint);
+      prop.setReveal('imprint', 1 - clamp01(k));
     },
     setReveal(block: RevealBlock, k: number, i = 0) {
-      const kk = Math.min(Math.max(k, 0), 1);
+      const kk = clamp01(k);
       if (block === 'ticks') {
-        const idx = Math.min(Math.max(Math.round(i), 0), TICK_COUNT - 1);
-        tickReveals[idx] = kk;
-        reveals.ticks = tickReveals.reduce((a, b) => a + b, 0) / TICK_COUNT;
-        writeTicks();
-        return;
+        const ix = Math.min(Math.max(Math.round(i), 0), TICK_COUNT - 1);
+        if (state.ticks[ix] === kk) return;
+        state.ticks[ix] = kk;
+        state.reveals.ticks = state.ticks.reduce((a, b) => a + b, 0) / TICK_COUNT;
+      } else {
+        if (state.reveals[block] === kk) return;
+        state.reveals[block] = kk;
       }
-      reveals[block] = kk;
-      applyReveal(block === 'imprint' ? imprintB : block === 'entry' ? entryB : resultB, kk);
+      refresh();
     },
     revealOf(block: RevealBlock, i?: number) {
       if (block === 'ticks' && i !== undefined) {
-        return tickReveals[Math.min(Math.max(Math.round(i), 0), TICK_COUNT - 1)];
+        return state.ticks[Math.min(Math.max(Math.round(i), 0), TICK_COUNT - 1)];
       }
-      return reveals[block];
+      return state.reveals[block];
     },
-    setLod(level) {
-      lod = level;
-      // §9.3 mechanism 8: at L2 the decals stop updating. The geometry stays — the print IS
-      // the road's content and dropping it would empty the frame at K4 and K6.
-      void lod;
+    setLod() {
+      // §9.3 mechanism 8 stops decal updates at L2; one 27-quad buffer costs nothing to keep
+      // current, and the print IS the road's content at K4 and K6.
     },
     dispose() {
-      for (const b of blocks) {
-        b.mesh.geometry.dispose();
-        if (b.mesh instanceof THREE.InstancedMesh) b.mesh.dispose();
-        b.sheet.tex.dispose();
-      }
-      blocks.length = 0;
+      geo.dispose();
+      tex.dispose();
+      mat.dispose();
       root.clear();
     },
   };

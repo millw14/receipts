@@ -18,15 +18,23 @@
  */
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
-import { createMats } from '../materials/InkPaperMaterial';
+import { createMats, sunDirFrom } from '../materials/InkPaperMaterial';
 import {
   ARC_CY, ARC_CZ, ARC_R, CROWN_Y, DEPTH, FOOT, FOOT_INSET, FRONT_TOP_Y, HALF_W,
   LID_SEAM_Z, BARREL_R, DOT_PROUD, REAR_TOP_Y, SLOT_W, SLOT_Z0, SLOT_Z1, THROAT_Y,
   UNDERSIDE_Y, createPrinterKit,
 } from './printer';
+import { createTapeKit } from './tape';
 
-/** The distinct (x, z) of every body vertex standing on the ground — i.e. the four feet. */
-function footprint(root: THREE.Object3D): { xs: number[]; zs: number[] } {
+const onPerimeter = (x: number, z: number) =>
+  Math.abs(Math.abs(x) - HALF_W) < 1e-4 || Math.abs(z) < 1e-4 || Math.abs(z + DEPTH) < 1e-4;
+
+/**
+ * The distinct (x, z) of every body vertex standing on the ground. `inner` keeps the vertices
+ * inside the body's plan — the four feet — and drops the kitA4 skirt, which stands exactly on
+ * the plan's perimeter; `!inner` keeps only the perimeter ones.
+ */
+function footprint(root: THREE.Object3D, inner = true): { xs: number[]; zs: number[] } {
   const xs = new Set<number>();
   const zs = new Set<number>();
   root.traverse((o) => {
@@ -34,6 +42,7 @@ function footprint(root: THREE.Object3D): { xs: number[]; zs: number[] } {
     const a = (o as THREE.Mesh).geometry.getAttribute('position');
     for (let i = 0; i < a.count; i += 1) {
       if (Math.abs(a.getY(i)) > 1e-4) continue;
+      if (onPerimeter(a.getX(i), a.getZ(i)) === inner) continue;
       xs.add(Number(a.getX(i).toFixed(3)));
       zs.add(Number(a.getZ(i).toFixed(3)));
     }
@@ -74,10 +83,125 @@ describe('printer: §1.3 note 10, the four feet inset 0.6 from the body’s x an
     expect(box.min.x).toBeCloseTo(-(HALF_W + DOT_PROUD), 6);
   });
 
-  it('leaves the 0.3 m underside gap the feet stand in', () => {
+  it('keeps the 0.3 m underside the feet stand in, and builds the same four feet without the skirt', () => {
     expect(UNDERSIDE_Y).toBe(0.3);
-    const { zs } = footprint(printer.root);
-    expect(zs).toHaveLength(4);
+    const bare = createPrinterKit(createMats(), { skirt: false });
+    expect(footprint(bare.root)).toEqual(footprint(printer.root));
+    expect(footprint(bare.root, false)).toEqual({ xs: [], zs: [] });
+    bare.dispose();
+  });
+});
+
+/**
+ * THE SKIRT (kitA4, item 4): at the hero's low sun the 0.3 m gap under the body was a slot
+ * the light went straight through, and the printer's long shadow carried a lit streak. The
+ * claim graded here is geometric: every sun ray that enters the gap volume — the box
+ * x ±7.25, y 0..0.3, z −19..0 — is stopped by the printer. A ray inside that volume can only
+ * be stopped on its boundary or by what stands in it (the underside at y 0.3, the feet, the
+ * skirt), so the test meshes only the body triangles that reach y ≤ 0.3. Rays start on the
+ * ground outside the plan, on a 0.1 m grid out to 2.5 m (a ray at el 8° climbs the 0.3 m in
+ * 2.13 m), at kitC's three hero azimuths and two elevations.
+ */
+describe('printer: the skirt closes the underside gap to the hero sun', () => {
+  type Tri = [THREE.Vector3, THREE.Vector3, THREE.Vector3];
+  const lowTris = (kit: ReturnType<typeof createPrinterKit>): Tri[] => {
+    const out: Tri[] = [];
+    kit.root.traverse((o) => {
+      if (o.name !== 'printer.bodyMesh') return;
+      const g = (o as THREE.Mesh).geometry;
+      const a = g.getAttribute('position');
+      const idx = g.index;
+      const n = idx ? idx.count : a.count;
+      for (let i = 0; i < n; i += 3) {
+        const v = [0, 1, 2].map((k) => new THREE.Vector3().fromBufferAttribute(
+          a as THREE.BufferAttribute, idx ? idx.getX(i + k) : i + k));
+        if (Math.min(v[0].y, v[1].y, v[2].y) <= UNDERSIDE_Y + 1e-6) out.push(v as Tri);
+      }
+    });
+    return out;
+  };
+  const e1 = new THREE.Vector3();
+  const e2 = new THREE.Vector3();
+  const pv = new THREE.Vector3();
+  const tv = new THREE.Vector3();
+  const qv = new THREE.Vector3();
+  /** Möller–Trumbore, both sides: does the ray o + t d (t > 1e-6) hit the triangle? */
+  const hits = (o: THREE.Vector3, d: THREE.Vector3, [a, b, c]: Tri): boolean => {
+    e1.subVectors(b, a);
+    e2.subVectors(c, a);
+    pv.crossVectors(d, e2);
+    const det = e1.dot(pv);
+    if (Math.abs(det) < 1e-12) return false;
+    const inv = 1 / det;
+    tv.subVectors(o, a);
+    const u = tv.dot(pv) * inv;
+    if (u < -1e-9 || u > 1 + 1e-9) return false;
+    qv.crossVectors(tv, e1);
+    const v = d.dot(qv) * inv;
+    if (v < -1e-9 || u + v > 1 + 1e-9) return false;
+    return e2.dot(qv) * inv > 1e-6;
+  };
+  /** Does the ray enter the gap box at all? Slab test. */
+  const entersGap = (o: THREE.Vector3, d: THREE.Vector3): boolean => {
+    let t0 = 0;
+    let t1 = Infinity;
+    const lo = [-HALF_W, 0, -DEPTH];
+    const hi = [HALF_W, UNDERSIDE_Y, 0];
+    const oo = [o.x, o.y, o.z];
+    const dd = [d.x, d.y, d.z];
+    for (let k = 0; k < 3; k += 1) {
+      if (Math.abs(dd[k]) < 1e-12) {
+        if (oo[k] < lo[k] || oo[k] > hi[k]) return false;
+        continue;
+      }
+      let a = (lo[k] - oo[k]) / dd[k];
+      let b = (hi[k] - oo[k]) / dd[k];
+      if (a > b) [a, b] = [b, a];
+      t0 = Math.max(t0, a);
+      t1 = Math.min(t1, b);
+    }
+    return t1 > t0 + 1e-6;
+  };
+  /** Gap rays, and how many of them nothing stops. */
+  const sweep = (tris: Tri[], az: number, el: number): { rays: number; lit: number } => {
+    const d = sunDirFrom(az, el);
+    const o = new THREE.Vector3();
+    let rays = 0;
+    let lit = 0;
+    for (let x = -HALF_W - 2.5; x <= HALF_W + 2.5 + 1e-9; x += 0.1) {
+      for (let z = -DEPTH - 2.5; z <= 2.5 + 1e-9; z += 0.1) {
+        if (Math.abs(x) < HALF_W && z > -DEPTH && z < 0) continue; // under the body
+        o.set(x, 0.001, z);
+        if (!entersGap(o, d)) continue;
+        rays += 1;
+        if (!tris.some((t) => hits(o, d, t))) lit += 1;
+      }
+    }
+    return { rays, lit };
+  };
+
+  const shipped = lowTris(createPrinterKit(createMats()));
+  const bareKit = createPrinterKit(createMats(), { skirt: false });
+  const bare = lowTris(bareKit);
+  bareKit.dispose();
+
+  for (const az of [-13, -18, -23]) {
+    for (const el of [8, 10]) {
+      it(`stops every gap ray at az ${az}°, el ${el}°`, () => {
+        const r = sweep(shipped, az, el);
+        expect(r.rays).toBeGreaterThan(1000);
+        expect(r.lit).toBe(0);
+      });
+    }
+  }
+
+  it('POSITIVE CONTROL: without the skirt, light passes under the body at az −13°, el 10°', () => {
+    const r = sweep(bare, -13, 10);
+    expect(r.rays).toBeGreaterThan(1000);
+    // Measured at kitA4: 51 of 3,035 gap rays lit here (84/3,805 at el 8; 85–160 at az −18
+    // and −23) against 0 for the shipped build at all six — rays that cut under a corner of
+    // the plan and out of a side before climbing to the underside.
+    expect(r.lit).toBeGreaterThan(0);
   });
 });
 
@@ -178,5 +302,51 @@ describe('printer: cue 4’s slot throat is wound inward', () => {
     expect(faceNormal((v) => inThroat(v) && between(v) && Math.abs(v.x - hs) < eps).x).toBeLessThan(0);
     expect(faceNormal((v) => inThroat(v) && between(v) && Math.abs(v.x + hs) < eps).x).toBeGreaterThan(0);
     expect(faceNormal((v) => between(v) && Math.abs(v.y - THROAT_Y) < eps).y).toBeGreaterThan(0);
+  });
+});
+
+/** The draws a prop root makes: every visible Mesh, InstancedMesh, Line and LineSegments2. */
+function draws(root: THREE.Object3D): string[] {
+  const out: string[] = [];
+  root.traverseVisible((o) => {
+    if ((o as THREE.Mesh).isMesh || (o as THREE.Line).isLine) out.push(o.name || o.type);
+  });
+  return out.sort();
+}
+
+/** ERRATA 04:37: printer ≤ 4 draws, tape 1 — the tape's outline rides in the printer's. */
+describe('printer: the 04:37 draw budget', () => {
+  it('is four draws: body (with the teeth and skirt), controls, badge, one outline', () => {
+    const printer = createPrinterKit(createMats());
+    expect(draws(printer.root)).toEqual(
+      ['printer.badge', 'printer.bodyMesh', 'printer.controls', 'printer.outline'].sort());
+    printer.dispose();
+  });
+
+  it('adopts the tape outline: the tape then draws only its sheet, and no segment is lost', () => {
+    const printer = createPrinterKit(createMats());
+    const tape = createTapeKit(createMats());
+    const segsOf = (root: THREE.Object3D) => {
+      let n = 0;
+      root.traverse((o) => {
+        const st = ((o as THREE.Mesh).geometry as THREE.BufferGeometry | undefined)?.attributes?.instanceStart;
+        if (st) n += st.count;
+      });
+      return n;
+    };
+    const tapeLines = draws(tape.root).length;
+    const pBefore = segsOf(printer.root);
+    const tBefore = segsOf(tape.root);
+    expect(tBefore).toBeGreaterThan(0);
+    const added = printer.adoptOutline(tape);
+    expect(added).toBe(tBefore);
+    expect(segsOf(printer.root)).toBe(pBefore + tBefore);
+    expect(segsOf(tape.root)).toBe(0);
+    expect(draws(tape.root).length).toBe(tapeLines - 1);
+    expect(draws(printer.root).length).toBe(4);
+    // Idempotent: a second call finds nothing left to adopt.
+    expect(printer.adoptOutline(tape)).toBe(0);
+    printer.dispose();
+    tape.dispose();
   });
 });

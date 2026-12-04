@@ -1,0 +1,312 @@
+/**
+ * src/stage/kit/printBlocks.test.ts — owner `kitA` (kitA4).
+ *
+ * The pure half of the print: the atlas packing (ERRATA 04:37, one draw for every block),
+ * the row table (§1.4's spans, the ruled lines of ERRATA 01:11 / 04:41), the gates that
+ * reveal each row, the one-cell fit of ERRATA 04:38 (b), and the ink-selector patch's needles
+ * in the shipped InkPaper fragment. `environment: node`: `createPrintBlocksKit` draws on a
+ * canvas and is graded in page (`layout()`, the census and the cap-height probe).
+ */
+import * as THREE from 'three';
+import { describe, expect, it } from 'vitest';
+import { splitDotoNum } from '@/design/DotoNum';
+import { INKPAPER_FRAG } from '../materials/inkpaper.glsl';
+import { createMats } from '../materials/InkPaperMaterial';
+import {
+  ATLAS_COLUMNS, ATLAS_GUTTER, ATLAS_MAX_PX, ATLAS_W, K6_CANDLE_BAND_X, NO_LIT_RECT, PERF, PERF4_GAP,
+  PRINT_INK_NEEDLES, PRINT_W, SPANS, TICK_COUNT, applyInkSelectors, atlasItems, fitLine, fitShared,
+  lineAt, liveDecal, packAtlas, patchPrintInk, rowExtent, rowSpecs, type GateState, type LineSpec,
+  type Measure,
+} from './printBlocks';
+import { FLAT_Z0, FLAT_Z1, TAPE_HALF } from './tape';
+
+/** A monospace fake: every glyph is 0.6 em, so a cell is exactly 0.6 px per px of size. */
+const mono: Measure = (_fam, _w, px, s) => 0.6 * px * [...s].length;
+
+const state = (o: Partial<GateState> & { r?: Partial<GateState['reveals']> } = {}): GateState => ({
+  front: o.front ?? 6,
+  reveals: { imprint: 0, entry: 0, result: 0, ticks: 0, ...(o.r ?? {}) } as GateState['reveals'],
+  ticks: o.ticks ?? new Array(TICK_COUNT).fill(0),
+});
+
+describe('the atlas — ERRATA 04:37: every block in one texture', () => {
+  const rows = rowSpecs();
+  const items = atlasItems(rows);
+  const { rects, height } = packAtlas(items);
+
+  it('places every cell once, inside the atlas, with its gutter clear of every other', () => {
+    expect(Object.keys(rects).sort()).toEqual(items.map((i) => i.key).sort());
+    const list = Object.entries(rects);
+    for (const [, r] of list) {
+      expect(r.x).toBeGreaterThanOrEqual(ATLAS_GUTTER);
+      expect(r.y).toBeGreaterThanOrEqual(ATLAS_GUTTER);
+      expect(r.x + r.w + ATLAS_GUTTER).toBeLessThanOrEqual(ATLAS_W);
+      expect(r.y + r.h + ATLAS_GUTTER).toBeLessThanOrEqual(height);
+    }
+    for (let i = 0; i < list.length; i += 1) {
+      for (let j = i + 1; j < list.length; j += 1) {
+        const a = list[i][1];
+        const b = list[j][1];
+        const apart = a.x + a.w + ATLAS_GUTTER <= b.x || b.x + b.w + ATLAS_GUTTER <= a.x
+          || a.y + a.h + ATLAS_GUTTER <= b.y || b.y + b.h + ATLAS_GUTTER <= a.y;
+        expect(apart, `${list[i][0]} / ${list[j][0]}`).toBe(true);
+      }
+    }
+  });
+
+  it('stays within the 13 canvases\' 2.56 M px it replaced', () => {
+    expect(ATLAS_W * height).toBeLessThanOrEqual(ATLAS_MAX_PX);
+    expect(ATLAS_COLUMNS.flat(2).length).toBe(items.length);
+  });
+
+  it('POSITIVE CONTROL: a cell left out of the columns, or placed twice, throws', () => {
+    expect(() => packAtlas([...items, { key: 'stray', w: 10, h: 10 }])).toThrow(/no column/);
+    expect(() => packAtlas(items, [[['header'], ['header']]])).toThrow(/twice|no column/);
+  });
+});
+
+describe('the rows — §1.4\'s spans, each line on its own ruled band', () => {
+  const rows = rowSpecs();
+
+  it('keeps every road row on the flat tape and inside the printed column', () => {
+    for (const r of rows.filter((x) => x.face === 'road')) {
+      expect(r.a0, r.id).toBeGreaterThanOrEqual(FLAT_Z0);
+      expect(r.a1, r.id).toBeLessThanOrEqual(FLAT_Z1);
+      expect(r.x0, r.id).toBeGreaterThanOrEqual(-TAPE_HALF);
+      expect(r.x1, r.id).toBeLessThanOrEqual(TAPE_HALF);
+    }
+    for (const r of rows.filter((x) => ['b1', 'b2', 'note', 'entry', 'imprint'].includes(x.block))) {
+      expect(r.x1 - r.x0, r.id).toBeCloseTo(PRINT_W, 9);
+    }
+  });
+
+  it('keeps each block\'s rows inside its §1.4 span, and no two rows overlap', () => {
+    for (const r of rows) {
+      const span = (SPANS as Record<string, readonly [number, number]>)[r.block];
+      if (!span || r.face !== 'road') continue;
+      expect(r.a0, r.id).toBeGreaterThanOrEqual(span[0]);
+      expect(r.a1, r.id).toBeLessThanOrEqual(span[1]);
+    }
+    const road = rows.filter((r) => r.face === 'road').sort((a, b) => a.a0 - b.a0);
+    for (let i = 1; i < road.length; i += 1) {
+      const a = road[i - 1];
+      const b = road[i];
+      const xOverlap = a.x0 < b.x1 && b.x0 < a.x1;
+      if (xOverlap) expect(b.a0, `${a.id} / ${b.id}`).toBeGreaterThanOrEqual(a.a1);
+    }
+  });
+
+  it('prints the hero four as their own rows: TARGET (b2), ENTRY, RESULT, the stamp', () => {
+    const ids = rows.map((r) => r.id);
+    for (const id of ['b2.2', 'entry', 'result.0', 'result.1', 'imprint']) expect(ids).toContain(id);
+  });
+});
+
+describe('the gates', () => {
+  const rows = rowSpecs();
+  const row = (id: string) => rows.find((r) => r.id === id)!;
+
+  it('shows the front rows up to the print front, and the barcode whole at the 24.5 clamp', () => {
+    expect(rowExtent(row('b1.0'), state({ front: 6 })).along).toBe(1);
+    expect(rowExtent(row('b2.0'), state({ front: 6 })).along).toBe(0);
+    expect(rowExtent(row('barcode'), state({ front: 24.5 })).along).toBe(1);
+    expect(rowExtent(row('barcode'), state({ front: 23 })).along).toBeGreaterThan(0);
+    expect(rowExtent(row('barcode'), state({ front: 23 })).along).toBeLessThan(1);
+  });
+
+  it('wipes ENTRY across x and lands the RESULT line before the stamp', () => {
+    expect(rowExtent(row('entry'), state({ r: { entry: 0.5 } })).across).toBeCloseTo(0.5, 9);
+    expect(rowExtent(row('result.0'), state({ r: { result: 0.55 } })).across).toBe(1);
+    const stampAt = (k: number) => rowExtent(row('result.1'), state({ r: { result: k } }));
+    expect(stampAt(0.55).along).toBe(0);
+    expect(stampAt(0.7).along).toBe(1);
+    expect(stampAt(0.7).dissolve).toBeGreaterThan(0);
+    expect(stampAt(0.7).dissolve).toBeLessThan(1);
+    expect(stampAt(1).dissolve).toBe(1);
+  });
+
+  it('the imprint\'s one field: setImprint(k) is setReveal(imprint, 1 − k)', () => {
+    // `setImprint` is a shim onto the reveal (ERRATA 04:38 (b)); the row reads only the reveal.
+    const viaShim = (k: number) => rowExtent(row('imprint'), state({ r: { imprint: 1 - k } }));
+    expect(viaShim(1).along).toBe(0);
+    expect(viaShim(0).along).toBe(1);
+    expect(viaShim(0).dissolve).toBe(1);
+    expect(viaShim(0.5).dissolve).toBeCloseTo(0.5, 9);
+  });
+});
+
+describe('the fit — ERRATA 04:38 (b): one cell between each label and its value', () => {
+  const target: LineSpec = { label: 'TARGET', weight: 500, runs: splitDotoNum(153.69, { frac: 2 }) };
+  const entry: LineSpec = { label: 'ENTRY', weight: 500, runs: splitDotoNum(142.31, { frac: 2 }) };
+
+  it('sets label · one cell · value to exactly the column width', () => {
+    for (const line of [target, entry]) {
+      const px = fitLine(mono, line, 835);
+      const f = lineAt(mono, line, px, 835);
+      expect(f.gap / f.cell).toBeCloseTo(1, 6);
+      expect(f.labelW + f.cell + f.valueW).toBeCloseTo(835, 4);
+    }
+  });
+
+  it('a shared size keeps at least one cell on every line, and exactly one on the longest', () => {
+    const lines = [target, entry];
+    const px = fitShared(mono, lines, 835);
+    const gaps = lines.map((l) => { const f = lineAt(mono, l, px, 835); return f.gap / f.cell; });
+    expect(Math.min(...gaps)).toBeCloseTo(1, 6);
+    for (const g of gaps) expect(g).toBeGreaterThanOrEqual(1 - 1e-9);
+  });
+});
+
+describe('the ink selectors — patched into the shipped InkPaper fragment', () => {
+  it('finds each needle exactly once and replaces the one printInk mix', () => {
+    for (const n of Object.values(PRINT_INK_NEEDLES)) {
+      expect(INKPAPER_FRAG.split(n).length - 1, n).toBe(1);
+    }
+    const out = patchPrintInk(INKPAPER_FRAG);
+    expect(out).not.toBeNull();
+    expect(out!).toContain('uniform vec3 uInkG;');
+    expect(out!).toContain('rcptDissolve');
+    expect(out!.includes(PRINT_INK_NEEDLES.ink)).toBe(false);
+  });
+
+  it('POSITIVE CONTROL: a fragment whose needle moved is refused, not half-patched', () => {
+    expect(patchPrintInk(INKPAPER_FRAG.replace(PRINT_INK_NEEDLES.cov, 'inkCov = a;'))).toBeNull();
+    expect(patchPrintInk(INKPAPER_FRAG + PRINT_INK_NEEDLES.cov)).toBeNull();
+    expect(patchPrintInk(INKPAPER_FRAG.replace(PRINT_INK_NEEDLES.law, 'float ndl = dot(N, L);'))).toBeNull();
+  });
+
+  it('lifts the cast shadow inside uLitRect only, after the shadow and its stipple are final', () => {
+    const out = patchPrintInk(INKPAPER_FRAG)!;
+    expect(out).toContain('uniform vec4 uLitRect;');
+    const lift = out.indexOf('shadow = 1.0;', out.indexOf('uLitRect.x'));
+    // After the last write the stipple makes, and before the law reads `shadow`.
+    expect(lift).toBeGreaterThan(out.lastIndexOf('shadow = c0 * (1.0 - ink);'));
+    expect(lift).toBeLessThan(out.indexOf('* shadow;'));
+    expect(lift).toBeLessThan(out.indexOf(PRINT_INK_NEEDLES.law));
+  });
+
+  it('gives every patched material an EMPTY lit rect by default: no UV in 0..1 falls in it', () => {
+    const mat = createMats().make({ lit: 0xffffff, decal: { map: new THREE.Texture(), printFront: { value: 1 }, s0: 0, s1: 1 } });
+    const u = applyInkSelectors(mat, { r: 0xff0000, g: 0x00ff00, b: 0x0000ff });
+    expect(u.uLitRect.value.toArray()).toEqual([...NO_LIT_RECT]);
+    expect(NO_LIT_RECT[0]).toBeGreaterThan(1);
+    expect(NO_LIT_RECT[2]).toBeLessThan(0);
+    expect(mat.uniforms.uLitRect).toBe(u.uLitRect);
+    mat.dispose();
+  });
+});
+
+
+describe('printBlocks: the printed perforation (ERRATA 04:41), sized to resolve at the K6 aerial', () => {
+  /**
+   * The K6 aerial's scale on the tape at 1440 × 900, CSS px per metre: kitA4v's `__vis` boxes
+   * put a 7.2 m line at 69 px (483 → 552), and kitA4's polish projected 1.62 px for the 0.17 m
+   * stroke at 13230 (9.5 px/m), projected in page. This pins the world sizes to that scale.
+   */
+  const K6_PX_PER_M = 69 / 7.2;
+
+  it('reaches the art pass\'s floor at K6: stroke ≥ 1.5 CSS px, rings ≥ 3 CSS px across', () => {
+    expect(PERF.stroke * K6_PX_PER_M).toBeGreaterThanOrEqual(1.5);
+    expect(PERF.ringD * K6_PX_PER_M).toBeGreaterThanOrEqual(3);
+    // POSITIVE CONTROL: the kitA4 builder's rule (0.022 m dashes, 0.07 m rings) fails the same floor.
+    expect(0.022 * K6_PX_PER_M).toBeLessThan(1.5);
+    expect(0.07 * K6_PX_PER_M).toBeLessThan(3);
+  });
+
+  it('fills the column with nine whole rings and eight dashes, each dash clear of its rings', () => {
+    expect(PERF.x0 - PERF.ringD / 2).toBeCloseTo(0, 9);
+    expect(PERF.x0 + PERF.periods * PERF.pitch + PERF.ringD / 2).toBeCloseTo(PRINT_W, 9);
+    expect(PERF.gap).toBeGreaterThan(PERF.ringD);
+    expect(PERF.pitch - PERF.gap).toBeGreaterThan(2 * PERF.stroke);
+    expect(PERF.ringD).toBeLessThan(PERF.row);
+  });
+
+  it('puts each perforation row in a gap between blocks, overlapping no other road row', () => {
+    const rows = rowSpecs().filter((r) => r.face === 'road');
+    const perfs = rows.filter((r) => r.block === 'perf');
+    // Four perforations; perf.4 is printed as two halves either side of the candle column.
+    expect(new Set(perfs.map((p) => p.id.replace(/[ab]$/, '')))).toEqual(new Set(['perf.1', 'perf.2', 'perf.3', 'perf.4']));
+    expect(perfs).toHaveLength(5);
+    for (const p of perfs) {
+      expect(p.a1 - p.a0).toBeCloseTo(PERF.row, 9);
+      for (const r of rows) {
+        if (r === p) continue;
+        const along = Math.min(p.a1, r.a1) - Math.max(p.a0, r.a0);
+        const across = Math.min(p.x1, r.x1) - Math.max(p.x0, r.x0);
+        expect(along > 0 && across > 0, `${p.id} vs ${r.id}`).toBe(false);
+      }
+    }
+  });
+});
+
+describe('printBlocks: perf.4 breaks across the candle column (kitA4 polish r2)', () => {
+  const rows = rowSpecs();
+  const row = (id: string) => rows.find((r) => r.id === id)!;
+  const ringX = (k: number) => -PRINT_W / 2 + PERF.x0 + k * PERF.pitch;
+
+  it('prints nothing inside the K6 candle band, and each half ends on a whole ring', () => {
+    const a = row('perf.4a');
+    const b = row('perf.4b');
+    expect(a.x0).toBeCloseTo(-PRINT_W / 2, 9);
+    expect(b.x1).toBeCloseTo(PRINT_W / 2, 9);
+    expect(a.x1).toBeLessThanOrEqual(-K6_CANDLE_BAND_X - 0.05);
+    expect(b.x0).toBeGreaterThanOrEqual(K6_CANDLE_BAND_X + 0.05);
+    // Ring 3 and ring 5 are whole inside their halves, and no dash toward the centre starts.
+    expect(ringX(3) + PERF.ringD / 2).toBeLessThan(a.x1);
+    expect(ringX(3) + PERF.gap / 2).toBeGreaterThan(a.x1);
+    expect(ringX(5) - PERF.ringD / 2).toBeGreaterThan(b.x0);
+    expect(ringX(5) - PERF.gap / 2).toBeLessThan(b.x0);
+    expect(PERF4_GAP).toBeCloseTo(-a.x1, 9);
+    expect(PERF4_GAP).toBeCloseTo(b.x0, 9);
+  });
+
+  it('maps each half onto its own stretch of the shared rule, texel for texel', () => {
+    for (const r of [row('perf.4a'), row('perf.4b')]) {
+      const [f0, f1] = r.artU!;
+      expect(r.art).toBe('perf');
+      expect(-PRINT_W / 2 + f0 * PRINT_W).toBeCloseTo(r.x0, 9);
+      expect(-PRINT_W / 2 + f1 * PRINT_W).toBeCloseTo(r.x1, 9);
+    }
+    // The shared cell keeps perf.1's full-width size.
+    const cell = atlasItems(rows).find((i) => i.key === 'perf')!;
+    expect(cell.w).toBe(Math.round(PRINT_W * row('perf.1').ppm));
+  });
+
+  it('wipes as ONE rule across the column: the head reaches each half when the sweep does', () => {
+    const at = (k: number) => [row('perf.4a'), row('perf.4b')]
+      .map((r) => rowExtent(r, state({ r: { result: k } })).across);
+    const head = (k: number) => -PRINT_W / 2 + (k / 0.25) * PRINT_W;
+    for (const k of [0.02, 0.05, 0.1, 0.125, 0.15, 0.2, 0.24]) {
+      const [ea, eb] = at(k);
+      const a = row('perf.4a');
+      const b = row('perf.4b');
+      expect(a.x0 + ea * (a.x1 - a.x0)).toBeCloseTo(Math.min(Math.max(head(k), a.x0), a.x1), 6);
+      expect(b.x0 + eb * (b.x1 - b.x0)).toBeCloseTo(Math.min(Math.max(head(k), b.x0), b.x1), 6);
+    }
+    expect(at(0.25)).toEqual([1, 1]);
+    expect(at(0)).toEqual([0, 0]);
+  });
+
+  it('POSITIVE CONTROL: kitA4\'s full-width perf.4 put its centre ring at x 0, inside the band', () => {
+    expect(Math.abs(ringX(4))).toBeLessThan(1e-9);
+    expect(Math.abs(ringX(4))).toBeLessThan(K6_CANDLE_BAND_X);
+  });
+});
+
+describe('printBlocks: liveDecal — the material samples the texture its owner redraws', () => {
+  it('re-points uDecalMap at the caller\'s texture; POSITIVE CONTROL: without it the material holds a copy', () => {
+    const tex = new THREE.Texture();
+    tex.name = 'probe';
+    const mat = createMats().make({ lit: 0xffffff, decal: { map: tex, printFront: { value: 1 }, s0: 0, s1: 1 } });
+    const before = mat.uniforms.uDecalMap.value as THREE.Texture;
+    expect(before).not.toBe(tex);
+    const v = before.version;
+    tex.needsUpdate = true;
+    expect(before.version).toBe(v);
+    liveDecal(mat, tex);
+    expect(mat.uniforms.uDecalMap.value).toBe(tex);
+    liveDecal(mat, tex);
+    expect(mat.uniforms.uDecalMap.value).toBe(tex);
+    mat.dispose();
+  });
+});
