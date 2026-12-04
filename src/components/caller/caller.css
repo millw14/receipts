@@ -288,19 +288,6 @@
 
 /* ── the thermal statement (left column) ─────────────────────────────── */
 
-.ru-demoOver {
-  rotate: -28deg;
-  padding: 0 12px;
-  border: 3px solid currentColor;
-  font-family: var(--r-ff-stencil), Impact, sans-serif;
-  font-weight: 800;
-  font-size: 64px;
-  line-height: 1;
-  letter-spacing: 0.08em;
-  /* ERRATA: the DEMO overprint is violet at ~30 %, never red */
-  color: color-mix(in srgb, var(--r-violet) 30%, transparent);
-  user-select: none;
-}
 .ru-stHead {
   font-size: 11px;
   letter-spacing: 0.1em;

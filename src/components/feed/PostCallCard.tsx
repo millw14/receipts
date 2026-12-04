@@ -24,7 +24,7 @@ export function PostCallCard() {
           Post a call
         </h2>
         <p className="pc-line">
-          Post a trade call stamped on Solana at Phoenix&apos;s mark price. Anyone can copy it in one tap. Nobody can
+          Post a trade call stamped on Solana at Phoenix’s mark price. Anyone can copy it in one tap. Nobody can
           edit the scorecard, not even you.
         </p>
         <p className="pc-aside">

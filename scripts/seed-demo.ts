@@ -5,8 +5,19 @@
 // Entries and outcomes are scored against REAL Phoenix mark-price history, so the scoreboard
 // mechanics can be shown before any real calls exist.
 //
-//   pnpm tsx scripts/seed-demo.ts            # adds ~12 demo calls to the local PGlite DB
+//   pnpm tsx scripts/seed-demo.ts            # adds ~15 demo calls to the local PGlite DB (3 stay open for a week)
 //   pnpm tsx scripts/seed-demo.ts --clear    # removes all demo rows
+//   pnpm tsx scripts/seed-demo.ts --refresh  # --clear, then seed: the open calls' week starts again now
+//   pnpm tsx scripts/seed-demo.ts --check    # lists the open demo calls and when each expires; exits 1
+//                                            # when fewer than 2 stay open for the next 24 h
+//
+// RUNBOOK. The open calls are what show TakePanel's order ticket and the time-left header in demo
+// mode (ERRATA 2026-12-04 14:55), and they are open for 7 days from the seed (168 h is the longest
+// horizon a memo allows). A database seeded earlier than that shows settled receipts only. So:
+//   - run `--refresh` within 24 h of submitting, and again before each judging window;
+//   - run `--check` as a pre-start step (`pnpm tsx scripts/seed-demo.ts --check && pnpm start`), so a
+//     host whose open calls have run out refuses to start instead of quietly hiding the Take flow.
+// Every seed prints the open calls' expiry and the date to refresh by.
 //
 // Refuses to run against DATABASE_URL (remote/production Postgres).
 import { Keypair } from "@solana/web3.js";
@@ -44,16 +55,68 @@ const PLAN: { market: string; dir: Dir; hoursAgo: number; horizonH: number; tpPc
   { market: "SOL", dir: "long", hoursAgo: 8, horizonH: 24, tpPct: 3, slPct: 2, note: "Demo: higher low holding" },
   { market: "ETH", dir: "long", hoursAgo: 3, horizonH: 24, tpPct: 2.5, slPct: 1.5, note: "Demo: squeeze setup" },
   { market: "BTC", dir: "long", hoursAgo: 1, horizonH: 4, tpPct: 1, slPct: 0.7, note: "Demo: range bid" },
+  // Still OPEN days after the seed runs (ERRATA 2026-12-04 14:55), so demo mode shows a live
+  // call's order ticket and time left, not only settled receipts. 7D horizons, and exits 16–30 %
+  // away so an ordinary week touches none of them. Appended last, so every id above keeps the
+  // fake signature it had (the sequence is seeded). Re-run with --clear first to restart the week.
+  { market: "SOL", dir: "long", hoursAgo: 2, horizonH: 168, tpPct: 30, slPct: 20, note: "Demo: weekly range reclaim, room to run" },
+  { market: "ETH", dir: "long", hoursAgo: 6, horizonH: 168, tpPct: 26, slPct: 18, note: "Demo: base built above the old high" },
+  { market: "BTC", dir: "short", hoursAgo: 4, horizonH: 168, tpPct: 22, slPct: 16, note: "Demo: distribution under the high" },
 ];
+
+/** Open demo calls must outlive this window for the Take flow to show (the `--check` bar). */
+const CHECK_WINDOW_H = 24;
+/** At least this many open demo calls (ERRATA 2026-12-04 14:55). */
+const MIN_OPEN = 2;
+
+const utc = (ms: number) => `${new Date(ms).toISOString().slice(0, 16).replace("T", " ")} UTC`;
+const span = (ms: number) => {
+  if (ms <= 0) return "expired";
+  const h = Math.floor(ms / H);
+  return `${Math.floor(h / 24)}d ${h % 24}h left`;
+};
+
+/**
+ * Prints every open demo call and when it expires, and says when to refresh. Returns how many
+ * stay open for the next `CHECK_WINDOW_H` hours.
+ */
+async function reportOpen(db: Awaited<ReturnType<typeof getDb>>): Promise<number> {
+  const now = Date.now();
+  const rows = await db.query<{ id: string; market: string; dir: string; expires_at: string | Date }>(
+    "SELECT id, market, dir, expires_at FROM calls WHERE demo AND status IN ('open','pending') ORDER BY expires_at ASC",
+  );
+  const open = rows
+    .map((r) => ({ ...r, exp: new Date(r.expires_at).getTime() }))
+    .filter((r) => r.exp > now);
+  console.log(`\nOpen demo calls (they show the order ticket on /c/<id>?demo=1): ${open.length}`);
+  for (const r of open) console.log(`  ${r.id}  ${r.market.padEnd(5)} ${r.dir.padEnd(5)} expires ${utc(r.exp)}  (${span(r.exp - now)})`);
+  const lasting = open.filter((r) => r.exp - now > CHECK_WINDOW_H * H).length;
+  if (open.length >= MIN_OPEN) {
+    // The Take flow shows while MIN_OPEN calls are open: the second-to-last expiry is the cliff.
+    const cliff = open[open.length - MIN_OPEN].exp;
+    console.log(`Refresh (--refresh) before ${utc(cliff - CHECK_WINDOW_H * H)}; after ${utc(cliff)} fewer than ${MIN_OPEN} stay open.`);
+  } else {
+    console.log(`Fewer than ${MIN_OPEN} demo calls are open: run --refresh to restart the week.`);
+  }
+  return lasting;
+}
 
 async function main() {
   const db = await getDb();
   console.log(`DB: ${db.kind} at ${pgliteDataDir()}`);
-  if (process.argv.includes("--clear")) {
+  if (process.argv.includes("--check")) {
+    const lasting = await reportOpen(db);
+    if (lasting < MIN_OPEN) {
+      console.error(`CHECK FAILED: ${lasting} open demo call(s) outlive the next ${CHECK_WINDOW_H} h; need ${MIN_OPEN}. Run --refresh.`);
+      process.exitCode = 1;
+    }
+    return;
+  }
+  if (process.argv.includes("--clear") || process.argv.includes("--refresh")) {
     await db.query("DELETE FROM takes WHERE demo");
     await db.query("DELETE FROM calls WHERE demo");
     console.log("Removed all demo rows.");
-    return;
+    if (!process.argv.includes("--refresh")) return;
   }
   const callers = Array.from({ length: 4 }, () => Keypair.generate().publicKey.toBase58());
   const followers = Array.from({ length: 6 }, () => Keypair.generate().publicKey.toBase58());
@@ -130,11 +193,12 @@ async function main() {
     console.log(`demo ${m.symbol.padEnd(5)} ${p.dir.padEnd(5)} entry ${entry} → ${s.final ? `${s.status} ${s.returnPct}%` : "open"} (${takes} takes)`);
   }
   console.log(`\nSeeded ${n} DEMO calls (demo=true). View them with ?demo=1 or SHOW_DEMO=1.`);
+  await reportOpen(db);
 }
 
 main()
   .then(() => closeDb())
-  .then(() => process.exit(0))
+  .then(() => process.exit(process.exitCode ?? 0))
   .catch(async (e) => {
     console.error("FAILED:", (e as Error)?.message ?? e);
     await closeDb().catch(() => {});

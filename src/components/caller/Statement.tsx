@@ -1,7 +1,7 @@
 "use client";
 
 import { NumText } from "@/components/call/NumText";
-import { Barcode } from "@/components/receipt/Barcode";
+import { BarcodeStrip } from "@/components/receipt/Receipt";
 import { DotoNum } from "@/design/DotoNum";
 import { fmtPct, fmtUsd, shortAddr } from "@/lib/client/format";
 import type { CallView, CallerStats } from "@/lib/types";
@@ -29,13 +29,6 @@ export function Statement({ wallet, stats, calls }: { wallet: string; stats: Cal
   const st = stats && stats.calls > 0 ? stats : null;
   return (
     <div className="paper w-[360px] max-w-full px-[22px]">
-      {stats?.demo && (
-        <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center overflow-hidden">
-          <span className={s.demoOver} aria-label="Demo data. Not a real caller.">
-            DEMO
-          </span>
-        </div>
-      )}
       <div className="text-center">
         <div className="text-[15px] font-bold tracking-[0.34em]">RECEIPTS</div>
         <div className={`r-faint ${s.stHead}`}>STATEMENT OF CALLS</div>
@@ -117,7 +110,14 @@ export function Statement({ wallet, stats, calls }: { wallet: string; stats: Cal
         </span>
       </div>
       <div className="r-dbl" />
-      <Barcode value={wallet} height={30} />
+      {/* DEMO is struck into the barcode, where it lies over no figure (ERRATA 2026-12-04 14:55). */}
+      <BarcodeStrip
+        value={wallet}
+        height={30}
+        over={stats?.demo ? "demo" : null}
+        size="md"
+        label="Demo data. Not a real caller."
+      />
       <div className="mt-3 text-center text-[11px] tracking-[0.14em] r-faint">
         {stats?.demo ? (
           <>

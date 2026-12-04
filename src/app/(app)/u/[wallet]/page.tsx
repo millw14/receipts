@@ -24,7 +24,7 @@ export default function CallerPage({ params }: PageProps<"/u/[wallet]">) {
   return (
     <Suspense
       fallback={
-        <div className="shell pb-16 pt-8 lg:pt-12">
+        <div className="shell pt-8 lg:pt-12">
           <LoadingSlot variant="cards" count={3} label="Loading this scorecard" />
         </div>
       }

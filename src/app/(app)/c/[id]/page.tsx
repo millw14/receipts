@@ -7,7 +7,7 @@ export async function generateMetadata({ params }: PageProps<"/c/[id]">): Promis
   const { id } = await params;
   return {
     title: `Receipt ${id}`,
-    description: "A trade call stamped on Solana at Phoenix's mark price. Verify it, or copy it on Phoenix in one tap.",
+    description: "A trade call stamped on Solana at Phoenix’s mark price. Verify it, or copy it on Phoenix in one tap.",
     openGraph: { title: `Receipt ${id} · Receipts`, type: "article" },
     twitter: { card: "summary_large_image" },
   };

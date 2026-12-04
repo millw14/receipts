@@ -26,6 +26,7 @@ import { GLYPH_PATHS } from "@/design/glyphs/paths";
 import { PaperButton } from "@/design/PaperButton";
 import { NAV } from "@/design/tokens";
 import { useApi } from "@/lib/client/useApi";
+import { DemoTab } from "./DemoPill";
 import { Wordmark } from "./Logo";
 import "./chrome.css";
 
@@ -36,7 +37,7 @@ const LINKS = [
   { href: "/app", label: "Tape" },
   { href: "/leaderboard", label: "Leaderboard" },
   { href: "/new", label: "New call" },
-  { href: `${INTRO}/#how`, label: "How it works" },
+  { href: `${INTRO}/#how`, label: "How it works", intro: true },
 ];
 
 /** The strip's geometry, from the one shared constant (§4.15). */
@@ -212,7 +213,13 @@ function NavLinks({ path }: { path: string | null }) {
       {LINKS.map((l) => {
         const active = isActive(l.href, path);
         return (
-          <Link key={l.href} href={l.href} className="r-nav-link" aria-current={active ? "page" : undefined}>
+          <Link
+            key={l.href}
+            href={l.href}
+            prefetch={l.intro ? false : undefined}
+            className="r-nav-link"
+            aria-current={active ? "page" : undefined}
+          >
             {l.label}
             {active ? <Ring /> : null}
           </Link>
@@ -241,6 +248,7 @@ function MenuRows({ path, onNavigate }: { path: string | null; onNavigate: () =>
           <li key={l.href}>
             <Link
               href={l.href}
+              prefetch={l.intro ? false : undefined}
               className="r-menu-row"
               aria-current={active ? "page" : undefined}
               onClick={onNavigate}
@@ -411,7 +419,12 @@ export function Nav() {
     <>
       <header ref={header} className="r-nav" style={NAV_VARS}>
         <div className="r-nav-in">
-          <Link href="/" className="r-nav-brand" aria-label="Receipts — home">
+          {/* No prefetch into the intro (here, How it works and its menu row):
+              prefetching `/` from an app page pulled the intro's whole world —
+              three.js twice (~720 KB), gsap, ScrollTrigger and lenis, measured on
+              /c — and preloaded intro.css and proof.css, which the app never
+              applies ("preloaded but not used" in the production console). */}
+          <Link href="/" prefetch={false} className="r-nav-brand" aria-label="Receipts — home">
             <Wordmark size={NAV.brandSize} />
           </Link>
 
@@ -420,6 +433,9 @@ export function Nav() {
               <ActiveNavLinks />
             </Suspense>
           </nav>
+
+          {/* Demo mode only: the docked demo note (ERRATA 2026-12-04 14:55). */}
+          <DemoTab />
 
           <Hud />
 

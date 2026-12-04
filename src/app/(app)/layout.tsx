@@ -9,6 +9,24 @@ import { RING_MASK_VARS } from "@/components/ui/ringMask";
 // `.deboss`) on every app route, whether or not a page renders the component
 // that would otherwise import them: this is globals.css's re-export (§8.0).
 import "@/design/paper.css";
+// Every app route's own sheet, loaded once by the shell (ERRATA 2026-12-04
+// 14:55). A `<Link>` prefetch hints the TARGET route's stylesheets as
+// `<link rel=preload as=style>`: on /c that was the tape's, the board's, /new's
+// and /u's, never applied there, so the production console logged "preloaded
+// but not used within a few seconds" for each one, on every route. The browser
+// fetched them anyway (every page links to the others), so applying them here
+// costs a parse, not a byte, and a navigation then waits on no sheet. Each is
+// namespaced (`r-`/`rc-`, `ru-`, `fl-`/`cc-`, `tk-`, `lb-`, `rn-`), and the
+// order keeps the bases (ui, receipt) ahead of the sheets that set receipts in
+// context, as every page imported them.
+import "@/components/ui/ui.css";
+import "@/components/receipt/receipt.css";
+import "@/components/feed/feed.css";
+import "@/components/home/home.css";
+import "@/components/leaderboard/board.css";
+import "@/components/caller/caller.css";
+import "@/components/call/call.css";
+import "@/components/new/new.css";
 
 /*
  * The sixth family (DESIGN §5.3, §5.8). Host Grotesk is the app's body face and

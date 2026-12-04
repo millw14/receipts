@@ -1,14 +1,19 @@
 "use client";
 
-import { useEffect, useRef, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { Glyph } from "@/design/glyphs/Glyph";
 import { PaperButton } from "@/design/PaperButton";
 import { demoOn, exitDemo } from "@/lib/client/demo";
 import { bottomBars, glides, liftOver, onBottomBarsChange } from "./bottomBars";
 import "./chrome.css";
 
 /** Demo mode is fixed for the life of the document: `?demo=` and the session flag. */
-const subscribe = () => () => {};
-const serverSnapshot = () => false;
+const subscribeNever = () => () => {};
+const serverOff = () => false;
+const useDemoOn = () => useSyncExternalStore(subscribeNever, demoOn, serverOff);
+
+/** The DESIGN §8.2 line. One string: the whole note prints it and the tab's slip prints it. */
+export const DEMO_LINE = "Seeded rows, overprinted DEMO. Not real calls.";
 
 /** Breathing room between the note's tape and whatever sits above it. */
 const CLEARANCE = 8;
@@ -16,77 +21,112 @@ const CLEARANCE = 8;
 /** A step this long glides (chrome.css `.r-demo[data-glide="1"]`). */
 const GLIDE_MS = 350;
 
-/** The note stays whole this long, or until the page is first scrolled; then it folds to its tab. */
+/** The note stays whole this long, or until the page is first scrolled; then it docks. */
 export const FOLD_MS = 4_000;
 
-/** The fold's own transition (chrome.css), plus a frame: the tab has settled after this. */
-const FOLD_SETTLE_MS = 400;
+/* ── where the note is: whole (bottom-left) or docked (the header tab) ─────
+   A module store, read by both halves through `useSyncExternalStore`: the
+   note in the layout and the tab in the Nav are siblings far apart in the
+   tree. Docked is remembered for the tab session (`DOCKED_KEY`), so the whole
+   note prints on the FIRST load only (ERRATA 2026-12-04 14:55) and a reload
+   or a new tab of the same session opens straight onto the tab. */
+const DOCKED_KEY = "receipts.demo.docked";
+let docked: boolean | null = null;
+const dockListeners = new Set<() => void>();
+
+function readDocked(): boolean {
+  if (docked == null) {
+    try {
+      docked = sessionStorage.getItem(DOCKED_KEY) === "1";
+    } catch {
+      docked = false;
+    }
+  }
+  return docked;
+}
+
+function dock() {
+  if (readDocked()) return;
+  docked = true;
+  try {
+    sessionStorage.setItem(DOCKED_KEY, "1");
+  } catch {}
+  for (const fn of dockListeners) fn();
+}
+
+function subscribeDock(fn: () => void) {
+  dockListeners.add(fn);
+  return () => {
+    dockListeners.delete(fn);
+  };
+}
+
+const useDocked = () => useSyncExternalStore(subscribeDock, readDocked, serverOff);
 
 /**
- * The note's RESTING footprint, published as `--r-demo-h` on <html>: the
- * distance from the viewport's bottom edge to the top of the note's rotated
- * box when nothing is under it, plus clearance. chrome.css reserves it under
- * the footer's last line (`.r-foot-mark`) so the note never sits on the page's
- * last lines. It is measured from layout (`offsetWidth`/`offsetHeight`,
- * `bottom`, `rotate`), not from `getBoundingClientRect()`, so neither the entry
- * animation's transform nor the lift below can change it.
+ * The note's RESTING footprint: the distance from the viewport's bottom edge
+ * to the top of its rotated box when nothing is under it, plus clearance. It
+ * is what `liftOver` keeps clear of a bottom bar. Measured from layout
+ * (`offsetWidth`/`offsetHeight`, `bottom`, `rotate`), not from
+ * `getBoundingClientRect()`, so neither the entry animation's transform nor
+ * the lift can change it. Nothing else reads it any more: the footer and the
+ * /c receipt pin reserved it while the folded note lived in the corner, and
+ * the docked tab lives in the header, where it costs the page nothing.
  */
-function publishFootprint(el: HTMLElement): number {
+function footprint(el: HTMLElement): number {
   const cs = getComputedStyle(el);
   const bottom = parseFloat(cs.bottom) || 0;
   const deg = parseFloat(cs.rotate) || 0;
   const rad = (Math.abs(deg) * Math.PI) / 180;
   const h = el.offsetHeight * Math.cos(rad) + el.offsetWidth * Math.sin(rad);
-  const rest = Math.ceil(bottom + h + CLEARANCE);
-  document.documentElement.style.setProperty("--r-demo-h", `${rest}px`);
-  return rest;
+  return Math.ceil(bottom + h + CLEARANCE);
 }
 
 /**
- * chrome/DemoPill.tsx (DESIGN §8.2). Owner `app1`.
+ * chrome/DemoPill.tsx (DESIGN §8.2, ERRATA 2026-12-04 14:55). Owner `app6`.
  *
  * Says, on every page, that seeded demo rows are being shown — never on unless
- * asked for. A `--r-canary` sticky note, rot −2°, bottom-left, `--r-sh-1`,
- * taped on; it keeps the working `Exit demo` button (as a ghost PaperButton)
- * and the line "Seeded rows, overprinted DEMO. Not real calls."
+ * asked for. Two halves, one state:
  *
- * Read through `useSyncExternalStore` rather than set in an effect: the old
- * `useEffect(() => setOn(demoOn()))` was the `react-hooks/set-state-in-effect`
- * error in the lint baseline. The server snapshot is `false`, so the note never
- * renders into static HTML and hydrates in on the client. The effect below sets
- * no React state: it writes CSS custom properties and clears them on unmount.
+ * `DemoPill` (the app layout) is the WHOLE note: a `--r-canary` sticky note,
+ * rot −2°, bottom-left, `--r-sh-1`, taped on, with the title, the line
+ * "Seeded rows, overprinted DEMO. Not real calls." and the ghost `Exit demo`
+ * PaperButton. It prints on the session's first load and stays whole for
+ * `FOLD_MS` or until the first scroll (a pointer or focus on it holds it
+ * open), then it DOCKS: it leaves the corner and `DemoTab` takes over.
  *
- * It never covers a primary action (ERRATA 2026-12-04 05:36 (3)): a bar pinned
- * to the viewport's bottom edge announces itself through `chrome/bottomBars`
- * and the note RISES above it. `--r-demo-lift` (on the note) is the rise:
- * the bar's height while it is pinned, 0 once it has scrolled clear. It JUMPS
- * up, in the frame the bar registers, and glides only back down to rest
- * (`glides`); following a bar as it scrolls does neither.
+ * `DemoTab` (the Nav strip) is the docked form: a small violet DEMO DATA tab
+ * hanging from the header's top edge beside the HUD, inside the strip's own
+ * box, so it never lies over the page (the corner note covered the /c RETURN
+ * numeral at 1440 and the /new market chips at 390). It carries the rest of
+ * the note on a slip that drops from it on a tap, a hover or keyboard focus:
+ * the line and `Exit demo`. The line also stays the tab's description for a
+ * screen reader, so it is never out of the accessibility tree.
  *
- * IT FOLDS. Whole, the note is a 400 × 89 px slip over the page's bottom-left
- * corner: on /c that is the hero receipt, on /new at 390 the market chips. So
- * it is whole for `FOLD_MS` (or until the first scroll) and then folds to a
- * one-line tab: `DEMO DATA` and the Exit demo button, both always on screen.
- * The line is not dropped (DESIGN §8.2): it prints on arrival, it is back on
- * hover, on focus and on a tap, and it never leaves the accessibility tree —
- * the fold is `max-height`/`opacity` in chrome.css (`data-fold`), not
- * `display`. The published footprint is the note AT REST: the whole note
- * before the fold, the tab after it, never the tab held open under a pointer.
+ * Read through `useSyncExternalStore` rather than set in an effect (the old
+ * `react-hooks/set-state-in-effect` lint error). The server snapshot is
+ * `false`, so neither half renders into static HTML; both hydrate in on the
+ * client.
+ *
+ * While whole, the note never covers a primary action (ERRATA 2026-12-04 05:36
+ * (3)): a bar pinned to the viewport's bottom edge announces itself through
+ * `chrome/bottomBars` and the note RISES above it. `--r-demo-lift` (on the
+ * note) is the rise: the bar's height while it is pinned, 0 once it has
+ * scrolled clear. It JUMPS up, in the frame the bar registers, and glides only
+ * back down to rest (`glides`).
  */
 export function DemoPill() {
-  const on = useSyncExternalStore(subscribe, demoOn, serverSnapshot);
+  const on = useDemoOn();
+  const isDocked = useDocked();
   const note = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
     const el = note.current;
-    if (!on || !el) return;
-    const root = document.documentElement;
-    let rest = publishFootprint(el);
+    if (!on || isDocked || !el) return;
+    let rest = footprint(el);
     let lift = -1; // unset: the first value is placed, not glided to
     let glideUntil = 0;
     let frame = 0;
-    let folded = false;
-    let settle = 0;
 
     const place = () => {
       if (frame) cancelAnimationFrame(frame);
@@ -105,36 +145,31 @@ export function DemoPill() {
     const schedule = () => {
       if (!frame) frame = requestAnimationFrame(place);
     };
-    // The footprint is the note at rest. Whole, that is its size now. Folded,
-    // it is the tab once the fold has settled and nobody is holding it open:
-    // publishing every frame of the fold, or the opened size under a pointer,
-    // would move whatever stands clear of the note (the footer's reserve, the
-    // /c receipt column) each time the note is merely read.
-    const publish = () => {
-      settle = 0;
-      if (folded && el.matches(":hover, :focus-within")) return;
-      rest = publishFootprint(el);
+    const measure = () => {
+      rest = footprint(el);
       schedule();
     };
-    const measure = () => {
-      if (!folded) return publish();
-      window.clearTimeout(settle);
-      settle = window.setTimeout(publish, FOLD_SETTLE_MS);
-    };
 
-    const fold = () => {
-      if (folded) return;
-      folded = true;
-      window.clearTimeout(foldTimer);
-      window.removeEventListener("scroll", foldOnScroll);
-      el.dataset.fold = "1";
-      measure();
+    // The timer does not pull the note out from under a reader: a pointer on
+    // it or focus in it holds it whole until they leave. A scroll docks it
+    // at once (they have moved on).
+    const held = () => el.matches(":hover, :focus-within");
+    const dockWhenFree = () => {
+      if (!held()) return dock();
+      const release = () => {
+        if (held()) return;
+        el.removeEventListener("pointerleave", release);
+        el.removeEventListener("focusout", release);
+        window.setTimeout(() => (held() ? undefined : dock()), 0);
+      };
+      el.addEventListener("pointerleave", release);
+      el.addEventListener("focusout", release);
     };
-    const foldOnScroll = () => {
-      if (window.scrollY > 0) fold();
+    const dockOnScroll = () => {
+      if (window.scrollY > 0) dock();
     };
-    const foldTimer = window.setTimeout(fold, FOLD_MS);
-    window.addEventListener("scroll", foldOnScroll, { passive: true });
+    const foldTimer = window.setTimeout(dockWhenFree, FOLD_MS);
+    window.addEventListener("scroll", dockOnScroll, { passive: true });
 
     // The bars are watched for size, the page for scroll, the registry for
     // arrivals; all three only ever ask for one `place` per frame.
@@ -166,22 +201,119 @@ export function DemoPill() {
     return () => {
       if (frame) cancelAnimationFrame(frame);
       window.clearTimeout(foldTimer);
-      window.clearTimeout(settle);
       offBars();
       ro.disconnect();
       window.removeEventListener("resize", measure);
       window.removeEventListener("scroll", schedule);
-      window.removeEventListener("scroll", foldOnScroll);
-      root.style.removeProperty("--r-demo-h");
+      window.removeEventListener("scroll", dockOnScroll);
     };
-  }, [on]);
+  }, [on, isDocked]);
+
+  // Out of demo mode the session forgets the dock, so a later `?demo=1` in the
+  // same tab prints the whole note again. `demoOn()` itself, not `on`: during
+  // hydration `on` is the server's `false` even in demo mode.
+  useEffect(() => {
+    if (demoOn()) return;
+    docked = null;
+    try {
+      sessionStorage.removeItem(DOCKED_KEY);
+    } catch {}
+  }, []);
+
+  // Docked from an earlier load of this session: the tab is all there is.
+  const [printedWhole] = useState(() => typeof window !== "undefined" && !readDocked());
+  if (!on || (isDocked && !printedWhole)) return null;
+  return (
+    <aside
+      ref={note}
+      className="r-demo"
+      aria-label="Demo mode"
+      data-docked={isDocked ? "1" : undefined}
+      inert={isDocked || undefined}
+    >
+      <p className="r-demo-title">DEMO DATA</p>
+      <p className="r-demo-line">{DEMO_LINE}</p>
+      <PaperButton label="Exit demo" icon="close" variant="ghost" scale="app" onClick={exitDemo} />
+    </aside>
+  );
+}
+
+/**
+ * The docked note: the header's DEMO DATA tab (chrome.css `.r-demo-tab`).
+ * Mounted by `Nav` between the links and the HUD; renders nothing outside
+ * demo mode, and stays invisible (it holds its place, so nothing in the strip
+ * moves) until the whole note docks, when it unrolls down from the strip's
+ * top edge.
+ *
+ * The tab CARRIES Exit demo (ERRATA 2026-12-04 14:55). On a desktop strip
+ * (≥ 1240 px) a second, shorter fold hangs beside the violet ribbon, `✕ EXIT`
+ * in violet on paper: one click, always in sight. The ribbon itself is a
+ * disclosure (a button with `aria-expanded`, a caret under DATA that turns
+ * when it opens): the slip under it holds the line and, on a phone strip,
+ * where there is no room for the fold, `Exit demo`. The slip shows while the
+ * pointer is on the ribbon (hover devices), while keyboard focus is on the
+ * ribbon or in the slip, and after a tap, until a tap elsewhere or Escape.
+ */
+export function DemoTab() {
+  const on = useDemoOn();
+  const isDocked = useDocked();
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const away = (e: PointerEvent) => {
+      if (!box.current?.contains(e.target as Node)) setOpen(false);
+    };
+    const esc = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      setOpen(false);
+      if (box.current?.contains(document.activeElement)) (document.activeElement as HTMLElement).blur();
+    };
+    document.addEventListener("pointerdown", away);
+    document.addEventListener("keydown", esc);
+    return () => {
+      document.removeEventListener("pointerdown", away);
+      document.removeEventListener("keydown", esc);
+    };
+  }, [open]);
 
   if (!on) return null;
   return (
-    <aside ref={note} className="r-demo" aria-label="Demo mode">
-      <p className="r-demo-title">DEMO DATA</p>
-      <p className="r-demo-line">Seeded rows, overprinted DEMO. Not real calls.</p>
-      <PaperButton label="Exit demo" icon="close" variant="ghost" scale="app" onClick={exitDemo} />
-    </aside>
+    <div
+      ref={box}
+      className="r-demo-tab"
+      data-docked={isDocked ? "1" : "0"}
+      data-open={open ? "1" : undefined}
+      inert={!isDocked || undefined}
+    >
+      <span className="r-demo-tab-clip">
+        <button
+          type="button"
+          className="r-demo-tab-btn"
+          aria-expanded={open}
+          aria-controls="r-demo-slip"
+          aria-describedby="r-demo-slip-line"
+          onClick={() => setOpen((o) => !o)}
+        >
+          <span className="r-demo-tab-word">Demo</span>
+          <span className="r-demo-tab-word">Data</span>
+          <span className="r-demo-tab-caret" aria-hidden="true" />
+        </button>
+      </span>
+      <span className="r-demo-tab-clip" data-fold="exit">
+        <button type="button" className="r-demo-tab-exit" aria-label="Exit demo" onClick={exitDemo}>
+          <span className="r-demo-tab-exit-in" aria-hidden="true" />
+          <Glyph name="close" size={11} className="r-demo-tab-x" />
+          <span className="r-demo-tab-word">Exit</span>
+        </button>
+      </span>
+      <div id="r-demo-slip" className="r-demo-slip" role="group" aria-label="Demo mode">
+        <p id="r-demo-slip-line" className="r-demo-slip-line">
+          {DEMO_LINE}
+        </p>
+        <PaperButton label="Exit demo" icon="close" variant="ghost" scale="app" onClick={exitDemo} />
+      </div>
+    </div>
   );
 }

@@ -44,13 +44,14 @@ function Blank() {
 
 export function CallLoading({ id }: { id?: string }) {
   return (
-    <div className="shell pb-16 pt-8 lg:pt-12" role="status" aria-live="polite" data-state="loading">
+    <div className="shell pt-8 lg:pt-12" role="status" aria-live="polite" data-state="loading">
       <span className="sr-only">Loading receipt…</span>
-      <div className="mb-8 flex items-center justify-between gap-4" aria-hidden="true">
-        <p className="label">
-          <span className="label-idx">{"{R}"}</span>&nbsp;&nbsp;Receipt {id ?? "———"}
+      <div className="mb-8 flex items-center justify-between gap-3 sm:gap-4" aria-hidden="true">
+        <p className="label min-w-0 [overflow-wrap:anywhere]">
+          <span className="label-idx">{"{R}"}</span>&nbsp;&nbsp;<span className="max-[399.98px]:hidden">Receipt </span>
+          {id ?? "———"}
         </p>
-        <span className="label">← The tape</span>
+        <span className="label shrink-0 whitespace-nowrap">← The tape</span>
       </div>
       <div className="grid grid-cols-1 gap-12 lg:grid-cols-12 lg:gap-10" aria-hidden="true">
         <div className="min-w-0 lg:col-span-5">

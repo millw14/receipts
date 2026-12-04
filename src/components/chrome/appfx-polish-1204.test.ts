@@ -48,11 +48,14 @@ describe("ERRATA 03:54 / 05:33: a toast is a state, so no toast stamp is green o
     expect(src).not.toMatch(/function\s+stampFor/);
   });
 
-  it("the toast's VOID shares ErrorVoid's 30 % overprint ink (one rule, two selectors)", () => {
+  it("the toast's DEMO overprint stays at 30 % violet; ErrorVoid's VOID is struck at 70 % (ERRATA 14:55)", () => {
     const css = code("src/components/ui/ui.css");
-    const rule = css.match(/\.r-void-stamp > \.stamp\[data-tone\],\s*\.r-toast-stamp\[data-overprint\] \.stamp\[data-tone\]\s*\{([^}]*)\}/);
-    expect(rule).not.toBeNull();
-    expect(rule![1]).toMatch(/--r-stamp-tone:\s*color-mix\(in srgb, var\(--r-violet\) 30%, transparent\)/);
+    const toast = css.match(/\.r-toast-stamp\[data-overprint\] \.stamp\[data-tone\]\s*\{([^}]*)\}/);
+    expect(toast).not.toBeNull();
+    expect(toast![1]).toMatch(/--r-stamp-tone:\s*color-mix\(in srgb, var\(--r-violet\) 30%, transparent\)/);
+    const slip = css.match(/\.r-void-stamp > \.stamp\[data-tone\]\s*\{([^}]*)\}/);
+    expect(slip).not.toBeNull();
+    expect(slip![1]).toMatch(/--r-stamp-tone:\s*color-mix\(in srgb, var\(--r-violet\) 70%, transparent\)/);
   });
 });
 
@@ -219,25 +222,38 @@ describe("POLISH: the demo note jumps up, glides down, and folds", () => {
     expect(glides(0, 0)).toBe(false);
   });
 
-  it("DemoPill places in the frame a bar registers and folds after FOLD_MS or the first scroll", () => {
+  it("DemoPill places in the frame a bar registers and docks after FOLD_MS or the first scroll", () => {
     const src = read("src/components/chrome/DemoPill.tsx");
     expect(src).toMatch(/export const FOLD_MS = 4_000/);
     expect(src).toMatch(/if \(glides\(lift, next\)\) glideUntil/);
-    expect(src).toMatch(/el\.dataset\.fold = "1"/);
-    expect(src).toMatch(/window\.setTimeout\(fold, FOLD_MS\)/);
-    expect(src).toMatch(/if \(window\.scrollY > 0\) fold\(\)/);
-    // The line stays in the DOM (DESIGN §8.2): the fold is CSS, not a conditional render.
-    expect(src).toMatch(/<p className="r-demo-line">Seeded rows, overprinted DEMO\. Not real calls\.<\/p>/);
+    expect(src).toMatch(/window\.setTimeout\(dockWhenFree, FOLD_MS\)/);
+    expect(src).toMatch(/if \(window\.scrollY > 0\) dock\(\)/);
+    // The line is one string, printed by the whole note and by the docked tab's slip.
+    expect(src).toMatch(/export const DEMO_LINE = "Seeded rows, overprinted DEMO\. Not real calls\."/);
+    expect(src.match(/\{DEMO_LINE\}/g)?.length).toBe(2);
   });
 
-  it("the fold opens on hover and on focus, and never uses display", () => {
+  it("docked, the note is the header's tab: its slip opens on hover, focus and tap, and never uses display", () => {
     const css = code("src/components/chrome/chrome.css");
-    const fold = css.match(/\.r-demo\[data-fold="1"\]:not\(:hover, :focus-within\) \.r-demo-line\s*\{([^}]*)\}/);
-    expect(fold).not.toBeNull();
-    expect(fold![1]).toMatch(/max-height:\s*0/);
-    expect(fold![1]).toMatch(/opacity:\s*0/);
-    expect(fold![1]).not.toMatch(/display\s*:/);
-    expect(fold![1]).not.toMatch(/visibility\s*:/);
+    // Tap (`data-open`) and keyboard focus (on the ribbon, or in the slip) in one rule; hover in a
+    // second, behind `(hover: hover)`, so a tap's sticky hover cannot hold the slip open (app6
+    // polish 1). Both show it by opacity and visibility, never `display`.
+    const tapFocus = css.match(
+      /\.r-demo-tab\[data-docked="1"\]:is\(\s*\[data-open="1"\],\s*:has\(\.r-demo-tab-btn:focus-visible\),\s*:has\(\.r-demo-slip:focus-within\)\s*\)\s*\.r-demo-slip\s*\{([^}]*)\}/,
+    );
+    const hover = css.match(
+      /@media \(hover: hover\) \{\s*\.r-demo-tab\[data-docked="1"\]:is\(:has\(\.r-demo-tab-btn:hover\), :has\(\.r-demo-slip:hover\)\) \.r-demo-slip\s*\{([^}]*)\}/,
+    );
+    for (const open of [tapFocus, hover]) {
+      expect(open).not.toBeNull();
+      expect(open![1]).toMatch(/opacity:\s*1/);
+      expect(open![1]).toMatch(/visibility:\s*visible/);
+      expect(open![1]).not.toMatch(/display\s*:/);
+    }
+    const docked = css.match(/\.r-demo\[data-docked="1"\]\s*\{([^}]*)\}/);
+    expect(docked).not.toBeNull();
+    expect(docked![1]).toMatch(/visibility:\s*hidden/);
+    expect(read("src/components/chrome/Nav.tsx")).toMatch(/<DemoTab \/>/);
   });
 
   it("the bar registers before paint, so the jump lands in the bar's first frame", () => {
@@ -286,7 +302,7 @@ describe("POLISH: the share card", () => {
   it("a production build warns when the site URL is local", () => {
     const cfg = read("next.config.ts");
     expect(cfg).toMatch(/PHASE_PRODUCTION_BUILD/);
-    expect(cfg).toMatch(/phase === PHASE_PRODUCTION_BUILD\) warnIfSiteUrlIsLocal\(\)/);
+    expect(cfg).toMatch(/phase === PHASE_PRODUCTION_BUILD && !typegen\(\)\) warnIfSiteUrlIsLocal\(\)/);
     expect(cfg).toMatch(/NEXT_PUBLIC_SITE_URL/);
   });
 });

@@ -39,14 +39,14 @@
    barcode, the QR, the share row) is in view and holds there, where before the
    foot stayed below the fold for the whole length of the story. `--rcpt-col-h`
    is the column's own height (CallScreen `usePinHeight`); unset, the rule is
-   the old `top: 84px`. `--r-demo-h` is the demo note's resting footprint
-   (chrome/DemoPill), 0 outside demo mode, so the foot holds clear of the note
-   rather than under it. */
+   the old `top: 84px`. It no longer reserves the demo note's footprint: the
+   note docks into the header (ERRATA 2026-12-04 14:55), and the reserve
+   changing as it folded stepped the pinned column 44 px mid-read. */
 @media (min-width: 1024px) {
   .rc-pin {
     position: sticky;
     top: 84px;
-    top: min(84px, calc(100dvh - var(--rcpt-col-h, 0px) - 24px - var(--r-demo-h, 0px)));
+    top: min(84px, calc(100dvh - var(--rcpt-col-h, 0px) - 24px));
   }
 }
 /* The share row's second copy, in the story's first line (CallScreen). The
@@ -569,14 +569,21 @@
   text-transform: uppercase;
   color: var(--r-ink);
 }
+/* The ticket lays out by its OWN width, not the viewport's. Beside the
+   receipt (two-column /c, 1024 px and up) it is 553 to 795 px wide, and the
+   old `min-width: 900px` split it in two from 1024: the summary column was
+   237 px at 1024 and 327 at 1330, and a BTC "61,494.00 / 39,315.90 attached"
+   (373 px with its key) ran out of the ticket, and out of the page from 1024
+   to 1330 (scrollWidth 1120 at 1024, measured). Two columns from 640 px of
+   ticket; under that, the summary takes the ticket's full width. */
 .rc-ticketBody {
+  container: rc-ticket / inline-size;
   display: grid;
   gap: 28px;
   padding: 18px 20px 20px;
 }
-@media (min-width: 900px) {
+@container rc-ticket (min-width: 640px) {
   .rc-ticketGrid {
-    display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
     column-gap: 32px;
   }
@@ -584,6 +591,22 @@
 .rc-ticketGrid {
   display: grid;
   row-gap: 26px;
+}
+
+/* An invalid margin's reason: violet, never red, the ✕ at its head (ERRATA
+   2026-12-04 05:33, 14:55) — the same line /new prints under its exits. */
+.rc-fieldMsg {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 8px 0 0;
+  font-size: 12.5px;
+  line-height: 18px;
+  color: var(--r-violet-deep);
+}
+.rc-fieldMsgIco {
+  flex: none;
+  margin-top: 2px;
 }
 
 .rc-marginRow {
@@ -715,6 +738,7 @@
 }
 
 .rc-summary {
+  container: rc-sum / inline-size;
   margin: 0;
   padding: 4px 0 0;
 }
@@ -755,7 +779,10 @@
   font-size: 11px;
   color: var(--r-ink-3);
 }
-@media (max-width: 479px) {
+/* Under 400 px of summary a value's note ("attached", "quoted", the size)
+   prints under it rather than beside it: the widest row, a BTC target / stop,
+   then needs 297 px with its key instead of 373. */
+@container rc-sum (max-width: 399.98px) {
   .rc-sumVal {
     display: flex;
     flex-direction: column;
@@ -875,6 +902,19 @@
   font-size: 12px;
   letter-spacing: 0.06em;
   text-transform: uppercase;
+}
+/* A phone: the row under the receipt is three across, set to the slip's own
+   edges (the 12 px inset is the receipt's paper), first link flush left,
+   last flush right. At 12 px and +.06em the three need 358 px and broke into
+   two centred rows at 390 and 360; at 11 px and +.02em they need 274 px, so
+   the 304 px slip at 360 leaves 15 px between links, twice a word space. */
+@media (max-width: 639.98px) {
+  .rc-share:not(.rc-ledeShare) {
+    justify-content: space-between;
+    column-gap: 10px;
+    font-size: 11px;
+    letter-spacing: 0.02em;
+  }
 }
 .rc-cellStamp {
   --r-stamp-rot: -4deg !important;

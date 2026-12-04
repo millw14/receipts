@@ -99,7 +99,7 @@ export function VerifyPanel({ call, bars }: { call: CallView; bars: Bar[] }) {
           </PaperLink>
         </span>
       </Check>
-      <Check ok={entryInBar} title="Entry matches Phoenix's mark at that minute">
+      <Check ok={entryInBar} title="Entry matches Phoenix’s mark at that minute">
         {call.entry == null ? (
           "Entry is still being priced."
         ) : entryBar ? (
@@ -114,8 +114,9 @@ export function VerifyPanel({ call, bars }: { call: CallView; bars: Bar[] }) {
                 </span>
               </>
             ) : null}{" "}
-            sits inside the <NumText text={hhmm(entryBar.t)} size={12.5} /> UTC one-minute mark candle (low{" "}
-            <P v={entryBar.l} />, high <P v={entryBar.h} />
+            {/* the sentence follows the verdict: a failed check printed "sits inside" beside FAILS */}
+            {entryInBar ? "sits inside" : "falls outside"} the <NumText text={hhmm(entryBar.t)} size={12.5} /> UTC
+            one-minute mark candle (low <P v={entryBar.l} />, high <P v={entryBar.h} />
             ).
           </>
         ) : (
@@ -149,15 +150,15 @@ export function VerifyPanel({ call, bars }: { call: CallView; bars: Bar[] }) {
             <P v={touch.bar.l} />) is the first to reach the {touch.kind} at <P v={touch.level} />.
           </>
         ) : (
-          "Candle data for the touch isn't loaded yet."
+          "Candle data for the touch isn’t loaded yet."
         )}
       </Check>
-      <Check ok={true} title="Can't be edited or deleted">
+      <Check ok={true} title="Can’t be edited or deleted">
         Receipts only reads the chain. Every call by this wallet is rebuilt from its own transaction history on the{" "}
         <PaperLink href={`/u/${call.caller}`} onClick={toCaller}>
-          caller&apos;s scorecard
+          caller’s scorecard
         </PaperLink>
-        , so a losing call can&apos;t quietly vanish.
+        , so a losing call can’t quietly vanish.
       </Check>
     </ol>
   );

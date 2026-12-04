@@ -20,7 +20,12 @@ export const metadata: Metadata = {
  */
 export default function LeaderboardPage() {
   return (
-    <div className="shell pb-28 pt-10 md:pt-12">
+    // `overflow-x-clip`: the deal throws its slips in from a wider angle than
+    // they land at, and Chrome kept the throw's first frame as scrollable
+    // overflow until the next layout (measured at 360: the page scrolled 1 px
+    // sideways, 334 px of slip after any relayout, 345 before). Clipped at
+    // the shell's own edges, which are the viewport's, so no landed slip is cut.
+    <div className="shell overflow-x-clip pt-10 md:pt-12">
       <header className="lb-page-head">
         <h1 className="sr-only">Leaderboard</h1>
         <SectionHead idx="{R}" title="Ranked by receipts." className="lb-shead" />

@@ -47,10 +47,14 @@ function Step({ n, title, hint, children }: { n: 1 | 2 | 3 | 4 | 5; title: strin
   );
 }
 
-/** A validation message: the same words as before, in violet ink with a ballpoint cross. */
-function Msg({ children }: { children: ReactNode }) {
+/**
+ * A validation message: violet ink, the ballpoint cross at its head, ONE line
+ * under its field (ERRATA 2026-12-04 14:55), and the field's description
+ * (`id`, pointed at by the field's `aria-describedby`).
+ */
+function Msg({ id, children }: { id?: string; children: ReactNode }) {
   return (
-    <p className={s.msg} role="alert">
+    <p id={id} className={s.msg} role="alert">
       <Glyph name="cross" size={13} className={s.msgIco} />
       <span>{children}</span>
     </p>
@@ -177,13 +181,15 @@ export function NewCallForm() {
     tp && tpN == null
       ? "Enter a positive price."
       : tpN != null && mark != null && (tpN - mark) * up <= 0
-        ? `Target must be ${dir === "long" ? "above" : "below"} the mark (${mark.toFixed(dp)}).`
+        ? // One line under a 191 px field (the narrowest, at 1280): the mark's
+          // figure stays in the field head's percentage, not in the reason.
+          `Must be ${dir === "long" ? "above" : "below"} the mark.`
         : null;
   const slErr =
     sl && slN == null
       ? "Enter a positive price."
       : slN != null && mark != null && (mark - slN) * up <= 0
-        ? `Stop must be ${dir === "long" ? "below" : "above"} the mark (${mark.toFixed(dp)}).`
+        ? `Must be ${dir === "long" ? "below" : "above"} the mark.`
         : null;
   const noteErr = note.length > NOTE_MAX ? `Keep it under ${NOTE_MAX} characters.` : null;
   const closed = market && !market.open;
@@ -296,7 +302,7 @@ export function NewCallForm() {
             <span className="label">Unsigned draft</span>
           </div>
 
-          <Step n={1} title="Market" hint="Any of Phoenix's perpetual markets: crypto, stocks, commodities, FX.">
+          <Step n={1} title="Market" hint="Any of Phoenix’s perpetual markets: crypto, stocks, commodities, FX.">
             {marketsDown ? (
               <ErrorVoid message={couldntLoad("Phoenix’s markets", markets.error!.message)} onRetry={markets.refresh} />
             ) : (
@@ -419,8 +425,16 @@ export function NewCallForm() {
                       placeholder={mark ? (mark * (1 + ((key === "tp" ? up : -up) * steps[1]) / 100)).toFixed(dp) : "0.00"}
                       value={val}
                       aria-invalid={!!error}
+                      aria-describedby={error ? `f-${key}-msg` : undefined}
                       onChange={(e) => set(e.target.value.replace(/[^0-9.,]/g, ""))}
                     />
+                    {/* The reason sits right under its well, above the % chips, so it reads
+                        as the field's and not the chips' (it printed 78 px down at 1440). */}
+                    {error && (
+                      <Msg id={`f-${key}-msg`}>
+                        <NumText text={error} size={12.5} />
+                      </Msg>
+                    )}
                     <div className={s.steps}>
                       {steps.map((st) => (
                         <button key={st} type="button" className="chip" onClick={() => setFromPct(key, st)}>
@@ -436,11 +450,6 @@ export function NewCallForm() {
                         </button>
                       )}
                     </div>
-                    {error && (
-                      <Msg>
-                        <NumText text={error} size={12.5} />
-                      </Msg>
-                    )}
                   </div>
                 );
               })}
@@ -500,6 +509,7 @@ export function NewCallForm() {
               placeholder="Why this trade, in one breath."
               className={s.note}
               aria-invalid={!!noteErr}
+              aria-describedby={noteErr ? "f-note-msg" : undefined}
               aria-label="Note"
             />
             <div className={s.noteFoot} data-over={note.length > NOTE_MAX ? "1" : undefined}>
@@ -509,7 +519,7 @@ export function NewCallForm() {
               </span>
             </div>
             {noteErr && (
-              <Msg>
+              <Msg id="f-note-msg">
                 <NumText text={noteErr} size={12.5} />
               </Msg>
             )}

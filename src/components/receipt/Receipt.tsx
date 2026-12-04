@@ -31,7 +31,8 @@ import "./receipt.css";
  * through `DotoNum`. The settled stamp lands in its own dashed OUTCOME zone on
  * the full slip and replaces the status text on the compact one (§7.12), so a
  * stamp never sits on type. DEMO / SPECIMEN overprint in violet at overprint
- * strength, never red (ERRATA 2026-12-04 03:54).
+ * strength, never red (ERRATA 2026-12-04 03:54), struck into the barcode so it
+ * never lies over a number (ERRATA 2026-12-04 14:55; `BarcodeStrip`).
  *
  * Markup only: every value is computed exactly as it was before the re-skin.
  */
@@ -75,18 +76,51 @@ export function SideTag({ dir }: { dir: ReceiptData["dir"] }) {
   );
 }
 
-/** DEMO / SPECIMEN: violet at ~30 %, struck like a stamp (ERRATA 03:54). */
-function Overprint({ r }: { r: ReceiptData }) {
-  if (!r.specimen && !r.demo) return null;
+/**
+ * The barcode, and the DEMO / SPECIMEN overprint struck INTO it.
+ *
+ * The overprint is violet at ~30 %, struck like a stamp (ERRATA 03:54), and it
+ * never lies over a number (ERRATA 2026-12-04 14:55). It used to be centred on
+ * the whole slip, which put it across TARGET and STOP on every feed card and
+ * across MARK NOW and the note on the /c receipt. It now sits where the slip
+ * would scan: the bars part round it, so a demo receipt reads as one that
+ * does not scan, and the only thing under the stamp is blank paper. The gap's
+ * half-width is `--rc-gap` (receipt.css), per size and word.
+ */
+export function BarcodeStrip({
+  value,
+  height,
+  over,
+  size,
+  label,
+  className = "",
+}: {
+  value: string;
+  height: number;
+  over: "demo" | "specimen" | null;
+  size: "sm" | "md";
+  /** What a screen reader hears for the mark; a receipt's own words by default. */
+  label?: string;
+  className?: string;
+}) {
   return (
-    <div className="rc-over">
-      <span className="sr-only">{r.specimen ? "Specimen: a sample receipt." : "Demo data: not a real call."}</span>
-      <span className="rc-over-mark" aria-hidden="true">
-        {r.specimen ? "Specimen" : "Demo"}
-      </span>
+    <div className={`rc-code ${className}`} data-over={over ?? undefined} data-size={size}>
+      <Barcode value={value} height={height} className="rc-barcode" />
+      {over && (
+        <>
+          <span className="sr-only">
+            {label ?? (over === "specimen" ? "Specimen: a sample receipt." : "Demo data: not a real call.")}
+          </span>
+          <span className="rc-over-mark" aria-hidden="true">
+            {over === "specimen" ? "Specimen" : "Demo"}
+          </span>
+        </>
+      )}
     </div>
   );
 }
+
+const overOf = (r: ReceiptData) => (r.specimen ? "specimen" : r.demo ? "demo" : null);
 
 export function Receipt({
   data: r,
@@ -128,7 +162,6 @@ export function Receipt({
         : " ";
     return (
       <div className={`rc rc--compact ${className}`} data-variant="compact" data-status={r.status}>
-        <Overprint r={r} />
         <div className="rc-c-top">
           <span>
             RCPT <span className="rc-id">{r.id ?? "DRAFT"}</span>
@@ -180,14 +213,13 @@ export function Receipt({
             </div>
           )}
         </div>
-        <Barcode value={r.sig ?? r.id ?? ""} height={16} className="rc-barcode rc-c-barcode" />
+        <BarcodeStrip value={r.sig ?? r.id ?? ""} height={16} over={overOf(r)} size="sm" className="rc-c-barcode" />
       </div>
     );
   }
 
   return (
     <div className={`rc rc--full ${className}`} data-variant="full" data-status={r.status}>
-      <Overprint r={r} />
       {draft && (
         <div className="rc-over" aria-hidden="true">
           <span className="rc-over-draft">DRAFT</span>
@@ -202,7 +234,12 @@ export function Receipt({
         <div className="rc-brand-wrap">
           <span className="rc-doto-brand">RECEIPTS</span>
         </div>
-        <div className="rc-sub">Trade call · stamped on Solana</div>
+        {/* Two unbreakable halves: where the slip is narrow (the /c column at
+            1024, a 360 phone) the line breaks after the dot, never before a
+            one-word "SOLANA". */}
+        <div className="rc-sub">
+          <span className="rc-nowrap">Trade call ·</span> <span className="rc-nowrap">stamped on Solana</span>
+        </div>
         <div className="rc-sub">Priced by Phoenix perps</div>
       </header>
       <div className="rc-rule rc-rule--dbl" aria-hidden="true" />
@@ -365,7 +402,7 @@ export function Receipt({
         </div>
       ) : (
         <>
-          <Barcode value={r.sig ?? r.id ?? ""} height={38} className="rc-barcode" />
+          <BarcodeStrip value={r.sig ?? r.id ?? ""} height={38} over={overOf(r)} size="md" />
           <div className="rc-sig">{r.sig ?? "SIGNATURE PENDING"}</div>
           <div className="rc-verify">
             <QR value={url} size={72} className="shrink-0" />

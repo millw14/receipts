@@ -63,7 +63,15 @@ const nextConfig: NextConfig = {
   },
 };
 
+/*
+ * `next typegen` loads this file in the BUILD phase as well (it must see the
+ * config a build would), but it builds nothing, so the warning there was noise
+ * on every type check. `next dev` loads it in the development phase. The only
+ * command that warns is `next build`.
+ */
+const typegen = () => process.argv.slice(2).includes("typegen");
+
 export default function config(phase: string): NextConfig {
-  if (phase === PHASE_PRODUCTION_BUILD) warnIfSiteUrlIsLocal();
+  if (phase === PHASE_PRODUCTION_BUILD && !typegen()) warnIfSiteUrlIsLocal();
   return nextConfig;
 }

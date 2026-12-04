@@ -132,6 +132,9 @@
   text-transform: uppercase;
   color: var(--rc-ink-2);
 }
+.rc-nowrap {
+  white-space: nowrap;
+}
 .rc-sub + .rc-sub {
   color: var(--rc-ink-3);
 }
@@ -359,6 +362,7 @@
 
 /* ── overprints ─────────────────────────────────────────────────────────── */
 
+/* The draft's watermark: a whole-slip layer, under nothing a reader needs. */
 .rc-over {
   position: absolute;
   inset: 0;
@@ -372,32 +376,65 @@
  * DEMO and SPECIMEN (ERRATA 2026-12-04 03:54): ONE ink, violet at overprint
  * strength (about 30 %), never stamp-red — they are states, not outcomes, and
  * red reads as a loss. Struck like a rubber stamp: Stencil in a double-rule box
- * under the full speckle mask, multiplied into the paper.
+ * under the small speckle mask, multiplied into the paper.
+ *
+ * WHERE (ERRATA 2026-12-04 14:55): never over a number. The mark is struck into
+ * the barcode (`BarcodeStrip`), the one place on a slip that holds no figure,
+ * and the bars part round it — a demo slip is one that does not scan. The gap
+ * is `--rc-gap` either side of the centre: the mark's half-width (measured:
+ * DEMO 73 / 98px, SPECIMEN 118 / 159px, sm / md) plus about 7px of bare
+ * paper, per size and word (Stencil is self-hosted, so the widths hold).
  */
+.rc-code {
+  position: relative;
+}
+.rc-code[data-over] .rc-barcode {
+  --rc-gap-l: calc(50% - var(--rc-gap));
+  --rc-gap-r: calc(50% + var(--rc-gap));
+  -webkit-mask-image: linear-gradient(90deg, #000 var(--rc-gap-l), transparent var(--rc-gap-l), transparent var(--rc-gap-r), #000 var(--rc-gap-r));
+  mask-image: linear-gradient(90deg, #000 var(--rc-gap-l), transparent var(--rc-gap-l), transparent var(--rc-gap-r), #000 var(--rc-gap-r));
+}
+.rc-code[data-size="sm"] {
+  --rc-gap: 44px;
+}
+.rc-code[data-size="sm"][data-over="specimen"] {
+  --rc-gap: 67px;
+}
+.rc-code[data-size="md"] {
+  --rc-gap: 56px;
+}
+.rc-code[data-size="md"][data-over="specimen"] {
+  --rc-gap: 87px;
+}
 .rc-over-mark {
   --rc-over: color-mix(in srgb, var(--r-violet) 30%, transparent);
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  translate: -50% -50%;
+  rotate: -3deg;
   font-family: var(--r-ff-stencil), Impact, sans-serif;
   font-weight: 800;
-  font-size: 64px;
+  font-size: 30px;
   line-height: var(--r-bl-stencil, 0.78em);
   letter-spacing: 0.08em;
+  white-space: nowrap;
   text-transform: uppercase;
-  padding: 0.2em 0.28em 0.14em 0.36em;
+  padding: 0.2em 0.2em 0.14em 0.28em;
   color: var(--rc-over);
-  border: 4px double var(--rc-over);
+  border: 3px double var(--rc-over);
   border-radius: 3px;
-  rotate: -24deg;
   mix-blend-mode: multiply;
+  pointer-events: none;
   user-select: none;
-  -webkit-mask-image: var(--r-speckle);
-  mask-image: var(--r-speckle);
-  -webkit-mask-size: 180px 180px;
-  mask-size: 180px 180px;
+  /* Struck small, it takes the small speckle (as the feed card's stamp
+     does): the large one eats too much of a 22–30px word. */
+  -webkit-mask-image: var(--r-speckle-sm);
+  mask-image: var(--r-speckle-sm);
 }
-.rc--compact .rc-over-mark {
-  font-size: 40px;
-  border-width: 3px;
-  rotate: -18deg;
+.rc-code[data-size="sm"] .rc-over-mark {
+  font-size: 22px;
+  rotate: -4deg;
 }
 /* The draft's watermark is the paper's own ink at 7 %, unstamped. */
 .rc-over-draft {
@@ -561,6 +598,13 @@
 
 @media (prefers-reduced-motion: reduce) {
   .rc-stamp-slam {
+    transform: none !important;
+  }
+  /* The paper is simply there: never fed, not even for the frames between
+     the server's HTML (which prints it unfed, at y −101 %) and MotionConfig
+     setting it straight to 0 after hydration. Motion still owns the value;
+     this only keeps it off the screen for a visitor who asked for less. */
+  .rc-printer-feed {
     transform: none !important;
   }
 }
