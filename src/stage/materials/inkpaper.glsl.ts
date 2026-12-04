@@ -21,6 +21,17 @@
  *   - `NO_SHADOW` is a uniform (`uShadowOn`), because `receiveShadow` is already a per-object
  *     uniform in three and a define here would split the program in two the moment a figure
  *     (which does not receive) stood next to a prop (which does).
+ *   - `USE_INSTANCING_COLOR` is three's too (ERRATA 2026-12-04 04:37): the renderer defines it
+ *     for an `InstancedMesh` whose `instanceColor` is set, and declares `attribute vec3
+ *     instanceColor` in the vertex prefix. This shader then takes each instance's LIT colour as
+ *     `uLit × instanceColor` (three's own multiply convention: make the material with lit
+ *     `#ffffff` and the instance colour IS the paper). The shade law runs on that per-instance
+ *     lit, so shade, back, shadow, stipple and grain all follow with no further wiring.
+ *   - `INSTANCE_INK` is ours, set by `InkPaperParams.instanced`: the geometry then carries
+ *     `instanceInk`, a vec4 per instance — rgb an EXPLICIT shade in linear RGB (read only when
+ *     the material itself has a `shade`), a an ordered-dither level (1 opaque). It is what lets
+ *     kitB's 40 candles (two inks with authored shades, eight of them 0.35-dithered) be ONE
+ *     draw. `setInstanceInk()` in InkPaperMaterial.ts writes both attributes.
  *
  * SHADE IS AN ABSOLUTE WORLD INK. DESIGN §1.7, verbatim, and the whole reason this file
  * exists: a multiplicative tint cannot make a dark value out of a light one, which is what
@@ -376,6 +387,14 @@ export const GRAIN_REF_DPR = 1.8;
 export const GRAIN_R_REF = 1 / (1 + 1 / (GRAIN_RHO * GRAIN_BLOB0_CSS * GRAIN_REF_DPR)) ** 2;
 
 /**
+ * Per-instance dither (INSTANCE_INK): the DPR at or under which the Bayer cell is 2 x 2 device
+ * px. kitB3 measured it on the candle ghosts and patches the uniform-dither line to the same
+ * rule from its own file (candles.ts, DITHER_COARSE_DPR 1.25); the per-instance path carries
+ * the rule itself so the one-draw candles need no onBeforeCompile.
+ */
+export const INSTANCE_DITHER_COARSE_DPR = 1.25;
+
+/**
  * The vertex shader.
  *
  * Instancing, skinning and the PCF shadow coordinate all come from three's own chunks, so an
@@ -404,6 +423,20 @@ varying vec3 vNObject;
 // §5.7's depth rule draws the same CSS-px blob on every lens and artboard.
 uniform float uCssHeight;
 varying float vGrainDepth;
+
+// PER-INSTANCE INK (ERRATA 2026-12-04 04:37). three declares attribute vec3 instanceColor
+// in the prefix when the InstancedMesh has one; instanceInk is ours (INSTANCE_INK).
+// IN THE FRAGMENT STAGE THE DEFINE IS USE_COLOR: three writes USE_INSTANCING_COLOR into the
+// vertex prefix only, and USE_COLOR into the fragment prefix for vertexColors OR an instance
+// colour. Both stages therefore key on "any colour attribute", and a geometry colour
+// (material.vertexColors, attribute vec3 color) multiplies in the same way.
+#if defined( USE_COLOR ) || defined( USE_INSTANCING_COLOR )
+  varying vec3 vInstLit;
+#endif
+#ifdef INSTANCE_INK
+  attribute vec4 instanceInk;
+  varying vec4 vInstInk;
+#endif
 
 void main() {
   #include <beginnormal_vertex>
@@ -441,6 +474,19 @@ void main() {
   vGrainDepth = (isOrthographic || uCssHeight < 2.0)
     ? -mvPosition.z
     : -mvPosition.z * ${GRAIN_F_REF_CSS.toFixed(4)} / focalCss;
+
+  #if defined( USE_COLOR ) || defined( USE_INSTANCING_COLOR )
+    vInstLit = vec3(1.0);
+    #ifdef USE_COLOR
+      vInstLit *= color.rgb;
+    #endif
+    #ifdef USE_INSTANCING_COLOR
+      vInstLit *= instanceColor;
+    #endif
+  #endif
+  #ifdef INSTANCE_INK
+    vInstInk = instanceInk;
+  #endif
 
   #include <shadowmap_vertex>
 }
@@ -505,6 +551,13 @@ varying float vViewDepth;
 varying vec3 vObject;    // stipple: DESIGN §1.7's object-space Worley
 varying vec3 vNObject;
 varying float vGrainDepth;
+
+#ifdef USE_COLOR
+  varying vec3 vInstLit;   // linear; multiplies uLit per instance (USE_COLOR: see the vertex stage)
+#endif
+#ifdef INSTANCE_INK
+  varying vec4 vInstInk;   // rgb: explicit shade (linear), a: dither level (1 opaque)
+#endif
 
 // ---------------------------------------------------------------------------
 // 4 x 4 ordered Bayer threshold, arithmetic: no array, no dynamic index, no fetch.
@@ -721,11 +774,25 @@ void main() {
   if (uDither < 0.999) {
     if (bayer4(gl_FragCoord.xy) > uDither) discard;
   }
+#ifdef INSTANCE_INK
+  // The same ordered dither PER INSTANCE (instanceInk.a), so an opaque candle and a 0.35 ghost
+  // share one draw. The cell is 2 x 2 device px at DPR <= ${INSTANCE_DITHER_COARSE_DPR.toFixed(2)} (kitB3's finding, measured on
+  // the candles: a 1 px lattice at DPR 1 reads as grey cross-hatch and loses the ink's hue).
+  if (vInstInk.a < 0.999) {
+    float dprD = uCssHeight > 1.0 ? uResolution.y / uCssHeight : 2.0;
+    float cellD = dprD <= ${INSTANCE_DITHER_COARSE_DPR.toFixed(2)} ? 2.0 : 1.0;
+    if (bayer4(floor(gl_FragCoord.xy / cellD)) > vInstInk.a) discard;
+  }
+#endif
 
   vec3 N = normalize(vNWorld);
   vec3 L = normalize(uSunDir);
 
   vec3 lit_lin = uLit;
+#ifdef USE_COLOR
+  // Per-instance paper. Everything below — decal, outcome ink, the shade law — reads lit_lin.
+  lit_lin *= vInstLit;
+#endif
 
   // INK COVERAGE, 0 on bare paper and 1 under solid print. It exists so the backlit glow
   // below can be composited onto the PAPER and not over the print; see that line. Declared
@@ -865,7 +932,11 @@ void main() {
   float back  = 1.0 - step(0.0, ndl);                               // 1 on faces turned from the sun
 
   vec3 lawShade  = mix(lit_lin * ${SHADE_LIT_FLOOR.toFixed(4)}, INK, uBite) * (1.0 - ${BACKFACE_DROP.toFixed(4)} * back);
-  vec3 shade_lin = mix(lawShade, uShade, uHasShade);                // an explicit shade bypasses the law
+  vec3 explicitShade = uShade;
+#ifdef INSTANCE_INK
+  explicitShade = vInstInk.rgb;                                     // authored per instance
+#endif
+  vec3 shade_lin = mix(lawShade, explicitShade, uHasShade);         // an explicit shade bypasses the law
   vec3 color     = mix(shade_lin, lit_lin, f);
   // --------------------------------------------------------------------------------------
 

@@ -48,6 +48,7 @@ export const WIDTH = {
 export const OUTLINE_RENDER_ORDER = 1;
 
 const _m = new THREE.Matrix4();
+const _i = new THREE.Matrix4();
 const _v = new THREE.Vector3();
 
 /** Every `LineMaterial` this module made, so `setLineResolution` can reach all of them. */
@@ -150,9 +151,17 @@ export const edgeLinesFor: EdgeLinesFor = (objects: THREE.Object3D[], o?: EdgeLi
       // Bake: mesh-local -> world -> root. One matrix per mesh, applied on the CPU once, so
       // the merged result needs no per-mesh transform at draw time.
       const toRoot = _m.clone().multiply(mesh.matrixWorld);
-      for (let i = 0; i < attr.count; i += 1) {
-        _v.fromBufferAttribute(attr, i).applyMatrix4(toRoot);
-        positions.push(_v.x, _v.y, _v.z);
+      // An InstancedMesh bakes every instance (ERRATA 2026-12-04 04:37): N boxes in one draw
+      // get their N outlines in the kit's one merged line draw. Baked at call time, like every
+      // other edge here — a kit that moves its instances rewrites its own line positions.
+      const inst = (mesh as THREE.InstancedMesh).isInstancedMesh ? (mesh as THREE.InstancedMesh) : null;
+      const copies = inst ? inst.count : 1;
+      for (let k = 0; k < copies; k += 1) {
+        const each = inst ? toRoot.clone().multiply(_i.fromArray(inst.instanceMatrix.array, k * 16)) : toRoot;
+        for (let i = 0; i < attr.count; i += 1) {
+          _v.fromBufferAttribute(attr, i).applyMatrix4(each);
+          positions.push(_v.x, _v.y, _v.z);
+        }
       }
       edges.dispose();
     });

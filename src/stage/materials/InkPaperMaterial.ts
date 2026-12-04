@@ -207,6 +207,9 @@ export const createInkPaperMaterial: CreateInkPaperMaterial = (p: InkPaperParams
   const defines: Record<string, string> = {};
   if (decal) defines.PRINT_DECAL = '';
   if (outcome) defines.OUTCOME_INK = '';
+  // Per-instance explicit shade and dither (see `setInstanceInk`). The per-instance LIT colour
+  // needs no define of ours: three sets USE_INSTANCING_COLOR from the mesh's `instanceColor`.
+  if (p.instanced === true) defines.INSTANCE_INK = '';
 
   const vert = decal ? INKPAPER_VERT_DECAL : INKPAPER_VERT;
   const frag = INKPAPER_FRAG;
@@ -349,6 +352,7 @@ export function createMats(): Mats {
         p.glow === true,
         p.unlit === true,
         p.dither ?? 1,
+        p.instanced === true,
       ]);
       let m = cache.get(key);
       if (!m) {
@@ -358,6 +362,72 @@ export function createMats(): Mats {
       return m;
     },
   };
+}
+
+// ---------------------------------------------------------------------------
+// per-instance ink (ERRATA 2026-12-04 04:37)
+// ---------------------------------------------------------------------------
+
+/** One instance's ink. `shade` and `dither` are read only by a material made with `instanced: true`. */
+export interface InstanceInk {
+  /** The instance's lit colour. It MULTIPLIES the material's `lit`, so make that `#ffffff`. */
+  lit: THREE.ColorRepresentation;
+  /** An explicit shade, replacing the material's own `shade` for this instance. */
+  shade?: THREE.ColorRepresentation;
+  /** Ordered-dither level, 1 opaque (DESIGN §4.8's post-exit candles are 0.35). */
+  dither?: number;
+}
+
+/** The geometry attribute `INSTANCE_INK` reads: rgb explicit shade (linear), a dither. */
+export const INSTANCE_INK_ATTRIBUTE = 'instanceInk';
+
+const _ink = new THREE.Color();
+
+/**
+ * Write instance `i`'s ink on an `InstancedMesh` drawn with an InkPaper material, so N props in
+ * N colours are ONE draw call.
+ *
+ * TWO LEVELS, and the first needs nothing from the material:
+ *
+ *  1. `lit` goes to three's own `mesh.instanceColor` (`setColorAt`). The renderer then defines
+ *     `USE_INSTANCING_COLOR` for that mesh and the shader multiplies `uLit` by it. With the
+ *     shade LAW (no `shade` on the material) that is everything: the law derives each
+ *     instance's shade and back from its own lit, as §1.7 does for any paper.
+ *  2. `shade` and `dither` go to a vec4 `instanceInk` attribute on the mesh's GEOMETRY, which
+ *     only a material made with `instanced: true` reads (`INSTANCE_INK`). The explicit shade is
+ *     used where the material itself has a `shade` (any value: it only switches the law off).
+ *     A material made with `instanced: true` MUST be drawn with this attribute present — an
+ *     absent attribute reads as GL's generic value, not as "opaque, no shade" — so call this
+ *     for every instance. The attribute is sized to the mesh's capacity
+ *     (`instanceMatrix.count`); an `InstancedMesh` with per-instance ink must not share its
+ *     geometry with one of a different capacity.
+ *
+ * Colours are converted like every `uLit`: sRGB in, linear stored.
+ *
+ * Shadows: the depth pass is three's and ignores ink, so a dithered instance still casts a
+ * solid shadow — as the four-mesh candles' ghosts did.
+ */
+export function setInstanceInk(mesh: THREE.InstancedMesh, i: number, ink: InstanceInk): void {
+  mesh.setColorAt(i, _ink.set(ink.lit));
+  if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+
+  const reads = (mesh.material as THREE.ShaderMaterial).defines?.INSTANCE_INK !== undefined;
+  if (!reads && ink.shade === undefined && ink.dither === undefined) return;
+
+  const cap = mesh.instanceMatrix.count;
+  let attr = mesh.geometry.getAttribute(INSTANCE_INK_ATTRIBUTE) as THREE.InstancedBufferAttribute | undefined;
+  if (!attr || attr.count !== cap) {
+    const data = new Float32Array(cap * 4);
+    for (let k = 0; k < cap; k += 1) data[k * 4 + 3] = 1;          // opaque until written
+    attr = new THREE.InstancedBufferAttribute(data, 4);
+    mesh.geometry.setAttribute(INSTANCE_INK_ATTRIBUTE, attr);
+  }
+  if (ink.shade !== undefined) {
+    _ink.set(ink.shade);
+    attr.setXYZ(i, _ink.r, _ink.g, _ink.b);
+  }
+  attr.setW(i, ink.dither ?? 1);
+  attr.needsUpdate = true;
 }
 
 /** The shade the law produces for a set of params, in LINEAR RGB — §1.8's "Shade" column.
