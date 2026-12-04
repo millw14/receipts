@@ -353,6 +353,12 @@ function swivelForWristY(
 export interface HandFloor {
   y: number;
   points: readonly THREE.Vector3[];
+  /**
+   * fig5 polish: the world y the ELBOW JOINT may not go under — the desk top + the forearm's ring
+   * radius at its elbow end, the writing arm's twin of `solveArmToWrist`'s `minElbowY`. One more
+   * row of the same scan: the elbow rides the same shoulder→tip axis, so the tip cannot move.
+   */
+  elbowY?: number;
 }
 
 /** The scan step and the boundary tolerance of `swivelForHandFloor`, degrees. */
@@ -397,6 +403,10 @@ function swivelForHandFloor(
   };
   if (Number.isFinite(minWristY)) add(new THREE.Vector3().setFromMatrixPosition(hm), minWristY);
   for (const p of floor.points) add(p.clone().applyMatrix4(hm), floor.y);
+  if (floor.elbowY !== undefined) {
+    const foreName = (side === 'L' ? 'forearmL' : 'forearmR') as Exclude<BoneName, 'root'>;
+    add(new THREE.Vector3().setFromMatrixPosition(rig.bones[foreName].matrixWorld), floor.elbowY);
+  }
   const slack = (deg: number): number => {
     const t = deg * DEG; const c = Math.cos(t); const s = Math.sin(t);
     let m = Infinity;

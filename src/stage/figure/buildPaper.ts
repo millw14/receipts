@@ -38,7 +38,7 @@
  * `lines.ts`, one merged `LineSegments2` per figure; (2) the inverted hull from `mat`'s
  * `silhouetteFor`, `renderOrder −1`; (3) the authored score lines, one merged `LineSegments2`
  * per figure — 180 segments on the Caller (§2.3's 148, ERRATA 20:25's hem and 23:32's window
- * sides) and 222 on the Auditor (§2.3's 206 and ERRATA 12-04 03:40's inseam), built from the
+ * sides) and 238 on the Auditor (§2.3's 206 and ERRATA 12-04 03:40's inseam, thighs and shins), built from the
  * ring and arc helpers so the count is a property of the data and not a comment.
  */
 import * as THREE from 'three';
@@ -123,6 +123,12 @@ export interface PaperFigure extends Figure {
    */
   setHandFloor(y: number | null): void;
   readonly handFloorY: number | null;
+  /**
+   * fig5 polish: the world y the WRITING elbow joint may not go under while the hand floor is
+   * on (`HANDR_ELBOW_FLOOR`; `seatedRest` sets it). `null` turns it off — the positive control.
+   */
+  setElbowFloor(y: number | null): void;
+  readonly elbowFloorY: number | null;
   /** The writing hand's own vertices in hand-local space, the points `handFloor` holds up. */
   readonly handPointsR: readonly THREE.Vector3[];
   /** Degrees of swivel the constraint added at the current T. 0 when it was not needed. */
@@ -166,6 +172,12 @@ const slotMaterial = (m: Mats, spec: FigureSpec, slot: Slot): THREE.ShaderMateri
 export const SCORE = { fringe: 16, hem: 16, band: 12, side: 8, inseam: 8 } as const;
 /** ERRATA 12-04 03:40 (5): the Auditor's inseam score starts this far down the thigh. */
 export const INSEAM_FROM = 0.12;
+/**
+ * fig5 polish: and ends this far down the SHIN — the trouser hem. The last 6 % of the shin is
+ * behind his own shoe from K5 (the stroke's last station, run to the ankle joint, has the left
+ * foot 123 mm in front of it on the K5 camera line).
+ */
+export const INSEAM_TO = 0.94;
 
 /**
  * Score rings sit this far proud of the ring they decorate, as a FACTOR of its radius (the art
@@ -322,10 +334,21 @@ function scorePoints(rig: Rig, spec: FigureSpec, headCentre: THREE.Object3D): Sk
   // exposed: the FRONT one on the forward (left) thigh's inner-front ridge, the BACK one on the
   // rear (right) thigh's inner-back ridge, `SCORE_PROUD` off the hex's own vertex, from
   // `INSEAM_FROM` to the knee.
-  for (const [bone, sx, sz] of [['thighL', -1, 1], ['thighR', 1, -1]] as const) {
+  //
+  // fig5 polish: and on DOWN THE SHINS to the hem (`INSEAM_TO`), the same two ridges, 8 each. Below the knee
+  // the legs do part, but not at once: at K5 T 35.6 the first 19 of the 153 shin rows (device
+  // y 1600–1618 at dpr 2) show 2–3 device px of ground between them, under 03:40 (5)'s 2 css px,
+  // and the stroke stopped exactly where that began. The gap cannot be opened without moving
+  // §2.3's shin radii or 23:36's solved stance, so 03:40 (5)'s other branch — "or an ink score
+  // on the inseam" — is carried through those rows instead: the forward shin's inner-front ridge
+  // IS its inner outline at K5, so the stroke inks the gap's own edge.
+  for (const [bone, sx, sz, from, to] of [
+    ['thighL', -1, 1, INSEAM_FROM, 1], ['thighR', 1, -1, INSEAM_FROM, 1],
+    ['shinL', -1, 1, 0, INSEAM_TO], ['shinR', 1, -1, 0, INSEAM_TO],
+  ] as const) {
     const run: THREE.Vector3[] = [];
     for (let i = 0; i <= SCORE.inseam; i += 1) {
-      const t = INSEAM_FROM + (1 - INSEAM_FROM) * (i / SCORE.inseam);
+      const t = from + (to - from) * (i / SCORE.inseam);
       const rr = r(bone, t) * SCORE_PROUD;
       run.push(V(sx * rr / 2, -rig.segment[bone].len * t, sz * 0.866 * rr));
     }
@@ -451,6 +474,25 @@ export const HANDL_REST_TARGET_FIG3 = new THREE.Vector3(-8.20, 0.75 + CALLER_RIN
 export const HANDL_ELBOW_FLOOR = 0.75 + CALLER_RINGS.forearmL[0];
 
 /**
+ * The WRITING elbow's floor, the right arm's twin of `HANDL_ELBOW_FLOOR`: desk top `TOP_Y` 0.75 +
+ * §2.3 `forearmR` r@0 0.038. fig5 polish (the round-5 verifier's regression): 03:35's upright seat
+ * hangs the right elbow from a shoulder only 0.22 m over the desk, and §2.6's pole with the
+ * mitten floor alone left the JOINT at y 0.761–0.776 through the K1 hold and 0.7345 from her turn
+ * to the end, 25–46 mm past the desk's near edge — forearm and upper arm through the top slab.
+ *
+ * It is one more row of the hand floor's own scan (`ik.ts` `HandFloor.elbowY`): the least swivel
+ * about shoulder→tip that clears the paper plane, the mitten floor AND this, rate-limited by the
+ * same envelope while a move has the arm, searched bare after it. Measured, T 0–51 at 1/20 s:
+ * 0 forearmR / upperArmR skinned vertices in the slab x [−9.05, −7.75], y [0.71, 0.75],
+ * z [8.675, 9.325] — against 13,020 / 19,124 vertex-samples at 41f5546 (the verifier's count,
+ * reproduced) and 18,212 / 18,320, up to 40 mm deep, on this build with `setElbowFloor(null)`, the
+ * control. The joint is never under 0.788 while it is past the edge, the elbow is 0.135 m under
+ * the shoulder at its highest (T 7.4, line 1's first stroke), and the tip residual is 2.6e-12 mm.
+ * What it costs the hand is in `rig.ts` `WRIST_ROLL_DEG`.
+ */
+export const HANDR_ELBOW_FLOOR = 0.75 + CALLER_RINGS.forearmR[0];
+
+/**
  * fig4: the desk top (`kit/desk.ts` `TOP_Y` 0.75) the held palm-down left mitten rests its
  * lowest point on (`flexToFloor`), + 1 mm so the contact does not z-fight the desk's own top.
  */
@@ -489,7 +531,9 @@ export function seatedRest(fig: PaperFigure, padMatrix: THREE.Matrix4): Pose {
 
   const track = penTrack(padLines(), 0, padMatrix);
   const hover = track.target(-1);        // before the first stroke: above line 1's start
-  const right = solveArmToTip(rig, 'R', hover, undefined, planeY, { y: handY, points: fig.handPointsR });
+  fig.setElbowFloor(HANDR_ELBOW_FLOOR);
+  const right = solveArmToTip(rig, 'R', hover, undefined, planeY,
+    { y: handY, points: fig.handPointsR, elbowY: HANDR_ELBOW_FLOOR });
   const left = solveArmToWrist(rig, 'L', HANDL_REST_TARGET, HANDL_ELBOW_FLOOR);
 
   const deg = (b: BoneName): [number, number, number] => {
@@ -522,7 +566,7 @@ export function seatedRestSolve(fig: PaperFigure, padMatrix: THREE.Matrix4): {
   const planeY = writePlaneFor(fig, padMatrix);
   const track = penTrack(padLines(), 0, padMatrix);
   const right = solveArmToTip(fig.rig, 'R', track.target(-1), undefined, planeY,
-    { y: padTopFor(padMatrix), points: fig.handPointsR });
+    { y: padTopFor(padMatrix), points: fig.handPointsR, elbowY: HANDR_ELBOW_FLOOR });
   const left = solveArmToWrist(fig.rig, 'L', HANDL_REST_TARGET, HANDL_ELBOW_FLOOR);
   return {
     rightResidual: right.residual,
@@ -737,6 +781,7 @@ export const createFigure: CreateFigure = (spec: FigureSpec, m: Mats): Figure =>
   /** The paper plane the writing wrist must stay above. `null` until `setWritePlane`. */
   let writePlaneY: number | null = null;
   let handFloorY: number | null = null;
+  let elbowFloorY: number | null = null;
   const handPointsR = handLocalPoints(rig, meshes, 'handR');
   let wristSwivelDeg = 0;
   let restHand: { target: THREE.Vector3; minElbowY?: number } | null = null;
@@ -786,7 +831,10 @@ export const createFigure: CreateFigure = (spec: FigureSpec, m: Mats): Figure =>
   // ERRATA 23:37 — the writing arm's swivel, rate-limited (see `SWIVEL_RATE_DEG_S`).
   const swivel = { dirty: true, a: 0, deg: null as Float64Array | null };
   const writingFloor = (margin: number): HandFloor | undefined => (handFloorY !== null
-    ? { y: handFloorY + margin, points: handPointsR } : undefined);
+    ? {
+      y: handFloorY + margin, points: handPointsR,
+      elbowY: elbowFloorY === null ? undefined : elbowFloorY + margin,
+    } : undefined);
   const buildSwivel = () => {
     swivel.dirty = false;
     swivel.deg = null;
@@ -907,6 +955,8 @@ export const createFigure: CreateFigure = (spec: FigureSpec, m: Mats): Figure =>
     setWritePlane(y) { writePlaneY = y; invalidate(); apply(); },
     setHandFloor(y) { handFloorY = y; invalidate(); apply(); },
     get handFloorY() { return handFloorY; },
+    setElbowFloor(y) { elbowFloorY = y; invalidate(); apply(); },
+    get elbowFloorY() { return elbowFloorY; },
     get handPointsR() { return handPointsR; },
     get restPalmDeg() { return restPalmDeg; },
     get restFlexDeg() { return restFlexDeg; },

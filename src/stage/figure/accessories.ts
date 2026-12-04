@@ -180,6 +180,34 @@ export const cupCentreX = (): number => shellRidgeX(CUP.y) - CUP_SINK + CUP.h / 
 export const BAND = { tube: 0.012, proud: 0.001, rise: 0.0086 } as const;
 
 /**
+ * fig5 polish — the LOCK over the band (ERRATA 12-04 03:42's "ZERO band px outside the union of
+ * the hair and cup silhouettes at K1 T 9.5", with 20:25's "shell's radius + 1 mm" still in force
+ * along the band, so the fix is the hair's and not the band's).
+ *
+ * A strap 1 mm proud of a convex shell IS the outline wherever it runs over the horizon. At K1
+ * that is the crown's far shoulder: the band's mitre at the shell's top ring on her left (+X),
+ * where K1 looks across the crown fan at 16° and the band's fold — its hex section turns about
+ * the corner's own normal while the shell's octagon falls away horizontally, so the strap's +Z
+ * edge stands 2.1 mm off the bob there — showed past the hair: 7 device px at x 962–966,
+ * y 642–649 of the 2880 × 1800 mask. In the head's frame the unbacked part of the band is the
+ * fold itself, from 2.2 mm down the side to 1.4 mm up the crown, z 1.3–10.4 mm, and 0.8 mm of
+ * the crest 8–11 mm up the crown run (a camera-line ray test at T 9.0 / 9.5 / 11.8: of 345,384
+ * samples of the band, 496 at T 9.5 had no hair or cup anywhere on the line).
+ *
+ * So one lock of the bob laps over the band at that fold: a closed sleeve of hair on the band's
+ * own surface, `over` above its top faces and `wide` outside its walls, from `down` along the
+ * side run to `up` along the crown run, rooted `root` under the strap's edge inside the shell;
+ * and its tail, a blade `over` above the crest and `tail` wide at its root, up the crown run to
+ * the apex. With both: 0 of the 345,384 at all three T, and 0 band px outside on the masks
+ * (512 band px at K1 T 9.5; the sleeve alone leaves 9 samples on the crest).
+ * It is on her LEFT shoulder only, on purpose: the right one faces K1, where the same lock would
+ * be a hair stripe across the strap. The shell's rings, its apex and the band are untouched
+ * (`bandMesh` is vertex-for-vertex what it was): 20:25's numbers are measured against
+ * `shellRings`.
+ */
+export const LOCK = { over: 0.0005, wide: 0.0006, up: 0.0022, down: 0.0032, root: 0.004, tail: 0.003 } as const;
+
+/**
  * §2.3's visor row, plus auditor.svg's derived vertical placement (§2.3 gives none): the ring's
  * bottom at centre +0.085, just above `head.eyes`, its top at +0.129, flush with the crown.
  */
@@ -368,7 +396,7 @@ export function bobCut(ring: ShellRing, sides = HEAD_SIDES, proud = 0): BobCut {
  * hem (straight, all round), the fringe across the window and both window sides back to the head
  * surface. The shell above the fringe, its offset, widening and crown are 20:25's, unchanged.
  */
-export function hairMesh(sides = HEAD_SIDES): THREE.Mesh {
+export function hairMesh(sides = HEAD_SIDES, lock = true): THREE.Mesh {
   const rings = shellRings(sides);
   const fi = rings.findIndex((r) => r.t === FRINGE_T);
   const pos: number[] = [];
@@ -428,6 +456,46 @@ export function hairMesh(sides = HEAD_SIDES): THREE.Mesh {
       const a = cuts[j].shell.at(end)!; const b = cuts[j + 1].shell.at(end)!;
       const c = cuts[j].head.at(end)!; const d = cuts[j + 1].head.at(end)!;
       quad(a, c, b, d, ref);
+    }
+  }
+  // The lock over the band's fold at the crown's left shoulder (`LOCK`): a closed sleeve.
+  // (`lock` false builds the bob without it — the measurement's control, nothing draws it.)
+  if (lock) {
+    const { path, rings: band, normals } = bandRings(sides);
+    const i = (path.length - 1) / 2 - 1;                    // the shell's top ring on +X
+    const n = normals[i];
+    const Z = new THREE.Vector3(0, 0, 1);
+    const along = (j: number, s: number) => band[i].map((v, k) => v.clone().lerp(band[j][k], s / path[i].distanceTo(path[j])));
+    const sect = [along(i - 1, LOCK.down), band[i], along(i + 1, LOCK.up)].map((r) => [
+      r[5].clone().addScaledVector(n, -LOCK.root).addScaledVector(Z, -LOCK.wide),
+      r[5].clone().addScaledVector(n, LOCK.over).addScaledVector(Z, -LOCK.wide),
+      r[0].clone().addScaledVector(n, LOCK.over),
+      r[1].clone().addScaledVector(n, LOCK.over).addScaledVector(Z, LOCK.wide),
+      r[1].clone().addScaledVector(n, -LOCK.root).addScaledVector(Z, LOCK.wide),
+    ]);
+    const mid = (r: THREE.Vector3[]) => r.reduce((a, v) => a.add(v), new THREE.Vector3()).multiplyScalar(1 / r.length);
+    for (let s = 0; s + 1 < sect.length; s += 1) {
+      const axis = mid([...sect[s], ...sect[s + 1]]);
+      for (let m = 0; m < 5; m += 1) {
+        const a = sect[s][m]; const b = sect[s][(m + 1) % 5]; const c = sect[s + 1][m]; const d = sect[s + 1][(m + 1) % 5];
+        quad(a, b, c, d, mid([a, b, c, d]).sub(axis));
+      }
+    }
+    for (const [e, o] of [[0, 1], [sect.length - 1, sect.length - 2]] as const) {
+      const out = mid(sect[e]).sub(mid(sect[o]));
+      for (let m = 1; m + 1 < 5; m += 1) triOut(pos, idx, sect[e][0], sect[e][m], sect[e][m + 1], out);
+    }
+    // Its tail: a blade up the crown run's crest, fold to apex (`LOCK.tail` wide at its root).
+    const crest = bandPath(BAND.proud + LOCK.over, CUP.y, sides);
+    const under = bandPath(-LOCK.root, CUP.y, sides);
+    const at = (p: THREE.Vector3, z: number) => new THREE.Vector3(p.x, p.y, z);
+    const w = LOCK.tail;
+    for (const sgn of [1, -1]) {
+      quad(crest[i], crest[i + 1], at(under[i], sgn * w), at(under[i + 1], sgn * w), new THREE.Vector3(0, 0, sgn));
+    }
+    quad(at(under[i], w), at(under[i + 1], w), at(under[i], -w), at(under[i + 1], -w), under[i].clone().add(under[i + 1]).multiplyScalar(-0.5));
+    for (const [e, o] of [[i, i + 1], [i + 1, i]] as const) {
+      triOut(pos, idx, crest[e], at(under[e], w), at(under[e], -w), crest[e].clone().sub(crest[o]));
     }
   }
   const g = flatIndexed(pos, idx.map((_, i) => i));
@@ -491,6 +559,32 @@ export function bandPath(proud: number, fromY: number = CUP.y, sides = HEAD_SIDE
 }
 
 /**
+ * The band's swept section: its path (ends on the cups' centres, see `bandMesh`), the section's
+ * outward normal at each path point, and one hex ring per point — vertex 0 the crest, ON the
+ * path; 1 and 5 the strap's two edges (+Z and −Z); the rest below. `bandMesh` sweeps it and the
+ * bob's `LOCK` laps over it, so the two cannot drift apart.
+ */
+function bandRings(sides = HEAD_SIDES): { path: THREE.Vector3[]; normals: THREE.Vector3[]; rings: THREE.Vector3[][] } {
+  const path = bandPath(BAND.proud, CUP.y, sides);
+  path[0] = new THREE.Vector3(cupCentreX(), CUP.y, 0);
+  path[path.length - 1] = new THREE.Vector3(-cupCentreX(), CUP.y, 0);
+  const Z = new THREE.Vector3(0, 0, 1);
+  const normals = path.map((p, i) => {
+    const a = path[Math.max(i - 1, 0)];
+    const b = path[Math.min(i + 1, path.length - 1)];
+    const t = b.clone().sub(a).normalize();
+    const n = new THREE.Vector3(t.y, -t.x, 0);
+    return n.dot(p) < 0 ? n.negate() : n;
+  });
+  const rings = path.map((p, i) => Array.from({ length: 6 }, (_, k) => {
+    const ang = (k / 6) * Math.PI * 2;
+    // The crest (ang 0) is ON the path; every other vertex of the section is below it.
+    return p.clone().addScaledVector(normals[i], (Math.cos(ang) - 1) * BAND.rise).addScaledVector(Z, Math.sin(ang) * BAND.tube);
+  }));
+  return { path, normals, rings };
+}
+
+/**
  * The band (ERRATA 20:25): a hex-section strap, §2.3's r 0.012 across, swept with its CREST on
  * `bandPath` at the shell's radius + 1 mm (see `BAND`), ends closed. Its two ends run down into
  * the cups.
@@ -504,25 +598,9 @@ export function bandPath(proud: number, fromY: number = CUP.y, sides = HEAD_SIDE
  * `bandPath` itself — the crest score's path too — is unchanged.
  */
 export function bandMesh(sides = HEAD_SIDES): THREE.Mesh {
-  const path = bandPath(BAND.proud, CUP.y, sides);
-  path[0] = new THREE.Vector3(cupCentreX(), CUP.y, 0);
-  path[path.length - 1] = new THREE.Vector3(-cupCentreX(), CUP.y, 0);
+  const { path, rings: rs } = bandRings(sides);
   const pos: number[] = [];
   const idx: number[] = [];
-  const Z = new THREE.Vector3(0, 0, 1);
-  const ringAt = (i: number): THREE.Vector3[] => {
-    const a = path[Math.max(i - 1, 0)];
-    const b = path[Math.min(i + 1, path.length - 1)];
-    const t = b.clone().sub(a).normalize();
-    const n = new THREE.Vector3(t.y, -t.x, 0);
-    if (n.dot(path[i]) < 0) n.negate();
-    return Array.from({ length: 6 }, (_, k) => {
-      const ang = (k / 6) * Math.PI * 2;
-      // The crest (ang 0) is ON the path; every other vertex of the section is below it.
-      return path[i].clone().addScaledVector(n, (Math.cos(ang) - 1) * BAND.rise).addScaledVector(Z, Math.sin(ang) * BAND.tube);
-    });
-  };
-  const rs = path.map((_, i) => ringAt(i));
   for (let i = 0; i + 1 < rs.length; i += 1) {
     const mid = path[i].clone().add(path[i + 1]).multiplyScalar(0.5);
     for (let k = 0; k < 6; k += 1) {

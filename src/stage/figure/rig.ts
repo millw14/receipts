@@ -114,12 +114,30 @@ export const WRIST_X_DEG = -20;
  *     100°     0.0°  −189 mm   58 mm
  *     120°     0.0°  −189 mm   85 mm   (palm normal 63° off level: the hand turns over)
  *
- * 88 is where 03:36's own grades meet: the barrel stands 44.1° / 47.6° / 46.7° off the pad at
- * T 9.0 / 9.5 / 11.8 ("~45°"), the mitten's low point rides 0.4 mm clear of the paper, the palm
- * normal is within 30° of level at those frames, and the elbow hangs 0.16 m under the shoulder.
+ * 88 was where 03:36's own grades met on that table: the barrel 44.1° / 47.6° / 46.7° off the pad
+ * at T 9.0 / 9.5 / 11.8 ("~45°"), the mitten's low point 0.4 mm clear of the paper.
+ *
+ * fig5 POLISH: 81. At 88 the writing ELBOW JOINT hung inside the desk (y 0.761–0.776 over the
+ * hold at K1, 0.7345 after her turn; the verifier counted 13,020 + 19,124 forearm and upper-arm
+ * vertex-samples in the top slab over T 0–51). `buildPaper.ts` `HANDR_ELBOW_FLOOR` now holds the
+ * joint on the desk top with more of the same swivel, and a swivel tips the rigid hand with it:
+ * at 88 the barrel stood 52.0° / 52.1° / 56.1° and the mitten hovered up to 9.1 mm over the paper
+ * with the nib down. Scanned with the floor ON over the 133 pen-down samples of the write
+ * (roll → barrel min–max, the mitten's highest low point, the largest swivel):
+ *
+ *      78°   49.3–51.5°   0.66 mm   34.8°
+ *      81°   48.6–51.2°   1.41 mm   29.6°
+ *      84°   48.6–52.4°   4.68 mm   24.4°
+ *      88°   49.3–56.5°   9.05 mm   17.5°
+ *
+ * 81 is the largest roll at which the mitten still rests on the paper as it did (1.38 mm before
+ * the floor), with the barrel at 46.1° / 49.5° / 49.0° at T 9.0 / 9.5 / 11.8 and the elbow 0.167–
+ * 0.181 m under the shoulder. The floor's cost, whatever the roll: the barrel stands 1.7° steeper
+ * on average (48.2° → 49.9°) and the palm normal 3.1° further below level (29.9° → 33.0° mean;
+ * 27.8° / 32.0° / 30.8° at the three frames, 24.8° / 28.8° / 27.3° before).
  * §2.6 does not name the forearm's roll, so the value is reported for the write-back.
  */
-export const WRIST_ROLL_DEG = 88;
+export const WRIST_ROLL_DEG = 81;
 
 /** The writing hand's fixed rotation on the forearm: the roll about its own length, then §2.6's X −20 in its own axes. */
 export function wristQuat(out = new THREE.Quaternion()): THREE.Quaternion {

@@ -13,11 +13,13 @@ import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { BITE, GRAIN, createMats, shadeOf } from '../materials/InkPaperMaterial';
 import { INKPAPER_FRAG, INKPAPER_VERT } from '../materials/inkpaper.glsl';
-import { CHAIR_C, PAD_C, PAD_L, PAD_TOP_Y, PAD_W, PAD_YAW, PAD_LINES_V as DESK_LINES_V } from '../kit/desk';
+import {
+  CHAIR_C, DESK_C, PAD_C, PAD_L, PAD_TOP_Y, PAD_W, PAD_YAW, PAD_LINES_V as DESK_LINES_V, TOP_D, TOP_T, TOP_W, TOP_Y,
+} from '../kit/desk';
 import { PARTS_LAYER, VERTEX_INK_UNIFORMS, vertexInkShaders } from './body';
 import {
-  createFigure, HANDL_ELBOW_FLOOR, HANDL_REST_TARGET, HANDL_REST_TARGET_2334, HANDL_REST_TARGET_FIG3,
-  INSEAM_FROM, SCORE, SKIN_GRAIN_K, SWIVEL_RATE_DEG_S, seatedRest, tubeBlendAt,
+  createFigure, HANDL_ELBOW_FLOOR, HANDR_ELBOW_FLOOR, HANDL_REST_TARGET, HANDL_REST_TARGET_2334, HANDL_REST_TARGET_FIG3,
+  INSEAM_FROM, INSEAM_TO, SCORE, SKIN_GRAIN_K, SWIVEL_RATE_DEG_S, seatedRest, tubeBlendAt,
 } from './buildPaper';
 import type { PaperFigure } from './buildPaper';
 import {
@@ -30,7 +32,7 @@ import {
   DOLL_POINTS, DOLL_TRIS,
 } from './dolls';
 import {
-  BAND, BOB_WINDOW_K, CROP_PROFILE, CROP_THICK, CUP, CUP_SINK, FRINGE_T, FRINGE_Y, HEAD_CENTRE_Y, PEN, PEN_AXIS,
+  BAND, BOB_WINDOW_K, CROP_PROFILE, CROP_THICK, CUP, CUP_SINK, FRINGE_T, FRINGE_Y, HEAD_CENTRE_Y, LOCK, PEN, PEN_AXIS,
   PEN_EXIT, PEN_ROLL_DEG, SHELL, VISOR,
   VISOR_INK_DENSITY, bandPath, bobCut, bobWindowX, cupCentreX, hairMesh, headSurfaceR, shellApex,
   shellPoint, shellRidgeX, shellRings, visorInkLit, visorMesh,
@@ -466,7 +468,10 @@ describe('ik', () => {
     // at 140, so a regression that swivels further still fails.
     // fig5 RE-MEASURED (was 139.0° in (70°, 140°]): with the wrist rolled thumb-up the mitten
     // rests on its edge and the floors ask for 17.53° at most — the elbow no longer wings up.
-    expect(on.maxSwivel).toBeLessThanOrEqual(25);
+    // fig5 POLISH RE-MEASURED (was 17.53° in (10°, 25°]): the elbow floor (`HANDR_ELBOW_FLOOR`,
+    // the test below) and the roll re-tuned for it (88 → 81) ask for 29.59° at line 1's first
+    // stroke; the elbow is still 0.135 m UNDER the shoulder there.
+    expect(on.maxSwivel).toBeLessThanOrEqual(32);
     expect(on.maxSwivel).toBeGreaterThan(10);                     // the mitten floor is live
     expect(on.worstClear * 1000).toBeGreaterThan(40);              // the wrist rides 44.3 mm up
 
@@ -474,9 +479,10 @@ describe('ik', () => {
     f.setHandFloor(null);
     f.setWritePlane(null);
     const off = sweep();
-    // fig5: on the rolled wrist §2.6's pole ALONE keeps the wrist over the paper (38.0 mm) and
-    // the forearm off the slab — the floors now only steer the mitten's edge (the test below).
-    expect(off.worstClear * 1000).toBeGreaterThan(30);
+    // fig5: on the rolled wrist §2.6's pole ALONE keeps the wrist over the paper (38.0 mm at roll
+    // 88, 26.4 mm at the polish's 81) and the forearm AXIS off the slab — the floors steer the
+    // mitten's edge (the test below) and the elbow joint's tube (`HANDR_ELBOW_FLOOR`).
+    expect(off.worstClear * 1000).toBeGreaterThan(20);
     expect(off.slabFrames).toBe(0);
     expect(off.worstResidual * 1000).toBeLessThan(1e-9);
     // … so the control is the hand frame the floors were built for: §2.6's X −20 with no roll and
@@ -521,13 +527,16 @@ describe('ik', () => {
       return m;
     };
     expect(minLift()).toBeGreaterThanOrEqual(-1e-9);               // fig5: 10.3 mm clear
-    // fig5: on the rolled wrist the bare paper plane no longer sinks it (4.0 mm clear with the
-    // mitten floor off and the plane at the paper) …
+    // POSITIVE CONTROL. With the mitten floor off and the plane at the bare paper the widest ring
+    // sinks 7.6 mm at the polish's roll of 81 (at fig5's 88 it stayed 4.0 mm clear, which is why
+    // that round's control had to be the older hand below) …
     f.setHandFloor(null);
     f.setWritePlane(PAD_TOP_Y);
-    expect(minLift()).toBeGreaterThanOrEqual(0);
-    // … so the POSITIVE CONTROL is the hand frame the floor was adopted for (ERRATA 18:26): the
-    // un-rolled X −20 wrist with the old tip, bare, sinks the mitten's widest ring 120.8 mm.
+    const bare = minLift();
+    expect(bare * 1000).toBeLessThan(-5);
+    expect(bare * 1000).toBeGreaterThan(-10);
+    // … and the hand frame the floor was adopted for (ERRATA 18:26): the un-rolled X −20 wrist
+    // with the old tip, bare, sinks the mitten's widest ring 120.8 mm.
     {
       const OLDQ = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), THREE.MathUtils.degToRad(-20));
       const track = f.moves.find((m) => m.id === 'caller.write')!.ik!;
@@ -822,12 +831,13 @@ describe('triangles', () => {
 });
 
 describe('outlines', () => {
-  it('scores §2.3\'s own segment counts: Caller 148 + 20:25\'s 16-segment hem + 23:32\'s 2 × 8 window sides, Auditor 206 + 03:40\'s 2 × 8 inseam', () => {
+  it('scores §2.3\'s own segment counts: Caller 148 + 20:25\'s 16-segment hem + 23:32\'s 2 × 8 window sides, Auditor 206 + 03:40\'s 4 × 8 inseam', () => {
     const c = createFigure(CALLER, mats) as PaperFigure;
     const a = createFigure(AUDITOR, mats) as PaperFigure;
     expect(c.scoreSegments).toBe(180);
-    // fig5, ERRATA 12-04 03:40 (5): + the inseam score, 8 segments front and 8 back.
-    expect(a.scoreSegments).toBe(206 + 2 * SCORE.inseam);
+    // fig5, ERRATA 12-04 03:40 (5): + the inseam score, 8 segments front and 8 back on the
+    // thighs, and (fig5 polish) the same two strokes on down the shins.
+    expect(a.scoreSegments).toBe(206 + 4 * SCORE.inseam);
     c.dispose();
     a.dispose();
   });
@@ -1848,7 +1858,9 @@ describe('ERRATA 23:33 — chin, shoulders and the section count', () => {
     expect([headSidesFor(CALLER), headSidesFor(AUDITOR)]).toEqual([8, 6]);
     expect((['head', 'neck', 'chest', 'spine', 'handR'] as const).map((b) => sidesOf(b, CALLER))).toEqual([8, 8, 6, 6, 6]);
     expect((['head', 'neck', 'chest'] as const).map((b) => sidesOf(b, AUDITOR))).toEqual([6, 6, 6]);
-    for (const [spec, own, withHull] of [[CALLER, 1374, 2584], [AUDITOR, 1492, 2568]] as const) {
+    // fig5 polish: the Caller's + 34 are the bob's lock over the band (26) and its tail (8), twice
+    // with the hull.
+    for (const [spec, own, withHull] of [[CALLER, 1408, 2652], [AUDITOR, 1492, 2568]] as const) {
       const f = createFigure(spec, mats) as PaperFigure;
       expect([f.triangles, f.trianglesWithHull], spec.id).toEqual([own, withHull]);     // measured
       expect(f.triangles, `${spec.id} own`).toBeLessThanOrEqual(1600);
@@ -2506,25 +2518,28 @@ describe('ERRATA 12-04 04:37 — one body, one hull, per-vertex ink', () => {
 });
 
 describe('ERRATA 12-04 03:36 — the pen in a curled mitten', () => {
-  it('rolls the writing wrist onto its edge: Y by 88°, then §2.6\'s X −20°', () => {
-    expect([WRIST_ROLL_DEG, WRIST_X_DEG]).toEqual([88, -20]);
+  it('rolls the writing wrist onto its edge: Y by 81°, then §2.6\'s X −20°', () => {
+    expect([WRIST_ROLL_DEG, WRIST_X_DEG]).toEqual([81, -20]);
     expect(PEN_TIP_LOCAL).toEqual([0, -0.11, 0.10]);
     expect(SOCKET['handR.pen']).toEqual({ bone: 'handR', at: [0, -0.11, 0.10] });
-    const want = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), THREE.MathUtils.degToRad(88))
+    const want = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), THREE.MathUtils.degToRad(81))
       .multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), THREE.MathUtils.degToRad(-20)));
     expect(wristQuat().angleTo(want)).toBeLessThan(1e-6);
     // POSITIVE CONTROL: the order matters — X first, then the roll, is a different wrist.
     const swapped = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), THREE.MathUtils.degToRad(-20))
-      .multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), THREE.MathUtils.degToRad(88)));
+      .multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), THREE.MathUtils.degToRad(81)));
     expect(wristQuat().angleTo(swapped)).toBeGreaterThan(0.1);
-    // At the write the palm faces across the pad, not down into it: its normal is within 30° of
-    // level (measured 24.8° / 28.8° / 27.3° below at T 9.0 / 9.5 / 11.8) and the tip is on the line.
+    // At the write the palm faces across the pad, not down into it: its normal is within 35° of
+    // level (measured 27.8° / 32.0° / 30.8° below at T 9.0 / 9.5 / 11.8) and the tip is on the
+    // line. fig5 polish: the bound was 30° while the roll was 88° (24.8° / 28.8° / 27.3°); the
+    // elbow floor's roll of 81° costs 3° of it — see `WRIST_ROLL_DEG`.
     const f = caller();
     for (const T of [9.0, 9.5, 11.8]) {
       f.setTime(T);
       f.root.updateMatrixWorld(true);
       const palm = new THREE.Vector3(0, 0, 1).transformDirection(f.rig.bones.handR.matrixWorld);
-      expect(Math.abs(palm.y), `palm @${T}`).toBeLessThan(0.5);
+      expect(Math.abs(palm.y), `palm @${T}`).toBeLessThan(Math.sin(THREE.MathUtils.degToRad(35)));
+      expect(Math.abs(palm.y), `palm @${T}`).toBeGreaterThan(Math.sin(THREE.MathUtils.degToRad(25)));
       expect(f.ikResidual, `residual @${T}`).toBeLessThan(1e-9);
     }
     // POSITIVE CONTROL: the resting LEFT hand, which is laid palm-down, reads the other way.
@@ -2646,13 +2661,13 @@ describe('ERRATA 12-04 03:39 — the mug hand', () => {
 });
 
 describe('ERRATA 12-04 03:40 (5) — the Auditor\'s legs read as two', () => {
-  it('scores the inseam, front and back, from 12 % down the thigh', () => {
+  it('scores the inseam, front and back, from 12 % down the thigh to the hem at 94 % of the shin', () => {
     expect(SCORE.inseam).toBe(8);
-    expect(INSEAM_FROM).toBe(0.12);
+    expect([INSEAM_FROM, INSEAM_TO]).toEqual([0.12, 0.94]);
     const a = auditor();
     const c = caller();
-    // 2 strokes × 8 segments, his only: she is seated behind a desk and keeps her 180.
-    expect(a.scoreSegments - 206).toBe(2 * SCORE.inseam);
+    // 2 strokes × (thigh + shin) × 8 segments, his only: she is seated behind a desk and keeps her 180.
+    expect(a.scoreSegments - 206).toBe(4 * SCORE.inseam);
     expect(c.scoreSegments).toBe(180);
     a.dispose(); c.dispose();
   });
@@ -2718,7 +2733,10 @@ describe('ERRATA 12-04 03:40 (5) — the Auditor\'s legs read as two', () => {
     };
     a.setTime(35.6);
     a.root.updateMatrixWorld(true);
-    const front = drawn(n - 2 * SCORE.inseam, n - SCORE.inseam);
+    // The four strokes are the score's last 4 × 8 segments: thigh front, thigh back, shin front,
+    // shin back.
+    const S = SCORE.inseam;
+    const front = drawn(n - 4 * S, n - 3 * S);
     // The front stroke rides the LEFT thigh (the forward one), on its inner side (his −X).
     const axisL = buried('thighL');
     front.forEach((p, i) => {
@@ -2727,12 +2745,39 @@ describe('ERRATA 12-04 03:40 (5) — the Auditor\'s legs read as two', () => {
     });
     const frontK5 = seen('K5', front);
     const buriedK5 = seen('K5', axisL);
+    // fig5 polish: the same stroke on down the forward SHIN, knee to hem. It is on the shin (its
+    // stations within the shin's own radii of the shin's axis) and K5 sees all of it.
+    const shinFront = drawn(n - 2 * S, n - S);
+    const shinLen = a.rig.segment.shinL.len;
+    const onShinAxis = (t: number) => new THREE.Vector3(0, -shinLen * t, 0).applyMatrix4(a.rig.bones.shinL.matrixWorld);
+    shinFront.forEach((p, i) => {
+      const onAxis = onShinAxis(INSEAM_TO * ((i + 0.5) / S));
+      expect(p.distanceTo(onAxis), `shin front ${i}`).toBeLessThan(1.05 * radiusAt(AUDITOR.rings.shinL!, 0) * 1.02);
+      expect(p.distanceTo(onAxis), `shin front ${i}`).toBeGreaterThan(0.9 * radiusAt(AUDITOR.rings.shinL!, 1));
+    });
+    const knee = new THREE.Vector3().setFromMatrixPosition(a.rig.bones.shinL.matrixWorld);
+    const ankle = new THREE.Vector3().setFromMatrixPosition(a.rig.bones.footL.matrixWorld);
+    expect(shinFront[0].y).toBeLessThan(knee.y);
+    expect(shinFront[S - 1].y).toBeGreaterThan(ankle.y);
+    expect(knee.y - shinFront[0].y).toBeLessThan(0.05);                 // it starts AT the knee
+    expect(shinFront[S - 1].y - ankle.y).toBeLessThan(0.08);            // and ends at the hem
+    const shinFrontK5 = seen('K5', shinFront);
+    // POSITIVE CONTROL for `INSEAM_TO`: run to the ankle joint, the stroke's last station is behind
+    // his own shoe from K5.
+    const toAnkle = [onShinAxis(1 - 0.5 / S).add(shinFront[S - 1]).sub(onShinAxis(INSEAM_TO * (1 - 0.5 / S)))];
+    const ankleK5 = seen('K5', toAnkle);
     a.setTime(27);
     a.root.updateMatrixWorld(true);
-    const backK3 = seen('K3', drawn(n - SCORE.inseam, n));
+    const backK3 = seen('K3', drawn(n - 3 * S, n - 2 * S));
+    const shinBackK3 = seen('K3', drawn(n - S, n));
     const buriedK3 = seen('K3', buried('thighR'));
     // Measured: all 8 segments of each stroke clear of the figure from its key.
     expect([frontK5, backK3]).toEqual([8, 8]);
+    // And the shins' (rendered at K5 T 35.6, dpr 2, with and without the two shin strokes: 196
+    // score px over 150 of the 153 shin rows on `/dev/figure`, 221 px over 140 rows on
+    // `/dev/stage?world=road&figures=1`; 0 px over 0 rows without them).
+    expect([shinFrontK5, shinBackK3]).toEqual([8, 8]);
+    expect(ankleK5).toBe(0);
     // POSITIVE CONTROL for the instrument: the same stations on the thigh's own axis are behind
     // its skin from both keys. (The LITERAL inseam — the groove where the two inner faces meet —
     // is what this replaced: rendered with and without `?hide=score` it showed 20 px at K5 and
@@ -2741,3 +2786,123 @@ describe('ERRATA 12-04 03:40 (5) — the Auditor\'s legs read as two', () => {
     a.dispose();
   });
 });
+
+// ---- fig5 polish: the round-5 verifier's must-fix list ----------------------------------------
+describe('fig5 polish — the round-5 verifier', () => {
+  it('floors the writing elbow on the desk: 0 right-arm vertices in the top slab, T 0–51 at 1/20 s', () => {
+    expect(HANDR_ELBOW_FLOOR).toBeCloseTo(TOP_Y + CALLER.rings.forearmR![0], 12);
+    expect(HANDR_ELBOW_FLOOR).toBeCloseTo(0.788, 12);
+    // The desk's top slab, from kitA's own constants: x [−9.05, −7.75], y (0.71, 0.75), z [8.675, 9.325].
+    const slab = new THREE.Box3(
+      new THREE.Vector3(DESK_C.x - TOP_W / 2, TOP_Y - TOP_T, DESK_C.z - TOP_D / 2),
+      new THREE.Vector3(DESK_C.x + TOP_W / 2, TOP_Y, DESK_C.z + TOP_D / 2),
+    );
+    expect([...slab.min.toArray(), ...slab.max.toArray()].map((x) => +x.toFixed(4))).toEqual([-9.05, 0.71, 8.675, -7.75, 0.75, 9.325]);
+    const run = (f: PaperFigure) => {
+      f.setDrift(false);
+      const arm = f.root.getObjectByName('caller.armR') as THREE.SkinnedMesh;
+      const pos = arm.geometry.getAttribute('position');
+      const v = new THREE.Vector3();
+      const at = (b: 'upperArmR' | 'forearmR') => new THREE.Vector3().setFromMatrixPosition(f.rig.bones[b].matrixWorld);
+      const out = { inside: 0, deepest: 0, minElbowPast: Infinity, maxElbowOverShoulder: -Infinity, maxResidual: 0 };
+      for (let k = 0; k <= 51 * 20; k += 1) {
+        const T = k / 20;
+        f.setTime(T);
+        f.root.updateMatrixWorld(true);
+        for (let i = 0; i < pos.count; i += 1) {
+          arm.getVertexPosition(i, v).applyMatrix4(arm.matrixWorld);
+          if (v.x < slab.min.x || v.x > slab.max.x || v.z < slab.min.z || v.z > slab.max.z) continue;
+          if (v.y <= slab.min.y || v.y >= slab.max.y) continue;
+          out.inside += 1;
+          out.deepest = Math.max(out.deepest, slab.max.y - v.y);
+        }
+        const e = at('forearmR');
+        if (e.z > slab.min.z) out.minElbowPast = Math.min(out.minElbowPast, e.y);
+        out.maxElbowOverShoulder = Math.max(out.maxElbowOverShoulder, e.y - at('upperArmR').y);
+        if (T >= 7.4 && T <= 12.02) out.maxResidual = Math.max(out.maxResidual, f.ikResidual);
+      }
+      return out;
+    };
+    const f = caller();
+    expect(f.elbowFloorY).toBe(HANDR_ELBOW_FLOOR);                       // `seatedRest` turns it on
+    const on = run(f);
+    expect(on.inside).toBe(0);
+    expect(on.minElbowPast).toBeGreaterThanOrEqual(HANDR_ELBOW_FLOOR - 1e-6);   // measured 0.7880
+    expect(on.maxResidual).toBeLessThan(1e-9);                           // the tip did not move: 2.6e-15 m
+    // The elbow is not lifted into a wing: it stays under the shoulder (measured −0.135 m at most).
+    expect(on.maxElbowOverShoulder).toBeLessThan(-0.10);
+    // POSITIVE CONTROL: the same figure with the floor off hangs the joint in the slab — measured
+    // 36,532 vertex-samples (18,212 forearm-led + 18,320 upper-arm-led), 40.0 mm deep, the joint
+    // at 0.7345 (41f5546, before the roll changed: 13,020 + 19,124).
+    f.setElbowFloor(null);
+    const off = run(f);
+    expect(off.inside).toBeGreaterThan(30000);
+    expect(off.deepest * 1000).toBeGreaterThan(35);
+    expect(off.minElbowPast).toBeLessThan(0.74);
+    expect(off.maxResidual).toBeLessThan(1e-9);
+    f.dispose();
+  }, 60_000);
+
+  it('laps one lock of the bob over the band\'s fold: no band point without hair or a cup on the K1 camera line', () => {
+    expect(LOCK).toEqual({ over: 0.0005, wide: 0.0006, up: 0.0022, down: 0.0032, root: 0.004, tail: 0.003 });
+    // The lock is 26 triangles of sleeve + 8 of tail, closed (the 20:25 block's `openEdges` reads
+    // the same mesh), and all of it is on her LEFT (+X): the right shoulder faces K1.
+    const withLock = hairMesh().geometry;
+    const bare = hairMesh(HEAD_SIDES, false).geometry;
+    const nBare = bare.getAttribute('position').count;
+    expect((withLock.getAttribute('position').count - nBare) / 3).toBe(34);
+    const wp = withLock.getAttribute('position');
+    let minX = Infinity; let maxOver = 0;
+    const ridgeTop = Math.max(...bandPath(BAND.proud).map((p) => p.y));
+    for (let i = nBare; i < wp.count; i += 1) { minX = Math.min(minX, wp.getX(i)); maxOver = Math.max(maxOver, wp.getY(i) - ridgeTop); }
+    expect(minX).toBeGreaterThan(-1e-9);
+    expect(maxOver).toBeLessThan(2 * LOCK.over);                         // nothing of it tops the band's apex by 1 mm
+    // The grade's own geometry: every sample of the band's surface, on the line from the K1 camera,
+    // has the bob or a cup somewhere on that line (so no band px can lie outside their silhouettes).
+    const f = caller();
+    f.setDrift(false);
+    const mesh = (n: string) => f.root.getObjectByName(`caller.${n}`) as THREE.Mesh;
+    const cam = new THREE.Vector3(...KEYS.K1.pos);
+    const rc = new THREE.Raycaster();
+    const dbl = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });
+    const unbacked = (hair: THREE.BufferGeometry, N: number) => {
+      const occ = [hair, mesh('cupL').geometry, mesh('cupR').geometry].map((g, k) => {
+        const m = new THREE.Mesh(g, dbl);
+        m.matrixAutoUpdate = false;
+        m.matrixWorld.copy(mesh(k === 0 ? 'hair' : k === 1 ? 'cupL' : 'cupR').matrixWorld);
+        return m;
+      });
+      const band = mesh('band');
+      const bp = band.geometry.getAttribute('position');
+      const a = new THREE.Vector3(); const b = new THREE.Vector3(); const c = new THREE.Vector3(); const p = new THREE.Vector3();
+      let n = 0; let total = 0;
+      for (let t = 0; t < bp.count; t += 3) {
+        a.fromBufferAttribute(bp, t).applyMatrix4(band.matrixWorld);
+        b.fromBufferAttribute(bp, t + 1).applyMatrix4(band.matrixWorld);
+        c.fromBufferAttribute(bp, t + 2).applyMatrix4(band.matrixWorld);
+        for (let i = 0; i <= N; i += 1) for (let j = 0; j <= N - i; j += 1) {
+          p.set(0, 0, 0).addScaledVector(a, i / N).addScaledVector(b, j / N).addScaledVector(c, 1 - (i + j) / N);
+          total += 1;
+          rc.set(cam, p.clone().sub(cam).normalize());
+          if (rc.intersectObjects(occ, false).length === 0) n += 1;
+        }
+      }
+      return { n, total };
+    };
+    for (const T of [9.0, 9.5, 11.8]) {
+      f.setTime(T);
+      f.root.updateMatrixWorld(true);
+      const got = unbacked(mesh('hair').geometry, 12);
+      expect(got.total).toBe(104 * 91);                                  // the band is its 104 triangles still
+      expect(got.n, `unbacked @${T}`).toBe(0);                           // rendered: 0 band px outside, dpr 2
+    }
+    // POSITIVE CONTROL: the bob without its lock leaves the fold unbacked at T 9.5 (rendered: the
+    // verifier's 7 device px at x 962–966, y 642–649).
+    f.setTime(9.5);
+    f.root.updateMatrixWorld(true);
+    expect(unbacked(bare, 12).n).toBeGreaterThan(10);
+    dbl.dispose();
+    f.dispose();
+  }, 60_000);
+});
+
