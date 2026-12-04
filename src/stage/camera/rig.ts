@@ -155,16 +155,26 @@ export function refinementOn(ladder: LadderArg, V: number): Refinement {
  *
  * MOVE 2a (ERRATA 2026-12-04 04:38 a: "frame the gate rising at V 5.0 (2a, raise 0.78)"). The
  * SHIPPED raise is not linear: chapters.ts drives `overshoot(k, 0.08)` and gate.ts clamps it to 1,
- * so the hinge turns 90° → 0° over V 4.533 → 4.800 (raise 0.157 at V 4.56, 1.0 from V 4.80) and
- * stands still at V 5.0. During that turn the gate is 67°–132° off the ladder's axis, beside and
- * behind the camera, against a ±18–19° frame: its nearest edge reaches the frame edge only with
- * −48° of yaw by V 4.80, out of reach under §3.0's 90 deg/V cap (the rise is filed for a ruling).
+ * so the hinge turns 90° → 0° over V 4.5335 → 4.7745 (raise 0.156 at V 4.56; it reaches 1.0 at
+ * V 4.7745 and holds there) and stands still at V 5.0. During that turn the gate is 67°–132° off
+ * the ladder's axis, beside and behind the camera, against a ±18–19° frame: its nearest edge
+ * reaches the frame edge only with −48° of yaw by V 4.77, out of reach under §3.0's 90 deg/V cap
+ * (the rise is filed for a ruling).
  * cam4 polish 1 turned −31.6° by V 5.0 and framed NOTHING over V 4.82–4.95 (the verifier: printer,
  * gate and figures all 0 %). Polish 2 turns late and small: the printer's face and body and the
  * print stay in frame through V 4.98 (raycast on the shipped meshes, 1440 × 900: printer ≥ 6 %,
  * print blocks ≥ 17 % of the frame), and the gate's near leg enters at V 5.0 (15 % of the frame),
- * −15.58° / +0.96° there. The composite peaks at 66.80 deg/V at V 5.205 (the ladder's own 2a is
- * 25.64).
+ * −15.58° / +0.96° there. ITS COST (re-verifier, measured again in polish 3): at V 5.0 the
+ * printer face's headline is cropped at the frame's left edge (RECEIPTS / TRADE CALL read 'PTS' /
+ * 'ALL'; printer 5.3 % of the frame against 19.5 % without the waypoint) and the Caller is out of
+ * frame over V 4.6–5.2. Without it the gate's first pixels come at V 5.05 (4.6 % at 1440 × 900,
+ * 14.2 % at V 5.10) with the headline whole. No smaller turn gets both: at 1440 × 900 the gate's
+ * near edge and the headline's left edge are farther apart at V 5.0 than the frame is wide
+ * (a −12° peak: gate 5.0 %, the headline's left edge at viewport x −2, under the paper window's
+ * 48 px edge; −10°: the headline whole at x 72, gate 0 %).
+ * Which of the two ships is for the ruling. This waypoint alone peaks at 66.80 deg/V at V 5.205
+ * (the ladder's own 2a is 25.64); the drawn composite's peak over the whole ladder is the crane's
+ * 81.49 deg/V at V 13.155.
  */
 export interface LookWaypoint { readonly knots: ReadonlyArray<readonly [number, number, number]> }
 export const LOOK_WAYPOINTS: Partial<Record<Mode, Partial<Record<ChapterId, LookWaypoint>>>> = {
