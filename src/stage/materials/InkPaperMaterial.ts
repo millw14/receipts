@@ -83,7 +83,9 @@ export const GRAIN = {
    * reads its grain half an octave finer at 0.84 (SHADE_GRAIN_* in inkpaper.glsl.ts, mat5
    * polish) and the same four read 0.848 / 0.855 / 0.841 / 0.848 (1440 DPR 1.8, 1920 DPR 1.42,
    * 1440 DPR 1, 1920 DPR 1), still inside: the band's floor is where 18:10's fibre band and
-   * this row meet (see SHADE_GRAIN_OCTAVES).
+   * this row meet (see SHADE_GRAIN_OCTAVES). ERRATA 2026-12-04 22:20 (option (b)) drops
+   * (4c)'s floor to 0.6 so the shade fibre can read ≤ 140 % of the DOM paper: at
+   * SHADE_GRAIN_GAIN 0.62 the four read 0.627 / 0.632 / 0.620 / 0.625 (mat6).
    *
    * It is the PRINTER ROW's number and moves nothing else graded: `tapeFace` and
    * `callerFigure` are on GRAIN.paper and GRAIN.figure. The two readings §1.7 and §1.8 give for this row cannot both be literal —
@@ -96,6 +98,28 @@ export const GRAIN = {
   paper: 0.5,
   /** figures (σ_L* ≈ 7) */
   figure: 1,
+  /**
+   * The Caller's sweater (her `top` / `top2` slots, lit `#443493`): ERRATA 2026-12-04 22:20, "the
+   * Caller's sweater matches the printer face". Her sweater is a violet mass beside the violet
+   * printer, and at `GRAIN.figure` it read four times the printer face's fibre (the art pass's
+   * "camouflage" at K1). It is a LIT ink face, so the shade fibre (SHADE_GRAIN_*) never reaches
+   * it; this row is that fibre's intensity carried onto it.
+   *
+   * MEASURED, like GRAIN_AMP (mat6, /?shot=1 1440 × 900 dpr 2 at K1, scroll 3240, the sweater's
+   * baked per-vertex grain set in page; 32 px tiles; A = mat5v's 3–12 px annulus, B = the DoG):
+   *   sweater chest / lower chest / left arm  A 2.108 / 2.493 / 2.723, B 1.514 / 1.843 / 2.033 at 1.0
+   *                                       →  A 0.389 / 0.468 / 0.495, B 0.289 / 0.364 / 0.370 at 0.18
+   *   the printer face beside her             A 0.459, B 0.342 (SHADE_GRAIN_GAIN 0.62)
+   * so at 0.18 the sweater's mean reads 0.451 / 0.341 against the printer's 0.459 / 0.342, and
+   * 127 % / 130 % of the DOM paper at L* 29.1 (A 0.354 / B 0.263 on 32 px tiles). It is about
+   * GRAIN.clean × SHADE_GRAIN_GAIN × the tone law at the sweater's L* 28.9 (0.36 × 0.62 × 0.846 =
+   * 0.189), a little under because a lit face keeps the coarser lit blob, which puts more of its
+   * σ in the band.
+   *
+   * WIRED BY `fig` (buildPaper.ts `slotMaterial`, the Caller's `top` and `top2`), not here: the
+   * slot is fig's. Until that lands she draws at `GRAIN.figure`.
+   */
+  sweater: 0.18,
   /** flat crowd dolls */
   doll: 0.6,
 } as const;
