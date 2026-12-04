@@ -170,9 +170,14 @@ export const KEYS: Keys = {
   // why the head sits .01–.015 under .70's centre and why the station cannot come nearer; price
   // ink >= 23.4 px; Caller 75.3 px and desk 53.9 px clear (>= 40); figure.test.ts's "K3 from
   // behind" left-arm gap 10 / 9.5 / 9 px at T 24 / 25.6 / 27 (>= 9; 14.9 m reads 8.5). (3) NOT
-  // MET, FILED: the stamp >= 8 px clear of the board panel — it rests behind the panel from any
-  // eye under 9.4 m (−166.6 / −208.5 / −148.4 px). Advisory rows that moved (filed, solve.mjs
-  // §K3): §3.1's worst 0.0328 at 1440×900 (plumb.bob fy .8972; was .0217 at head .7195) and
+  // MET, FILED: the stamp >= 8 px clear of the board panel (−166.6 / −208.5 / −148.4 px). Its
+  // foot (y 5.50, z <= 27.1) hangs behind the panel (y 4.10–6.30, x ±4.5, front z 28.97): from
+  // this eye the foot's rays cross the panel's front plane at y <= 4.96, x −0.77–4.22, inside it,
+  // so no look, f or lens shift parts them. On the 1.35 m line (sampled x ±40, z 30–90) only eyes
+  // 78.7°–88.3° off the board's normal do (this one is 36.4°); at this (x, z) the eye must rise to
+  // 12.76 m to part them at T 24 and to 13.49–13.80 m for 8 px. The kit's rest is the lever: its lowest point >= 7.66–7.69 m
+  // passes (solve.mjs's positive control; lab $SCR/out/cam5/p2/). Advisory rows that moved (filed,
+  // solve.mjs §K3): §3.1's worst 0.0328 at 1440×900 (plumb.bob fy .8972; was .0217 at head .7195) and
   // 0.0501 at 16:9 (blocks.entry fx .4301; was .0276); the board's left end now passes (fx .0815
   // / .1215 against >= .06; was −.046). Lab: $SCR/out/cam5/lab/k3fin.mjs.
   // Previous (cam4): pos (10.095, 1.35, 43.7483), look (2.6364, 3.9772, 26.8026).
