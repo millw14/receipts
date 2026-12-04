@@ -363,3 +363,35 @@ describe('chapters.ts — ERRATA 2026-12-03 21:17: the 3D result print leaves 4b
     tl.kill();
   });
 });
+
+describe('chapters.ts — ERRATA 2026-12-04 04:38 (a): ONE writer for the imprint', () => {
+  /**
+   * A second ramp called `setImprint(1 - k)` over the same T 18.9 → 19.4 as `reveal('imprint')`,
+   * into the same field: the imprint read 1 before the stamp slammed and inverted on a scrub
+   * back. Restore `ramp('blocks', 'setImprint', 18.9, 19.4, …)` and `imprintCalls` is no longer 0.
+   */
+  it('drives the imprint through setReveal only: 0 before T 18.9, 1 from 19.4, forward and back', () => {
+    let imprint: number | undefined;
+    let imprintCalls = 0;
+    const blocks = {
+      setImprint: () => { imprintCalls += 1; },
+      setReveal: (block: string, k: number) => { if (block === 'imprint') imprint = k; },
+    };
+    const tl = buildWorldTimeline({ parts: {} } as unknown as World, createLadder('desktop'), { blocks });
+    tl.time(18.8);
+    expect(imprint ?? 0).toBe(0);
+    tl.time(19.15);
+    expect(imprint).toBeCloseTo(0.5, 5);
+    tl.time(19.4);
+    expect(imprint).toBe(1);
+    tl.time(21.0);
+    expect(imprint).toBe(1);
+    // scrubbing back un-prints it, and never through a second, inverted writer
+    tl.time(19.15);
+    expect(imprint).toBeCloseTo(0.5, 5);
+    tl.time(18.5);
+    expect(imprint).toBe(0);
+    expect(imprintCalls).toBe(0);
+    tl.kill();
+  });
+});

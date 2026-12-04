@@ -63,7 +63,14 @@ export const KEYS: Keys = {
   // sits ~16.6° above the axis against an 11.3° half-angle, so meeting it would lift the pad off
   // the bottom of the hole. It now reads fy −.548 (was −.389); filed as design-level.
   // Previous look: (−8.07, 1.28, 9.23).
-  K1: { id: 'K1', pos: [-11.82, 1.40, 12.90], look: [-8.0708, 1.0163, 9.2474], f: 55, hole: 'textR', far: 160, shadowBox: [[-14, 0, -2],  [6, 10, 15]] },
+  // cam4, 2026-12-04 (ERRATA 03:43 / fig4: aim the POSED Caller's head, not the three-anchor
+  // minimax above): LOOK-ONLY again, pos / f / the 5.248409 m look distance held. Head (.4300,
+  // .4100) at 1440×900 and 1280×800, (.4487, .4100) at the two 16:9 boards. The fig Caller's head
+  // (−8.4000, 1.0045, 8.6606 at T 10.8) sits lower over the desk than DESIGN drew it, so the pad
+  // and phone rows now read (.4817, .5575) / (.6537, .5371): worst 0.1029 (phone fy), FILED.
+  // Aim sensitivity at 1440×900 per +0.01 m of head: z → fx +.00290, y → fy −.00526, x → fx
+  // +.00358 (1920×1080: +.00273 / −.00557 / +.00336). Previous look: (−8.0708, 1.0163, 9.2474).
+  K1: { id: 'K1', pos: [-11.82, 1.40, 12.90], look: [-8.0628, 0.9216, 9.2668], f: 55, hole: 'textR', far: 160, shadowBox: [[-14, 0, -2],  [6, 10, 15]] },
   // K2 RE-SOLVED by `cam3`, 2026-12-03, under ERRATA 21:17 (the POSITION lever reopened):
   // pos.x >= −6.0 so the gate's left leg and the slot counter clear every RECEIPTS glyph; the
   // beam >= 3 % inside the hole top or cropped off by >= 3 %; the right leg >= 12 px off every
@@ -77,7 +84,17 @@ export const KEYS: Keys = {
   // worst 0.0388 at 1440×900 (stamp.rest fy .4012) and 0.0581 at 1920×1080 (stamp.contact fy
   // .6981) — both over tolerance, filed in the hand-off. Previous station: pos (−16.06, 9.19,
   // 74.18), look (−4.6895, 5.5067, 23.9489), which reads 0.0348 / 0.0539 under today's lens.
-  K2: { id: 'K2', pos: [-6.0, 4.4899, 64.2915], look: [-3.0556, 4.3287, 30.3949], f: 38, hole: 'textL', far: 300, shadowBox: [[-11, 0, -19], [13, 16.5, 44]] },
+  // cam4, 2026-12-04, ERRATA 01:16 (c): K2 is graded over the WHOLE 2b hold (T 17.7–20.7), and
+  // from cam3's x −6.0 the falling stamp crossed RECEIPTS / TRADE CALL (−17 … −24 px at T 17.7).
+  // The station moves left of the gate's left leg line and down to 2.4 m so the header reads in
+  // the gap between the leg and the stamp for the whole hold: stamp ↔ words >= 12.7 px (1440),
+  // 15.9 (1920), 11.3 (1366 / 1280), minimum at T 20.7; left leg ↔ glyphs >= 4.2 px (T 17.7);
+  // slot counter ↔ glyphs >= 10.8 px; beam cropped. Anchors at 1440×900: stamp rest (.4195,
+  // .4067), contact (.4205, .6742), Auditor (.6926, .5961), printer top (.1652, .2685) — worst
+  // 0.0626 (Auditor fx). NOT MET, FILED: 21:17's literal "pos.x >= −6.0" (it contradicts 01:16 c
+  // at 38 mm), the right leg >= 12 px off every silo (−15 … −46 px: a silo stands behind it), and
+  // §3.1's anchors. Previous (cam3): pos (−6.0, 4.4899, 64.2915), look (−3.0556, 4.3287, 30.3949).
+  K2: { id: 'K2', pos: [-12.15, 2.4, 64.5], look: [-3.523, 4.3826, 24.904], f: 38, hole: 'textL', far: 300, shadowBox: [[-11, 0, -19], [13, 16.5, 44]] },
   // K3 RE-SOLVED by `cam3` under ERRATA 21:17: DESIGN's station orbited +5.974° in azimuth
   // about the old look (toward +x, the board's right: the stamp stands clear of the printer),
   // then a look-only re-aim. Measured at T 26.4 (key and 3b's −6° tilt end, 1440×900 and
@@ -90,7 +107,18 @@ export const KEYS: Keys = {
   // Anchors after the orbit: worst 0.0387 (blocks.entry fx .4187) at 1440×900, 0.0581 at
   // 1920×1080 — the orbit's parallax moves ENTRY off board-centre's column; filed.
   // Previous: pos (10.06, 1.42, 43.25), look (2.3239, 3.9413, 26.4042).
-  K3: { id: 'K3', pos: [11.7713, 1.42, 42.3533], look: [2.5167, 3.7833, 27.3233], f: 42, hole: 'textR', far: 240, shadowBox: [[-7, 0, 21],   [11, 10, 45]] },
+  // cam4, 2026-12-04, ERRATA 01:16 (d) + 03:43 (a): the Auditor >= 40 px clear of the Caller and
+  // the desk, and head-to-shin >= 260 px CUT AT THE SHIN with his head held at (.82, .70), on
+  // the POSED figure (head 4.7441, 1.6934, 30.1642 at T 26.4). The station orbits to 47.5° of
+  // azimuth about him at 11.4 m and re-aims: head (.8200, .7000), crown-to-cut 278.6 px with the
+  // hole's edge at 0.18 m up his shin (foot .04, knee .53); Caller 257 px and desk 235 px clear
+  // (cam3: −31 / −41, overlapping); plumb ↔ desk .359 of hole width; board's left end fx .273.
+  // NOT MET, FILED: the stamp's value break (it rests BEHIND the board from here: its lowest
+  // point would have to sit at 8.50 m, 3.00 m higher, to clear the board top by 8 px — kitB),
+  // the right post ↔ Auditor gap .032 (>= .05 asked; 55° of azimuth reaches it but hides the
+  // bob behind him), 21:17's "+4° to +6°" orbit, and §3.1's board / plumb / entry anchors
+  // (worst 0.1735). Previous (cam3): pos (11.7713, 1.42, 42.3533), look (2.5167, 3.7833, 27.3233).
+  K3: { id: 'K3', pos: [13.1491, 1.42, 37.8659], look: [4.4309, 2.9381, 30.5502], f: 42, hole: 'textR', far: 240, shadowBox: [[-7, 0, 21],   [11, 10, 45]] },
   // K4 RE-SOLVED by `cam3` under ERRATA 21:17: raised to y 42.2 at pitch −8.97°, 85 mm, so the
   // candles stand against the ground, the road reads 27.3 px at z 55 (1440×900; 25.7 px at
   // 1920×1080 scaled to 1440) and the horizon is off the top of the hole (fy −.235) far above
@@ -99,7 +127,17 @@ export const KEYS: Keys = {
   // edge at 1440×900 (fx .930 → 1.028), so the RESULT PRINT LEAVES 4b (chapters.ts: it prints
   // inside the 5c cut) and is first seen at K6. Previous: pos (−175, 9.40, 55), look (0.0525,
   // 12.2713, 43.5609).
-  K4: { id: 'K4', pos: [-200.7194, 42.2246, 80.4297], look: [-5.9259, 10.9156, 43.3651], f: 85, hole: 'textL', far: 420, shadowBox: [[-6, 0, 30],   [8, 16, 86]] },
+  // cam4, 2026-12-04, ERRATA 01:16 (b): "K4 restores DESIGN's rows (c0 fy .60, c39 fy .46,
+  // c31top fx .79, Auditor (.00, .72)), with no gate or board pixels in the hole". At 1440×900:
+  // c0 (.0889, .5880), c39 (.9667, .4450), c31top (.7907, .4115), Auditor head (.0072, .7016) —
+  // worst 0.0189; the chart spans fx .078 → .980 inside the hole; road 29.8 px at z 55; horizon
+  // off the top (fy −.139) above the ribbon (.396). The gate and the board are folded flat and
+  // HIDDEN at every T of 4b (RoadWorld: `visible = !(cleared && raise <= 0)`). NOT MET, FILED:
+  // at 16:9 the chart is .056 narrow on the right (c39 fx .9237, c31top .7585 — the textL k of
+  // 21:16 is per HOLE, and K4 wants its own); pitch is −7.76° against 21:17's "about −10°"
+  // (the 25–30 px road and DESIGN's span fix it). Previous (cam3): pos (−200.7194, 42.2246,
+  // 80.4297), look (−5.9259, 10.9156, 43.3651).
+  K4: { id: 'K4', pos: [-180.579, 37.2135, 22.4827], look: [0, 12.4682, 42.3719], f: 85, hole: 'textL', far: 420, shadowBox: [[-6, 0, 30],   [8, 16, 86]] },
   // K5 RE-SOLVED by `cam3` under ERRATA 21:18 (the printer cropped decisively; the figure and
   // the phone are the subject). Head (.26, .42) exactly at 1440×900 and 1920×1080; figure 463 px
   // tall at 1440×900; apex out of the hole by >= 8 % of its height; RECEIPTS out of frame;
@@ -108,7 +146,18 @@ export const KEYS: Keys = {
   // a 704-station grid at y 1.35–1.9 found none (best 31.6 px with the figure at 262 px), so
   // the eye rises to 3.0 m and the face leaves the frame. Previous: pos (11.26, 1.40, 41.97),
   // look (4.82, 2.56, 30.16).
-  K5: { id: 'K5', pos: [8.0, 3.0, 39.0], look: [5.0128, 1.5903, 30.7395], f: 55, hole: 'textL', far: 260, shadowBox: [[-9, 0, -20],  [13, 14, 44]] },
+  // cam4, 2026-12-04, ERRATA 01:16 (e) + 03:43 (a): no prop may cross the head with EVERY prop
+  // in the list (cam3's 3.0 m eye put the b2 blocks and the note behind it), and the head sits at
+  // (.26 ± .02, .42 ± .02). Back to eye height, 25° of azimuth about the Auditor at 14.9 m:
+  // head (.2600, .4380) at 1440×900 and (.2602, .4380) at 1920×1080; figure 301 px; apex out of
+  // the hole by 14.7 % of its height; nearest spindle .118 hole widths off the head; no prop of
+  // blocks / gate / board / stamp / plumb / finishTapes crosses it; phone (.2536, .4856);
+  // RECEIPTS inside the hole with 47 / 35 px to spare at the key. The azimuth is CAPPED BY THE
+  // CRANE: move 6 audits 85.29 deg/V from here and 93.00 from the 42.4° station where every row
+  // passes. NOT MET, FILED: at 5b's end (3 % dolly, 0.8° tilt) RECEIPTS keeps only 22.4 / 3.7 /
+  // 2.6 / 19.9 px of the 24 asked. Previous (cam3): pos (8.0, 3.0, 39.0), look (5.0128, 1.5903,
+  // 30.7395).
+  K5: { id: 'K5', pos: [11.1273, 1.40, 43.7999], look: [4.8464, 1.5621, 30.2857], f: 55, hole: 'textL', far: 260, shadowBox: [[-9, 0, -20],  [13, 14, 44]] },
   K6: { id: 'K6', pos: [0, 152, 33], look: [7.18, -0.98, 41.19], f: 35, up: [1, 0, 0], hole: 'nav', far: 520, shadowBox: [[-60, 0, -30], [70, 14, 110]] },
   // K7 RE-SOLVED by `cam3` under ERRATA 21:17: the slips must show their faces — >= 12 of the
   // 25 decals at |n·v| >= 0.35 — with ERRATA 18:10's graded span kept (base fy .96, pin top
@@ -142,14 +191,22 @@ export const KEYS: Keys = {
   // −3.54, 27.29); M3 (−1.07, −0.60, 27.90) from (10.52, 2.52, 36.42); M4 (1.19, −1.79, 70.2)
   // from (−10, 9.5, 30.5); M5 (5.11, 1.03, 30.14); M6 (0, 2.37, 84.90); M7 (0, 6, 92) from
   // (4.80, 6.60, 108).
-  M0: { id: 'M0', pos: [-0.0762, 3.8845, 62.6838], look: [0.1489, 15.973, -0.7353], f: 40, hole: 'mobileHero', far: 420, shadowBox: [[-14, 0, -20], [22, 14, 104]] },
+  // cam4, 2026-12-04, ERRATA 01:16 (a): "The M0, M3, M4 and M7 positions revert; M keys stay
+  // look-only." Every M position below is 8dc6722's again and only the looks are solved (± .04
+  // on the live band, tools/lib/cam/mobile.mjs): M0 .0464 (printer.baseR fy) and M3 .0411
+  // (Auditor fx) sit a hair OVER; M5 .0362, M2 .0340 and M6 .0156 pass; M1 is cam3's (.3995).
+  // M4 and M7 cannot be reached by look alone: M4 fits c39 (.7097, .4061) and c31top (.6303,
+  // .3306) and leaves c0 off the left (fx −1.44; the three-anchor minimax is .6266 and puts the
+  // other two out of frame instead); M7 holds the pin on the centre column but the spike spans
+  // fy −.30 → 1.31 (.3642) and only 2 of 25 slips face it at |n·v| >= .35 (01:16 i). All FILED.
+  M0: { id: 'M0', pos: [0, 3.7, 66], look: [0.4337, 16.2823, 0.5155], f: 40, hole: 'mobileHero', far: 420, shadowBox: [[-14, 0, -20], [22, 14, 104]] },
   M1: { id: 'M1', pos: [-10.42, 1.38, 11.52], look: [-8.6544, 0.4319, 8.9442], f: 30, hole: 'mobile',     far: 160, shadowBox: [[-14, 0, -2],  [6, 10, 15]] },
   M2: { id: 'M2', pos: [-4, 9, 56],           look: [0.2513, -1.6648, 26.5998], f: 24, hole: 'mobile',  far: 300, shadowBox: [[-11, 0, -19], [13, 16.5, 44]] },
-  M3: { id: 'M3', pos: [10.4679, 2.159, 34.9827], look: [0.1001, 0.2474, 28.7704], f: 22, hole: 'mobile', far: 240, shadowBox: [[-7, 0, 21],   [11, 10, 45]] },
-  M4: { id: 'M4', pos: [-3.6358, 7.8468, 25.3789], look: [6.1398, -3.0392, 80.0836], f: 24, hole: 'mobile', far: 420, shadowBox: [[-6, 0, 30],   [8, 16, 86]] },
-  M5: { id: 'M5', pos: [6.42, 1.54, 35.12],   look: [5.1625, 0.7131, 30.1691], f: 30, hole: 'mobile',  far: 260, shadowBox: [[-9, 0, -20],  [13, 14, 44]] },
+  M3: { id: 'M3', pos: [10.52, 2.52, 36.42], look: [-1.1589, 0.1749, 27.7738], f: 22, hole: 'mobile', far: 240, shadowBox: [[-7, 0, 21],   [11, 10, 45]] },
+  M4: { id: 'M4', pos: [-10, 9.5, 30.5], look: [3.7662, 0.1111, 69.8841], f: 24, hole: 'mobile', far: 420, shadowBox: [[-6, 0, 30],   [8, 16, 86]] },
+  M5: { id: 'M5', pos: [6.42, 1.54, 35.12], look: [5.1479, 0.7297, 30.1701], f: 30, hole: 'mobile',  far: 260, shadowBox: [[-9, 0, -20],  [13, 14, 44]] },
   M6: { id: 'M6', pos: [0, 250, 33], look: [-1.7921, 2.0155, 83.1467], f: 30, up: [0, 0, -1], hole: 'mobile',  far: 620, shadowBox: [[-60, 0, -30], [70, 14, 110]] },
-  M7: { id: 'M7', pos: [-23.6968, 5.9249, 111.1344], look: [-3.0732, 3.436, 94.4815], f: 34, hole: 'mobile', far: 260, shadowBox: [[-4, 0, 86],   [6, 16, 98]] },
+  M7: { id: 'M7', pos: [4.80, 6.60, 108], look: [0.012, 5.2755, 92.04], f: 34, hole: 'mobile', far: 260, shadowBox: [[-4, 0, 86],   [6, 16, 98]] },
 };
 
 export const KEY_IDS: readonly KeyId[] = Object.keys(KEYS) as KeyId[];
@@ -274,9 +331,13 @@ export const HOLE_K_16_9: Partial<Record<HoleName, number>> = { hero: 1.155, tex
  *   K2 −0.0209, K3 −0.0129, K4 −0.0124, K5 −0.0248, K7 −0.0305 — solved jointly with each
  *                key's re-solved station (ERRATA 21:17 / 21:18), see the key comments
  *   K6 −0.0303   0.0332 → 0.0239 (nav keeps k 1.095; unchanged)
+ * cam4, 2026-12-04: re-solved with the 01:16 / 03:43 stations so each key's HELD row reads the
+ * same fy at 16:9 as at 1440×900 — K1 −0.0242 (Caller head fy .4100), K2 −0.0320 (stamp fall
+ * mid fy .5400), K3 −0.0415 (Auditor head fy .7000), K4 −0.0243 (Auditor head fy .7188 against
+ * .72), K5 −0.0259 (Auditor head fy .4380). K0, K6 and K7 are unchanged.
  */
 export const KEY_DFY_16_9: Partial<Record<KeyId, number>> = {
-  K0: 0.0115, K1: -0.0315, K2: -0.0209, K3: -0.0129, K4: -0.0124, K5: -0.0248, K6: -0.0303, K7: -0.0305,
+  K0: 0.0115, K1: -0.0242, K2: -0.0320, K3: -0.0415, K4: -0.0243, K5: -0.0259, K6: -0.0303, K7: -0.0305,
 };
 
 export interface AspectAdaptation {

@@ -15,7 +15,10 @@
  *
  * THE AUDIT GRADES THE LADDER, NOT THE REFINEMENTS. `audit()` returns `auditLadder(ladder)`,
  * which samples `cameraAt` — the authored key-to-key ladder with no refinements, exactly as
- * DESIGN §3.0's table is defined. The refinements are measured separately: their own worst
+ * DESIGN §3.0's table is defined — with ONE addition (cam4, ERRATA 2026-12-04 01:16 f): the
+ * move-1a look waypoint below turns the camera where `cameraAt` does not, so `maxDegPerV` is
+ * the larger of the ladder's and `auditWaypoints`' composite (66.24 deg/V at V 1.805 on the
+ * shipped knots, under the ladder's own 85.29). The refinements are measured separately: their own worst
  * contribution over the same sliding windows is 0.0119 doublings/V and 0.5208 deg/V (desktop),
  * two orders of magnitude under both caps, as ladder.ts:376 states. `refinementAt()` is
  * exported so that figure is reproducible without a browser.
@@ -83,33 +86,113 @@ export function refinementAt(chapter: ChapterId, p: number, T: number): Refineme
 }
 
 // ---------------------------------------------------------------------------
-// ERRATA 2026-12-03 21:17 — the move-1a LOOK WAYPOINT
+// ERRATA 2026-12-03 21:17, amended 2026-12-04 01:16 (f) — the move-1a LOOK WAYPOINT
 // ---------------------------------------------------------------------------
 
 /**
- * "Move 1a: an intermediate look waypoint so the print station (road T ≈ 2.4) enters the
+ * 21:17: "Move 1a: an intermediate look waypoint so the print station (road T ≈ 2.4) enters the
  * frame by V 1.8 and the blank hanging face covers ≤ 40 % of the frame at V 2.0."
+ * 01:16 (f): "The 1a waypoint is LOOK-ONLY, aimed along the paper's travel toward the print
+ * front, so the face covers ≤ 40 % at V 2.0 and 2.5 and the emerging print is in frame."
  *
- * The waypoint displaces the lookAt by `W · sin²(π t)` (t the move's remapped progress, so it
- * is 0 with zero slope at both keys) and the camera WITH it: `cameraAt` builds pos from the
- * look, the slerped offset and the log distance, so moving the look moves pos by the same
- * vector and leaves the orientation and the distance — and therefore §3.0's audit, which reads
- * only those two — exactly as they were. Solved by `cam3` ($SCR/cam3/wp1a.mjs, wp1b.mjs) as the
- * smallest W on a 0.25 m grid that holds BOTH at all four desktop artboards with margin: the
- * station at V 1.8 sits 0.119 of the frame inside its nearest edge (it was 0.152 BELOW the
- * bottom edge) and the face covers 34.8 % of the frame at V 2.0 (it was 51.7 %), the camera
- * never below the 1.40 m it holds at K1. Mobile's 1a is not part of the ruling and has none.
+ * LOOK-ONLY: the camera's POSITION, focal length and distance are the ladder's own. The
+ * waypoint is a yaw / pitch OFFSET of the view direction, in degrees, as a curve over the
+ * move's remapped progress t — yaw about world up (`yawDeg` ADDS to the heading
+ * atan2(fwd.x, fwd.z); the dive looks toward −z, heading ≈ π, so the knots' NEGATIVE yaw turns
+ * the view toward +x, down the paper's travel), pitch about the camera's right (negative looks
+ * down), no roll. cam3's first version translated the camera WITH its look, which sank the dive 2.5 m
+ * toward the hanging paper (road's art BLOCKER "plunges into a blank white wall").
+ *
+ * The curve is a C1 cubic Hermite through `knots` ([t, yawDeg, pitchDeg], Catmull-Rom tangents)
+ * with implicit [0, 0, 0] and [1, 0, 0] ends of zero slope, so K0 and K1 are untouched and the
+ * hand-over to each hold has no kink. An ANGLE (not a displaced look point) because the move's
+ * distance falls 20× along it: a metric displacement that is 3° at V 1.5 is 25° at V 2.0, and
+ * its rate cannot be read off the table.
+ *
+ * Because the waypoint turns the camera, it adds rotation that `auditLadder` (which samples
+ * `cameraAt`) cannot see. `auditWaypoints` measures the composite over the same sliding 0.05 V
+ * windows and `rig.audit()` reports the larger of the two, so §3.0's 90 deg/V cap is graded on
+ * what the rig really does. Mobile's 1a is not part of the ruling and has none.
  */
-export const LOOK_WAYPOINTS: Partial<Record<Mode, Partial<Record<ChapterId, readonly [number, number, number]>>>> = {
-  desktop: { '1a': [-0.25, -2.5, 0.5] },
+export interface LookWaypoint { readonly knots: ReadonlyArray<readonly [number, number, number]> }
+export const LOOK_WAYPOINTS: Partial<Record<Mode, Partial<Record<ChapterId, LookWaypoint>>>> = {
+  desktop: { '1a': { knots: [[0.1622, -7, -4.1], [0.2973, -13.5, -7.6], [0.4324, -20, -11], [0.5676, -26, -14.4], [0.8378, -15, -9]] } },
 };
 
-/** The waypoint's displacement on `chapter` at remapped progress `t` (zero off its moves). */
-export function lookWaypointAt(mode: Mode, chapter: ChapterId, t: number): [number, number, number] {
+/** The waypoint's [yawDeg, pitchDeg] offset on `chapter` at remapped progress `t` (zero off its moves). */
+export function lookWaypointAt(mode: Mode, chapter: ChapterId, t: number): [number, number] {
   const W = LOOK_WAYPOINTS[mode]?.[chapter];
-  if (!W) return [0, 0, 0];
-  const b = Math.sin(Math.PI * clamp01(t)) ** 2;
-  return [W[0] * b, W[1] * b, W[2] * b];
+  if (!W || W.knots.length === 0) return [0, 0];
+  const x = clamp01(t);
+  if (x <= 0 || x >= 1) return [0, 0];
+  const K: Array<readonly [number, number, number]> = [[0, 0, 0], ...W.knots, [1, 0, 0]];
+  let i = 0;
+  while (i < K.length - 2 && x > K[i + 1][0]) i += 1;
+  const out: [number, number] = [0, 0];
+  const h = K[i + 1][0] - K[i][0];
+  const u = (x - K[i][0]) / h;
+  const u2 = u * u, u3 = u2 * u;
+  for (const c of [1, 2] as const) {
+    // Catmull-Rom tangents on the non-uniform knots; zero at the two ends.
+    const m0 = i === 0 ? 0 : (K[i + 1][c] - K[i - 1][c]) / (K[i + 1][0] - K[i - 1][0]);
+    const m1 = i + 2 >= K.length ? 0 : (K[i + 2][c] - K[i][c]) / (K[i + 2][0] - K[i][0]);
+    out[c - 1] = (2 * u3 - 3 * u2 + 1) * K[i][c] + (u3 - 2 * u2 + u) * h * m0
+      + (-2 * u3 + 3 * u2) * K[i + 1][c] + (u3 - u2) * h * m1;
+  }
+  return out;
+}
+
+const _m = new THREE.Matrix4();
+const _eye = new THREE.Vector3();
+const _aim = new THREE.Vector3();
+const _q = new THREE.Quaternion();
+const UP_Y = new THREE.Vector3(0, 1, 0);
+
+/**
+ * `cameraAt(ladder, V)` with the look waypoint applied LOOK-ONLY: same `pos`, `f` and `d`; the
+ * orientation is the level look-at toward (ladder look + displacement). Pure — the rig's
+ * `place()` and the audit both read it, so what is graded is what is drawn.
+ */
+export function waypointPoseAt(ladder: Parameters<typeof cameraAt>[0], V: number): ReturnType<typeof cameraAt> {
+  const pose = cameraAt(ladder, V);
+  const ch = chapterAt(ladder, V);
+  if (!ch.from || ch.cut || !ch.to) return pose;
+  const s = ladder.at(V);
+  const [yawDeg, pitchDeg] = lookWaypointAt(s.mode, s.chapter, remapMove(s.p, ch.v1 - ch.v0));
+  if (yawDeg === 0 && pitchDeg === 0) return pose;
+  _q.set(pose.q[0], pose.q[1], pose.q[2], pose.q[3]);
+  _aim.set(0, 0, -1).applyQuaternion(_q);
+  const heading = Math.atan2(_aim.x, _aim.z) + THREE.MathUtils.degToRad(yawDeg);
+  const pitch = Math.asin(Math.min(Math.max(_aim.y, -1), 1)) + THREE.MathUtils.degToRad(pitchDeg);
+  _eye.set(pose.pos[0], pose.pos[1], pose.pos[2]);
+  _aim.set(Math.sin(heading) * Math.cos(pitch), Math.sin(pitch), Math.cos(heading) * Math.cos(pitch)).add(_eye);
+  _q.setFromRotationMatrix(_m.lookAt(_eye, _aim, UP_Y));
+  return { ...pose, q: [_q.x, _q.y, _q.z, _q.w] };
+}
+
+/**
+ * §3.0's rotation audit of the waypointed moves: the peak, over sliding `windowV` windows at a
+ * `stepV` step, of the angle between the two composite poses per V. Distance is untouched by a
+ * look-only waypoint, so doublings/V is the ladder's own.
+ */
+export function auditWaypoints(
+  ladder: Parameters<typeof cameraAt>[0], windowV = 0.05, stepV = 0.005,
+): { maxDegPerV: number; atV: number } {
+  let maxDegPerV = 0; let atV = 0;
+  const mode = ladder.at(0).mode;
+  const qa = new THREE.Quaternion(); const qb = new THREE.Quaternion();
+  for (const c of ladder.chapters) {
+    if (!c.from || c.cut || !c.to || !LOOK_WAYPOINTS[mode]?.[c.id]) continue;
+    const n = Math.round((c.v1 - c.v0 - windowV) / stepV);
+    for (let i = 0; i <= n; i += 1) {
+      const v = c.v0 + i * stepV;
+      const a = waypointPoseAt(ladder, v); const b = waypointPoseAt(ladder, v + windowV);
+      qa.set(a.q[0], a.q[1], a.q[2], a.q[3]); qb.set(b.q[0], b.q[1], b.q[2], b.q[3]);
+      const deg = THREE.MathUtils.radToDeg(qa.angleTo(qb)) / windowV;
+      if (deg > maxDegPerV) { maxDegPerV = deg; atV = v; }
+    }
+  }
+  return { maxDegPerV, atV };
 }
 
 // ---------------------------------------------------------------------------
@@ -298,17 +381,11 @@ export const createCameraRig: CreateCameraRig = (ladder) => {
   function place(V: number): void {
     const s = ladder.at(V);
     const ch = chapterAt(ladder, V);
-    const pose = cameraAt(ladder, V);
+    // The ladder's pose, re-aimed LOOK-ONLY by the move's look waypoint (ERRATA 01:16 f).
+    const pose = waypointPoseAt(ladder, V);
     baseKey = keyAt(ladder, V);
     inCut = Boolean(ch.cut);
     const refine = ch.cut || ch.from ? NO_REFINEMENT : refinementAt(s.chapter, s.p, s.T);
-    if (ch.from && !ch.cut && ch.to) {
-      const w = lookWaypointAt(s.mode, s.chapter, remapMove(s.p, ch.v1 - ch.v0));
-      if (w[0] !== 0 || w[1] !== 0 || w[2] !== 0) {
-        applyPose({ ...pose, pos: [pose.pos[0] + w[0], pose.pos[1] + w[1], pose.pos[2] + w[2]] }, KEYS[baseKey].far, refine, lensAt(V));
-        return;
-      }
-    }
     applyPose(pose, KEYS[baseKey].far, refine, lensAt(V));
   }
 
@@ -389,7 +466,9 @@ export const createCameraRig: CreateCameraRig = (ladder) => {
     /** The audit of DESIGN §3.0, from the module that owns the algorithm. Never zeros. */
     audit() {
       const a = auditLadder(ladder);
-      return { maxDoublingsPerV: a.maxDoublingsPerV, maxDegPerV: a.maxDegPerV, excludedWindows: a.excludedWindows };
+      // A look-only waypoint turns the camera where `cameraAt` does not: grade the composite too.
+      const w = auditWaypoints(ladder);
+      return { maxDoublingsPerV: a.maxDoublingsPerV, maxDegPerV: Math.max(a.maxDegPerV, w.maxDegPerV), excludedWindows: a.excludedWindows };
     },
   };
 

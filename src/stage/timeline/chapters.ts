@@ -224,10 +224,13 @@ export const buildWorldTimeline: BuildWorldTimeline = (world: World, ladder: Lad
   ramp('stamp', 'setDrop', 19.50, 20.40, (k) => call(part('stamp'), 'setDrop', 1 - k));
 
   // ---- the five print blocks past the 24.5 m clamp (DESIGN §1.4) ----------
-  // Driven by setReveal/setImprint, NEVER by raising tape.uPrintFront past its 24.5 m clamp.
+  // Driven by setReveal, NEVER by raising tape.uPrintFront past its 24.5 m clamp.
   const reveal = (block: RevealBlock, t0: number, t1: number) =>
     ramp('blocks', 'setReveal', t0, t1, (k) => call(part('blocks'), 'setReveal', block, k));
-  ramp('blocks', 'setImprint', 18.9, 19.4, (k) => call(part('blocks'), 'setImprint', 1 - k));
+  // ONE writer for the imprint (ERRATA 2026-12-04 04:38 a). A second ramp here used to call
+  // `setImprint(1 - k)` over the same span into the same `reveals.imprint` field: forward the
+  // later-added reveal won, backward the threshold won, so the imprint read 1 at every
+  // T < 18.9 (printed under the stamp before it slammed) and inverted while scrubbing back.
   reveal('imprint', 18.9, 19.4);
   reveal('entry', ENTRY_T0, ENTRY_T1);
   reveal('result', RESULT_T0, RESULT_T1);
