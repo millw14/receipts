@@ -502,7 +502,8 @@
 }
 
 /* ── ErrorVoid (§7.14) ───────────────────────────────────────────────────
-   VOID in `--r-short`, the message in Martian 13 `--r-ink-2`, and Retry. Both
+   VOID in violet at overprint strength (ERRATA 2026-12-04 03:54, 05:33 — never
+   stamp-red), the message in Martian 13 `--r-ink-2`, and Retry. Both
    forms are a torn `--r-paper-hi` receipt (the EmptyReceipt anatomy): the error
    form is a voided slip carrying the stamp and the message, the not-found form
    a blank one carrying its stencilled words. */
@@ -559,6 +560,16 @@
    speckle mask that `.stamp` already carries. */
 .r-void-stamp > .stamp {
   font-size: max(var(--r-fs-stamp), 44px);
+}
+/* VOID is a state, not an outcome: ONE ink app-wide, violet at overprint
+   strength (about 30 %), never stamp-red — red would read as a loss (ERRATA
+   2026-12-04 03:54, 05:33). StampMark carries tone `violet`; this takes that
+   ink down to the overprint's 30 %, the same mix the receipt's DEMO overprint
+   uses. `[data-tone]` lifts it to (0,3,0), over paper.css's tone rules whatever
+   the stylesheet order. It is the only rule that inks VOID: the tape, the
+   board and the pad no longer re-ink it locally. */
+.r-void-stamp > .stamp[data-tone] {
+  --r-stamp-tone: color-mix(in srgb, var(--r-violet) 30%, transparent);
 }
 .r-void-sheet::before,
 .r-void-sheet::after {

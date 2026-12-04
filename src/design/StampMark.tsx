@@ -20,7 +20,7 @@
  * `STOPPED OUT` / `EXPIRED` carrying the settling slot or price (§8.0). It is
  * never the only label for a state — the stamp above it always carries the word
  * — and it is a SIBLING inside the rotated `.r-stamp` host, so the id-hash
- * rotation is applied once, to both together, and its baseline sits exactly 4px
+ * rotation is applied once, to both together, and its cap tops sit exactly 4px
  * below the stamp box's bottom rule in that host's own space.
  */
 import type { CSSProperties, ReactNode } from "react";

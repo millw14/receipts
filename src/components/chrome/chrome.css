@@ -254,6 +254,15 @@
 .r-nav-post {
   width: var(--nav-cta-w);
 }
+/* The strip's buttons cast the shadow the hand-off sheet draws under its CTA
+   frame — 3 px at .12, not `--r-sh-2`'s 4 px at .10 — so the frame the intro
+   lands on is the frame /app renders, to the pixel (ERRATA 2026-12-04 04:31;
+   measured on the two hand-off frames at 2x: the box and its 1 px rule already
+   coincided, the shadow was 8 device px wide against the sheet's 6). Rest
+   state only: press still drops the shadow (`.btn:active`). */
+.r-nav-cta .btn:not(:active) {
+  box-shadow: 3px 3px 0 rgb(34 29 43 / 0.12);
+}
 /* The fixed 148 px leaves the label 106 px. "POST A CALL" in Martian 11 px caps
    measured 92 px at +.06em, so 12 px pads pushed it 5 px off-centre; at +.04em
    and 8 px pads it is 105.6 px and sits centred. */
@@ -534,6 +543,15 @@ a.r-menu-row[aria-current="page"]::after {
   padding-top: 18px;
   color: var(--r-ink-3);
 }
+/* On a phone the footer's own margin is 56 px, not 128: every page there ends
+   in its own bottom padding or (on /new) in the draft receipt itself, and
+   128 px more of bare dot grid under a 390 px column read as a hole in the
+   page, not as air (ERRATA 2026-12-04 05:36). */
+@media (max-width: 639.98px) {
+  .r-foot {
+    margin-top: 56px;
+  }
+}
 /* The perforated top rule: 1 px dashed `--r-rule` over a row of 10 px punch
    arcs at a 24 px pitch — half-holes bitten from the edge of the sheet. */
 .r-foot-perf {
@@ -674,10 +692,15 @@ a.r-menu-row[aria-current="page"]::after {
    176 px column and the line takes three. The old phone strip was 106 px at
    360 and 390 and 91 px at 430; the old desktop square was 143 px.
 
-   It never covers what it sits over: `DemoPill` publishes its footprint as
-   `--r-demo-h` (bottom offset + rotated height + 8 px); the rule after this
-   block lifts every bottom-sticky bar above it, and `.r-foot-mark` reserves it
-   under the footer's last line. */
+   It never covers what it sits over. `DemoPill` publishes its resting
+   footprint as `--r-demo-h` (bottom offset + rotated height + 8 px), which
+   `.r-foot-mark` reserves under the footer's last line. And it RISES above a
+   bar pinned to the viewport's bottom edge (ERRATA 2026-12-04 05:36 (3)): the
+   bar stays at `bottom: 0`, announces itself through `chrome/bottomBars`, and
+   `DemoPill` writes the rise to `--r-demo-lift` — the bar's height while it
+   is pinned, 0 once it has scrolled clear. The rise is a `translate`, so it
+   composes with the note's `rotate` and with the entry animation's
+   `transform` without touching either. */
 .r-demo {
   position: fixed;
   left: 16px;
@@ -697,8 +720,15 @@ a.r-menu-row[aria-current="page"]::after {
   color: var(--r-ink);
   box-shadow: var(--r-sh-1);
   rotate: -2deg;
+  translate: 0 calc(-1 * var(--r-demo-lift, 0px));
   transform-origin: 0 100%;
   animation: r-demo-in 0.45s var(--r-ease-ink) both;
+}
+/* Arriving on a bar and coming back down glide. While the note follows a bar
+   that is scrolling, `data-glide` is "0": a transition there would leave the
+   note trailing the edge it stands on. */
+.r-demo[data-glide="1"] {
+  transition: translate 0.35s var(--r-ease-ink);
 }
 .r-demo::before {
   /* the tape: translucent paper-hi, a little crooked */
@@ -774,12 +804,6 @@ a.r-menu-row[aria-current="page"]::after {
   }
 }
 
-/* The reservation. A bar pinned to the bottom of the viewport (`sticky
-   bottom-0` — today NewCallForm's commit bar) stands on the note instead of
-   under it. Unlayered, so it beats the utility. 0 px outside demo mode. */
-.r-app .sticky.bottom-0 {
-  bottom: var(--r-demo-h, 0px);
-}
 @keyframes r-demo-in {
   from {
     opacity: 0;
@@ -806,5 +830,8 @@ a.r-menu-row[aria-current="page"]::after {
   }
   .r-demo {
     animation: none;
+  }
+  .r-demo[data-glide="1"] {
+    transition: none;
   }
 }

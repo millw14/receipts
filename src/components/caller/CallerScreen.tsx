@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useState, type ReactNode } from "react";
 import { NumText } from "@/components/call/NumText";
 import { CallCard } from "@/components/feed/CallCard";
-import { ClientPrinter } from "@/components/call/ClientPrinter";
+import { Printer } from "@/components/receipt/Printer";
 import { EmptyReceipt } from "@/components/ui/EmptyReceipt";
 import { ErrorVoid } from "@/components/ui/ErrorVoid";
 import { Glyph } from "@/components/ui/Glyph";
@@ -200,9 +200,9 @@ export function CallerScreen({ wallet }: { wallet: string }) {
       <div className="grid grid-cols-1 gap-12 lg:grid-cols-12 lg:gap-10">
         <div className="order-2 min-w-0 lg:order-1 lg:col-span-5">
           <div className="lg:sticky lg:top-[84px]">
-            <ClientPrinter printKey={wallet} duration={1.6} delay={0.1}>
+            <Printer printKey={wallet} duration={1.6} delay={0.1}>
               <Statement wallet={wallet} stats={st} calls={calls} />
-            </ClientPrinter>
+            </Printer>
           </div>
         </div>
 

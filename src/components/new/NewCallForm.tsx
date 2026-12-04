@@ -4,9 +4,10 @@ import { useWallet } from "@solana/wallet-adapter-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { memo, useEffect, useRef, useState, type ReactNode } from "react";
-import { ClientPrinter } from "@/components/call/ClientPrinter";
 import { NumText } from "@/components/call/NumText";
+import { registerBottomBar } from "@/components/chrome/bottomBars";
 import type { ReceiptData } from "@/components/receipt/model";
+import { Printer } from "@/components/receipt/Printer";
 import { Receipt } from "@/components/receipt/Receipt";
 import { ErrorVoid } from "@/components/ui/ErrorVoid";
 import { useToast } from "@/components/ui/Toast";
@@ -259,7 +260,9 @@ export function NewCallForm() {
 
   // The tear-off bar is sticky at the bottom; its live height goes on <html> as
   // --rn-tear-h, which new.css turns into scroll padding so keyboard focus is
-  // never left under the bar (WCAG 2.4.11).
+  // never left under the bar (WCAG 2.4.11). It also announces itself to the
+  // chrome, so the demo note rises above it instead of sitting on the CTA
+  // (ERRATA 2026-12-04 05:36 (3)).
   const tearRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const el = tearRef.current;
@@ -269,7 +272,9 @@ export function NewCallForm() {
       root.style.setProperty("--rn-tear-h", `${Math.ceil(el.getBoundingClientRect().height)}px`),
     );
     ro.observe(el);
+    const withdraw = registerBottomBar(el);
     return () => {
+      withdraw();
       ro.disconnect();
       root.style.removeProperty("--rn-tear-h");
     };
@@ -622,7 +627,7 @@ export function NewCallForm() {
               </p>
             </div>
           )}
-          <ClientPrinter printKey="draft" duration={1.6}>
+          <Printer printKey="draft" duration={1.6}>
             <DraftReceipt
               caller={callerKey}
               symbol={symbol}
@@ -633,7 +638,7 @@ export function NewCallForm() {
               horizon={horizon}
               note={note}
             />
-          </ClientPrinter>
+          </Printer>
         </div>
       </aside>
     </div>

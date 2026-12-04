@@ -29,7 +29,10 @@ function feed(n: number) {
  * the 10 px `--r-violet-deep` slot bar with its 10-tooth tear lip (`.slot`),
  * and the paper fed out under it on `feed(12)` — twelve lines in the default
  * 2.2 s, 0.18 s a line (§5.5). `printKey` restarts the print whenever it
- * changes (e.g. a new call id).
+ * changes (e.g. a new call id). Under reduced motion the paper does not feed:
+ * it is set in place at once (`duration: 0`), from the same first render the
+ * server sent, so the component hydrates cleanly and is used directly — there
+ * is no client-only wrapper.
  */
 export function Printer({
   children,
@@ -53,9 +56,18 @@ export function Printer({
         <motion.div
           key={printKey}
           className="rc-printer-feed"
-          initial={reduce ? false : { y: "-101%" }}
+          // ALWAYS the unfed paper, so the server and the client agree.
+          // `useReducedMotion()` is null on the server and true on a
+          // reduced-motion client: `initial={reduce ? false : …}` rendered
+          // translateY(-101%) into the server HTML and no transform on the
+          // client's first render, and React logged a hydration mismatch on
+          // /u, /new and the /c loading state. Reduced motion is honoured in
+          // the TRANSITION instead: no feed, the paper is simply there.
+          initial={{ y: "-101%" }}
           animate={{ y: "0%" }}
-          transition={{ duration, delay, ease: feed(Math.max(4, Math.round(duration / 0.18))) }}
+          transition={
+            reduce ? { duration: 0 } : { duration, delay, ease: feed(Math.max(4, Math.round(duration / 0.18))) }
+          }
         >
           {children}
         </motion.div>

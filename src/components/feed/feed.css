@@ -197,16 +197,25 @@
 .cc {
   position: relative;
 }
+/* The link carries the lift AND the focus ring, so the two move together and
+   the focused element itself is the one outlined (§9.4: 2 px of ink, the base
+   `:focus-visible` ring of globals.css, pushed out to 10 px here). The ring
+   used to be drawn on the inner `.rc` under `outline: none` here, which read as
+   "no ring" to anything that inspects the focused element. 10 px of offset
+   clears the slip's 8 px cutter teeth, which hang outside the link's box. */
 .cc-link {
   display: block;
-  outline: none;
+  translate: 0 0;
+  transition: translate 0.5s var(--r-ease-ink);
+}
+.cc-link:focus-visible {
+  outline: 2px solid var(--r-ink);
+  outline-offset: 10px;
 }
 .cc-paper {
   position: relative;
   rotate: var(--cc-tilt, 0deg);
-  transition:
-    rotate 0.5s var(--r-ease-ink),
-    translate 0.5s var(--r-ease-ink);
+  transition: rotate 0.5s var(--r-ease-ink);
 }
 /* The carbon-slip under-ply (§8.2): a `--r-carbon` copy under the slip that
    slides 4 px out on hover in 0.2 s on `pen`. Same teeth as the slip, so it
@@ -240,18 +249,24 @@
 .cc-paper > .rc {
   position: relative;
 }
+.cc:hover .cc-link,
+.cc-link:focus-visible {
+  translate: 0 -6px;
+}
 .cc:hover .cc-paper,
 .cc-link:focus-visible .cc-paper {
   rotate: 0deg;
-  translate: 0 -6px;
 }
-.cc:hover .cc-ply,
-.cc-link:focus-visible .cc-ply {
+.cc:hover .cc-ply {
   translate: 4px 4px;
 }
-.cc-link:focus-visible .rc {
-  outline: 2px solid var(--r-ink);
-  outline-offset: 10px;
+/* The carbon slip is the POINTER's cue and the ring is the keyboard's. Under
+   the ring the ply stays tucked (this rule follows the hover one, so it wins
+   while both apply): slid out, its 8 px teeth reached 12 px below the slip and
+   sat on the ring's 10–12 px line. Tucked, slip and ply clear the ring by 2 px
+   on every side. */
+.cc-link:focus-visible .cc-ply {
+  translate: 0 0;
 }
 .cc-foot {
   display: flex;
@@ -459,6 +474,7 @@
   .feed-in {
     animation: none;
   }
+  .cc-link,
   .cc-paper,
   .cc-ply {
     transition-duration: 0.01ms;
@@ -527,12 +543,4 @@
     right top,
     left top;
   background-repeat: no-repeat;
-}
-
-/* ── VOID on the tape (ERRATA 2026-12-04 03:54) ───────────────────────────
- * VOID is a state, not an outcome: one ink, violet at overprint strength
- * (~30 %), never stamp-red. ui/ErrorVoid still strikes it in `short`; until
- * app1 changes that at the source (REQUESTS), the tape re-inks its own. */
-.feed .r-void-stamp > .stamp[data-tone] {
-  --r-stamp-tone: color-mix(in srgb, var(--r-violet) 30%, transparent);
 }

@@ -655,7 +655,7 @@
  * ========================================================================== */
 
 /* The unrotated host. `.stamp` and `.stamp-sub` are siblings inside it, so the
-   sub-line's 4px baseline offset is a plain layout fact and the id-hash rotation
+   sub-line's 4px clearance is a plain layout fact and the id-hash rotation
    is applied ONCE, to both together, which is what keeps them parallel. */
 .r-stamp {
   display: inline-block;
@@ -737,14 +737,23 @@
 
 /*
  * The sub-line under a stamp (§8.0). Martian Mono 9px caps, tracking +.10em,
- * --r-ink-2, one line, `white-space: nowrap`, with its BASELINE 4px below the
+ * --r-ink-2, one line, `white-space: nowrap`, with its CAP TOPS 4px below the
  * stamp box's bottom rule, and the speckle-sm mask at the stamp's own opacity so
  * the two weather together. It is never the only label for a state: the stamp
  * above it always carries the word.
  *
  * `line-height: var(--r-bl-mono)` makes this box's bottom edge its own baseline
- * (see --r-bl-* above), so `margin-top: calc(4px - 1lh)` places that baseline
- * exactly 4px below the stamp's border box — no font metric at the call site.
+ * (see --r-bl-* above), so the box is `1lh` tall with the caps standing on its
+ * bottom edge, their tops `1cap` above it. `margin-top: calc(4px + 1cap - 1lh)`
+ * therefore puts the cap tops exactly 4px under the stamp's border box — no
+ * font metric at the call site.
+ *
+ * It was `calc(4px - 1lh)`, the BASELINE 4px under the rule, which drove the
+ * 9px caps about 3px up into the stamp's double rule (ERRATA 2026-12-03 19:00:
+ * a stamp's ink and border box clear live type). The receipt carried the
+ * corrected margin locally for its OUTCOME zone; it is the rule now, everywhere.
+ * The first declaration is the fallback for an engine without the `cap` unit:
+ * Martian Mono's caps measure 0.80em (1cap = 7.19px at 9px, in Chromium).
  */
 .stamp-sub {
   display: block;
@@ -757,7 +766,8 @@
   text-transform: uppercase;
   white-space: nowrap;
   color: var(--r-ink-2);
-  margin-top: calc(4px - 1lh);
+  margin-top: calc(4px + 0.8em - 1lh);
+  margin-top: calc(4px + 1cap - 1lh);
   -webkit-mask-image: var(--r-speckle-sm);
   mask-image: var(--r-speckle-sm);
   -webkit-mask-size: 180px 180px;
