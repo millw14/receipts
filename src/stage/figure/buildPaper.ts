@@ -20,14 +20,26 @@
  * MATERIALS. One per palette slot actually used, through `Mats.make`, with the slot's §1.7
  * bite, its explicit shade if §2.1 gives one, `grain` = `GRAIN.figure` (1.0, §1.7's "≈ 7 on
  * figures") and `receiveShadow: false` (§1.6: "figures cast shadows but do not receive them").
- * A chain's geometry is grouped by slot, so one `SkinnedMesh` draws as one call per slot it
- * contains and the nine inks cost at most nine.
+ * A chain's geometry is grouped by slot.
+ *
+ * ONE BODY, ONE HULL (fig5, ERRATA 12-04 04:37). The parts — five chains, two thumbs and the
+ * rigid accessories — are still built, named and parented exactly as before, because the edge
+ * pass, the hand floors, the score lines and the tests all read them; but they sit on
+ * `PARTS_LAYER`, which no camera enables, and what DRAWS is `<id>.body`: every part baked into
+ * one non-indexed `SkinnedMesh` whose vertices carry their slot's ink (`body.ts`), plus
+ * `<id>.body.silhouette`, one inverted hull over the solid parts' draw range of the same buffers.
+ * A figure is four draws in the main pass (body, hull, edges, score); the per-part build paid
+ * one per slot group, per hull and per edge set of every part. Measured on `/?shot=1` with both
+ * figures mounted: 124 → 65 main-pass calls at 3b, 110 → 51 at K5. If the per-vertex program
+ * cannot be patched (`vertexInkShaders` returns null) the parts draw themselves, hull each, as
+ * they did.
  *
  * THE OUTLINE STACK, in §2.3's own order: (1) edge lines at 65°, 1.2 device px, CPU-skinned in
- * `lines.ts`; (2) one inverted hull per mesh from `mat`'s `silhouetteFor`, `renderOrder −1`;
- * (3) the authored score lines, one merged `LineSegments2` per figure, 148 segments on the
- * Caller and 206 on the Auditor — the counts §2.3 tabulates, built from the ring and arc
- * helpers so the count is a property of the data and not a comment.
+ * `lines.ts`, one merged `LineSegments2` per figure; (2) the inverted hull from `mat`'s
+ * `silhouetteFor`, `renderOrder −1`; (3) the authored score lines, one merged `LineSegments2`
+ * per figure — 180 segments on the Caller (§2.3's 148, ERRATA 20:25's hem and 23:32's window
+ * sides) and 222 on the Auditor (§2.3's 206 and ERRATA 12-04 03:40's inseam), built from the
+ * ring and arc helpers so the count is a property of the data and not a comment.
  */
 import * as THREE from 'three';
 import { GRAIN, WORLD_INK_LINEAR } from '../materials/InkPaperMaterial';
@@ -53,10 +65,11 @@ import {
 import { evalPose } from './pose';
 import { axisOverlaps, type EasedIKTrack } from './moves';
 import {
-  flexToFloor, palmFromDownDeg, rollPalmDown, solveArmToTip, solveArmToWrist, type HandFloor,
+  flexToFloor, palmFromDownDeg, rollPalmDown, solveArmToGrip, solveArmToTip, solveArmToWrist, type HandFloor,
 } from './ik';
 import { HOVER_H, padLines, penTrack } from './pen';
 import { createDoll } from './dolls';
+import { PARTS_LAYER, mergeBody, vertexInkMaterial, type BodyPart, type MergedBody } from './body';
 
 /** §2.4 rule 7: the drift's rate band, its bound, and its return. */
 export const DRIFT = { minDegPerS: 0.3, maxDegPerS: 1.0, boundDeg: 2.0, returnS: 0.6, guardS: 0.5 } as const;
@@ -86,6 +99,13 @@ export interface PaperFigure extends Figure {
   penTip(out?: THREE.Vector3): THREE.Vector3;
   /** The last `solveArmToTip` residual for the writing arm, metres. */
   readonly ikResidual: number;
+  /**
+   * ERRATA 04:37: the ONE skinned mesh that draws the figure (`body.ts`), and each authoring
+   * part's run of vertices in it. `null` / empty when the per-vertex program is unavailable and
+   * the parts draw themselves.
+   */
+  readonly body: THREE.SkinnedMesh | null;
+  readonly parts: readonly BodyPart[];
   /** Head drift's current offset, degrees [yaw, pitch]. 0 under `setDrift(false)`. */
   driftOffset(): [number, number];
   /** min and max measured dihedral on the hex tubes, degrees. §1.7's 60° crease. */
@@ -143,7 +163,9 @@ const slotMaterial = (m: Mats, spec: FigureSpec, slot: Slot): THREE.ShaderMateri
  * line, 16 — the fringe's own count — and ERRATA 23:32's two window sides, 8 each (hem to fringe,
  * one segment per head band and a split on the longer ones).
  */
-export const SCORE = { fringe: 16, hem: 16, band: 12, side: 8 } as const;
+export const SCORE = { fringe: 16, hem: 16, band: 12, side: 8, inseam: 8 } as const;
+/** ERRATA 12-04 03:40 (5): the Auditor's inseam score starts this far down the thigh. */
+export const INSEAM_FROM = 0.12;
 
 /**
  * Score rings sit this far proud of the ring they decorate, as a FACTOR of its radius (the art
@@ -240,10 +262,10 @@ function scorePoints(rig: Rig, spec: FigureSpec, headCentre: THREE.Object3D): Sk
       const hem = cuts[0].shell.filter((p, i, a) => i === 0 || p.distanceTo(a[i - 1]) > 1e-9);
       pts.push(...polylinePoints(rig, 'head', headCentre, resampleCorners(hem, SCORE.hem)));
     }
-    // "headphone band arc" — 12. On the band's crest (the band's path + its tube + 1 mm), from
+    // "headphone band arc" — 12. 1 mm over the band's crest (fig5: the crest IS the band's path), from
     // one cup's top over the crown apex to the other's, every corner of the path kept.
     {
-      const crest = bandPath(BAND.proud + BAND.tube + 0.001, CUP.y + CUP.r, HEAD_SIDES);
+      const crest = bandPath(BAND.proud + 0.001, CUP.y + CUP.r, HEAD_SIDES);
       pts.push(...polylinePoints(rig, 'head', headCentre, resampleCorners(crest, SCORE.band)));
     }
     // "sweater hem ring at pelvis 30 %" — 48.
@@ -290,6 +312,25 @@ function scorePoints(rig: Rig, spec: FigureSpec, headCentre: THREE.Object3D): Sk
   // "cuff rings at forearm 94 %" — 24 each.
   pts.push(...ringPoints(rig, 'forearmL', 0.94, r('forearmL', 0.94) * SCORE_PROUD, 24, 1, 'hex', on('forearmL', 0.94)));
   pts.push(...ringPoints(rig, 'forearmR', 0.94, r('forearmR', 0.94) * SCORE_PROUD, 24, 1, 'hex', on('forearmR', 0.94)));
+  // fig5, ERRATA 12-04 03:40 (5): "the legs read as two, with a gap of ≥ 2 css px between the
+  // shins below the knee OR AN INK SCORE ON THE INSEAM" — 8 each, front and back. His thighs hang
+  // flush (cast.ts `AUDITOR_THIGH_X`): their hex sections overlap on the midline, so the
+  // trousers are one column down to the knee. The groove where the two inner faces meet is the
+  // literal inseam, but in his stride (left leg forward 15°, `AUDITOR_STANCE_BONES`) the other
+  // thigh stands in front of it from every key: measured on `/dev/figure?hide=score`, a stroke in
+  // the groove showed 20 px at K5 and 0 px at K3. So the two strokes ride the ridges that ARE
+  // exposed: the FRONT one on the forward (left) thigh's inner-front ridge, the BACK one on the
+  // rear (right) thigh's inner-back ridge, `SCORE_PROUD` off the hex's own vertex, from
+  // `INSEAM_FROM` to the knee.
+  for (const [bone, sx, sz] of [['thighL', -1, 1], ['thighR', 1, -1]] as const) {
+    const run: THREE.Vector3[] = [];
+    for (let i = 0; i <= SCORE.inseam; i += 1) {
+      const t = INSEAM_FROM + (1 - INSEAM_FROM) * (i / SCORE.inseam);
+      const rr = r(bone, t) * SCORE_PROUD;
+      run.push(V(sx * rr / 2, -rig.segment[bone].len * t, sz * 0.866 * rr));
+    }
+    pts.push(...polylinePoints(rig, bone, rig.bones[bone], run));
+  }
   return pts;
 }
 
@@ -384,8 +425,21 @@ export function handLocalPoints(rig: Rig, meshes: readonly THREE.SkinnedMesh[], 
  * so the elbow stops winging out past her shoulder at K1. The elbow floor, the palm-down roll
  * and the flex onto the desk are unchanged; `figure.test.ts` grades elbow-outboard, palm, floor
  * and the mug against this point and against fig3's (`HANDL_REST_TARGET_FIG3`).
+ *
+ * fig5 RE-PLACES IT 0.06 m nearer her, to (−8.25, 0.784, 8.96) — reported for an ERRATA line,
+ * not smoothed over. ERRATA 12-04 03:35 sat her upright (spine X 30 → 8) on a chair 0.10 m
+ * nearer the desk, which carries her LEFT SHOULDER back, net, to z 8.527 at rest and 8.489 after
+ * her turn. 23:34's point is then 0.530 m from the shoulder at rest and 0.569 m after the turn,
+ * against 0.52 m of arm: measured on it, the wrist stood 10.0 mm short at T 0 and 49.3 mm short
+ * for every T ≥ 14.85, on a locked, straight arm. ERRATA 03:39 accepts ≤ 4 mm. The furthest
+ * point on 23:34's own line (x −8.25, y 0.784) the turned arm reaches at all is z 8.967; 8.96
+ * leaves the elbow 162° (not locked), the wrist error 0 at every T the hand rests, and 23:34's
+ * own grade — the elbow ≤ 0.08 m outboard of the shoulder — at 0.070 (z 8.93 bends the arm
+ * further and wings the elbow to 0.099: measured, `figure.test.ts`).
  */
-export const HANDL_REST_TARGET = new THREE.Vector3(-8.25, 0.75 + CALLER_RINGS.handL[1], 9.02);
+export const HANDL_REST_TARGET = new THREE.Vector3(-8.25, 0.75 + CALLER_RINGS.handL[1], 8.96);
+/** ERRATA 23:34's ruled point, kept as the control of fig5's re-placement (see below). */
+export const HANDL_REST_TARGET_2334 = new THREE.Vector3(-8.25, 0.75 + CALLER_RINGS.handL[1], 9.02);
 /** fig3's target, (−8.20, 0.784, 8.90): kept as the positive control of ERRATA 23:34's grade. */
 export const HANDL_REST_TARGET_FIG3 = new THREE.Vector3(-8.20, 0.75 + CALLER_RINGS.handL[1], 8.90);
 
@@ -582,15 +636,49 @@ export const createFigure: CreateFigure = (spec: FigureSpec, m: Mats): Figure =>
   // The pencil rides the head's ring factor, as before; the socket already carries the length.
   for (const a of accessories) if (a.parent === rig.sockets['head.ear.R']) a.scale.setScalar(headRingK);
 
-  // ---- layer 2: the inverted hulls ----------------------------------------
+  // ---- ERRATA 04:37: one skinned body, and layer 2 as ONE inverted hull -----
+  //
+  // See `body.ts`. The parts above stay in the graph as the authoring layer (every measurement
+  // reads them by name) on a layer no camera renders; what draws is their bake, `<id>.body`,
+  // and one hull over its solid range. Without the per-vertex program (`vertexInkMaterial` null:
+  // `mat` rewrote an anchor) the parts draw as they always did, one hull each.
   let hullTriangles = 0;
-  for (const mesh of [...meshes, ...accessories.filter((a) => !thin.has(a))]) {
-    const hidx = mesh.geometry.getIndex();
-    hullTriangles += hidx ? hidx.count / 3 : mesh.geometry.getAttribute('position').count / 3;
-    const hull = silhouetteFor(mesh as THREE.SkinnedMesh);
-    mesh.parent!.add(hull);
-    hull.scale.copy(mesh.scale);
+  let body: THREE.SkinnedMesh | null = null;
+  let merged: MergedBody | null = null;
+  const bodyMaterial = vertexInkMaterial(slotMaterial(m, spec, 'skin'));
+  if (bodyMaterial) {
+    merged = mergeBody(rig, [
+      ...meshes.map((mesh) => ({ mesh: mesh as THREE.Mesh, thin: false })),
+      ...accessories.map((mesh) => ({ mesh, thin: thin.has(mesh) })),
+    ]);
+    body = new THREE.SkinnedMesh(merged.geometry, bodyMaterial);
+    body.name = `${spec.id}.body`;
+    body.castShadow = true;
+    body.receiveShadow = false;
+    body.frustumCulled = false;
+    root.add(body);
+    body.bind(rig.skeleton, new THREE.Matrix4());
+    for (const part of [...meshes, ...accessories]) part.layers.set(PARTS_LAYER);
+
+    // The hull's source is never added to the scene: `silhouetteFor` takes its geometry and
+    // skeleton, and the geometry is the body's own buffers under a shorter draw range.
+    const hullSrc = new THREE.SkinnedMesh(merged.hullGeometry);
+    hullSrc.name = body.name;
+    hullSrc.frustumCulled = false;
+    hullSrc.bind(rig.skeleton, new THREE.Matrix4());
+    const hull = silhouetteFor(hullSrc);
+    root.add(hull);
     hulls.push(hull);
+    hullTriangles = merged.hullTriangles;
+  } else {
+    for (const mesh of [...meshes, ...accessories.filter((a) => !thin.has(a))]) {
+      const hidx = mesh.geometry.getIndex();
+      hullTriangles += hidx ? hidx.count / 3 : mesh.geometry.getAttribute('position').count / 3;
+      const hull = silhouetteFor(mesh as THREE.SkinnedMesh);
+      mesh.parent!.add(hull);
+      hull.scale.copy(mesh.scale);
+      hulls.push(hull);
+    }
   }
 
   // ---- layer 1: the 65° edge lines, CPU-skinned ---------------------------
@@ -751,11 +839,18 @@ export const createFigure: CreateFigure = (spec: FigureSpec, m: Mats): Figure =>
       // The writing arm carries the paper plane; the mug arm (armL) does not — its target is
       // the wrist's own point, 22 cm above the desk, and it has no hand frame to swivel.
       const floor = chain === 'armR' ? writingFloor(0) : undefined;
-      const res = solveArmToTip(rig, side, target, undefined,
-        chain === 'armR' ? writePlaneY ?? undefined : undefined, floor,
-        chain === 'armR' ? swivelAt(T) : undefined);
+      // fig5 (ERRATA 03:39): a track with a `grip` carries a hand-local point at a world hand
+      // orientation (the mug on its socket, upright) instead of the pen tip on the writing wrist.
+      const grip = (move.ik as EasedIKTrack).grip;
+      const res = grip
+        ? solveArmToGrip(rig, side, target, [grip.local[0], grip.local[1], grip.local[2]], grip.quat, grip.minElbowY)
+        : solveArmToTip(rig, side, target, undefined,
+          chain === 'armR' ? writePlaneY ?? undefined : undefined, floor,
+          chain === 'armR' ? swivelAt(T) : undefined);
       if (chain === 'armR') { ikResidual = res.residual; wristSwivelDeg = res.swivelDeg; }
       // A later euler move on one of the chain's bones wins over the solve (the pen-to-rest).
+      // Its Euler is `rest ∘ move`, and `seatedRest` stored the solved wrist AS the rest, so the
+      // move starts on the hand the pen was written with and turns it about the forearm's X.
       for (const b of ev.ikOverride) {
         const e = ev.bones.get(b);
         if (e) rig.bones[b].rotation.set(e[0] * DEG, e[1] * DEG, e[2] * DEG);
@@ -804,6 +899,8 @@ export const createFigure: CreateFigure = (spec: FigureSpec, m: Mats): Figure =>
     get scoreSegments() { return score.segments; },
     get edgeSegments() { return edges.segments; },
     get ikResidual() { return ikResidual; },
+    get body() { return body; },
+    get parts() { return merged ? merged.parts : []; },
     /** The crease-angle range the 65° edge pass measured — §1.7's "a hex crease is 60°". */
     creaseRange() { return [creaseMin, creaseMax] as [number, number]; },
 
@@ -887,6 +984,7 @@ export const createFigure: CreateFigure = (spec: FigureSpec, m: Mats): Figure =>
       score.object.visible = level < 1;
       for (const h of hulls) h.visible = level < 1;
       edges.object.visible = level < 2;
+      if (body) body.visible = level < 2;
       for (const mesh of meshes) mesh.visible = level < 2;
       for (const a of accessories) a.visible = level < 2;
       if (level === 2) {
@@ -916,6 +1014,9 @@ export const createFigure: CreateFigure = (spec: FigureSpec, m: Mats): Figure =>
     dispose() {
       for (const mesh of meshes) mesh.geometry.dispose();
       for (const a of accessories) a.geometry.dispose();
+      merged?.geometry.dispose();
+      merged?.hullGeometry.dispose();
+      bodyMaterial?.dispose();
       edges.dispose();
       score.dispose();
       doll?.dispose();

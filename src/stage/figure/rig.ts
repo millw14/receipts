@@ -57,12 +57,16 @@ export const CHAIN_NAMES = Object.keys(CHAINS) as ChainName[];
  *   - `handR.pen` is §2.6's pen-tip offset from the hand, (0, −0.02, +0.13), NOT a guess —
  *     the pen's own tip is this socket's origin, which is what makes `penTipWorld()` one
  *     matrix read;
- *   - `handR.phone`, `handL.mug` sit in the palm at −0.09 y;
+ *   - `handR.phone`, `handL.mug` sit in the palm at −0.09 y. fig5 (ERRATA 12-04 03:39) moved
+ *     `handL.mug` from z +0.030 to +0.022: the palm's surface there is z +0.0131, so a handle
+ *     mounted ON the socket origin is 8.9 mm off the mitten (measured surface distance; it was
+ *     16.9 mm), inside 03:39's 10 mm. Nothing attached to it before fig5 (grepped);
  *   - `chest.pocket` is the waistcoat pocket, left of centre on the figure's own left.
  *
- * `handR.pen` MOVED from the stub's (0, −0.12, +0.02) to §2.6's (0, −0.02, +0.13). The stub's
- * value was a placeholder in the stub's own words ("what is missing is the SKIN … and the
- * IK"); §2.6 states the offset outright and the 4 mm pen accept is measured through it.
+ * `handR.pen` is the pen TIP. It moved from the stub's (0, −0.12, +0.02) to §2.6's
+ * (0, −0.02, +0.13), and ERRATA 12-04 03:36 re-ruled it to (0, −0.11, +0.10): the tip of a pen
+ * held in a curled mitten that rests on its edge, not one standing 0.13 m off a flat palm. The
+ * 4 mm pen accept is measured through it.
  */
 /**
  * fig2: `head.eyes` and `head.ear.R` are CENTRE-relative, like every other head-local number
@@ -77,17 +81,51 @@ export const SOCKET: Record<SocketName, { bone: BoneName; at: Vec3 }> = {
   'head.top': { bone: 'head', at: [0, 0.24, 0] },
   'head.eyes': { bone: 'head', at: [0, 0.11 + 0.06, 0.08] },
   'head.ear.R': { bone: 'head', at: [-0.082, 0.11 + 0.066, -0.012] },
-  'handR.pen': { bone: 'handR', at: [0, -0.02, 0.13] },
+  'handR.pen': { bone: 'handR', at: [0, -0.11, 0.10] },
   'handR.phone': { bone: 'handR', at: [0, -0.09, 0.03] },
-  'handL.mug': { bone: 'handL', at: [0, -0.09, 0.03] },
+  'handL.mug': { bone: 'handL', at: [0, -0.09, 0.022] },
   'chest.pocket': { bone: 'chest', at: [-0.09, 0.10, 0.06] },
 };
 
 /** DESIGN §2.6: the pen tip's offset from the hand, in hand space. */
-export const PEN_TIP_LOCAL: Vec3 = [0, -0.02, 0.13];
+export const PEN_TIP_LOCAL: Vec3 = [0, -0.11, 0.10];
 
 /** DESIGN §2.6: "The wrist keeps hand X −20° relative to the forearm." */
 export const WRIST_X_DEG = -20;
+
+/**
+ * fig5 (ERRATA 12-04 03:35 / 03:36): the writing hand is ROLLED about its own length, degrees,
+ * before §2.6's X −20 is applied in the hand's own axes — the mitten rests on its little-finger
+ * edge, palm across the pad, the way a hand holds a pen.
+ *
+ * The IK's bone frames put a hand's palm normal (+Z) on the INSIDE of the elbow's bend: with the
+ * elbow hanging on §2.6's pole and no roll, the wrist solves UNDER the pen tip and the mitten
+ * inside the desk. Until fig5 the hand floor repaired that with a swivel about shoulder→tip that
+ * carried the elbow ABOVE the shoulder — the raised wing that put her shoulders at ear height.
+ *
+ * MEASURED on the 03:35 seat over the write (T 7.4–12.02, 232 samples, floors on, tip residual 0
+ * and no clamp at every roll). Roll → the largest floor swivel, the elbow's highest point against
+ * the shoulder, the wrist's least height over the paper:
+ *
+ *       0°   138.0°   +75 mm   63 mm   (13.4 mm of the floor still unmet)
+ *      45°    95.0°   +27 mm   34 mm
+ *      70°    47.7°   −96 mm   34 mm
+ *      88°    16.8°  −161 mm   44 mm
+ *     100°     0.0°  −189 mm   58 mm
+ *     120°     0.0°  −189 mm   85 mm   (palm normal 63° off level: the hand turns over)
+ *
+ * 88 is where 03:36's own grades meet: the barrel stands 44.1° / 47.6° / 46.7° off the pad at
+ * T 9.0 / 9.5 / 11.8 ("~45°"), the mitten's low point rides 0.4 mm clear of the paper, the palm
+ * normal is within 30° of level at those frames, and the elbow hangs 0.16 m under the shoulder.
+ * §2.6 does not name the forearm's roll, so the value is reported for the write-back.
+ */
+export const WRIST_ROLL_DEG = 88;
+
+/** The writing hand's fixed rotation on the forearm: the roll about its own length, then §2.6's X −20 in its own axes. */
+export function wristQuat(out = new THREE.Quaternion()): THREE.Quaternion {
+  return out.setFromAxisAngle(new THREE.Vector3(0, 1, 0), WRIST_ROLL_DEG * DEG)
+    .multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), WRIST_X_DEG * DEG));
+}
 
 export interface Rig {
   root: THREE.Object3D;

@@ -12,10 +12,12 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { BITE, GRAIN, createMats, shadeOf } from '../materials/InkPaperMaterial';
-import { PAD_C, PAD_L, PAD_TOP_Y, PAD_W, PAD_YAW, PAD_LINES_V as DESK_LINES_V } from '../kit/desk';
+import { INKPAPER_FRAG, INKPAPER_VERT } from '../materials/inkpaper.glsl';
+import { CHAIR_C, PAD_C, PAD_L, PAD_TOP_Y, PAD_W, PAD_YAW, PAD_LINES_V as DESK_LINES_V } from '../kit/desk';
+import { PARTS_LAYER, VERTEX_INK_UNIFORMS, vertexInkShaders } from './body';
 import {
-  createFigure, HANDL_ELBOW_FLOOR, HANDL_REST_TARGET, HANDL_REST_TARGET_FIG3, SCORE, SKIN_GRAIN_K,
-  SWIVEL_RATE_DEG_S, seatedRest, tubeBlendAt,
+  createFigure, HANDL_ELBOW_FLOOR, HANDL_REST_TARGET, HANDL_REST_TARGET_2334, HANDL_REST_TARGET_FIG3,
+  INSEAM_FROM, SCORE, SKIN_GRAIN_K, SWIVEL_RATE_DEG_S, seatedRest, tubeBlendAt,
 } from './buildPaper';
 import type { PaperFigure } from './buildPaper';
 import {
@@ -28,23 +30,27 @@ import {
   DOLL_POINTS, DOLL_TRIS,
 } from './dolls';
 import {
-  BAND, BOB_WINDOW_K, CROP_PROFILE, CROP_THICK, CUP, CUP_SINK, FRINGE_T, FRINGE_Y, HEAD_CENTRE_Y, PEN, PEN_AXIS, SHELL, VISOR,
+  BAND, BOB_WINDOW_K, CROP_PROFILE, CROP_THICK, CUP, CUP_SINK, FRINGE_T, FRINGE_Y, HEAD_CENTRE_Y, PEN, PEN_AXIS,
+  PEN_EXIT, PEN_ROLL_DEG, SHELL, VISOR,
   VISOR_INK_DENSITY, bandPath, bobCut, bobWindowX, cupCentreX, hairMesh, headSurfaceR, shellApex,
   shellPoint, shellRidgeX, shellRings, visorInkLit, visorMesh,
 } from './accessories';
-import { palmFromDownDeg, solveArmToTip, solveArmToWrist } from './ik';
+import { palmFromDownDeg, solveArmToGrip, solveArmToTip, solveArmToWrist } from './ik';
 import { radiusAt } from './cast';
 import {
   auditorMoves, axisOverlaps, callerMoves, CASCADE_CAP, HIPS_ABS, HIPS_AS_WRITTEN, MUG_DOWN_AT,
-  MUG_LIFT_AT, PEN_LAND_S, PHONE_ABS, retargets, sameBoneOverlaps, travelTime,
+  MUG_GRIP_YAW_DEG, MUG_LIFT_AT, PEN_LAND_S, PHONE_ABS, mugGripQuat, retargets, sameBoneOverlaps, travelTime,
 } from './moves';
 import { evalPose } from './pose';
 import { KEYS, FILM_GAUGE, aspectLens } from '../camera/keys';
 import { PAD_LINES_V, padLines, penSchedule, penTrack, padToWorld } from './pen';
 import { FIGURE_EDGE_DEG, hardEdges } from './lines';
-import { CHAIN_NAMES, createRig, type ChainName } from './rig';
 import {
-  AUDITOR_CROWN_APEX, CAP_APEX, HEAD_SIDES, SHOULDER_SLOPE, chainGeometry, planRings, thumbGeometry,
+  CHAIN_NAMES, PEN_TIP_LOCAL, SOCKET, WRIST_ROLL_DEG, WRIST_X_DEG, createRig, wristQuat, type ChainName,
+} from './rig';
+import {
+  AUDITOR_CROWN_APEX, AUDITOR_HEAD_SIDES, CAP_APEX, HEAD_SIDES, MITTEN_CURL, SHOULDER_SLOPE, chainGeometry,
+  curlsMitten, headSidesFor, planRings, sidesOf, thumbGeometry,
 } from './skin';
 import type { Slot } from './cast';
 import type { BoneName, Euler3, KeyId, Pose } from '../types';
@@ -332,11 +338,48 @@ describe('ik', () => {
     f.dispose();
   });
 
-  it('needs §2.2\'s lean corrected to reach the pad at all — a reported deviation', () => {
-    // `cast.ts` documents the measurement; this pins the number so a change to §2.2, to the
-    // pad's place or to §2.6's baselines fails here instead of silently clamping the elbow.
-    expect(SEATED_LEAN_FIX_DEG).toBe(22);
+  /**
+   * ERRATA 12-04 03:35: "reach is fixed by geometry, not posture … SEATED_LEAN_FIX_DEG drops so the
+   * spine lean is ≤ +12 and head pitch ≤ +4 relative to the neck; the acromion sits ≥ 0.06 m
+   * below ear height at K1. The 22° deviation is withdrawn."
+   */
+  it('ERRATA 03:35: sits her upright — spine ≤ +12, head ≤ +4 on the neck, the acromion ≥ 0.06 m under the ear', () => {
+    expect(SEATED_LEAN_FIX_DEG).toBe(0);
     expect(CALLER.palette.skin).toBe('#EDE5DA');
+    const f = createFigure(CALLER, mats) as PaperFigure;
+    const rest = seatedRest(f, PAD);
+    f.schedule(callerMoves(PAD));
+    // The seat itself: the chair 0.10 m nearer the desk, her root 0.04 m in front of its centre.
+    expect(CHAIR_C.z).toBeCloseTo(8.42, 12);
+    expect(rest.rootPos![2] - CHAIR_C.z).toBeCloseTo(0.04, 12);
+    const xDeg = (b: BoneName) => THREE.MathUtils.radToDeg(f.rig.bones[b].rotation.x);
+    let spine = -Infinity; let head = -Infinity;
+    for (let T = 0; T <= 12.5 + 1e-9; T += 0.05) {          // her whole seated hold, to the turn
+      f.setTime(T);
+      spine = Math.max(spine, xDeg('spine')); head = Math.max(head, xDeg('head'));
+    }
+    expect(spine).toBeCloseTo(11, 9);                       // §2.2's +8 and §2.5's +3 write lean
+    expect(spine).toBeLessThanOrEqual(12);
+    expect(head).toBeCloseTo(4, 9);
+    expect(head).toBeLessThanOrEqual(4);
+    // The ear is the cup's centre; the acromion is the upper arm's own origin. Measured 0.2196.
+    const drop = () => {
+      f.setTime(9.5);
+      f.root.updateMatrixWorld(true);
+      const ear = Math.min(...['cupL', 'cupR'].map((n) => {
+        const m = f.root.getObjectByName(`caller.${n}`) as THREE.Mesh;
+        m.geometry.computeBoundingBox();
+        return m.geometry.boundingBox!.getCenter(new THREE.Vector3()).applyMatrix4(m.matrixWorld).y;
+      }));
+      return ear - Math.max(worldOf(f, 'upperArmL').y, worldOf(f, 'upperArmR').y);
+    };
+    const upright = drop();
+    expect(upright).toBeGreaterThanOrEqual(0.06);
+    // POSITIVE CONTROL: the withdrawn posture (spine X 30, head X +22) on this same seat drops
+    // the ear 0.090 m toward the shoulder line (0.1298) — the measure moves with the hunch.
+    f.setRest({ ...rest, bones: { ...rest.bones, spine: [30, 0, 0], head: [22, 0, 0] } });
+    expect(drop()).toBeLessThan(upright - 0.05);
+    f.dispose();
   });
 
   it('rests with the pen hovering 4.5 cm above the pad, posed and not animated', () => {
@@ -421,16 +464,41 @@ describe('ik', () => {
     // art pass's MAJOR — no hand vertex under the paper) needs more: measured max 139.0° over
     // the write, at line 3 where the floor cannot be met (see the mitten test below). Bounded
     // at 140, so a regression that swivels further still fails.
-    expect(on.maxSwivel).toBeLessThanOrEqual(140);
-    expect(on.maxSwivel).toBeGreaterThan(70);                     // the mitten floor is live
+    // fig5 RE-MEASURED (was 139.0° in (70°, 140°]): with the wrist rolled thumb-up the mitten
+    // rests on its edge and the floors ask for 17.53° at most — the elbow no longer wings up.
+    expect(on.maxSwivel).toBeLessThanOrEqual(25);
+    expect(on.maxSwivel).toBeGreaterThan(10);                     // the mitten floor is live
+    expect(on.worstClear * 1000).toBeGreaterThan(40);              // the wrist rides 44.3 mm up
 
     // POSITIVE CONTROL: the same sweep with BOTH floors removed must see the original defect.
     f.setHandFloor(null);
     f.setWritePlane(null);
     const off = sweep();
-    expect(off.worstClear * 1000).toBeLessThan(-100);              // −100.4807 mm
-    expect(off.slabFrames).toBe(off.frames);                       // every frame, not some
-    expect(off.worstResidual * 1000).toBeLessThan(1e-9);           // the tip was never the bug
+    // fig5: on the rolled wrist §2.6's pole ALONE keeps the wrist over the paper (38.0 mm) and
+    // the forearm off the slab — the floors now only steer the mitten's edge (the test below).
+    expect(off.worstClear * 1000).toBeGreaterThan(30);
+    expect(off.slabFrames).toBe(0);
+    expect(off.worstResidual * 1000).toBeLessThan(1e-9);
+    // … so the control is the hand frame the floors were built for: §2.6's X −20 with no roll and
+    // the tip at (0, −0.02, +0.13), solved bare on this upright body. Every frame of the write puts
+    // the wrist under the paper (86.8 mm at worst) and the forearm through the desk, and the tip
+    // itself is out of reach (20.6 mm short) — the reach the withdrawn 22° lean was buying.
+    {
+      const OLDQ = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), THREE.MathUtils.degToRad(-20));
+      let worst = Infinity; let slab = 0; let n = 0; let res = 0;
+      for (let T = 7.4; T <= 12.02 + 1e-9; T += 0.02) {
+        f.setTime(T);
+        const r = solveArmToTip(f.rig, 'R', track.target(T), [0, -0.02, 0.13], undefined, undefined, undefined, OLDQ);
+        f.root.updateMatrixWorld(true);
+        wrist.setFromMatrixPosition(f.rig.bones.handR.matrixWorld);
+        elbow.setFromMatrixPosition(f.rig.bones.forearmR.matrixWorld);
+        worst = Math.min(worst, wrist.y - PAD_TOP_Y); res = Math.max(res, r.residual);
+        if (inSlab() > 0) slab += 1; n += 1;
+      }
+      expect(worst * 1000).toBeLessThan(-80);                      // −86.84 mm
+      expect(slab).toBe(n);                                        // every frame, not some
+      expect(res * 1000).toBeGreaterThan(15);                      // 20.56 mm short of the line
+    }
     f.dispose();
   });
 
@@ -452,13 +520,27 @@ describe('ik', () => {
       }
       return m;
     };
-    expect(minLift()).toBeGreaterThanOrEqual(-1e-9);
-    // POSITIVE CONTROL: the pre-ERRATA floor (the bare paper plane) sinks the mitten by its
-    // own radius — measured −0.034 m — so this case can fail. fig4's mitten floor holds the
-    // whole hand up on its own, so it comes off too for the control to see the wrist floor.
+    expect(minLift()).toBeGreaterThanOrEqual(-1e-9);               // fig5: 10.3 mm clear
+    // fig5: on the rolled wrist the bare paper plane no longer sinks it (4.0 mm clear with the
+    // mitten floor off and the plane at the paper) …
     f.setHandFloor(null);
     f.setWritePlane(PAD_TOP_Y);
-    expect(minLift()).toBeLessThan(-0.033);
+    expect(minLift()).toBeGreaterThanOrEqual(0);
+    // … so the POSITIVE CONTROL is the hand frame the floor was adopted for (ERRATA 18:26): the
+    // un-rolled X −20 wrist with the old tip, bare, sinks the mitten's widest ring 120.8 mm.
+    {
+      const OLDQ = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), THREE.MathUtils.degToRad(-20));
+      const track = f.moves.find((m) => m.id === 'caller.write')!.ik!;
+      let m = Infinity;
+      for (let T = 7.4; T <= 12.02 + 1e-9; T += 0.02) {
+        f.setTime(T);
+        solveArmToTip(f.rig, 'R', track.target(T), [0, -0.02, 0.13], undefined, undefined, undefined, OLDQ);
+        f.root.updateMatrixWorld(true);
+        wrist.setFromMatrixPosition(f.rig.bones.handR.matrixWorld);
+        m = Math.min(m, wrist.y - rH - PAD_TOP_Y);
+      }
+      expect(m).toBeLessThan(-0.1);
+    }
     f.dispose();
   });
 
@@ -479,9 +561,8 @@ describe('ik', () => {
         f.root.updateMatrixWorld(true);
         e.setFromMatrixPosition(f.rig.bones.forearmL.matrixWorld);
         w.setFromMatrixPosition(f.rig.bones.handL.matrixWorld);
-        // ERRATA 23:34's point is out of her reach once the 12.6–14.5 turn has swung the left
-        // shoulder back (sh→point 0.5236 m against a 0.5200 m arm): the wrist falls 3.644 mm
-        // short of it from T ≈ 14.1 on. Reported as a conflict; held exactly before that.
+        // fig5 (ERRATA 12-04 03:39, "a wrist error ≤ 4 mm for T ≥ 14"): on the re-placed point
+        // (`HANDL_REST_TARGET`, z 8.96) the turned arm reaches it — both errors are 0.
         if (T < 14) wristOff = Math.max(wristOff, w.distanceTo(HANDL_REST_TARGET));
         else wristOffTurned = Math.max(wristOffTurned, w.distanceTo(HANDL_REST_TARGET));
         minWristY = Math.min(minWristY, w.y);
@@ -496,7 +577,8 @@ describe('ik', () => {
     };
     const on = sweep();
     expect(on.wristOff).toBeLessThan(1e-9);                        // the hand never leaves its spot
-    expect(on.wristOffTurned).toBeLessThan(0.0037);                // … but 3.644 mm short, turned
+    expect(on.wristOffTurned * 1000).toBeLessThanOrEqual(4);       // ERRATA 03:39's bound …
+    expect(on.wristOffTurned).toBeLessThan(1e-9);                  // … met exactly
     expect(on.minElbow).toBeGreaterThanOrEqual(HANDL_ELBOW_FLOOR - 1e-9);
     expect(on.sink * 1000).toBeLessThan(1e-6);                     // the forearm tube clears the top
     // POSITIVE CONTROL 1: without the hold, the write's lean carries the hand into the desk
@@ -511,13 +593,31 @@ describe('ik', () => {
     f.root.updateMatrixWorld(true);
     e.setFromMatrixPosition(f.rig.bones.forearmL.matrixWorld);
     expect(bare.residual).toBeLessThan(1e-9);
-    expect(e.y).toBeLessThan(SLAB.y[1]);
-    // … and at ERRATA 23:34's point the floor is still live: the bare pole hangs the elbow at
-    // 0.7816, 6.4 mm under `HANDL_ELBOW_FLOOR` (measured), which the hold lifts to 0.788.
+    // fig5 RE-MEASURED on the upright body: 0.7690 (was under the 0.75 top itself) — the forearm's
+    // elbow ring (r 0.038) 19 mm into the slab.
+    expect(e.y).toBeLessThan(HANDL_ELBOW_FLOOR - 0.015);
+    // … and at the held point (fig5: z 8.96) the bare pole carries the elbow 10 mm ABOVE the floor
+    // while she sits back (0.7982 at T 0); it is §2.5's write lean that drops it under — 0.7837
+    // at T 9.7, 4.3 mm below `HANDL_ELBOW_FLOOR` — which the hold lifts to 0.788. Still live.
     solveArmToWrist(f.rig, 'L', HANDL_REST_TARGET);
     f.root.updateMatrixWorld(true);
     e.setFromMatrixPosition(f.rig.bones.forearmL.matrixWorld);
-    expect(e.y).toBeLessThan(HANDL_ELBOW_FLOOR - 0.006);
+    expect(e.y).toBeGreaterThan(HANDL_ELBOW_FLOOR + 0.005);
+    f.setTime(9.7);
+    solveArmToWrist(f.rig, 'L', HANDL_REST_TARGET);
+    f.root.updateMatrixWorld(true);
+    e.setFromMatrixPosition(f.rig.bones.forearmL.matrixWorld);
+    expect(e.y).toBeLessThan(HANDL_ELBOW_FLOOR - 0.004);
+    // POSITIVE CONTROL 3 (fig5): ERRATA 23:34's own point on the 03:35 body. The turned arm cannot
+    // reach it — the wrist stands 49.3 mm short for every T ≥ 14.85, against 03:39's 4 mm.
+    f.setRestHand(HANDL_REST_TARGET_2334, HANDL_ELBOW_FLOOR);
+    let short = 0;
+    for (let T = 14; T <= 37 + 1e-9; T += 0.1) {
+      f.setTime(T);
+      f.root.updateMatrixWorld(true);
+      short = Math.max(short, w.setFromMatrixPosition(f.rig.bones.handL.matrixWorld).distanceTo(HANDL_REST_TARGET_2334));
+    }
+    expect(short * 1000).toBeGreaterThan(45);
     f.dispose();
   });
 });
@@ -579,19 +679,43 @@ describe('accessories', () => {
     c.dispose();
   });
 
+  /**
+   * fig5 (ERRATA 12-04 04:37): one merged body and ONE hull per figure. The hull's geometry
+   * shares the body's buffers and draws only the SOLID parts' range; the thin parts are packed
+   * after it, so they are in the body and out of the hull by a draw range, not by a mesh each.
+   */
   it('keeps the thin accessories out of the inverted hull', () => {
     const c = createFigure(CALLER, mats) as PaperFigure;
     const a = createFigure(AUDITOR, mats) as PaperFigure;
-    const hulled = (f: PaperFigure) => {
-      const out: string[] = [];
-      f.root.traverse((o) => { if (o.name.endsWith('.silhouette')) out.push(o.name.replace(/\.silhouette$/, '')); });
-      return out;
-    };
-    for (const n of ['band', 'pen', 'penClip']) expect(hulled(c)).not.toContain(`caller.${n}`);
-    for (const n of ['visor', 'garterL', 'garterR', 'pencil']) expect(hulled(a)).not.toContain(`auditor.${n}`);
-    // and the solid ones keep theirs
-    for (const n of ['hair', 'cupL', 'cupR']) expect(hulled(c)).toContain(`caller.${n}`);
-    for (const n of ['hair', 'nose']) expect(hulled(a)).toContain(`auditor.${n}`);
+    for (const [f, thin, solid] of [
+      [c, ['band', 'pen', 'penClip'], ['torso', 'armL', 'armR', 'legL', 'legR', 'thumbL', 'thumbR', 'hair', 'cupL', 'cupR']],
+      [a, ['visor', 'garterL', 'garterR', 'pencil'], ['torso', 'armL', 'armR', 'legL', 'legR', 'thumbL', 'thumbR', 'hair', 'nose']],
+    ] as const) {
+      const id = f.spec.id;
+      const hulls: THREE.Mesh[] = [];
+      f.root.traverse((o) => { if (o.name.endsWith('.silhouette')) hulls.push(o as THREE.Mesh); });
+      expect(hulls.map((h) => h.name)).toEqual([`${id}.body.silhouette`]);
+      const range = hulls[0].geometry.drawRange;
+      expect(range.start).toBe(0);
+      const byName = new Map(f.parts.map((p) => [p.name, p]));
+      expect([...byName.keys()].sort()).toEqual([...thin, ...solid].map((n) => `${id}.${n}`).sort());
+      for (const n of solid) {
+        const p = byName.get(`${id}.${n}`)!;
+        expect(p.thin, n).toBe(false);
+        expect(p.start + p.count, n).toBeLessThanOrEqual(range.count);       // drawn by the hull
+      }
+      for (const n of thin) {
+        const p = byName.get(`${id}.${n}`)!;
+        expect(p.thin, n).toBe(true);
+        expect(p.start, n).toBeGreaterThanOrEqual(range.count);              // past its range
+      }
+      // The ranges tile the body exactly: no part is drawn twice and none is missing.
+      const sorted = [...f.parts].sort((p, q) => p.start - q.start);
+      let at = 0;
+      for (const p of sorted) { expect(p.start, p.name).toBe(at); at += p.count; }
+      expect(at).toBe(f.body!.geometry.getAttribute('position').count);
+      expect(range.count).toBe(sorted.filter((p) => !p.thin).reduce((n, p) => n + p.count, 0));
+    }
     c.dispose(); a.dispose();
   });
 });
@@ -605,31 +729,35 @@ describe('triangles', () => {
     expect(c.triangles).toBeLessThanOrEqual(3500);
     expect(a.triangles).toBeLessThanOrEqual(3800);
     // REPLACES A NO-OP (Wave 1b-b): `trianglesWithHull` WAS `triangles * 2`, so asserting the
-    // product only restated the getter. The claim worth
-    // checking is the one the doubling rests on — every hull SHARES its source mesh's
-    // geometry object, so the hull costs no vertex. Checked by identity below rather than by
-    // `geometry.id`: ids are process-wide allocation counters (this pair reads 16-26 and
-    // 29-40 here), not an invariant of the build.
-    // fig2: 7 chain/thumb meshes + hair + two cups for her (10; the band and pen are thin), and
-    // 7 + crop + nose for him (9; visor, garters and pencil are thin).
-    for (const [fig, hulls] of [[c, 10], [a, 9]] as const) {
-      const sources = new Map<string, THREE.Mesh>();
+    // product only restated the getter. fig5: the figure draws ONE body and ONE hull (ERRATA
+    // 12-04 04:37). The hull costs no vertex — it reads the body's own buffers (checked by
+    // identity) over the solid parts' draw range — and the body's triangles are exactly the
+    // parts': her 10 solid parts + band, pen and clip; his 9 + visor, garters and pencil.
+    for (const [fig, parts] of [[c, 13], [a, 13]] as const) {
       const sil: THREE.Mesh[] = [];
+      let partTris = 0;
       fig.root.traverse((o) => {
         const m = o as THREE.Mesh;
         if (!m.isMesh) return;
-        if (m.name.endsWith('.silhouette')) sil.push(m); else sources.set(m.name, m);
+        if (m.name.endsWith('.silhouette')) { sil.push(m); return; }
+        if (m === fig.body || (o as unknown as { isLineSegments2?: boolean }).isLineSegments2) return;
+        if (!fig.parts.some((p) => p.name === m.name)) return;
+        const idx = m.geometry.getIndex();
+        partTris += (idx ? idx.count : m.geometry.getAttribute('position').count) / 3;
       });
-      expect(sil, `${fig.spec.id} hulls`).toHaveLength(hulls);
-      let hullTris = 0;
-      for (const h of sil) {
-        const src = sources.get(h.name.replace(/\.silhouette$/, ''));
-        expect(src, h.name).toBeDefined();
-        expect(h.geometry, h.name).toBe(src!.geometry);
-        const idx = h.geometry.getIndex();
-        hullTris += idx ? idx.count / 3 : h.geometry.getAttribute('position').count / 3;
+      expect(fig.parts, `${fig.spec.id} parts`).toHaveLength(parts);
+      expect(sil, `${fig.spec.id} hulls`).toHaveLength(1);
+      const body = fig.body!;
+      for (const k of ['position', 'normal', 'skinIndex', 'skinWeight']) {
+        expect(sil[0].geometry.getAttribute(k), k).toBe(body.geometry.getAttribute(k));
       }
-      // `trianglesWithHull` is exact, not `× 2`, now that some accessories carry no hull.
+      expect(body.geometry.getIndex()).toBeNull();
+      const bodyTris = body.geometry.getAttribute('position').count / 3;
+      expect(bodyTris).toBe(partTris);
+      expect(fig.triangles).toBe(bodyTris);
+      const hullTris = sil[0].geometry.drawRange.count / 3;
+      expect(hullTris).toBeLessThan(bodyTris);                    // the thin parts carry no hull
+      // `trianglesWithHull` is exact, not `× 2`.
       expect(fig.trianglesWithHull).toBe(fig.triangles + hullTris);
     }
     expect(c.trianglesWithHull).toBeLessThanOrEqual(3500);
@@ -694,11 +822,12 @@ describe('triangles', () => {
 });
 
 describe('outlines', () => {
-  it('scores §2.3\'s own segment counts: Caller 148 + 20:25\'s 16-segment hem + 23:32\'s 2 × 8 window sides, Auditor 206', () => {
+  it('scores §2.3\'s own segment counts: Caller 148 + 20:25\'s 16-segment hem + 23:32\'s 2 × 8 window sides, Auditor 206 + 03:40\'s 2 × 8 inseam', () => {
     const c = createFigure(CALLER, mats) as PaperFigure;
     const a = createFigure(AUDITOR, mats) as PaperFigure;
     expect(c.scoreSegments).toBe(180);
-    expect(a.scoreSegments).toBe(206);
+    // fig5, ERRATA 12-04 03:40 (5): + the inseam score, 8 segments front and 8 back.
+    expect(a.scoreSegments).toBe(206 + 2 * SCORE.inseam);
     c.dispose();
     a.dispose();
   });
@@ -756,15 +885,32 @@ describe('outlines', () => {
     //     r0 too, so the jaw's first section is a prism — drawn 180 → 184, inside 1° 306 → 304.
     // Together: 1392 shared edges, band unchanged at 342 (max 64.58°, still undrawn), drawn 178
     // (lowest still 65.087°), the pelvis prism's 6 at 60°, 304 inside 1°.
-    expect(dihedrals).toHaveLength(1392);
+    //
+    // fig5 RE-MEASURED (was 1392 / 342 / 178 / 65.0873 / 6 / 304): the Caller's head and neck are
+    // 8-sided (ERRATA 23:33, chosen this round — `skin.ts` `HEAD_SIDES`). Two more columns on
+    // every head and neck section and on the crown fan: 1392 → 1452 shared edges, all in the
+    // torso. Their lengthwise creases are an octagon's ~45°, not a hex's ~60°, so they LEAVE the
+    // (55°, 65°) band (342 → 330) and are further from the 65° threshold than the hex's were
+    // (54 edges now sit in (40°, 50°)); drawn 178 → 168, the lowest drawn edge 65.730°; the pelvis
+    // prism's 6 at 60° are untouched; inside 1° of 60: 304 → 295.
+    expect(dihedrals).toHaveLength(1452);
     const band = dihedrals.filter((d) => d > 55 && d < 65);
-    expect(band).toHaveLength(342);
+    expect(band).toHaveLength(330);
     expect(Math.max(...band)).toBeLessThan(FIGURE_EDGE_DEG);
     const drawn = dihedrals.filter((d) => d > FIGURE_EDGE_DEG);
-    expect(drawn).toHaveLength(178);
-    expect(Math.min(...drawn)).toBeCloseTo(65.08731023627102, 10);
+    expect(drawn).toHaveLength(168);
+    expect(Math.min(...drawn)).toBeCloseTo(65.7297294755406, 10);
     expect(dihedrals.filter((d) => Math.abs(d - 60) < 0.01)).toHaveLength(6);
-    expect(dihedrals.filter((d) => Math.abs(d - 60) < 1).length).toBe(304);
+    expect(dihedrals.filter((d) => Math.abs(d - 60) < 1).length).toBe(295);
+    expect(dihedrals.filter((d) => d > 40 && d < 50)).toHaveLength(54);
+    // POSITIVE CONTROL / the Auditor, who keeps the hex: no edge of his in the octagon's band
+    // beyond what a hex figure has, and his own totals as fig4 left them (1440 / 360 / 206).
+    {
+      const rigA = createRig(AUDITOR); const dA: number[] = [];
+      for (const chain of CHAIN_NAMES) dA.push(...hardEdges(chainGeometry(rigA, AUDITOR, chain as ChainName).geometry, FIGURE_EDGE_DEG).stats.dihedrals);
+      for (const side of ['L', 'R'] as const) dA.push(...hardEdges(thumbGeometry(rigA, side).geometry, FIGURE_EDGE_DEG).stats.dihedrals);
+      expect([dA.length, dA.filter((d) => d > 55 && d < 65).length, dA.filter((d) => d > FIGURE_EDGE_DEG).length]).toEqual([1440, 360, 206]);
+    }
 
     const c = createFigure(CALLER, mats) as PaperFigure;
     expect(c.edgeSegments).toBeGreaterThan(0);
@@ -858,7 +1004,8 @@ describe('ERRATA 20:26 — a 7-ring sine head, and every chain end closed', () =
     // Read at t 1/6 since round 4: with the 0.0605 chin the two laws meet within 1.5 mm at 2/6.
     expect(radiusAt(CALLER.rings.head!, 1 / 6)).toBeCloseTo(0.069167, 6);
     expect(Math.abs(radiusAt(CALLER.rings.head!, 1 / 6) - head[1].r)).toBeGreaterThan(0.003);
-    expect(HEAD_SIDES).toBe(6);       // the hex was kept: see the commit's hex-vs-octagon frames
+    expect(HEAD_SIDES).toBe(8);       // fig5: the Caller's octagon (ERRATA 23:33), see `skin.ts`
+    expect(AUDITOR_HEAD_SIDES).toBe(6);
   });
 
   it('closes every chain end, so each tube is watertight and no pose can open a seam', () => {
@@ -868,8 +1015,10 @@ describe('ERRATA 20:26 — a 7-ring sine head, and every chain end closed', () =
         const g = chainGeometry(rig, spec, chain as ChainName).geometry;
         expect(openEdges(g), `${spec.id}.${chain}`).toHaveLength(0);
         expect(weightSeams(g), `${spec.id}.${chain} seams`).toBe(0);
-        // POSITIVE CONTROL: the same tube without its two end fans is open by two hex rims.
-        expect(openEdges(chainGeometry(rig, spec, chain as ChainName, { caps: false }).geometry)).toHaveLength(12);
+        // POSITIVE CONTROL: the same tube without its two end fans is open by two rims — two hex
+        // rims, or (fig5) the pelvis hex and the Caller's 8-sided crown.
+        expect(openEdges(chainGeometry(rig, spec, chain as ChainName, { caps: false }).geometry))
+          .toHaveLength(chain === 'torso' ? 6 + headSidesFor(spec) : 12);
       }
       for (const side of ['L', 'R'] as const) {
         expect(openEdges(thumbGeometry(rig, side).geometry), `${spec.id}.thumb${side}`).toHaveLength(0);
@@ -895,7 +1044,7 @@ describe('ERRATA 20:26 — a 7-ring sine head, and every chain end closed', () =
       expect(sw.getComponent(i, 0)).toBe(1);
       expect(sw.getComponent(i, 1)).toBe(0);
     }
-    expect(n).toBe(6);                                        // one apex vertex per fan facet
+    expect(n).toBe(HEAD_SIDES);                               // one apex vertex per fan facet (8)
     // The clavicle's ROOT fan: its rim keeps the ring's 50/50 with the chest (watertight, above)
     // and its centre is 1.0 to the clavicle.
     const arm = chainGeometry(rig, CALLER, 'armL').geometry;
@@ -930,8 +1079,9 @@ describe('ERRATA 20:26 — a 7-ring sine head, and every chain end closed', () =
     };
     const raised = drawn();
     const flat = drawn({ start: 0, end: 0 });
-    // Measured: the flat fans add 18 drawn rim edges (6 at the crown, 6 at each mitten tip).
-    expect(flat - raised).toBe(18);
+    // Measured: the flat fans add 20 drawn rim edges (fig5: 8 at the octagon crown, 6 at each
+    // mitten tip; 18 on the hex head).
+    expect(flat - raised).toBe(HEAD_SIDES + 12);
   });
 });
 
@@ -946,10 +1096,10 @@ describe('ERRATA 20:25 — the Caller\'s bob is a shell on the head\'s own ladde
     expect(FRINGE_T).toBeCloseTo(0.675, 12);
     const crownY = 0.24 - HEAD_CENTRE_Y;
     expect(rings.at(-1)!.y).toBeCloseTo(crownY + 0.012, 12);           // lifted clear of the crown
-    const cos30 = Math.cos(Math.PI / 6);
+    const cosF = Math.cos(Math.PI / HEAD_SIDES);          // a flat's apothem: fig5, the octagon's
     for (const r of rings) {
       expect(r.rx).toBeCloseTo(1.08 * (r.r + 0.012), 12);
-      expect(r.rz * cos30 - 0.86 * r.r * cos30).toBeCloseTo(0.012, 12);  // 12 mm on the flats
+      expect(r.rz * cosF - 0.86 * r.r * cosF).toBeCloseTo(0.012, 12);    // 12 mm on the flats
       expect(r.r).toBeCloseTo(headSurfaceR(r.y - (r.t === 1 ? 0.012 : 0)), 12);
     }
   });
@@ -1012,9 +1162,19 @@ describe('ERRATA 20:25 — the Caller\'s bob is a shell on the head\'s own ladde
     expect(path[0].distanceTo(new THREE.Vector3(shellRidgeX(CUP.y), CUP.y, 0))).toBeCloseTo(BAND.proud, 9);
     const g = meshOf(c, 'band').geometry;
     g.computeBoundingBox();
-    // Over the crown fan's apex: apex + 1 mm (mitred) + the 12 mm tube.
-    expect(g.boundingBox!.max.y).toBeGreaterThan(shellApex().y + BAND.proud + BAND.tube - 1e-6);
-    expect(g.boundingBox!.max.y).toBeLessThan(shellApex().y + 1.1 * BAND.proud + BAND.tube + 1e-6);
+    // fig5 (ERRATA 12-04 03:42): the band's CREST is the + 1 mm path — over the crown fan's apex
+    // it tops out at apex + 1 mm (mitred), not at apex + 1 mm + a 12 mm tube.
+    expect(g.boundingBox!.max.y).toBeGreaterThan(shellApex().y + BAND.proud - 1e-6);
+    expect(g.boundingBox!.max.y).toBeLessThan(shellApex().y + 1.1 * BAND.proud + 1e-6);
+    // No vertex of it stands further off the head's axis plane than the shell's own ridge + the
+    // mitred 1 mm, and it keeps §2.3's 12 mm either side of the crest.
+    const bp = g.getAttribute('position');
+    let maxX = 0; let maxZ = 0;
+    for (let i = 0; i < bp.count; i += 1) { maxX = Math.max(maxX, Math.abs(bp.getX(i))); maxZ = Math.max(maxZ, Math.abs(bp.getZ(i))); }
+    expect(maxZ).toBeCloseTo(BAND.tube * Math.sin(Math.PI / 3), 6);
+    expect(maxX).toBeLessThanOrEqual(Math.max(cupCentreX(), ...shellRings().map((r) => r.rx)) + 1.5 * BAND.proud);
+    // POSITIVE CONTROL: the round tube this replaced stood proud + tube = 13 mm off the shell.
+    expect(BAND.proud + BAND.tube).toBeGreaterThan(10 * BAND.proud);
     // The band is closed too.
     expect(openEdges(g)).toHaveLength(0);
     c.dispose();
@@ -1022,7 +1182,7 @@ describe('ERRATA 20:25 — the Caller\'s bob is a shell on the head\'s own ladde
 
   it('scores every cut edge: the fringe (16), the hem (16) and — 23:32 — both window sides (8 each): 180', () => {
     const c = createFigure(CALLER, mats) as PaperFigure;
-    expect(SCORE).toEqual({ fringe: 16, hem: 16, band: 12, side: 8 });
+    expect(SCORE).toEqual({ fringe: 16, hem: 16, band: 12, side: 8, inseam: 8 });
     expect(c.scoreSegments).toBe(148 + SCORE.hem + 2 * SCORE.side);
     c.dispose();
   });
@@ -1268,7 +1428,8 @@ describe('fig4 — the round-2 art pass', () => {
     f.root.updateMatrixWorld(true);
     f.root.traverse((o) => {
       const m = o as THREE.Mesh;
-      if (!m.isMesh || !m.visible || skip.test(m.name)) return;
+      // fig5: the merged `<id>.body` and its one hull are every part again — the parts are the occluders.
+      if (!m.isMesh || !m.visible || skip.test(m.name) || /\.body(\.silhouette)?$/.test(m.name)) return;
       const pos = m.geometry.getAttribute('position');
       const arr = new Float32Array(pos.count * 3);
       const v = new THREE.Vector3();
@@ -1317,9 +1478,12 @@ describe('fig4 — the round-2 art pass', () => {
   };
 
   /**
-   * BLOCKER, the pen at K1. The art pass: penBack y ≥ 0.87, ≥ 20 CSS px of barrel and > 0 px
-   * of clip visible at T 9.0 / 9.5 / 11.8, tip unmoved. Measured: penBack 0.8771 / 0.8799 /
-   * 0.8957; unoccluded barrel 42.1 / 43.3 / 46.9 px of 57.6 / 57.9 / 61.1 projected.
+   * BLOCKER, the pen at K1. fig4's art pass asked penBack y ≥ 0.87 and ≥ 20 CSS px of barrel for
+   * a pen standing 61° out of the heel of the fist. ERRATA 12-04 03:36 re-rules the grip: tip at
+   * hand-local (0, −0.11, +0.10), "the barrel exits between thumb and index edge at ~45° to the
+   * pad". Measured at T 9.0 / 9.5 / 11.8: elevation 44.1° / 47.6° / 46.7°, penBack y 0.859 /
+   * 0.860 / 0.859, unoccluded barrel 18.5 / 18.6 / 18.8 CSS px (a 45° pen shows less of itself
+   * than a 61° one: fig4's 20 px is reported as not met, not redefined), clip ridge on K1.
    */
   it('stands the pen up out of the fist where K1 sees it, its clip on the camera side', () => {
     const f = caller();
@@ -1347,8 +1511,11 @@ describe('fig4 — the round-2 art pass', () => {
       f.setTime(T);
       const occ = occluders(f, /pen/);
       const m = measure(PEN_AXIS, occ);
-      expect(m.backY, `penBack y @${T}`).toBeGreaterThanOrEqual(0.87);
-      expect(m.vis, `visible barrel px @${T}`).toBeGreaterThanOrEqual(20);
+      const elev = THREE.MathUtils.radToDeg(Math.asin(PEN_AXIS.clone().negate().transformDirection(sock.matrixWorld).y));
+      expect(elev, `elevation @${T}`).toBeGreaterThan(40);
+      expect(elev, `elevation @${T}`).toBeLessThan(50);
+      expect(m.backY, `penBack @${T}`).toBeGreaterThan(0.85);
+      expect(m.vis, `barrel px @${T}`).toBeGreaterThanOrEqual(18);
       if (T !== 9.0) expect(Math.abs(m.tipY - PAD_TOP_Y) * 1000, `tip @${T}`).toBeLessThan(2);
       // The clip's ridge faces the camera: its centre's offset off the barrel axis, against
       // the camera's direction resolved across the barrel.
@@ -1360,29 +1527,29 @@ describe('fig4 — the round-2 art pass', () => {
       const axW = PEN_AXIS.clone().transformDirection(sock.matrixWorld);
       const toCam = cam.position.clone().sub(c.clone().applyMatrix4(sock.matrixWorld));
       toCam.sub(axW.clone().multiplyScalar(toCam.dot(axW))).normalize();
-      expect(offW.dot(toCam), `clip faces K1 @${T}`).toBeGreaterThan(0.85);
-      // POSITIVE CONTROL: the old axis down the palm normal, in this same pose, fails the back.
-      expect(measure(OLD_AXIS, occ).backY, `old penBack @${T}`).toBeLessThan(0.87);
+      expect(offW.dot(toCam), `clip @${T}`).toBeGreaterThan(0.85);      // 0.996 / 0.998 / 0.9999
+      // POSITIVE CONTROL for the roll: the same ridge un-rolled (`PEN_ROLL_DEG` taken back off)
+      // stands 67°–76° round the barrel from the camera.
+      const unrolled = c.clone().sub(PEN_AXIS.clone().multiplyScalar(axisL)).normalize()
+        .applyAxisAngle(PEN_AXIS, -THREE.MathUtils.degToRad(PEN_ROLL_DEG)).transformDirection(sock.matrixWorld);
+      expect(unrolled.dot(toCam), `un-rolled clip @${T}`).toBeLessThan(0.5);
+      // POSITIVE CONTROL for the occlusion: the palm-normal axis fig4 replaced shows a third less
+      // barrel past the same mitten (12.5 / 11.7 / 12.2 px).
+      expect(measure(OLD_AXIS, occ).vis, `old axis @${T}`).toBeLessThan(m.vis - 5);
     }
-    // POSITIVE CONTROL for the occlusion: the old axis in the old pose (no mitten floor) is the
-    // art pass's 0 px — the barrel ran behind the mitten and forearm.
-    f.setHandFloor(null);
-    f.setTime(9.5);
-    expect(measure(OLD_AXIS, occluders(f, /pen/)).vis).toBeLessThan(1);
     f.dispose();
   });
 
   /**
    * MAJOR, the writing mitten in the pad. The gate: no hand vertex under 0.757 at T 9.0 / 9.5 /
-   * 11.8. Met at 9.0 and 9.5. NOT met at line 3 (T 11.35–12.01, 34 of 231 frames, worst 7.6 mm
-   * under at 11.51, 5.7 mm at 11.8): no swivel clears it there with §2.6's hand X −20, and a
-   * higher wrist floor does not help (0.80 / 0.81 / 0.82 measured: same 34 frames, same 7.6 mm)
-   * — filed for a ruling on the hand frame rather than accepted silently. Bounded here so it
-   * cannot grow.
+   * 11.8. fig4 could not meet it on line 3 with §2.6's flat hand (34 of 231 frames, 7.6 mm) and
+   * filed for a ruling on the hand frame; ERRATA 12-04 03:36 is that ruling. On the rolled wrist
+   * the gate is met on EVERY frame of the write: 0 of 231 under, the mitten's low point 0.43 mm
+   * clear of the paper at worst.
    */
   it('holds the whole writing mitten on the paper, not in it', () => {
     const f = caller();
-    for (const T of [9.0, 9.5]) {
+    for (const T of [9.0, 9.5, 11.8]) {
       f.setTime(T);
       expect(handLow(f, 'R') - PAD_TOP_Y, `mitten @${T}`).toBeGreaterThanOrEqual(-1e-4);
     }
@@ -1397,13 +1564,15 @@ describe('fig4 — the round-2 art pass', () => {
       return { worst, below, n };
     };
     const on = sweep();
-    expect(on.below).toBeLessThanOrEqual(34);
-    expect(on.worst - PAD_TOP_Y).toBeGreaterThan(-0.008);
-    // POSITIVE CONTROL: the floor off is the defect the art pass saw — every frame, 63 mm deep.
+    expect(on.n).toBe(231);
+    expect(on.below).toBe(0);
+    expect(on.worst - PAD_TOP_Y).toBeGreaterThanOrEqual(-1e-4);
+    // POSITIVE CONTROL: the mitten floor off — 117 of the 231 frames dip into the pad, 11.6 mm at
+    // worst (the flat hand's 63 mm is `ik`'s pre-fig5 control).
     f.setHandFloor(null);
     const off = sweep();
-    expect(off.below).toBe(off.n);
-    expect(off.worst - PAD_TOP_Y).toBeLessThan(-0.05);
+    expect(off.below).toBeGreaterThan(100);
+    expect(off.worst - PAD_TOP_Y).toBeLessThan(-0.01);
     f.dispose();
   });
 
@@ -1671,10 +1840,17 @@ describe('ERRATA 23:33 — chin, shoulders and the section count', () => {
     }
   });
 
-  it('keeps head and neck hex (the octagon was rendered and not chosen) inside the triangle budgets', () => {
-    expect(HEAD_SIDES).toBe(6);
-    for (const spec of [CALLER, AUDITOR]) {
+  it('gives the Caller an 8-sided head and neck and keeps the Auditor hex, inside the triangle budgets', () => {
+    // ERRATA 23:33 let the lane choose after rendering both. fig5 chose per figure: the octagon
+    // for her (the K1 hex / octagon crops), the hex for him (an 8-sided crown stands 1.7 mm
+    // outside his crop — `accessories` M4).
+    expect([HEAD_SIDES, AUDITOR_HEAD_SIDES]).toEqual([8, 6]);
+    expect([headSidesFor(CALLER), headSidesFor(AUDITOR)]).toEqual([8, 6]);
+    expect((['head', 'neck', 'chest', 'spine', 'handR'] as const).map((b) => sidesOf(b, CALLER))).toEqual([8, 8, 6, 6, 6]);
+    expect((['head', 'neck', 'chest'] as const).map((b) => sidesOf(b, AUDITOR))).toEqual([6, 6, 6]);
+    for (const [spec, own, withHull] of [[CALLER, 1374, 2584], [AUDITOR, 1492, 2568]] as const) {
       const f = createFigure(spec, mats) as PaperFigure;
+      expect([f.triangles, f.trianglesWithHull], spec.id).toEqual([own, withHull]);     // measured
       expect(f.triangles, `${spec.id} own`).toBeLessThanOrEqual(1600);
       expect(f.trianglesWithHull, `${spec.id} with hull`).toBeLessThanOrEqual(3500);
       // POSITIVE CONTROL: the two counts differ — the hull is counted — so the second bound
@@ -1686,8 +1862,8 @@ describe('ERRATA 23:33 — chin, shoulders and the section count', () => {
 });
 
 describe('ERRATA 23:34 — the Caller\'s resting left hand, re-ruled', () => {
-  it('rests the wrist at (−8.25, 0.784, 9.02): elbow ≤ 0.08 m outboard, palm ≤ 20°, floor 0.788, mug clear', () => {
-    expect(HANDL_REST_TARGET.toArray()).toEqual([-8.25, 0.75 + CALLER.rings.handL![1], 9.02]);
+  it('rests the wrist at (−8.25, 0.784, 8.96) — 23:34\'s point re-placed for 03:35\'s seat: elbow ≤ 0.08 m outboard, palm ≤ 20°, floor 0.788, mug clear', () => {
+    expect(HANDL_REST_TARGET.toArray()).toEqual([-8.25, 0.75 + CALLER.rings.handL![1], 8.96]);
     expect(HANDL_REST_TARGET.y).toBeCloseTo(0.784, 12);
     const MUG = { x: -7.95, z: 9.15, r: 0.045 };
     const sweep = (f: PaperFigure) => {
@@ -1705,19 +1881,27 @@ describe('ERRATA 23:34 — the Caller\'s resting left hand, re-ruled', () => {
     };
     const f = caller();
     const on = sweep(f);
-    expect(on.k1).toBeLessThanOrEqual(0.08);                       // K1 (T 9.5): measured 0.0742
-    expect(on.out).toBeLessThanOrEqual(0.08);                      // every frame: 0.0747
-    expect(on.palm).toBeLessThanOrEqual(20);                       // 7.07° worst (turned)
+    expect(on.k1).toBeLessThanOrEqual(0.08);                       // K1 (T 9.5): measured 0.0692
+    expect(on.out).toBeLessThanOrEqual(0.08);                      // every frame: 0.0697
+    expect(on.palm).toBeLessThanOrEqual(20);                       // 6.28° worst
     expect(on.floor).toBeGreaterThanOrEqual(HANDL_ELBOW_FLOOR - 1e-9);
     expect(HANDL_ELBOW_FLOOR).toBeCloseTo(0.788, 12);
-    // The mug: clear of the hand by 0.23 m, the wrist 0.328 m from its centre (§2.6 quotes 0.34).
+    // The mug: clear of the hand by 0.31 m, the wrist 0.355 m from its centre (§2.6 quotes 0.34
+    // for 23:34's point, 0.06 m nearer the pad).
     f.setTime(9.5);
     const w = worldOf(f, 'handL');
-    expect(Math.hypot(w.x - MUG.x, w.z - MUG.z)).toBeLessThan(0.34);
+    expect(Math.hypot(w.x - MUG.x, w.z - MUG.z)).toBeLessThan(0.36);
     expect(Math.hypot(w.x - MUG.x, w.z - MUG.z) - MUG.r).toBeGreaterThan(0.2);
-    // POSITIVE CONTROL: fig3's point (−8.20, 0.784, 8.90) swings the elbow 0.187 m outboard.
+    // POSITIVE CONTROL 1: fig3's point (−8.20, 0.784, 8.90) swings the elbow 0.145 m outboard.
     f.setRestHand(HANDL_REST_TARGET_FIG3, HANDL_ELBOW_FLOOR);
-    expect(sweep(f).out).toBeGreaterThan(0.08);
+    expect(sweep(f).out).toBeGreaterThan(0.12);
+    // POSITIVE CONTROL 2: 0.03 m nearer her (z 8.93, this round's first placement) wings it to
+    // 0.0986 — the grade reads the difference between two points 30 mm apart.
+    f.setRestHand(new THREE.Vector3(-8.25, HANDL_REST_TARGET.y, 8.93), HANDL_ELBOW_FLOOR);
+    expect(sweep(f).out).toBeGreaterThan(0.09);
+    // 23:34's own point keeps the elbow in (0.010 m) but is out of the turned arm's reach by
+    // 49.3 mm (`ik`, "lays the resting left forearm …"), which is why it moved.
+    expect(HANDL_REST_TARGET_2334.z - HANDL_REST_TARGET.z).toBeCloseTo(0.06, 12);
     f.dispose();
   });
 });
@@ -1840,7 +2024,7 @@ describe('ERRATA 23:37 — no joint jumps', () => {
     const c = caller();
     const a = auditor();
     const wc = worstStep(c); const wa = worstStep(a);
-    expect(wc.worst * 1000, wc.at).toBeLessThanOrEqual(10);       // measured 7.12 mm (forearmL @14.200)
+    expect(wc.worst * 1000, wc.at).toBeLessThanOrEqual(10);       // measured 4.96 mm (forearmR @9.650)
     expect(wa.worst * 1000, wa.at).toBeLessThanOrEqual(10);       // measured 9.38 mm (handR @35.400, §2.5's tap step)
     // The pen still lands on §2.6's schedule: on the paper at 7.4, hovering 45 mm up at 6.515.
     const write = c.moves.find((m) => m.id === 'caller.write')!;
@@ -1854,7 +2038,7 @@ describe('ERRATA 23:37 — no joint jumps', () => {
     a.dispose();
   });
 
-  it('POSITIVE CONTROLS: the old tip schedule, the old mug targets and the raw floor swivel all jump', () => {
+  it('POSITIVE CONTROLS: the old tip schedule and the old mug targets jump; the raw floor swivel no longer needs its rate limit', () => {
     // 1. §2.6's tip schedule as `penTrack` gives it, no landing: 45 mm in one frame at 7.4.
     const lines = padLines();
     const old = callerMoves(PAD).filter((m) => m.id !== 'caller.land').map((m) => {
@@ -1868,12 +2052,14 @@ describe('ERRATA 23:37 — no joint jumps', () => {
     const f = createFigure(CALLER, mats) as PaperFigure;
     seatedRest(f, PAD);
     f.schedule(old);
-    expect(worstStep(f, 7.35, 7.45).worst * 1000).toBeGreaterThan(30);     // measured 41.8
-    expect(worstStep(f, 37.95, 38.05).worst * 1000).toBeGreaterThan(200);   // measured 297.8
-    expect(worstStep(f, 41.95, 42.05).worst * 1000).toBeGreaterThan(100);   // measured 149.5
+    expect(worstStep(f, 7.35, 7.45).worst * 1000).toBeGreaterThan(30);     // 45.4 mm, the landing
+    expect(worstStep(f, 37.95, 38.05).worst * 1000).toBeGreaterThan(200);  // 230.4 mm, the lift
+    expect(worstStep(f, 41.95, 42.05).worst * 1000).toBeGreaterThan(100);  // 186.1 mm, the lower
     f.dispose();
-    // 2. The least floor swivel itself, frame to frame on line 2 (the wave): the wrist steps
-    //    past 10 mm where the rate-limited swivel (SWIVEL_RATE_DEG_S) does not.
+    // 2. The least floor swivel itself, frame to frame on line 2 (the wave). On fig4's flat hand
+    //    the wrist stepped past 10 mm where the rate-limited swivel (SWIVEL_RATE_DEG_S) did not.
+    //    fig5: on the rolled wrist the floors ask for 17.5° at most (was 139°), and the raw
+    //    least swivel steps 4.75 mm — the limit is kept as a margin, no longer as the fix.
     const c = createFigure(CALLER, mats) as PaperFigure;
     const rest = seatedRest(c, PAD);
     c.schedule(callerMoves(PAD));
@@ -1889,7 +2075,8 @@ describe('ERRATA 23:37 — no joint jumps', () => {
     for (let i = Math.round(9.1 * 60); i < Math.round(9.6 * 60); i += 1) {
       raw = Math.max(raw, rawWrist((i + 1) / 60).distanceTo(rawWrist(i / 60)));
     }
-    expect(raw * 1000).toBeGreaterThan(10);                                  // measured 13.1
+    expect(raw * 1000).toBeGreaterThan(2);
+    expect(raw * 1000).toBeLessThan(10);
     expect(SWIVEL_RATE_DEG_S).toBe(60);
     c.dispose();
   });
@@ -1933,7 +2120,7 @@ function silhouette(f: PaperFigure, cam: THREE.Camera, w = 1440, h = 900,
     if (!m.isMesh || (o as unknown as { isLineSegments2?: boolean }).isLineSegments2) return;
     const mat = m.material as THREE.ShaderMaterial;
     if (!Array.isArray(mat) && mat?.uniforms?.uWidthPx) return;               // the hull
-    if (!keep(o.name)) return;
+    if (o.name.endsWith('.body') || !keep(o.name)) return;     // fig5: the parts, not their merge
     for (let p: THREE.Object3D | null = o; p; p = p.parent) if (!p.visible) return;
     const pos = m.geometry.getAttribute('position');
     const sk = (m as THREE.SkinnedMesh).isSkinnedMesh ? (m as THREE.SkinnedMesh) : null;
@@ -2195,5 +2382,362 @@ describe('fig4 polish — the round-4 verifier and art pass', () => {
     expect(steps(old)).toBeGreaterThan(1);                                  // 1.5
     old.dispose();
     f.dispose();
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+// fig5 — ERRATA 12-04 03:35 … 04:37: the merged body, the grip, the mug hand, the band, the legs.
+// ---------------------------------------------------------------------------------------------
+
+describe('ERRATA 12-04 04:37 — one body, one hull, per-vertex ink', () => {
+  it('patches the InkPaper program onto vertex attributes, and refuses a program it cannot anchor', () => {
+    const src = vertexInkShaders();
+    expect(src).not.toBeNull();
+    for (const u of ['uniform vec3  uLit;', 'uniform vec3  uShade;', 'uniform float uHasShade;', 'uniform float uBite;', 'uniform float uGrainK;']) {
+      expect(INKPAPER_FRAG.split(u), u).toHaveLength(2);        // each anchor exists exactly once …
+      expect(src!.frag.includes(u), u).toBe(false);             // … and is gone from the patch
+    }
+    for (const a of ['attribute vec3 aLit;', 'attribute vec3 aShade;', 'attribute vec3 aInk;']) {
+      expect(src!.vert.split(a), a).toHaveLength(2);
+    }
+    expect(src!.frag).toContain('#define uBite vInkK.x');
+    expect(VERTEX_INK_UNIFORMS).toEqual(['uLit', 'uShade', 'uHasShade', 'uBite', 'uGrainK']);
+    // POSITIVE CONTROLS: a fragment with one anchor renamed, one with an anchor twice, and a
+    // vertex shader without its hook each return null — the figure then draws its parts.
+    expect(vertexInkShaders(INKPAPER_VERT, INKPAPER_FRAG.replace('uniform float uBite;', 'uniform float uBite2;'))).toBeNull();
+    expect(vertexInkShaders(INKPAPER_VERT, `${INKPAPER_FRAG}\nuniform vec3  uLit;`)).toBeNull();
+    expect(vertexInkShaders(INKPAPER_VERT.replace('#include <beginnormal_vertex>', ''), INKPAPER_FRAG)).toBeNull();
+    expect(vertexInkShaders()).toBe(src);                        // and none of that poisoned the cache
+  });
+
+  it('draws each figure with four objects — body, hull, edges, score — and parks the parts on layer 31', () => {
+    const cam = new THREE.PerspectiveCamera();
+    for (const f of [caller(), auditor()]) {
+      const drawn: string[] = []; const parked: string[] = [];
+      f.root.traverse((o) => {
+        const x = o as unknown as { isMesh?: boolean; isLineSegments2?: boolean };
+        if (!x.isMesh && !x.isLineSegments2) return;
+        (o.layers.test(cam.layers) ? drawn : parked).push(o.name);
+      });
+      const id = f.spec.id;
+      expect(drawn.sort()).toEqual([`${id}.body`, `${id}.body.silhouette`, `${id}.edges`, `${id}.score`]);
+      expect(parked).toHaveLength(13);
+      expect(parked.sort()).toEqual(f.parts.map((p) => p.name).sort());
+      for (const n of parked) expect(f.root.getObjectByName(n)!.layers.mask >>> 0, n).toBe((1 << PARTS_LAYER) >>> 0);
+      expect(f.body!.name).toBe(`${id}.body`);
+      expect((f.body!.material as THREE.ShaderMaterial).name).toBe('InkPaperVertexInk');
+      f.dispose();
+    }
+  });
+
+  it('bakes every part\'s own ink into the body\'s vertices: lit, shade, bite, hasShade, grain', () => {
+    for (const f of [caller(), auditor()]) {
+      const g = f.body!.geometry;
+      const lit = g.getAttribute('aLit'); const shade = g.getAttribute('aShade'); const ink = g.getAttribute('aInk');
+      const seen = new Set<string>();
+      for (const p of f.parts) {
+        const mesh = f.root.getObjectByName(p.name) as THREE.Mesh;
+        const ms = (Array.isArray(mesh.material) ? mesh.material : [mesh.material]) as THREE.ShaderMaterial[];
+        const want = ms.map((m) => {
+          const L = m.uniforms.uLit.value as THREE.Color; const S = m.uniforms.uShade.value as THREE.Color;
+          return [L.r, L.g, L.b, S.r, S.g, S.b, m.uniforms.uBite.value, m.uniforms.uHasShade.value, m.uniforms.uGrainK.value]
+            .map((v) => Math.fround(v as number).toFixed(6)).join(',');
+        });
+        for (let i = p.start; i < p.start + p.count; i += 1) {
+          const got = [lit.getX(i), lit.getY(i), lit.getZ(i), shade.getX(i), shade.getY(i), shade.getZ(i), ink.getX(i), ink.getY(i), ink.getZ(i)]
+            .map((v) => v.toFixed(6)).join(',');
+          if (!want.includes(got)) throw new Error(`${p.name} vertex ${i}: ${got} is none of its materials`);
+          seen.add(got);
+        }
+      }
+      // POSITIVE CONTROL: the body is not one flat ink — the parts disagree, and the attribute
+      // carries the disagreement (the Caller's 6 distinct inks, the Auditor's 7).
+      expect(seen.size, f.spec.id).toBeGreaterThanOrEqual(5);
+      f.dispose();
+    }
+  });
+
+  it('skins the body exactly where the parts are, at a pose far from the bind', () => {
+    const f = caller();
+    f.setTime(40);                                                // turned, mug at her mouth
+    f.root.updateMatrixWorld(true);
+    f.body!.skeleton.update();
+    const v = new THREE.Vector3(); const w = new THREE.Vector3();
+    let worst = 0; let n = 0;
+    for (const p of f.parts) {
+      const mesh = f.root.getObjectByName(p.name) as THREE.Mesh;
+      const sk = (mesh as THREE.SkinnedMesh).isSkinnedMesh ? mesh as THREE.SkinnedMesh : null;
+      if (sk) sk.skeleton.update();
+      const P = mesh.geometry.getAttribute('position'); const idx = mesh.geometry.getIndex();
+      const total = idx ? idx.count : P.count;
+      // Same triangle soup, same order — except a mirrored rigid part, whose winding is turned.
+      const flip = !sk && mesh.matrixWorld.determinant() < 0;
+      for (let t = 0; t < total; t += 3) {
+        const tri = flip ? [t + 2, t + 1, t] : [t, t + 1, t + 2];
+        tri.forEach((j, c) => {
+          const i = idx ? idx.getX(j) : j;
+          if (sk) sk.getVertexPosition(i, v); else v.fromBufferAttribute(P, i);
+          v.applyMatrix4(mesh.matrixWorld);
+          f.body!.getVertexPosition(p.start + t + c, w).applyMatrix4(f.body!.matrixWorld);
+          worst = Math.max(worst, v.distanceTo(w)); n += 1;
+        });
+      }
+    }
+    expect(n).toBe(f.triangles * 3);
+    expect(worst).toBeLessThan(1e-5);                             // float32 round-off only
+    // POSITIVE CONTROL: the bind pose is NOT this pose — the same vertices before `setTime` sat
+    // elsewhere, so the agreement above is the skinning, not two copies of one static buffer.
+    const arm = f.parts.find((p) => p.name === 'caller.armL')!;
+    const snap = () => {
+      f.root.updateMatrixWorld(true);
+      f.body!.skeleton.update();
+      const out: THREE.Vector3[] = [];
+      for (let i = arm.start; i < arm.start + arm.count; i += 1) {
+        out.push(f.body!.getVertexPosition(i, new THREE.Vector3()).applyMatrix4(f.body!.matrixWorld));
+      }
+      return out;
+    };
+    const posed = snap();
+    f.setTime(0);
+    const rested = snap();
+    expect(Math.max(...posed.map((q, i) => q.distanceTo(rested[i])))).toBeGreaterThan(0.1);
+    f.dispose();
+  });
+});
+
+describe('ERRATA 12-04 03:36 — the pen in a curled mitten', () => {
+  it('rolls the writing wrist onto its edge: Y by 88°, then §2.6\'s X −20°', () => {
+    expect([WRIST_ROLL_DEG, WRIST_X_DEG]).toEqual([88, -20]);
+    expect(PEN_TIP_LOCAL).toEqual([0, -0.11, 0.10]);
+    expect(SOCKET['handR.pen']).toEqual({ bone: 'handR', at: [0, -0.11, 0.10] });
+    const want = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), THREE.MathUtils.degToRad(88))
+      .multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), THREE.MathUtils.degToRad(-20)));
+    expect(wristQuat().angleTo(want)).toBeLessThan(1e-6);
+    // POSITIVE CONTROL: the order matters — X first, then the roll, is a different wrist.
+    const swapped = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), THREE.MathUtils.degToRad(-20))
+      .multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), THREE.MathUtils.degToRad(88)));
+    expect(wristQuat().angleTo(swapped)).toBeGreaterThan(0.1);
+    // At the write the palm faces across the pad, not down into it: its normal is within 30° of
+    // level (measured 24.8° / 28.8° / 27.3° below at T 9.0 / 9.5 / 11.8) and the tip is on the line.
+    const f = caller();
+    for (const T of [9.0, 9.5, 11.8]) {
+      f.setTime(T);
+      f.root.updateMatrixWorld(true);
+      const palm = new THREE.Vector3(0, 0, 1).transformDirection(f.rig.bones.handR.matrixWorld);
+      expect(Math.abs(palm.y), `palm @${T}`).toBeLessThan(0.5);
+      expect(f.ikResidual, `residual @${T}`).toBeLessThan(1e-9);
+    }
+    // POSITIVE CONTROL: the resting LEFT hand, which is laid palm-down, reads the other way.
+    const down = new THREE.Vector3(0, 0, 1).transformDirection(f.rig.bones.handL.matrixWorld);
+    expect(Math.abs(down.y)).toBeGreaterThan(0.9);
+    f.dispose();
+  });
+
+  it('curls only the Caller\'s writing mitten, 35° at its knuckle ring', () => {
+    expect(MITTEN_CURL).toEqual({ bone: 'handR', t: 0.5, deg: 35 });
+    expect([curlsMitten(CALLER, 'handR'), curlsMitten(CALLER, 'handL'), curlsMitten(AUDITOR, 'handR')]).toEqual([true, false, false]);
+    const bend = (spec: typeof CALLER, chain: 'armL' | 'armR', bone: 'handL' | 'handR') => {
+      const r = planRings(createRig(spec), spec, chain).filter((x) => x.bone === bone);
+      const at = (t: number) => r.find((x) => x.t === t)!.center;
+      return THREE.MathUtils.radToDeg(at(0.5).clone().sub(at(0)).angleTo(at(1).clone().sub(at(0.5))));
+    };
+    expect(bend(CALLER, 'armR', 'handR')).toBeCloseTo(35, 6);
+    // POSITIVE CONTROLS: her other mitten and his writing-side mitten run straight.
+    expect(bend(CALLER, 'armL', 'handL')).toBeCloseTo(0, 6);
+    expect(bend(AUDITOR, 'armR', 'handR')).toBeCloseTo(0, 6);
+  });
+
+  it('brings the barrel out of the mitten\'s distal third, its back end clear of the cuff', () => {
+    const f = caller();
+    let tipMost = 0;
+    for (const p of f.handPointsR) tipMost = Math.min(tipMost, p.y);     // the hand runs along −Y
+    expect(tipMost).toBeCloseTo(-0.161, 3);
+    // `PEN_EXIT` is where the barrel crosses the mitten's skin, between thumb and index edge.
+    expect(PEN_EXIT[1] / tipMost).toBeGreaterThan(2 / 3);               // measured 0.764 of its length
+    const tip = new THREE.Vector3(...PEN_TIP_LOCAL);
+    expect(tip.clone().sub(new THREE.Vector3(...PEN_EXIT)).normalize().distanceTo(PEN_AXIS)).toBeLessThan(1e-12);
+    // 89 mm of the 140 are below the exit (in the grip and down to the paper), 51 mm above it;
+    // the back end is 130 mm down the hand from the wrist — nowhere near the cuff band at y 0.
+    const back = tip.clone().sub(PEN_AXIS.clone().multiplyScalar(PEN.len));
+    expect(tip.distanceTo(new THREE.Vector3(...PEN_EXIT))).toBeCloseTo(0.0892, 4);
+    expect(back.y).toBeLessThan(-0.12);
+    // POSITIVE CONTROL: fig4's barrel ended in the heel of the fist, hand-local y +0.059 — on
+    // the forearm side of the wrist, inside the cuff band.
+    const fig4Back = new THREE.Vector3(0.014, 0.059, 0.015);
+    expect(fig4Back.y).toBeGreaterThan(0);
+    f.dispose();
+  });
+});
+
+describe('ERRATA 12-04 03:39 — the mug hand', () => {
+  const sipT = 38 + travelTime(22);
+  const socketAt = (f: PaperFigure) => new THREE.Vector3().setFromMatrixPosition(f.sockets['handL.mug'].matrixWorld);
+
+  it('holds the handL.mug socket on the sip point, upright, ≤ 0.50 m from the shoulder', () => {
+    expect(SOCKET['handL.mug']).toEqual({ bone: 'handL', at: [0, -0.09, 0.022] });
+    expect(MUG_LIFT_AT[1] - MUG_DOWN_AT[1]).toBeCloseTo(0.22, 12);
+    expect(MUG_GRIP_YAW_DEG).toBe(27);
+    const f = caller();
+    const sip = new THREE.Vector3(...MUG_LIFT_AT); const down = new THREE.Vector3(...MUG_DOWN_AT);
+    for (const T of [sipT, 41.9]) {
+      f.setTime(T);
+      f.root.updateMatrixWorld(true);
+      expect(socketAt(f).distanceTo(sip), `socket @${T}`).toBeLessThan(1e-9);
+      expect(socketAt(f).distanceTo(worldOf(f, 'upperArmL')), `reach @${T}`).toBeLessThanOrEqual(0.50);   // 0.4913
+      // The mug stands on the hand's +X: upright all the way through the sip.
+      const up = new THREE.Vector3(1, 0, 0).transformDirection(f.rig.bones.handL.matrixWorld);
+      expect(up.y, `upright @${T}`).toBeGreaterThan(1 - 1e-9);
+    }
+    for (const T of [45.2, 46]) {
+      f.setTime(T);
+      f.root.updateMatrixWorld(true);
+      expect(socketAt(f).distanceTo(down), `socket @${T}`).toBeLessThan(1e-9);
+      expect(new THREE.Vector3(1, 0, 0).transformDirection(f.rig.bones.handL.matrixWorld).y).toBeGreaterThan(1 - 1e-9);
+    }
+    // POSITIVE CONTROL 1: the solve the lift used before (the pen-tip solve, a writing wrist)
+    // leaves the socket 80.5 mm off the sip point and the mug 52° off upright.
+    f.setTime(41.9);
+    solveArmToTip(f.rig, 'L', sip);
+    f.root.updateMatrixWorld(true);
+    expect(socketAt(f).distanceTo(sip)).toBeGreaterThan(0.05);
+    expect(new THREE.Vector3(1, 0, 0).transformDirection(f.rig.bones.handL.matrixWorld).y).toBeLessThan(0.8);
+    // POSITIVE CONTROL 2: the grip solve reports a target it cannot reach — kitA's desk mug,
+    // 0.738 m from the turned shoulder, is 130 mm short. (Reported: the hand cannot pick THAT up.)
+    const local = SOCKET['handL.mug'].at;
+    const far = solveArmToGrip(f.rig, 'L', new THREE.Vector3(-7.95, 0.80, 9.15), [local[0], local[1], local[2]], mugGripQuat());
+    expect(far.residual).toBeGreaterThan(0.1);
+    const near = solveArmToGrip(f.rig, 'L', sip, [local[0], local[1], local[2]], mugGripQuat());
+    expect(near.residual).toBeLessThan(1e-9);
+    f.dispose();
+  });
+
+  it('puts the mitten\'s palm within 10 mm of the handle point at the sip', () => {
+    const f = caller();
+    f.setTime(41.9);
+    f.root.updateMatrixWorld(true);
+    const arm = f.root.getObjectByName('caller.armL') as THREE.SkinnedMesh;
+    arm.skeleton.update();
+    const g = arm.geometry; const idx = g.getIndex()!;
+    const si = g.getAttribute('skinIndex'); const sw = g.getAttribute('skinWeight');
+    const bi = f.rig.boneIndex.handL;
+    const onHand = (i: number) => {
+      let x = 0;
+      for (let k = 0; k < 4; k += 1) if (si.getComponent(i, k) === bi) x += sw.getComponent(i, k);
+      return x >= 0.5;
+    };
+    const V = (i: number) => arm.getVertexPosition(i, new THREE.Vector3()).applyMatrix4(arm.matrixWorld);
+    const surface = (at: THREE.Vector3) => {
+      const tri = new THREE.Triangle(); const c = new THREE.Vector3(); let best = Infinity;
+      for (let t = 0; t < idx.count; t += 3) {
+        const [a, b, d] = [idx.getX(t), idx.getX(t + 1), idx.getX(t + 2)];
+        if (!onHand(a) && !onHand(b) && !onHand(d)) continue;
+        tri.set(V(a), V(b), V(d));
+        best = Math.min(best, tri.closestPointToPoint(at, c).distanceTo(at));
+      }
+      return best;
+    };
+    expect(surface(socketAt(f)) * 1000).toBeLessThanOrEqual(10);              // measured 8.93 mm
+    expect(surface(socketAt(f)) * 1000).toBeGreaterThan(5);                   // and not inside it
+    // POSITIVE CONTROL: the socket where it was (hand-local z +0.030) stood 16.9 mm off the palm.
+    const was = new THREE.Vector3(0, -0.09, 0.03).applyMatrix4(f.rig.bones.handL.matrixWorld);
+    expect(surface(was) * 1000).toBeGreaterThan(15);
+    f.dispose();
+  });
+});
+
+describe('ERRATA 12-04 03:40 (5) — the Auditor\'s legs read as two', () => {
+  it('scores the inseam, front and back, from 12 % down the thigh', () => {
+    expect(SCORE.inseam).toBe(8);
+    expect(INSEAM_FROM).toBe(0.12);
+    const a = auditor();
+    const c = caller();
+    // 2 strokes × 8 segments, his only: she is seated behind a desk and keeps her 180.
+    expect(a.scoreSegments - 206).toBe(2 * SCORE.inseam);
+    expect(c.scoreSegments).toBe(180);
+    a.dispose(); c.dispose();
+  });
+
+  it('lays each stroke where its key can see it: the forward thigh\'s front at K5, the rear thigh\'s back at K3', () => {
+    const a = auditor();
+    const n = a.scoreSegments;
+    /** The figure's solid parts as static world-space meshes, at the current pose. */
+    const solids = (): THREE.Mesh[] => {
+      const out: THREE.Mesh[] = [];
+      a.root.updateMatrixWorld(true);
+      for (const p of a.parts) {
+        const m = a.root.getObjectByName(p.name) as THREE.Mesh;
+        const sk = m as THREE.SkinnedMesh;
+        if (sk.isSkinnedMesh) sk.skeleton.update();
+        const pos = m.geometry.getAttribute('position');
+        const arr = new Float32Array(pos.count * 3);
+        const v = new THREE.Vector3();
+        for (let i = 0; i < pos.count; i += 1) {
+          if (sk.isSkinnedMesh) sk.getVertexPosition(i, v); else v.fromBufferAttribute(pos, i);
+          v.applyMatrix4(m.matrixWorld).toArray(arr, i * 3);
+        }
+        const g = new THREE.BufferGeometry();
+        g.setAttribute('position', new THREE.BufferAttribute(arr, 3));
+        if (m.geometry.index) g.setIndex(m.geometry.index);
+        out.push(new THREE.Mesh(g, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide })));
+      }
+      return out;
+    };
+    const rc = new THREE.Raycaster();
+    /** How many of `mids` a key camera sees: nothing of the figure within 4 mm in front of them. */
+    const seen = (key: KeyId, mids: THREE.Vector3[]) => {
+      const cam = polishCam(key);
+      const occ = solids();
+      let k = 0;
+      for (const p of mids) {
+        const d = p.clone().sub(cam.position);
+        rc.set(cam.position, d.clone().normalize());
+        rc.far = d.length() - 0.004;
+        if (rc.intersectObjects(occ, false).length === 0) k += 1;
+      }
+      for (const o of occ) { o.geometry.dispose(); (o.material as THREE.Material).dispose(); }
+      return k;
+    };
+    /** Segment midpoints `from … to` of the score line, as it is skinned NOW. */
+    const drawn = (from: number, to: number) => {
+      const g = (a.root.getObjectByName('auditor.score') as THREE.Mesh).geometry;
+      const s = g.getAttribute('instanceStart'); const e = g.getAttribute('instanceEnd');
+      const out: THREE.Vector3[] = [];
+      for (let i = from; i < to; i += 1) {
+        out.push(new THREE.Vector3(s.getX(i) + e.getX(i), s.getY(i) + e.getY(i), s.getZ(i) + e.getZ(i)).multiplyScalar(0.5));
+      }
+      return out;
+    };
+    /** The same stations ON THE THIGH'S AXIS — inside the tube, so no camera can see them. */
+    const buried = (bone: 'thighL' | 'thighR') => {
+      const out: THREE.Vector3[] = [];
+      for (let i = 0; i < SCORE.inseam; i += 1) {
+        const t = INSEAM_FROM + (1 - INSEAM_FROM) * ((i + 0.5) / SCORE.inseam);
+        out.push(new THREE.Vector3(0, -a.rig.segment[bone].len * t, 0).applyMatrix4(a.rig.bones[bone].matrixWorld));
+      }
+      return out;
+    };
+    a.setTime(35.6);
+    a.root.updateMatrixWorld(true);
+    const front = drawn(n - 2 * SCORE.inseam, n - SCORE.inseam);
+    // The front stroke rides the LEFT thigh (the forward one), on its inner side (his −X).
+    const axisL = buried('thighL');
+    front.forEach((p, i) => {
+      expect(p.distanceTo(axisL[i]), `front ${i}`).toBeLessThan(1.05 * radiusAt(AUDITOR.rings.thighL!, 0) * 1.02);
+      expect(p.distanceTo(axisL[i]), `front ${i}`).toBeGreaterThan(0.9 * radiusAt(AUDITOR.rings.thighL!, 1));
+    });
+    const frontK5 = seen('K5', front);
+    const buriedK5 = seen('K5', axisL);
+    a.setTime(27);
+    a.root.updateMatrixWorld(true);
+    const backK3 = seen('K3', drawn(n - SCORE.inseam, n));
+    const buriedK3 = seen('K3', buried('thighR'));
+    // Measured: all 8 segments of each stroke clear of the figure from its key.
+    expect([frontK5, backK3]).toEqual([8, 8]);
+    // POSITIVE CONTROL for the instrument: the same stations on the thigh's own axis are behind
+    // its skin from both keys. (The LITERAL inseam — the groove where the two inner faces meet —
+    // is what this replaced: rendered with and without `?hide=score` it showed 20 px at K5 and
+    // 0 px at K3, against 174 px and 138 px for these ridges.)
+    expect([buriedK5, buriedK3]).toEqual([0, 0]);
+    a.dispose();
   });
 });

@@ -44,7 +44,8 @@
 import * as THREE from 'three';
 import type { BoneName, Euler3, IKTrack, Move, TravelTime } from '../types';
 import { HOVER_H, padLines, penSchedule, penTrack, PEN_T0 } from './pen';
-import { AUDITOR_REST } from './cast';
+import { AUDITOR_REST, CALLER_HEAD_REST_X, CALLER_HEAD_ROAD_X, CALLER_HEAD_WRITE_X, CALLER_RINGS } from './cast';
+import { SOCKET } from './rig';
 
 /** DESIGN §2.4 rule 2. Path seconds for a hand travel of `cm` centimetres. */
 export const travelTime: TravelTime = (cm) => 0.3 + 0.13 * cm;
@@ -226,10 +227,11 @@ export function retargets(moves: readonly Move[]): Array<{ id: string; chest: nu
 // moves on one axis chain `to → from` so the curve is continuous.
 
 /**
- * The reach deviation lives in the REST POSE, not in a move: §2.5's row for T 0 → 7.4 is
+ * The reach deviation lived in the REST POSE, not in a move: §2.5's row for T 0 → 7.4 is
  * "Seated rest; pen hovering 4.5 cm above the pad" with an empty bones column, so the hover
  * has to be posed and not animated — if it were a move, `activeAt(0)` would be non-empty and
- * §2.4 rule 7's "Head drift only" for that row could never run. See `SEATED_LEAN_FIX_DEG`.
+ * §2.4 rule 7's "Head drift only" for that row could never run. ERRATA 12-04 03:35 withdrew the
+ * deviation (0): see `SEATED_LEAN_FIX_DEG`. The name is kept for the barrel.
  */
 export { SEATED_LEAN_FIX_DEG as WRITE_LEAN_DEG } from './cast';
 
@@ -242,19 +244,67 @@ export { SEATED_LEAN_FIX_DEG as WRITE_LEAN_DEG } from './cast';
  */
 export const PEN_LAND_S = travelTime(HOVER_H * 100);
 
-/** §2.5's mug lift / lowering wrist points (unchanged values; the lowering now travels). */
-export const MUG_LIFT_AT = [-7.95, 0.97, 9.15] as const;
-export const MUG_DOWN_AT = [-7.95, 0.75, 9.15] as const;
+/**
+ * §2.5's mug lift, RE-PLACED by ERRATA 12-04 03:39 ("the mug sip target is re-placed within reach,
+ * ≤ 0.50 m from shoulderL, so IK does not clamp").
+ *
+ * These are no longer wrist points: they are where the `handL.mug` SOCKET goes (`rig.ts`
+ * `SOCKET`, hand-local (0, −0.09, +0.022)), carried by `ik.ts` `solveArmToGrip` with the hand held
+ * at the world orientation `mugGripQuat()` so a mug on that socket stays upright all the way.
+ *
+ * `MUG_DOWN_AT` is a handle on the desk: y = desk top 0.75 + 0.55 × the mug's 0.095 (`kit/desk.ts`'s
+ * own handle height), 0.49 m out from her turned left shoulder (−8.2193, 0.9865, 8.4888 for every
+ * T ≥ 14.85, measured) along the horizontal line to the mug's handle. `MUG_LIFT_AT` is §2.5's
+ * 22 cm straight above it, which is 0.491 m from that shoulder. §2.5's own points — the mug's
+ * centre (−7.95, 0.75, 9.15) and 22 cm over it — are 0.738 m and 0.765 m from it against 0.52 m of
+ * arm: she cannot reach the mug where `kit/desk.ts` stands it, so the pick-up is only coherent if
+ * the mug stands with its handle on `MUG_DOWN_AT` (reported for a ruling; `desk.ts`'s mug is kitA's).
+ */
+export const MUG_DOWN_AT = [-7.996, 0.802, 8.925] as const;
+export const MUG_LIFT_AT = [MUG_DOWN_AT[0], MUG_DOWN_AT[1] + 0.22, MUG_DOWN_AT[2]] as const;
+
+/** The yaw of the carrying hand about world Y, degrees: her fingers lie along shoulder → handle. */
+export const MUG_GRIP_YAW_DEG = 27;
+
+/**
+ * The carrying hand's WORLD orientation: fingers (hand −Y) level along the grip yaw, palm normal
+ * (hand +Z) level and medial — toward the mug's body — and hand +X straight up, which for `handL`
+ * is the thumb side. Constant through the lift and the lowering.
+ */
+export function mugGripQuat(out = new THREE.Quaternion()): THREE.Quaternion {
+  const a = THREE.MathUtils.degToRad(MUG_GRIP_YAW_DEG);
+  const f = new THREE.Vector3(Math.sin(a), 0, Math.cos(a));        // fingers
+  const n = new THREE.Vector3(-Math.cos(a), 0, Math.sin(a));       // palm normal
+  return out.setFromRotationMatrix(new THREE.Matrix4().makeBasis(new THREE.Vector3(0, 1, 0), f.negate(), n));
+}
 
 /**
  * An IK move that eases IN from the held resting arm (`setRestHand`) instead of snapping to its
  * solve: `buildPaper` slerps the arm's local rotations from the held pose to the solve on a
  * smoothstep over the move. ERRATA 23:37: the mug lift jumped the left wrist 297.8 mm in one
  * frame at 38.0 (and the lowering 149.5 mm at 42.0, a constant target 22 cm under the last).
+ *
+ * `grip` (fig5): the track's target is a hand-local point's, with the hand held at a world
+ * orientation (`ik.ts` `solveArmToGrip`), instead of the pen tip's on the writing wrist.
  */
-export type EasedIKTrack = IKTrack & { readonly easeFromRest?: boolean };
+export type EasedIKTrack = IKTrack & {
+  readonly easeFromRest?: boolean;
+  readonly grip?: { readonly local: readonly [number, number, number]; readonly quat: THREE.Quaternion; readonly minElbowY?: number };
+};
 
 const smooth01 = (x: number): number => THREE.MathUtils.smoothstep(x, 0, 1);
+
+/**
+ * §2.5's "Pen to rest: lifts 6 cm and lays it down": the hand turns about the FOREARM's X (a
+ * move's Euler is in the parent's frame). fig5: with the writing wrist rolled thumb-up
+ * (`rig.ts` `WRIST_ROLL_DEG`) the direction that lifts the nib off the paper is −X; +12 drove
+ * it 20 mm INTO the pad (measured, zz probe at T 13.2).
+ */
+export const PEN_REST_X = -12;
+
+/** The Caller's head X while she writes and after her turn, RELATIVE to rest (ERRATA 03:35). */
+const HEAD_WRITE = CALLER_HEAD_WRITE_X - CALLER_HEAD_REST_X;
+const HEAD_ROAD = CALLER_HEAD_ROAD_X - CALLER_HEAD_REST_X;
 
 export function callerMoves(padMatrix: THREE.Matrix4): Move[] {
   const lines = padLines();
@@ -272,17 +322,21 @@ export function callerMoves(padMatrix: THREE.Matrix4): Move[] {
   // At exactly 7.4 the write is the latest-started move but `penTrack` still reports the
   // hover there (its parked branch is T ≤ 7.4): one frame 45 mm up. The write starts on the nib.
   const write = { ...track, target: (t: number) => (t <= t0 ? nib.clone() : track.target(t)) };
+  // fig5: the socket the mug rides, and the elbow kept over the desk top (0.75 + forearm r 0.038).
+  const grip = { local: SOCKET['handL.mug'].at, quat: mugGripQuat(), minElbowY: 0.75 + CALLER_RINGS.forearmL[0] };
   const lift: EasedIKTrack = {
     chain: 'armL',
     pole: [0.30, -0.40, 0.10],
     target: () => new THREE.Vector3(...MUG_LIFT_AT),
     easeFromRest: true,
+    grip,
   };
-  const lower: IKTrack = {
+  const lower: EasedIKTrack = {
     chain: 'armL',
     pole: [0.30, -0.40, 0.10],
     target: (t) => new THREE.Vector3(...MUG_LIFT_AT)
       .lerp(new THREE.Vector3(...MUG_DOWN_AT), smooth01((t - 42.0) / (45.2 - 42.0))),
+    grip,
   };
 
   return [
@@ -292,7 +346,7 @@ export function callerMoves(padMatrix: THREE.Matrix4): Move[] {
       id: 'caller.headLead',
       t0: 6.3,
       t1: 8.2,
-      bones: { head: { from: E(0), to: E(10) }, neck: { from: E(0), to: E(4) } },
+      bones: { head: { from: E(0), to: E(HEAD_WRITE) }, neck: { from: E(0), to: E(4) } },
     },
     // §2.5: "Torso: spine X +8 → +11 at 7.4–9.7". Rest spine X is +8 plus the reach fix, and
     // the move itself is §2.5's literal 3° on top of whatever the rest is.
@@ -301,7 +355,7 @@ export function callerMoves(padMatrix: THREE.Matrix4): Move[] {
     { id: 'caller.land', t0: t0 - PEN_LAND_S, t1: t0, ik: land },
     { id: 'caller.write', t0, t1: sched.end, ik: write },
     // §2.5: "12.1 → 13.18 | handR | Pen to rest: lifts 6 cm and lays it down (D 1.08)".
-    { id: 'caller.penRest', t0: 12.1, t1: 12.1 + travelTime(6), bones: { handR: { from: E(0), to: E(12) } } },
+    { id: 'caller.penRest', t0: 12.1, t1: 12.1 + travelTime(6), bones: { handR: { from: E(0), to: E(PEN_REST_X) } } },
     // §2.5: "12.6 → 14.5 | chest, head | World yaw 0 → +48 (chest Y 0 → +18 leads; head Y
     // 0 → +30 trails +0.35 s); head X +24 → +4". Rest chest Y 0, head X +14.
     { id: 'caller.turn.chest', t0: 12.6, t1: 14.5, bones: { chest: { from: E(0, 0), to: E(0, 18) } } },
@@ -309,7 +363,7 @@ export function callerMoves(padMatrix: THREE.Matrix4): Move[] {
       id: 'caller.turn.head',
       t0: 12.6 + HEAD_OFFSET,
       t1: 14.5 + HEAD_OFFSET,
-      bones: { head: { from: E(10, 0), to: E(-10, 30) } },
+      bones: { head: { from: E(HEAD_WRITE, 0), to: E(HEAD_ROAD, 30) } },
     },
     // §2.5: "38.0 → 41.2 | handL (IK), forearmL | Mug lift 22 cm (D 3.16) … lowering
     // 42.0 → 45.2 | P1". The duration is the law's: travelTime(22) = 3.16, so it ends at

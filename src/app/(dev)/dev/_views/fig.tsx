@@ -24,6 +24,19 @@
  *   ?drift=1                   turn §2.4 rule 7's head drift ON even under `?shot` — the
  *                              POSITIVE CONTROL for the drift measurement, nothing else.
  *   ?grid=1                    draw a 1 cm reference grid on the pad plane.
+ *   ?ids=1                     fig5's PART MASK: every figure part drawn flat in its own colour
+ *                              (R = 16 + 8·part, G = 16 + 8·dominant bone, B = 255 Caller / 247
+ *                              Auditor, see `ID_PARTS` and `rig.ts` `ALL_BONES`), no antialias,
+ *                              no outline, no scaffolding, black behind. Pixel-aligned with the
+ *                              same key's stage frame, so ERRATA 12-04 03:35 / 03:36 / 03:42's
+ *                              "px of the head silhouette", "barrel px", "band px" are counted
+ *                              against real masks instead of hand-drawn boxes.
+ *   ?hide=band,pen             with `?ids=1`: leave the named parts out of the mask. Two masks,
+ *                              one with a part and one without, give what that part covers and
+ *                              what is BEHIND it — "band px outside the union of the hair and
+ *                              cup silhouettes" is the first mask's band px that are black in
+ *                              the second. Without `?ids`, it hides a DRAWN object instead
+ *                              (`score`, `edges`, `body.silhouette`): the control for a layer.
  *
  * WHY THIS HARNESS AND NOT `/dev/stage?world=…`. `/dev/stage`'s worlds are owned by `kitA`,
  * `kitB` and `road`, none of which build a figure (rule 2 forbids me their files), and the
@@ -57,8 +70,15 @@ import { AUDITOR, CALLER } from '@/stage/figure/cast';
 import { auditorMoves, callerMoves } from '@/stage/figure/moves';
 import { padLines, padToWorld, penTrack } from '@/stage/figure/pen';
 import { PEN, PEN_AXIS } from '@/stage/figure/accessories';
+import { ALL_BONES } from '@/stage/figure/rig';
 
 type Who = 'caller' | 'auditor';
+
+/** `?ids=1`: the part order of the mask's red channel. A part not listed here is index 31. */
+export const ID_PARTS = [
+  'torso', 'armL', 'armR', 'legL', 'legR', 'thumbL', 'thumbR',
+  'hair', 'cupL', 'cupR', 'band', 'pen', 'penClip', 'visor', 'nose', 'garterL', 'garterR', 'pencil',
+] as const;
 
 /** §1.6's one sun drift segment, as `_worlds/kitA.ts` reads it out of DESIGN. */
 const DRIFT = { t0: 2.4, t1: 34.0, az0: -18.0, az1: -137.0, el0: 10.0, el1: 37.0 } as const;
@@ -100,6 +120,9 @@ interface FigQuery {
   park: boolean;
   drift: boolean;
   grid: boolean;
+  ids: boolean;
+  /** `?hide=band,pen`: parts left out of the `?ids=1` mask (an unoccluded silhouette). */
+  hide: string[];
 }
 
 function readQuery(): FigQuery {
@@ -117,6 +140,8 @@ function readQuery(): FigQuery {
     park: q.get('park') === '1',
     drift: q.get('drift') === '1',
     grid: q.get('grid') === '1',
+    ids: q.get('ids') === '1',
+    hide: (q.get('hide') ?? '').split(',').filter(Boolean),
   };
 }
 
@@ -198,7 +223,7 @@ export default function FigView() {
 
     // ---- renderer -------------------------------------------------------
     const dpr = Math.min(window.devicePixelRatio || 1, 3);
-    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false });
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: !q.ids, alpha: false });
     renderer.setPixelRatio(dpr);
     const size = () => ({ w: window.innerWidth, h: window.innerHeight });
     let { w, h } = size();
@@ -341,6 +366,77 @@ export default function FigView() {
 
     let T = q.T;
     apply(T);
+
+    /**
+     * `?ids=1`. The authoring parts (`buildPaper.ts`: still in the graph, on `PARTS_LAYER`) are
+     * the mask: each becomes a non-indexed copy of itself with ONE flat colour per triangle (its
+     * first vertex's dominant bone), drawn unlit and unconverted; everything else is hidden.
+     */
+    const idDisposables: Array<{ dispose(): void }> = [];
+    const enterIds = () => {
+      renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
+      renderer.toneMapping = THREE.NoToneMapping;
+      renderer.shadowMap.enabled = false;
+      renderer.setClearColor(0x000000, 1);
+      for (const s of scaffold) s.visible = false;
+      if (grid) grid.visible = false;
+      const idMat = new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false, fog: false });
+      idDisposables.push(idMat);
+      for (const [who, f] of figures) {
+        const prefix = `${f.spec.id}.`;
+        f.root.traverse((o) => {
+          const mesh = o as THREE.Mesh;
+          if (!mesh.isMesh && !(o as THREE.Line).isLine) return;
+          const part = o.name.startsWith(prefix) ? o.name.slice(prefix.length) : o.name;
+          const isPart = mesh.isMesh && !part.includes('.') && part !== 'body'
+            && !(mesh.material as THREE.ShaderMaterial | undefined)?.uniforms?.uWidthPx
+            && mesh.geometry.getAttribute('position') !== undefined
+            && !(mesh.geometry as THREE.BufferGeometry & { isLineSegmentsGeometry?: boolean }).isLineSegmentsGeometry;
+          if (!isPart || q.hide.includes(part)) { o.visible = false; return; }
+          const pi = (ID_PARTS as readonly string[]).indexOf(part);
+          const g = mesh.geometry.index ? mesh.geometry.toNonIndexed() : mesh.geometry.clone();
+          g.clearGroups();
+          const n = g.getAttribute('position').count;
+          const col = new Uint8Array(n * 3);
+          const si = g.getAttribute('skinIndex'); const sw = g.getAttribute('skinWeight');
+          const sk = (mesh as THREE.SkinnedMesh).skeleton;
+          for (let t = 0; t < n; t += 3) {
+            let bi = 0;
+            if (si && sw && sk) {
+              let best = -1;
+              for (let k = 0; k < 4; k += 1) {
+                const wgt = sw.getComponent(t, k);
+                if (wgt > best) { best = wgt; bi = si.getComponent(t, k); }
+              }
+              const bn = sk.bones[bi]?.name ?? '';
+              bi = Math.max(0, (ALL_BONES as string[]).indexOf(bn.startsWith(prefix) ? bn.slice(prefix.length) : bn));
+            }
+            for (let k = 0; k < 3; k += 1) {
+              col[(t + k) * 3] = 16 + 8 * (pi < 0 ? 31 : pi);
+              col[(t + k) * 3 + 1] = 16 + 8 * bi;
+              col[(t + k) * 3 + 2] = who === 'caller' ? 255 : 247;
+            }
+          }
+          g.setAttribute('color', new THREE.BufferAttribute(col, 3, true));
+          idDisposables.push(g);
+          mesh.geometry = g;
+          mesh.material = idMat;
+          mesh.layers.set(0);
+          mesh.visible = true;
+        });
+      }
+    };
+    if (q.ids) enterIds();
+    else if (q.hide.length > 0) {
+      // Outside the mask, `?hide=` takes a DRAWN object out of the frame: `score`, `edges`,
+      // `body`, `body.silhouette`. A frame with and one without is a layer's positive control.
+      for (const [, f] of figures) {
+        for (const h of q.hide) {
+          const o = f.root.getObjectByName(`${f.spec.id}.${h}`);
+          if (o) o.visible = false;
+        }
+      }
+    }
 
     // ---- the probe ------------------------------------------------------
     const v = new THREE.Vector3();
@@ -568,6 +664,7 @@ export default function FigView() {
       delete window.__rcptFig;
       for (const [, f] of figures) f.dispose();
       for (const s of scaffold) s.geometry.dispose();
+      for (const d of idDisposables) d.dispose();
       grid?.geometry.dispose();
       renderer.dispose();
       scene.clear();
