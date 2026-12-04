@@ -83,6 +83,36 @@ export function refinementAt(chapter: ChapterId, p: number, T: number): Refineme
 }
 
 // ---------------------------------------------------------------------------
+// ERRATA 2026-12-03 21:17 — the move-1a LOOK WAYPOINT
+// ---------------------------------------------------------------------------
+
+/**
+ * "Move 1a: an intermediate look waypoint so the print station (road T ≈ 2.4) enters the
+ * frame by V 1.8 and the blank hanging face covers ≤ 40 % of the frame at V 2.0."
+ *
+ * The waypoint displaces the lookAt by `W · sin²(π t)` (t the move's remapped progress, so it
+ * is 0 with zero slope at both keys) and the camera WITH it: `cameraAt` builds pos from the
+ * look, the slerped offset and the log distance, so moving the look moves pos by the same
+ * vector and leaves the orientation and the distance — and therefore §3.0's audit, which reads
+ * only those two — exactly as they were. Solved by `cam3` ($SCR/cam3/wp1a.mjs, wp1b.mjs) as the
+ * smallest W on a 0.25 m grid that holds BOTH at all four desktop artboards with margin: the
+ * station at V 1.8 sits 0.119 of the frame inside its nearest edge (it was 0.152 BELOW the
+ * bottom edge) and the face covers 34.8 % of the frame at V 2.0 (it was 51.7 %), the camera
+ * never below the 1.40 m it holds at K1. Mobile's 1a is not part of the ruling and has none.
+ */
+export const LOOK_WAYPOINTS: Partial<Record<Mode, Partial<Record<ChapterId, readonly [number, number, number]>>>> = {
+  desktop: { '1a': [-0.25, -2.5, 0.5] },
+};
+
+/** The waypoint's displacement on `chapter` at remapped progress `t` (zero off its moves). */
+export function lookWaypointAt(mode: Mode, chapter: ChapterId, t: number): [number, number, number] {
+  const W = LOOK_WAYPOINTS[mode]?.[chapter];
+  if (!W) return [0, 0, 0];
+  const b = Math.sin(Math.PI * clamp01(t)) ** 2;
+  return [W[0] * b, W[1] * b, W[2] * b];
+}
+
+// ---------------------------------------------------------------------------
 // DESIGN §3.1 — Aspect adaptation, as a LENS (ERRATA 2026-12-03 18:12)
 // ---------------------------------------------------------------------------
 
@@ -272,6 +302,13 @@ export const createCameraRig: CreateCameraRig = (ladder) => {
     baseKey = keyAt(ladder, V);
     inCut = Boolean(ch.cut);
     const refine = ch.cut || ch.from ? NO_REFINEMENT : refinementAt(s.chapter, s.p, s.T);
+    if (ch.from && !ch.cut && ch.to) {
+      const w = lookWaypointAt(s.mode, s.chapter, remapMove(s.p, ch.v1 - ch.v0));
+      if (w[0] !== 0 || w[1] !== 0 || w[2] !== 0) {
+        applyPose({ ...pose, pos: [pose.pos[0] + w[0], pose.pos[1] + w[1], pose.pos[2] + w[2]] }, KEYS[baseKey].far, refine, lensAt(V));
+        return;
+      }
+    }
     applyPose(pose, KEYS[baseKey].far, refine, lensAt(V));
   }
 

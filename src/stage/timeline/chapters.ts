@@ -24,13 +24,17 @@
  *   board     rises T 21.0 -> 22.2 (12 % overshoot), digits lock at 24.6, folds flat 27.0 -> 27.6
  *   plumb     drops T 24.8 -> 25.6
  *   entry     prints T 25.6 -> 26.2
- *   ribbons   rise T 27.2 -> 28.0; candle 31 snaps the target at T 31.3
+ *   ribbons   rise T 27.2 -> 28.0; candle 31 BREAKS the target at T 31.3, and the whole snap
+ *             (a 0.1 s hiWorld flash, then each half recoils to its own pole on EASE.slam and
+ *             hangs there) runs T 31.3 -> 31.9 (ERRATA 2026-12-03 21:21; the flash and the
+ *             recoil are `finishTapes`'s, inside `setSnap(k)` — this file only drives k)
  *   candles   pop from T 28.4, 0.0854 path-s stagger (ERRATA 12-03 18:22), 40 of them
  *   outcome   `uOutcomeInk` 0 -> 1 over T 28.4 -> 29.4 on the candles, the finish tapes AND
  *             the older roads (§4.8 "First green"), so the crane at T 37.2 finds them on
  *   ticks     tick i labels candle 5i and fades in over THAT candle's pop (§1.4 "Each tick
  *             reveals with its own candle"): tick 0 T 28.4 -> 28.65 … tick 7 T 31.389 -> 31.639
- *   result    prints T 31.5 -> 32.1
+ *   result    prints T 32.7 -> 33.3, behind feed cut `5c`'s shut window, so it is first seen at K6
+ *             (ERRATA 2026-12-03 21:17, cam3's decision; it was T 31.5 -> 32.1 inside B4's hold)
  */
 import { gsap } from 'gsap';
 import { STAGGER } from '@/design/tokens';
@@ -55,6 +59,34 @@ export const CANDLE_STAGGER = STAGGER.candle;
 /** §4.8: "each scales y from its low over 0.25 path-s". Must equal `kit/candles.ts` POP_DUR. */
 export const CANDLE_POP_DUR = 0.25;
 export const CANDLE_31_T = 31.3;
+/**
+ * ERRATA 2026-12-03 21:21: "the whole snap is 0.6 s (chapters.ts CANDLE_31_T → +0.6)". The
+ * target ribbon BREAKS at candle 31 and its halves recoil to their poles and hang; the 0.1 s
+ * hiWorld flash and the EASE.slam recoil live inside `finishTapes.setSnap(k)` (kitB), so `k`
+ * is driven LINEARLY here and the ease is not applied twice. It was 0.4 until this ruling,
+ * while kitB's harness and DESIGN §4.8 both ran 0.6. Ends T 31.9, inside B4's hold (≤ 32.4).
+ */
+export const SNAP_DUR = 0.6;
+/**
+ * §1.4 / BUILD-PLAN's kitB row: the ENTRY line prints T 25.6 → 26.2, inside B3's hold and
+ * after the plumb lands (25.6). This file's own header said so while the tween ran 25.4 → 26.3
+ * (core2's art director caught the disagreement; the kitA harness already ran 25.6 → 26.2).
+ */
+export const ENTRY_T0 = 25.6;
+export const ENTRY_T1 = 26.2;
+/**
+ * ERRATA 2026-12-03 21:17, K4: "the result block is inside the hole or the result print leaves
+ * 4b and is first seen at K6 (cam decides and records)". `cam3` DECIDED: it leaves 4b. From
+ * the re-solved K4 (pos.y 42.2, pitch −8.97°) the result block (z 78–83) reads fx .9295 →
+ * 1.028 at 1440×900 — across the hole's right edge — and forcing it inside costs the chart's
+ * anchors (.0308 of ±.02) with the block tangent to the edge at 1.0000 ($SCR/cam3, K4 solves).
+ * So the 3D print runs inside feed cut `5c` (T 32.4 → 33.6, both modes), where the window is
+ * shut, and K5 / M5 face −z away from it: the first frame that holds it is K6's aerial. It ran
+ * T 31.5 → 32.1. The DOM scorer's slip (src/intro/ScorerSlip.tsx, DESIGN §4.10's p 0.79) is a
+ * separate element and is not moved here.
+ */
+export const RESULT_T0 = 32.7;
+export const RESULT_T1 = 33.3;
 /** The last candle's pop ends here, and so must the tween that drives `setPopped`. */
 export const CANDLE_END_T = CANDLE_T0 + CANDLE_STAGGER * (CANDLE_COUNT - 1) + CANDLE_POP_DUR;
 
@@ -197,8 +229,8 @@ export const buildWorldTimeline: BuildWorldTimeline = (world: World, ladder: Lad
     ramp('blocks', 'setReveal', t0, t1, (k) => call(part('blocks'), 'setReveal', block, k));
   ramp('blocks', 'setImprint', 18.9, 19.4, (k) => call(part('blocks'), 'setImprint', 1 - k));
   reveal('imprint', 18.9, 19.4);
-  reveal('entry', 25.4, 26.3);
-  reveal('result', 31.5, 32.1);
+  reveal('entry', ENTRY_T0, ENTRY_T1);
+  reveal('result', RESULT_T0, RESULT_T1);
   // The ticks are PER TICK: `setReveal('ticks', k, i)`. One unindexed ramp here used to write
   // index 0 only (`i` defaults to 0), so ticks 1–7 never printed and the K6 aerial was missing
   // seven of its eight time labels.
@@ -217,7 +249,7 @@ export const buildWorldTimeline: BuildWorldTimeline = (world: World, ladder: Lad
 
   // ---- finish ribbons: rise behind the cut, target snaps with candle 31 ---
   ramp('finishTapes', 'setRaise', 27.2, 28.0, (k) => call(part('finishTapes'), 'setRaise', k));
-  ramp('finishTapes', 'setSnap', CANDLE_31_T, CANDLE_31_T + 0.4, (k) => call(part('finishTapes'), 'setSnap', k));
+  ramp('finishTapes', 'setSnap', CANDLE_31_T, CANDLE_31_T + SNAP_DUR, (k) => call(part('finishTapes'), 'setSnap', k));
 
   // ---- candles: 40 pops on the STAGGER.candle stagger, then the outcome inks --
   {
