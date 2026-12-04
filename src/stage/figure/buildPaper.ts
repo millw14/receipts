@@ -240,6 +240,46 @@ export function tubeBlendAt(
   return { b2, w2 };
 }
 
+
+/**
+ * fig6, ERRATA 12-04 18:10 ("removes the hooked cuff tab at K1 (drop or flatten the cuff score ring
+ * on the left wrist)"). The share of the resting left hand's palm-down roll that the FOREARM
+ * carries (`pronateInForearm`); the hand keeps the rest.
+ *
+ * THE TAB WAS NOT THE RING. Dropping the 92 % ring (the Caller's score count 180 → 156, confirmed
+ * live) left the tab exactly where it was in the K1 T 9.5 crop at dpr 2; on the `?ids=1` mask it is
+ * ARM px whose dominant bone is the HAND, standing in a loop over the mitten's back. fig4's
+ * `rollPalmDown` turns the mitten palm-down by a twist about the hand's own length — −139.4° at
+ * T 9.5 (−141.8° at T 0), all of it at the wrist — and a linear-blend skin cannot twist a ring that
+ * far: the 50/50 wrist ring shrinks to cos(139.4°/2) = 0.35 of itself and the cuff band folds over
+ * the pinch, which K1, looking down the forearm, sees end-on as a hooked tab.
+ *
+ * Anatomy pronates in the forearm, so half of that twist goes there: each of the elbow and wrist
+ * rings then turns ~70° (shrink 0.82). The hand's WORLD pose is identical (palm 6.3° off down,
+ * flex 5.3°, the wrist on (−8.25, 0.784, 8.96) — every 23:34 grade unchanged), the forearm turns
+ * about its own axis through the wrist, so no joint moves. Rendered at K1 T 9.5, dpr 2: k 0 the
+ * hook; k 0.5 a clean cuff; k 1 a clean cuff and a 139° crease at the elbow. With the twist out of
+ * the wrist the ring is a flat line round the cuff again, so it stays: §2.3's "both arms".
+ */
+export const PRONATE_K = 0.5;
+
+/**
+ * Move `k` of the hand's twist about its own long axis (local Y) onto the forearm's, keeping the
+ * hand's WORLD orientation exactly: forearm ← forearm · Ry(kθ), hand ← Ry(−kθ) · hand. The forearm
+ * turns about its own axis, which runs through the wrist, so no joint moves.
+ */
+export function pronateInForearm(rig: Rig, side: 'L' | 'R', k: number): number {
+  const hand = rig.bones[side === 'L' ? 'handL' : 'handR'];
+  const fore = rig.bones[side === 'L' ? 'forearmL' : 'forearmR'];
+  const q = hand.quaternion;
+  const theta = 2 * Math.atan2(q.y, q.w);              // the twist part of a swing-twist about Y
+  const r = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), k * theta);
+  fore.quaternion.multiply(r);
+  hand.quaternion.premultiply(r.invert());
+  fore.updateWorldMatrix(false, true);
+  return THREE.MathUtils.radToDeg(theta);
+}
+
 /**
  * §2.3's score-line table, with §2.3's own segment counts. Head lines are authored in
  * `headCentre`'s frame (see `accessories.ts`), so they ride the meshes they draw on. Rings on
@@ -255,7 +295,8 @@ function scorePoints(rig: Rig, spec: FigureSpec, headCentre: THREE.Object3D): Sk
   if (spec.id === 'caller') {
     // "Collar ring at chest 85 % (r 0.176)" — 24.
     pts.push(...ringPoints(rig, 'chest', 0.85, 0.176, 24, 1, 'hex', on('chest', 0.85)));
-    // "cuff rings at forearm 92 %, both arms" — 24 each.
+    // "cuff rings at forearm 92 %, both arms" — 24 each. (fig6: the left one is NOT the hooked tab
+    // at K1 — see `PRONATE_K` — so both stay.)
     pts.push(...ringPoints(rig, 'forearmL', 0.92, r('forearmL', 0.92) * SCORE_PROUD, 24, 1, 'hex', on('forearmL', 0.92)));
     pts.push(...ringPoints(rig, 'forearmR', 0.92, r('forearmR', 0.92) * SCORE_PROUD, 24, 1, 'hex', on('forearmR', 0.92)));
     // ERRATA 23:32: "Score lines run on the fringe, on both window sides and on the hem." All
@@ -444,7 +485,7 @@ export function handLocalPoints(rig: Rig, meshes: readonly THREE.SkinnedMesh[], 
  * `HANDL_ELBOW_FLOOR`, and the anchor being HELD every frame (`setRestHand`) the way the
  * writing hand's floor is, so the lean cannot push the resting hand through the desk.
  *
- * ERRATA 23:34 RE-RULES IT to (−8.25, 0.784, 9.02): 5 cm inboard and 12 cm out along the desk,
+ * ERRATA 23:34 re-ruled it to (−8.25, 0.784, 9.02) (since superseded, below): 5 cm inboard and 12 cm out along the desk,
  * so the elbow stops winging out past her shoulder at K1. The elbow floor, the palm-down roll
  * and the flex onto the desk are unchanged; `figure.test.ts` grades elbow-outboard, palm, floor
  * and the mug against this point and against fig3's (`HANDL_REST_TARGET_FIG3`).
@@ -459,9 +500,17 @@ export function handLocalPoints(rig: Rig, meshes: readonly THREE.SkinnedMesh[], 
  * leaves the elbow 162° (not locked), the wrist error 0 at every T the hand rests, and 23:34's
  * own grade — the elbow ≤ 0.08 m outboard of the shoulder — at 0.070 (z 8.93 bends the arm
  * further and wings the elbow to 0.099: measured, `figure.test.ts`).
+ *
+ * ERRATA 12-04 18:10 RULES IT: the rest is (−8.25, 0.784, 8.96). This constant, these comments
+ * and `figure.test.ts`'s rest block all say so; 23:34's 9.02 is history, kept only as a control
+ * (`HANDL_REST_TARGET_2334`). (`kit/desk.ts`'s own `HANDL_REST`, (−8.2, 0.77, 8.92), which aims
+ * the mug's handle, is kitA's and is not this point.)
  */
 export const HANDL_REST_TARGET = new THREE.Vector3(-8.25, 0.75 + CALLER_RINGS.handL[1], 8.96);
-/** ERRATA 23:34's ruled point, kept as the control of fig5's re-placement (see below). */
+/**
+ * ERRATA 23:34's point, (−8.25, 0.784, 9.02): SUPERSEDED — 12-04 18:10 rules 8.96
+ * (`HANDL_REST_TARGET`). Kept as the control of fig5's re-placement (see above).
+ */
 export const HANDL_REST_TARGET_2334 = new THREE.Vector3(-8.25, 0.75 + CALLER_RINGS.handL[1], 9.02);
 /** fig3's target, (−8.20, 0.784, 8.90): kept as the positive control of ERRATA 23:34's grade. */
 export const HANDL_REST_TARGET_FIG3 = new THREE.Vector3(-8.20, 0.75 + CALLER_RINGS.handL[1], 8.90);
@@ -823,6 +872,7 @@ export const createFigure: CreateFigure = (spec: FigureSpec, m: Mats): Figure =>
     // fig4: and lay the mitten palm-down on the desk instead of on its edge (`rollPalmDown`),
     // its lowest point on the desk top rather than 19 mm over it (`flexToFloor`).
     rollPalmDown(rig, 'L');
+    pronateInForearm(rig, 'L', PRONATE_K);
     restFlexDeg = flexToFloor(rig, 'L', handPointsL, HANDL_DESK_Y);
     restPalmDeg = palmFromDownDeg(rig, 'L');
     root.updateMatrixWorld(true);
