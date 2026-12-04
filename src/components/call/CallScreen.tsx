@@ -8,6 +8,7 @@ import { fromCall } from "@/components/receipt/model";
 import { Printer } from "@/components/receipt/Printer";
 import { Receipt } from "@/components/receipt/Receipt";
 import { ErrorVoid } from "@/components/ui/ErrorVoid";
+import { couldntLoad } from "@/components/ui/errorCopy";
 import { Glyph } from "@/components/ui/Glyph";
 import { SectionHead } from "@/components/ui/SectionHead";
 import { DotoNum } from "@/design/DotoNum";
@@ -22,12 +23,16 @@ import type { CallView } from "@/lib/types";
 import { CallChart, CallChartTable } from "./CallChart";
 import { CallLoading } from "./CallLoading";
 import { Duration, NumText, Price, dotoEm, durationEm } from "./NumText";
+import { callImagePath, isCallId } from "./shareImage";
 import { TakePanel } from "./TakePanel";
 import { VerifyPanel } from "./VerifyPanel";
 import { s } from "./styles";
 
 /** Receipt ids this tab has already printed: the Printer feeds once per id, on first view (§8.2). */
 const printedIds = new Set<string>();
+
+/** The API's words for "there is no such receipt": 404, and 400 for a malformed id (ERRATA 2026-12-04 05:34). */
+const NO_SUCH = /not.?found|404|invalid call id/i;
 
 function statusWord(c: CallView, left: number | null) {
   switch (c.status) {
@@ -75,7 +80,7 @@ function ShareRow({ call, className = "" }: { call: CallView; className?: string
       <PaperLink href={xIntent(shareText(call), url)} external>
         Post on X
       </PaperLink>
-      <PaperLink href={`/c/${call.id}/opengraph-image`} external>
+      <PaperLink href={callImagePath(call.id)} external>
         Receipt image
       </PaperLink>
     </div>
@@ -107,6 +112,25 @@ function useWidth() {
     return () => ro.disconnect();
   }, [el]);
   return [ref, w] as const;
+}
+
+/**
+ * The receipt column's height, written to `--rcpt-col-h` on the column itself.
+ * call.css pins the column with it: by its top while it fits under the nav, by
+ * its BOTTOM edge once it is taller than the viewport, so the OUTCOME stamp,
+ * the barcode, the QR and the share row come up into view and stay there
+ * instead of sitting below the fold for the whole scroll. A style write, not
+ * React state: the page does not re-render when the receipt finishes printing.
+ */
+function usePinHeight() {
+  return useCallback((node: HTMLElement | null) => {
+    if (!node) return;
+    const write = () => node.style.setProperty("--rcpt-col-h", `${Math.ceil(node.offsetHeight)}px`);
+    write();
+    const ro = new ResizeObserver(write);
+    ro.observe(node);
+    return () => ro.disconnect();
+  }, []);
 }
 
 /**
@@ -216,18 +240,29 @@ function Figures({
 export function CallScreen({ id }: { id: string }) {
   const params = useSearchParams();
   const fresh = params.get("fresh") === "1";
-  const detail = useApi<CallDetail>(`call:${id}`, () => fetchCall(id), { refreshMs: 15_000, maxAgeMs: 2_000 });
+  const wellFormed = isCallId(id);
+  // The id the API has already said does not exist: it is not polled again. A
+  // missing receipt stays missing, and re-asking every 15 s logged a 404 each time.
+  const [goneId, setGoneId] = useState<string | null>(null);
+  const detail = useApi<CallDetail>(wellFormed ? `call:${id}` : null, () => fetchCall(id), {
+    refreshMs: goneId === id ? undefined : 15_000,
+    maxAgeMs: 2_000,
+  });
+  const failed = !!detail.error && !detail.data;
+  const noSuch = !wellFormed || (failed && NO_SUCH.test(detail.error?.message ?? ""));
+  if (noSuch && wellFormed && goneId !== id) setGoneId(id);
   const markets = useApi("markets", fetchMarkets, { refreshMs: 30_000 });
   const now = useNow(1000);
+  const pin = usePinHeight();
   const [firstView] = useState(() => !printedIds.has(id));
   const loaded = !!detail.data;
   useEffect(() => {
     if (loaded) printedIds.add(id);
   }, [id, loaded]);
 
-  if (detail.error && !detail.data) {
-    // a malformed id answers 400 'invalid call id': the same NO SUCH RECEIPT (ERRATA 2026-12-04 05:34)
-    const notFound = /not.?found|404|invalid call id/i.test(detail.error.message);
+  if (noSuch || failed) {
+    // a malformed id is the same NO SUCH RECEIPT as a missing one (ERRATA 2026-12-04 05:34)
+    const notFound = noSuch;
     return (
       <div className="shell py-16 lg:py-24">
         <div className="mb-10 flex items-center justify-between gap-4">
@@ -241,7 +276,7 @@ export function CallScreen({ id }: { id: string }) {
         {notFound ? (
           <ErrorVoid notFound message="No receipt with that number. Check the link, or browse the tape." />
         ) : (
-          <ErrorVoid message={`Couldn’t load this receipt. ${detail.error.message}`} onRetry={detail.refresh} />
+          <ErrorVoid message={couldntLoad("this receipt", detail.error?.message)} onRetry={detail.refresh} />
         )}
       </div>
     );
@@ -289,7 +324,7 @@ export function CallScreen({ id }: { id: string }) {
       <div className="grid grid-cols-1 gap-12 lg:grid-cols-12 lg:gap-10">
         {/* the receipt, fed from the printer slot */}
         <div className="min-w-0 lg:col-span-5">
-          <div className="lg:sticky lg:top-[84px]">
+          <div ref={pin} className={s.pin}>
             <Printer printKey={call.id} duration={print ? 2.2 : 0.001} delay={print ? 0.25 : 0}>
               <Receipt data={fromCall(call)} stampDelay={print ? 2.45 : null} />
             </Printer>
@@ -299,7 +334,7 @@ export function CallScreen({ id }: { id: string }) {
 
         {/* the story */}
         <div className="min-w-0 space-y-14 lg:col-span-7">
-          <header className="space-y-6">
+          <header className={`${s.lede} space-y-6`}>
             <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
               <StampMark label={long ? "Long" : "Short"} tone={long ? "long" : "short"} size="sm" seed={call.id} className={s.sideTag} />
               <span className="label">
@@ -308,8 +343,12 @@ export function CallScreen({ id }: { id: string }) {
               <span className="label">
                 <NumText text={`${fmtHorizon(call.horizonSecs)} horizon`} size={11} />
               </span>
+              {/* The share row again, in the first viewport: beside the receipt its own
+                  copy sits under a 1,200 px column, below the fold on a laptop. Two
+                  columns only; on one column the receipt's row is directly above. */}
+              {!fresh && <ShareRow call={call} className={s.ledeShare} />}
             </div>
-            <h1 className={s.market}>
+            <h1 className={s.ticker} style={{ ["--rc-n" as string]: call.market.length + 5 }}>
               <span className="sr-only">{long ? "Long" : "Short"} </span>
               {call.market}
               <span className={s.perp}>-PERP</span>
@@ -333,7 +372,7 @@ export function CallScreen({ id }: { id: string }) {
               </span>
             </Link>
             {call.note && (
-              <figure className={s.note}>
+              <figure className={s.quote}>
                 <figcaption className="label">Note</figcaption>
                 <blockquote className={s.noteText}>“{call.note}”</blockquote>
               </figure>

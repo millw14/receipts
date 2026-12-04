@@ -61,6 +61,20 @@ export const groupSeparator = (size: number): GroupSep => (size >= DOTO_COMMA_MI
 /** Both separators, for stripping a grouped string back to its digits. */
 const GROUP_RE = /[,\u2009]/g;
 
+/**
+ * Whether a price, a volume or a count groups its thousands: from 1,000 up, like
+ * `en-US` (`fmtPrice`, `fmtInt`), and decided on the value AS IT PRINTS. The
+ * callers used to test the raw value, so 999.995 at two decimals rounded up to
+ * four digits after the test had said "three": it printed `1000.00` where 1000
+ * prints `1,000.00`. Pass the result as `group`; `frac` is the same `frac` the
+ * number is split with.
+ */
+export function groupsFrom1000(value: number, frac: number): boolean {
+  if (!Number.isFinite(value)) return false;
+  const digits = Number.isFinite(frac) ? Math.max(0, Math.min(FRAC_MAX, Math.round(frac))) : 0;
+  return Math.abs(Number(value.toFixed(digits))) >= 1000;
+}
+
 const DEV = process.env.NODE_ENV !== "production";
 
 /** §7.13's default whole-part dash count, so `frac={2}` alone gives `———.——`. */

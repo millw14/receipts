@@ -62,3 +62,14 @@ export function liftOver(rects: Iterable<{ top: number; bottom: number }>, vh: n
   }
   return Math.ceil(lift);
 }
+
+/**
+ * Whether a change of rise glides. Only the way DOWN to rest does. Up is a
+ * jump: the bar the note must clear is already painted, and a 0.35 s glide
+ * carried the note across it (it covered the Stamp button for about six frames
+ * at 390). A note following a bar that is scrolling never glides either, or it
+ * would trail the edge it stands on. `from` is -1 before the first placement.
+ */
+export function glides(from: number, to: number): boolean {
+  return from > 0 && to === 0;
+}

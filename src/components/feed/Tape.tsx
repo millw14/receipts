@@ -3,6 +3,7 @@
 import { useState, type CSSProperties } from "react";
 import { EmptyReceipt } from "@/components/ui/EmptyReceipt";
 import { ErrorVoid } from "@/components/ui/ErrorVoid";
+import { couldntLoad } from "@/components/ui/errorCopy";
 import { LoadingSlot } from "@/components/ui/LoadingSlot";
 import { SectionHead } from "@/components/ui/SectionHead";
 import { Glyph as Icon } from "@/design/glyphs/Glyph";
@@ -61,7 +62,7 @@ export function Tape({ idx = "{T}", caller, title = "The tape" }: { idx?: string
   if (error && !data) {
     body = (
       <div className="feed-state">
-        <ErrorVoid message={`Couldn't load the tape: ${error.message}`} onRetry={() => void refresh()} />
+        <ErrorVoid message={couldntLoad("the tape", error.message)} onRetry={() => void refresh()} />
       </div>
     );
   } else if (loading) {

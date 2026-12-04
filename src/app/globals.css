@@ -542,8 +542,8 @@
 
   /* The field: a `--r-paper-lo` well, 1.5 px ink border, 2 px radius, the value
      in Martian at `--r-fs-field`. Focus lifts it to paper-hi under the ink
-     focus ring; invalid takes violet ink and a ✕ mark, never red (ERRATA
-     2026-12-04 05:33). */
+     focus ring; invalid takes violet ink, never red, and the ✕ stands on its
+     message line (ERRATA 2026-12-04 05:33). */
   .field {
     width: 100%;
     height: 48px;
@@ -566,7 +566,7 @@
     opacity: 1;
   }
   /* Hover and focus change the well's COLOUR only (`background-color`, not the
-     shorthand), so the invalid ✕ below — a background image — survives both. */
+     shorthand). */
   .field:hover {
     background-color: color-mix(in srgb, var(--r-paper-lo) 60%, var(--r-paper-hi));
   }
@@ -584,22 +584,22 @@
   /* Invalid (ERRATA 2026-12-04 05:33): violet ink and a ✕ mark, never red. A
      typo is a state, not an outcome, and red on a trading surface reads as a
      loss; red and green stay outcome/direction only. This is the ONE rule — no
-     lane re-inks it. The ✕ is two 1.5 px strokes of `--r-violet` drawn as
-     gradients in the well's trailing gutter (an <input> has no pseudo-element
-     to hang a glyph on), sized off the value's type, and the value's padding
-     keeps typed digits clear of it. The message under the field carries the
-     words; the mark and the border carry the state without relying on hue. */
+     lane re-inks it.
+
+     The ✕ is NOT in the well. It was drawn in the trailing gutter, vertically
+     centred, 14 px — exactly where and how a clear button lives, and a mark
+     that looks like a control gets clicked. It stands at the head of the
+     message line under the field instead (NewCallForm's `Msg`, TakePanel's
+     notice: the ballpoint `cross` glyph), where it reads as the proofreader's
+     mark it is. The well keeps the violet border and the 6 % violet wash; the
+     border is doubled to 2.5 px by an inset line, so the state is carried by
+     weight as well as by hue. */
   .field[aria-invalid="true"] {
-    --field-x: max(12px, 0.5em);
-    --field-x-ink: transparent calc(50% - 1.3px), var(--r-violet) calc(50% - 0.75px),
-      var(--r-violet) calc(50% + 0.75px), transparent calc(50% + 1.3px);
     border-color: var(--r-violet);
-    padding-inline-end: calc(14px + var(--field-x) + 10px);
     background-color: color-mix(in srgb, var(--r-violet) 6%, var(--r-paper-lo));
-    background-image: linear-gradient(45deg, var(--field-x-ink)), linear-gradient(-45deg, var(--field-x-ink));
-    background-size: var(--field-x) var(--field-x);
-    background-position: right 14px center;
-    background-repeat: no-repeat;
+    box-shadow:
+      inset 0 0 0 1px var(--r-violet),
+      inset 0 2px 0 rgb(34 29 43 / 0.06);
   }
   .field:disabled {
     opacity: 0.5;

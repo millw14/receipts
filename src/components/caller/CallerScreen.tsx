@@ -8,6 +8,7 @@ import { CallCard } from "@/components/feed/CallCard";
 import { Printer } from "@/components/receipt/Printer";
 import { EmptyReceipt } from "@/components/ui/EmptyReceipt";
 import { ErrorVoid } from "@/components/ui/ErrorVoid";
+import { couldntLoad } from "@/components/ui/errorCopy";
 import { Glyph } from "@/components/ui/Glyph";
 import { LoadingSlot } from "@/components/ui/LoadingSlot";
 import { SectionHead } from "@/components/ui/SectionHead";
@@ -187,7 +188,7 @@ export function CallerScreen({ wallet }: { wallet: string }) {
             message="That isn’t a Solana wallet address, so there’s no record to print. Check the link, or find a caller on the leaderboard."
           />
         ) : (
-          <ErrorVoid message={`Couldn't load this caller: ${detail.error.message}`} onRetry={detail.refresh} />
+          <ErrorVoid message={couldntLoad("this caller", detail.error.message)} onRetry={detail.refresh} />
         )}
       </div>
     );

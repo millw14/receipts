@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState, type ReactNode } from "react";
-import { DotoNum } from "@/design/DotoNum";
+import { DotoNum, groupsFrom1000 } from "@/design/DotoNum";
 import { Glyph } from "@/design/glyphs/Glyph";
 import { stampRotation } from "@/design/StampMark";
 import {
@@ -344,7 +344,7 @@ export function Receipt({
                 v={
                   <>
                     ${/* the same `$470.00` fmtUsd printed, the digits through DotoNum */}
-                    <DotoNum value={r.takersVolumeUsd} frac={2} group={r.takersVolumeUsd >= 1000} size={12} />
+                    <DotoNum value={r.takersVolumeUsd} frac={2} group={groupsFrom1000(r.takersVolumeUsd, 2)} size={12} />
                   </>
                 }
               />

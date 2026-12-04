@@ -5,20 +5,23 @@
  *
  * A 320 px receipt fed UP out of a fixed bottom-right `--r-violet-deep` slot
  * bar on `feed(6)` in 0.45 s. Body in Martian 12, held to 62 % of the width so
- * the stamp has its own corner. ok → `DONE` (or `COPIED`) in `--r-long`,
- * err → `VOID` in `--r-short`, info → `NOTE` in `--r-violet`. Auto-dismiss at
- * 4.5 s with a tear-off; the clock holds while the pointer or focus is on the
- * toast, so a link can always be reached. `aria-live="polite"`.
+ * the stamp has its own corner. One ink, violet (ERRATA 2026-12-04 03:54,
+ * 05:33 — green and red are outcome and direction only, and a toast is a
+ * state): ok → `DONE` (or `COPIED`), info → `NOTE`, err → `VOID` at overprint
+ * strength, the mapping in `ui/toastStamp.ts`. Auto-dismiss at 4.5 s with a
+ * tear-off; the clock holds while the pointer or focus is on the toast, so a
+ * link can always be reached. `aria-live="polite"`.
  *
  * The `useToast()` API is unchanged: `push({ tone, title, body?, href?, hrefLabel? })`.
  */
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Glyph } from "@/design/glyphs/Glyph";
-import { StampMark, type StampTone } from "@/design/StampMark";
+import { StampMark } from "@/design/StampMark";
+import { toastStamp, type ToastTone } from "./toastStamp";
 import "./ui.css";
 
-type Tone = "info" | "ok" | "err";
+type Tone = ToastTone;
 interface Toast {
   id: number;
   tone: Tone;
@@ -60,12 +63,6 @@ function ToastBody({ text }: { text: string }) {
 const MAX = 3;
 
 let seq = 0;
-
-function stampFor(t: Pick<Toast, "tone" | "title">): { label: string; tone: StampTone } {
-  if (t.tone === "err") return { label: "VOID", tone: "short" };
-  if (t.tone === "info") return { label: "NOTE", tone: "violet" };
-  return { label: /\bcop(y|ied)\b/i.test(t.title) ? "COPIED" : "DONE", tone: "long" };
-}
 
 const HEAD: Record<Tone, string> = { ok: "Receipt", err: "Receipt · error", info: "Receipt · note" };
 
@@ -123,7 +120,7 @@ function ToastSlip({
     return () => window.clearTimeout(timer);
   }, [out, held, onTear, t.id]);
 
-  const stamp = stampFor(t);
+  const stamp = toastStamp(t);
   return (
     <div className="r-toast-clip" data-phase={out ? "out" : "in"}>
       <div
@@ -151,7 +148,7 @@ function ToastSlip({
             <Glyph name="external" size={12} />
           </a>
         ) : null}
-        <span className="r-toast-stamp">
+        <span className="r-toast-stamp" data-overprint={stamp.overprint ? "1" : undefined}>
           <StampMark label={stamp.label} tone={stamp.tone} size="sm" seed={String(t.id)} />
         </span>
         <button type="button" className="r-toast-x" aria-label="Dismiss" onClick={() => onTear(t.id)}>

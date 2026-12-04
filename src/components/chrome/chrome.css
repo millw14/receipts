@@ -536,8 +536,17 @@ a.r-menu-row[aria-current="page"]::after {
   flex: 1;
 }
 
-/* ── footer: the back of the receipt (§8.1) ──────────────────────────────── */
-.r-foot {
+/* ── footer: the back of the receipt (§8.1) ────────────────────────────────
+   SCOPED TO THE APP. The intro's end-of-roll is also `<footer class="r-foot">`
+   with a `.r-foot-print` inside (`src/intro/IntroFooter.tsx`, styled by its own
+   sheet), and a stylesheet stays in the document across a client navigation.
+   Unscoped, these rules followed a visitor from /app back to `/` through the
+   brand link and gave the intro's footer this margin and padding: a 146 px
+   bare band between the FAQ and "Make the call." that a fresh load of `/`
+   never shows. Every app footer sits inside the `(app)` layout's `.r-app`, so
+   the two names the files share are declared under it and nothing here can
+   reach the intro. */
+.r-app .r-foot {
   position: relative;
   margin-top: 128px;
   padding-top: 18px;
@@ -548,8 +557,19 @@ a.r-menu-row[aria-current="page"]::after {
    128 px more of bare dot grid under a 390 px column read as a hole in the
    page, not as air (ERRATA 2026-12-04 05:36). */
 @media (max-width: 639.98px) {
-  .r-foot {
+  .r-app .r-foot {
     margin-top: 56px;
+  }
+}
+/* And on a laptop it is 72 px. Each page already ends in 64 to 112 px of its
+   own bottom padding, so 128 more left 190 to 250 px of bare dot grid between
+   the last row and the perforation (measured at 1440: /app 241, /leaderboard
+   250, /c 205, /u 193) and the page read as unfinished at the end of the
+   scroll. 72 keeps the perforation a clear tear below the sheet, not a rule
+   under the last row. */
+@media (min-width: 1024px) {
+  .r-app .r-foot {
+    margin-top: 72px;
   }
 }
 /* The perforated top rule: 1 px dashed `--r-rule` over a row of 10 px punch
@@ -621,7 +641,8 @@ a.r-menu-row[aria-current="page"]::after {
     min-width: 44px;
   }
 }
-.r-foot-print {
+/* `.r-app`: the intro's footer has a `.r-foot-print` of its own (see above). */
+.r-app .r-foot-print {
   display: grid;
   gap: 8px;
   margin: 0;
@@ -632,7 +653,7 @@ a.r-menu-row[aria-current="page"]::after {
   letter-spacing: 0.02em;
   color: var(--r-ink-3);
 }
-.r-foot-print > :first-child {
+.r-app .r-foot-print > :first-child {
   letter-spacing: 0.08em;
   color: var(--r-ink-2);
 }
@@ -724,12 +745,11 @@ a.r-menu-row[aria-current="page"]::after {
   transform-origin: 0 100%;
   animation: r-demo-in 0.45s var(--r-ease-ink) both;
 }
-/* Arriving on a bar and coming back down glide. While the note follows a bar
-   that is scrolling, `data-glide` is "0": a transition there would leave the
-   note trailing the edge it stands on. */
-.r-demo[data-glide="1"] {
-  transition: translate 0.35s var(--r-ease-ink);
-}
+/* Only the way back DOWN to rest glides (`DemoPill` `glides`). Up is a jump —
+   the bar it must clear is already on screen — and while the note follows a
+   bar that is scrolling, `data-glide` is "0": a transition there would leave
+   the note trailing the edge it stands on. The rule itself is with the fold's
+   transitions below, which it has to be declared alongside. */
 .r-demo::before {
   /* the tape: translucent paper-hi, a little crooked */
   content: "";
@@ -804,6 +824,71 @@ a.r-menu-row[aria-current="page"]::after {
   }
 }
 
+/* ── the fold ────────────────────────────────────────────────────────────
+   After `FOLD_MS`, or the first scroll, `DemoPill` sets `data-fold="1"` and
+   the note folds to a one-line tab — `DEMO DATA` and Exit demo — so it stops
+   covering the page it labels (it is a 400 × 89 px slip whole; the tab is
+   36 px, 48 px on a touch screen where Exit keeps its 44 px target). A
+   pointer over it, focus inside it or a tap opens it again.
+
+   The line folds; it is not removed: `max-height`, `max-width` and `opacity`,
+   so it stays in the accessibility tree. It fades first and then gives up its
+   box, and on the way back takes its box first and then fades in, so the words
+   are never seen squeezed. `max-width: 0` is what lets the tab shrink to the
+   title's own width instead of keeping the line's 31ch column. */
+.r-demo {
+  transition: padding 0.3s var(--r-ease-ink);
+}
+.r-demo[data-glide="1"] {
+  transition:
+    translate 0.35s var(--r-ease-ink),
+    padding 0.3s var(--r-ease-ink);
+}
+/* Opening: the box first, then the words. 64 px holds the line's three rows at
+   360 (16 px each); 31ch is its own measure. */
+.r-demo-line {
+  max-height: 64px;
+  overflow: hidden;
+  transition:
+    max-height 0.3s var(--r-ease-ink),
+    max-width 0.3s var(--r-ease-ink),
+    margin 0.3s var(--r-ease-ink),
+    opacity 0.18s var(--r-ease-ink) 0.16s;
+}
+/* The button keeps PaperButton's own three transitions and adds its height. */
+.r-demo .btn {
+  transition:
+    box-shadow 0.45s var(--r-ease-pen),
+    transform 0.12s var(--r-ease-slam),
+    background-color 0.45s var(--r-ease-pen),
+    height 0.3s var(--r-ease-ink);
+}
+.r-demo[data-fold="1"]:not(:hover, :focus-within) {
+  padding-block: 4px;
+}
+.r-demo[data-fold="1"]:not(:hover, :focus-within) .r-demo-line {
+  max-height: 0;
+  max-width: 0;
+  margin-top: 0;
+  opacity: 0;
+  transition:
+    opacity 0.12s var(--r-ease-ink) 0s,
+    max-height 0.3s var(--r-ease-ink) 0.1s,
+    max-width 0.3s var(--r-ease-ink) 0.1s,
+    margin 0.3s var(--r-ease-ink) 0.1s;
+}
+@media (pointer: fine) {
+  /* 28 px to the eye, still a 44 px target (`::after`, ERRATA 2026-12-03 19:14). */
+  .r-demo[data-fold="1"]:not(:hover, :focus-within) .btn {
+    --r-btn-h: 28px;
+  }
+  .r-demo .btn::after {
+    content: "";
+    position: absolute;
+    inset: calc(50% - 22px) 0;
+  }
+}
+
 @keyframes r-demo-in {
   from {
     opacity: 0;
@@ -831,7 +916,11 @@ a.r-menu-row[aria-current="page"]::after {
   .r-demo {
     animation: none;
   }
-  .r-demo[data-glide="1"] {
+  .r-demo,
+  .r-demo[data-glide="1"],
+  .r-demo-line,
+  .r-demo[data-fold="1"]:not(:hover, :focus-within) .r-demo-line,
+  .r-demo .btn {
     transition: none;
   }
 }

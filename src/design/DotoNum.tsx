@@ -65,6 +65,7 @@ export {
   defaultFrac,
   dotoWeight,
   groupSeparator,
+  groupsFrom1000,
   isWordUnit,
   joinDotoRuns,
   splitDotoNum,

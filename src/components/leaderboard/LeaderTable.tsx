@@ -4,9 +4,10 @@ import Link from "next/link";
 import { useMemo, useState, type ReactNode } from "react";
 import { IntNum, PctNum } from "@/components/receipt/nums";
 import { ErrorVoid } from "@/components/ui/ErrorVoid";
+import { couldntLoad } from "@/components/ui/errorCopy";
 import { Glyph } from "@/components/ui/Glyph";
 import { LoadingSlot } from "@/components/ui/LoadingSlot";
-import { DotoNum } from "@/design/DotoNum";
+import { DotoNum, groupsFrom1000 } from "@/design/DotoNum";
 import { Glyph as Icon } from "@/design/glyphs/Glyph";
 import { fetchLeaderboard } from "@/lib/client/api";
 import { shortAddr } from "@/lib/client/format";
@@ -130,7 +131,7 @@ function Usd({ x }: { x: number }) {
   return (
     <>
       ${/* the copied volume in whole dollars, grouped from 1,000 */}
-      <DotoNum value={Math.round(x)} frac={0} group={Math.abs(x) >= 1000} size={12} />
+      <DotoNum value={Math.round(x)} frac={0} group={groupsFrom1000(x, 0)} size={12} />
     </>
   );
 }
@@ -210,7 +211,7 @@ export function LeaderTable({ limit, showSorts = true, minSettled = 0 }: { limit
 
   let body;
   if (error && !data) {
-    body = <ErrorVoid message={`Couldn't load the leaderboard: ${error.message}`} onRetry={() => void refresh()} />;
+    body = <ErrorVoid message={couldntLoad("the leaderboard", error.message)} onRetry={() => void refresh()} />;
   } else if (loading) {
     body = (
       <>

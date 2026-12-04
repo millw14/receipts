@@ -3,13 +3,14 @@
 import { useWallet } from "@solana/wallet-adapter-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { memo, useEffect, useRef, useState, type ReactNode } from "react";
+import { memo, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { NumText } from "@/components/call/NumText";
 import { registerBottomBar } from "@/components/chrome/bottomBars";
 import type { ReceiptData } from "@/components/receipt/model";
 import { Printer } from "@/components/receipt/Printer";
 import { Receipt } from "@/components/receipt/Receipt";
 import { ErrorVoid } from "@/components/ui/ErrorVoid";
+import { couldntLoad } from "@/components/ui/errorCopy";
 import { useToast } from "@/components/ui/Toast";
 import { useWalletModal } from "@/components/wallet/WalletModal";
 import { DotoNum } from "@/design/DotoNum";
@@ -262,9 +263,11 @@ export function NewCallForm() {
   // --rn-tear-h, which new.css turns into scroll padding so keyboard focus is
   // never left under the bar (WCAG 2.4.11). It also announces itself to the
   // chrome, so the demo note rises above it instead of sitting on the CTA
-  // (ERRATA 2026-12-04 05:36 (3)).
+  // (ERRATA 2026-12-04 05:36 (3)). A LAYOUT effect: the bar is announced before
+  // its first paint, so the note has already jumped clear in the frame the bar
+  // appears (from a passive effect it crossed the bar for a few frames first).
   const tearRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = tearRef.current;
     if (!el) return;
     const root = document.documentElement;
@@ -295,7 +298,7 @@ export function NewCallForm() {
 
           <Step n={1} title="Market" hint="Any of Phoenix's perpetual markets: crypto, stocks, commodities, FX.">
             {marketsDown ? (
-              <ErrorVoid message={`Couldn’t load Phoenix’s markets. ${markets.error!.message}`} onRetry={markets.refresh} />
+              <ErrorVoid message={couldntLoad("Phoenix’s markets", markets.error!.message)} onRetry={markets.refresh} />
             ) : (
               <>
                 <MarketPicker
