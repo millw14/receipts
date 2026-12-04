@@ -21,6 +21,10 @@
  *                              keys frame the other end of the road, and the accept is about
  *                              the figure's legibility at a key's FRAMING, not about who
  *                              happens to stand in that part of the world.
+ *   ?close=1.6                 fig6: an INSPECTION camera, not a graded frame — the key's own
+ *                              line of sight onto the chosen figure's chest, from this many
+ *                              metres instead of the key's distance, same focal length. A 9 px
+ *                              forearm at K2 is a 300 px forearm here, seen from the same side.
  *   ?drift=1                   turn §2.4 rule 7's head drift ON even under `?shot` — the
  *                              POSITIVE CONTROL for the drift measurement, nothing else.
  *   ?grid=1                    draw a 1 cm reference grid on the pad plane.
@@ -60,7 +64,7 @@ import {
 } from '@/stage/materials/InkPaperMaterial';
 import { setLineResolution } from '@/stage/materials/EdgeLines';
 import { TIER_SHADOW_RES } from '@/stage/quality';
-import { EASE } from '@/design/tokens';
+import { SHADOW_BIAS, SHADOW_NORMAL_BIAS, SUN_COLOR, SUN_INTENSITY, sunAt } from '@/stage/camera/light';
 import {
   DESK_C, PAD_C, PAD_L, PAD_T, PAD_TOP_Y, PAD_W, PAD_YAW, TOP_D, TOP_T, TOP_W, TOP_Y,
 } from '@/stage/kit/desk';
@@ -80,37 +84,17 @@ export const ID_PARTS = [
   'hair', 'cupL', 'cupR', 'band', 'pen', 'penClip', 'visor', 'nose', 'garterL', 'garterR', 'pencil',
 ] as const;
 
-/** §1.6's one sun drift segment, as `_worlds/kitA.ts` reads it out of DESIGN. */
-const DRIFT = { t0: 2.4, t1: 34.0, az0: -18.0, az1: -137.0, el0: 10.0, el1: 37.0 } as const;
-const SUN_COLOR = 0xfffdf6;
-const SUN_INTENSITY = 1.0;
+/**
+ * fig6 (ERRATA 2026-12-04 18:10, item 8): the sun is `camera/light.ts`'s, read, never copied. This
+ * view used to carry §1.6's drift as written (az −18 → −137, elevation 10 → 37, one bezier), which
+ * ERRATA 12-04 01:13 moved to kitC's start (`AZ_0` −15.4, `ELEV_0` 8.2) and 03:43 c pinned across
+ * K3 (`AZ_PIN`): a crop taken here was lit by a sun the world no longer has. `sunAt`, the colour,
+ * the intensity and both biases now come from the light rig itself.
+ */
 /** §1.3's ground: lit `#BDB5AE` at the ground bite. Scaffolding — `road` owns the real one. */
 const GROUND_LIT = 0xbdb5ae;
 /** The key that frames each figure in the world as §2.2 places it. */
 const HOME_KEY: Record<Who, KeyId> = { caller: 'K1', auditor: 'K5' };
-
-/** `--r-ease-drift`, evaluated. The bezier array is imported, never copied (rule 2). */
-function bezierAt(u: number): number {
-  const [x1, y1, x2, y2] = EASE.drift;
-  const cx = (t: number) => 3 * (1 - t) * (1 - t) * t * x1 + 3 * (1 - t) * t * t * x2 + t ** 3;
-  const cy = (t: number) => 3 * (1 - t) * (1 - t) * t * y1 + 3 * (1 - t) * t * t * y2 + t ** 3;
-  const dx = (t: number) => 3 * x1 * (1 - 4 * t + 3 * t * t) + 3 * x2 * (2 * t - 3 * t * t) + 3 * t * t;
-  let t = u;
-  for (let i = 0; i < 8; i += 1) {
-    const d = dx(t);
-    if (Math.abs(d) < 1e-6) break;
-    t = Math.min(Math.max(t - (cx(t) - u) / d, 0), 1);
-  }
-  return cy(t);
-}
-
-function sunAt(T: number): { azDeg: number; elevDeg: number } {
-  const k = bezierAt(Math.min(Math.max((T - DRIFT.t0) / (DRIFT.t1 - DRIFT.t0), 0), 1));
-  return {
-    azDeg: DRIFT.az0 + (DRIFT.az1 - DRIFT.az0) * k,
-    elevDeg: DRIFT.el0 + (DRIFT.el1 - DRIFT.el0) * k,
-  };
-}
 
 interface FigQuery {
   who: Who | 'both';
@@ -123,6 +107,8 @@ interface FigQuery {
   ids: boolean;
   /** `?hide=band,pen`: parts left out of the `?ids=1` mask (an unoccluded silhouette). */
   hide: string[];
+  /** `?close=1.6`: the key's own view of the figure, from this many metres (see `closeIn`). */
+  close: number;
 }
 
 function readQuery(): FigQuery {
@@ -142,6 +128,7 @@ function readQuery(): FigQuery {
     grid: q.get('grid') === '1',
     ids: q.get('ids') === '1',
     hide: (q.get('hide') ?? '').split(',').filter(Boolean),
+    close: Math.max(0, Number(q.get('close') ?? 0) || 0),
   };
 }
 
@@ -253,15 +240,17 @@ export default function FigView() {
     // ---- the sun --------------------------------------------------------
     const light = new THREE.DirectionalLight(SUN_COLOR, SUN_INTENSITY);
     light.castShadow = true;
-    light.shadow.bias = -0.0004;
-    light.shadow.normalBias = 0.02;
+    light.shadow.bias = SHADOW_BIAS;
+    light.shadow.normalBias = SHADOW_NORMAL_BIAS;
     light.shadow.mapSize.set(TIER_SHADOW_RES.high, TIER_SHADOW_RES.high);
     scene.add(light, light.target);
 
+    /** `?close`: the inspected chest, which also centres the sun's shadow box. */
+    let closeFocus: THREE.Vector3 | null = null;
     const placeSun = (T: number) => {
       const { azDeg, elevDeg } = sunAt(T);
       const dir = sunDirFrom(azDeg, elevDeg);
-      const focus = new THREE.Vector3(key.look[0], key.look[1], key.look[2]);
+      const focus = closeFocus ?? new THREE.Vector3(key.look[0], key.look[1], key.look[2]);
       light.target.position.copy(focus);
       light.position.copy(focus).addScaledVector(dir, 40);
       light.target.updateMatrixWorld(true);
@@ -358,10 +347,32 @@ export default function FigView() {
       }
     };
 
+    /**
+     * `?close=<m>`: put the camera on the line from the primary figure's chest to the key's own
+     * position, `close` metres out, looking at the chest. The figure is seen from exactly the
+     * key's side (the angle a forearm projects at is the key's, to the parallax of the shorter
+     * throw), large enough to see a seam. Nothing graded is read from it.
+     */
+    const closeIn = () => {
+      if (q.close <= 0) return;
+      const f = figures.get(primary);
+      if (!f) return;
+      f.bones.chest.updateWorldMatrix(true, false);
+      const chest = new THREE.Vector3().setFromMatrixPosition(f.bones.chest.matrixWorld);
+      const dir = new THREE.Vector3(key.pos[0], key.pos[1], key.pos[2]).sub(chest).normalize();
+      camera.position.copy(chest).addScaledVector(dir, q.close);
+      camera.near = 0.05;
+      camera.lookAt(chest);
+      camera.updateProjectionMatrix();
+      camera.updateMatrixWorld(true);
+      closeFocus = chest;
+    };
+
     const apply = (T: number) => {
-      placeSun(T);
       for (const [, f] of figures) f.setTime(T);
       park();
+      closeIn();
+      placeSun(T);
     };
 
     let T = q.T;

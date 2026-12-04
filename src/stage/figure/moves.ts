@@ -302,6 +302,23 @@ const smooth01 = (x: number): number => THREE.MathUtils.smoothstep(x, 0, 1);
  */
 export const PEN_REST_X = -12;
 
+/**
+ * fig6, ERRATA 12-04 18:10 ("lowers the writing mitten's hover after T 14.5 to ≤ 8 mm"). The X
+ * turn alone lifts the WHOLE mitten with the nib: 23.8 mm over the pad top at the move's end
+ * (T 13.18), and her turn (chest Y +18, 12.6 → 14.5) carries the held arm up another 6 mm, so from
+ * 14.5 to the end the mitten hovered 30.1 mm over the paper with the nib 7.5 mm up. Even with no
+ * pen-rest turn at all the turn leaves it 13.6 mm up (the elbow floor holds the joint and the
+ * swivel climbs 13° → 20°), so X alone cannot meet ≤ 8 mm.
+ *
+ * So the pen-rest also ROLLS the mitten back onto its little-finger edge: Y −28 (about the hand's
+ * own length) and Z −5, X −12 kept. A 1°-step grid over (X, Y, Z) on the shipped arm (zz probe:
+ * mitten low point = the lowest of the hand floor's own `handPointsR`, nib = `penTip`) put this one
+ * at mitten 2.2 mm / nib 3.2 mm over the pad top from T 14.5 to the end (elevation 44.2°, the
+ * write's own ~45°), the nib still lifting 12.0 mm off the paper at the move's end, and the hand
+ * floor never broken on the way (lowest mitten point 0.49 mm, T 12.0–15.0 at 0.02 s).
+ */
+export const PEN_REST: readonly [number, number, number] = [PEN_REST_X, -28, -5];
+
 /** The Caller's head X while she writes and after her turn, RELATIVE to rest (ERRATA 03:35). */
 const HEAD_WRITE = CALLER_HEAD_WRITE_X - CALLER_HEAD_REST_X;
 const HEAD_ROAD = CALLER_HEAD_ROAD_X - CALLER_HEAD_REST_X;
@@ -355,7 +372,7 @@ export function callerMoves(padMatrix: THREE.Matrix4): Move[] {
     { id: 'caller.land', t0: t0 - PEN_LAND_S, t1: t0, ik: land },
     { id: 'caller.write', t0, t1: sched.end, ik: write },
     // §2.5: "12.1 → 13.18 | handR | Pen to rest: lifts 6 cm and lays it down (D 1.08)".
-    { id: 'caller.penRest', t0: 12.1, t1: 12.1 + travelTime(6), bones: { handR: { from: E(0), to: E(PEN_REST_X) } } },
+    { id: 'caller.penRest', t0: 12.1, t1: 12.1 + travelTime(6), bones: { handR: { from: E(0), to: E(...PEN_REST) } } },
     // §2.5: "12.6 → 14.5 | chest, head | World yaw 0 → +48 (chest Y 0 → +18 leads; head Y
     // 0 → +30 trails +0.35 s); head X +24 → +4". Rest chest Y 0, head X +14.
     { id: 'caller.turn.chest', t0: 12.6, t1: 14.5, bones: { chest: { from: E(0, 0), to: E(0, 18) } } },

@@ -22,7 +22,7 @@
  */
 import * as THREE from 'three';
 import { ANCHOR_ALIASES } from '@/stage/types';
-import type { BuildCtx, BusMap, CameraRig, IntroData, Mode, Prop, Tier, World } from '@/stage/types';
+import type { BuildCtx, BusMap, CameraRig, IntroData, Mats, Mode, Prop, Tier, World } from '@/stage/types';
 import { TIER_SHADOW_RES } from '@/stage/quality';
 import { peekStage } from '@/stage/Stage';
 import { createLadder } from '@/stage/timeline/ladder';
@@ -36,7 +36,7 @@ import {
 import {
   BITE, GRAIN, attachInkTextures, createMats, setStippleEnabled, syncSun,
 } from '@/stage/materials/InkPaperMaterial';
-import { setLineResolution } from '@/stage/materials/EdgeLines';
+import { WIDTH, edgeLinesFor, setLineResolution } from '@/stage/materials/EdgeLines';
 import { createGroundMaterial } from '@/stage/materials/GroundMaterial';
 import { CANVAS_FONT_TUPLES, ensureCanvasFonts } from '@/stage/textures/canvasText';
 import { createPrinterKit } from '@/stage/kit/printer';
@@ -46,6 +46,7 @@ import { PAD_C, PAD_L, PAD_TOP_Y, PAD_W, PAD_YAW, PHONE_L, PHONE_T, PHONE_W, cre
 import { createGate } from '@/stage/kit/gate';
 import { createStamp } from '@/stage/kit/stamp';
 import { createBoard } from '@/stage/kit/board';
+import { isExampleData } from '@/stage/kit/example';
 import { createPlumb } from '@/stage/kit/plumb';
 import { POP_T0, createCandles } from '@/stage/kit/candles';
 import { createFinishTapes } from '@/stage/kit/finishTapes';
@@ -109,6 +110,21 @@ export function drawnFlat(T: number): { gate: boolean; board: boolean } {
   return { gate: T >= GATE_DRAW_T, board: T >= BOARD_DRAW_T };
 }
 
+/**
+ * ERRATA 2026-12-04 14:55 (and 18:10's road wiring): the flat gate and board FADE IN over those
+ * 0.3 s of T — gate T 13.3 → 13.6, board T 20.7 → 21.0 — instead of appearing in one frame, since
+ * a one-frame pop of a large flat prop reads as a glitch. 0 before the draw T (`drawnFlat` says
+ * not drawn), 1 from the raise on; linear in T between, which is linear in scroll (T = 3 V). The
+ * prop turns it into an ordered dither on its card (`setFade`): opaque, no second program.
+ */
+export const FLAT_FADE_T = 0.3;
+export function flatFade(T: number): { gate: number; board: number } {
+  return {
+    gate: span(T, GATE_DRAW_T, GATE_DRAW_T + FLAT_FADE_T),
+    board: span(T, BOARD_DRAW_T, BOARD_DRAW_T + FLAT_FADE_T),
+  };
+}
+
 /** The imprint's ramp (DESIGN §1.4, RULED 12-03: contact IS 18.9). */
 export const IMPRINT_T = [18.9, 19.4] as const;
 
@@ -132,6 +148,40 @@ export const DOLLY = { back: 1.25, minY: 1.4, az0: 6 } as const;
 // the world
 // ---------------------------------------------------------------------------
 
+/**
+ * The Auditor's phone body: the desk phone's paper (desk.ts `PAPER_LIT`), not the violet-black
+ * `#3B3266` it was. At B5 the camera sees its back, held against his `--r-violet` vest, and the
+ * dark body read as part of the vest — the phone was not there (kit5 polish, verifier visual note
+ * "B5"). A paper card with the prop ink outline reads on violet the way every other prop does.
+ */
+export const AUDITOR_PHONE_LIT = '#E6E1EC';
+/** The screen, toward him: the desk phone's paper-hi. */
+export const AUDITOR_PHONE_FACE = '#FDFBF4';
+
+/** The Auditor's phone prop: paper body, paper-hi screen on +Y, the body's ink outline. */
+export function buildAuditorPhone(mats: Mats): THREE.Group {
+  const phone = new THREE.Group();
+  phone.name = 'auditor.phoneProp';
+  const phoneBody = new THREE.Mesh(
+    new THREE.BoxGeometry(PHONE_W, PHONE_T, PHONE_L),
+    mats.make({ lit: AUDITOR_PHONE_LIT, bite: BITE.paper, grain: GRAIN.paper }),
+  );
+  phoneBody.name = 'auditor.phoneBody';
+  phoneBody.castShadow = true;
+  const phoneFace = new THREE.Mesh(
+    new THREE.PlaneGeometry(PHONE_W * 0.86, PHONE_L * 0.88),
+    mats.make({ lit: AUDITOR_PHONE_FACE, bite: BITE.paper, grain: GRAIN.paper }),
+  );
+  phoneFace.name = 'auditor.phoneFace';
+  phoneFace.rotation.x = -Math.PI / 2;
+  phoneFace.position.y = PHONE_T / 2 + 0.0006;
+  phone.add(phoneBody, phoneFace);
+  const outline = edgeLinesFor([phoneBody], { widthPx: WIDTH.prop });
+  outline.name = 'auditor.phoneLines';
+  phone.add(outline);
+  return phone;
+}
+
 export interface RoadWorldOpts { tier?: Tier; mobile?: boolean; shot?: boolean }
 
 export interface RoadWorld extends World {
@@ -141,7 +191,11 @@ export interface RoadWorld extends World {
   /** Parallax off (shot mode, coarse pointer, `__parkPointer`). */
   setParallax(on: boolean): void;
   /** For the probe: what the glue decided at the last `setTime`. */
-  readonly debug: { T: number; printFront: number; fade: { start: number; end: number }; visible: Record<string, boolean> };
+  readonly debug: {
+    T: number; printFront: number; fade: { start: number; end: number }; visible: Record<string, boolean>;
+    /** The flat gate's and board's fade-in (`flatFade`), as the props applied it. */
+    flatFade: { gate: number; board: number };
+  };
 }
 
 type Fit = OrthoFit;
@@ -222,20 +276,7 @@ export function createRoadWorld(opts: RoadWorldOpts = {}): RoadWorld {
   }
 
   // The Auditor's phone (§2.5 beat 5). No owner built one, so road does: desk's own dimensions.
-  const phone = new THREE.Group();
-  phone.name = 'auditor.phoneProp';
-  const phoneBody = new THREE.Mesh(
-    new THREE.BoxGeometry(PHONE_W, PHONE_T, PHONE_L),
-    mats.make({ lit: '#3B3266', bite: BITE.paper, grain: GRAIN.paper }),
-  );
-  phoneBody.castShadow = true;
-  const phoneFace = new THREE.Mesh(
-    new THREE.PlaneGeometry(PHONE_W * 0.86, PHONE_L * 0.88),
-    mats.make({ lit: '#FDFBF4', bite: BITE.paper, grain: GRAIN.paper }),
-  );
-  phoneFace.rotation.x = -Math.PI / 2;
-  phoneFace.position.y = PHONE_T / 2 + 0.0006;
-  phone.add(phoneBody, phoneFace);
+  const phone = buildAuditorPhone(mats);
   // Palm frame: the long edge runs along the hand, the screen faces out of the palm.
   phone.rotation.set(Math.PI / 2, 0, 0);
   auditor.attach(phone, 'handR.phone');
@@ -272,7 +313,7 @@ export function createRoadWorld(opts: RoadWorldOpts = {}): RoadWorld {
   let offRaf: (() => void) | null = null;
   let offPointer: (() => void) | null = null;
   let onDown: ((e: PointerEvent) => void) | null = null;
-  const debug: RoadWorld['debug'] = { T: 0, printFront: 0, fade: { ...FADE }, visible: {} };
+  const debug: RoadWorld['debug'] = { T: 0, printFront: 0, fade: { ...FADE }, visible: {}, flatFade: { gate: 0, board: 0 } };
 
   const k0 = KEYS.K0;
   const k0Look = new THREE.Vector3(...k0.look);
@@ -336,10 +377,14 @@ export function createRoadWorld(opts: RoadWorldOpts = {}): RoadWorld {
 
   function applyVisibility(T: number): void {
     const r = raises(T);
-    // ERRATA 04:35: not drawn while still lying flat ahead of the raise (see `drawnFlat`).
+    // ERRATA 04:35: not drawn while still lying flat ahead of the raise (see `drawnFlat`), and
+    // ERRATA 14:55: faded in over the 0.3 s before it (`flatFade`); at fade 0 nothing is drawn.
     const flat = drawnFlat(T);
-    gate.root.visible = flat.gate && !(r.cleared && r.gate <= 0);
-    board.root.visible = flat.board && !(r.cleared && r.board <= 0);
+    const fade = flatFade(T);
+    gate.setFade(fade.gate);
+    board.setFade(fade.board);
+    gate.root.visible = flat.gate && fade.gate > 0 && !(r.cleared && r.gate <= 0);
+    board.root.visible = flat.board && fade.board > 0 && !(r.cleared && r.board <= 0);
     plumb.root.visible = r.board > 0;
     stamp.root.visible = r.gate > 0;
     phone.visible = T >= PHONE_IN_HAND_T;
@@ -350,6 +395,7 @@ export function createRoadWorld(opts: RoadWorldOpts = {}): RoadWorld {
       gate: gate.root.visible, board: board.root.visible, plumb: plumb.root.visible,
       stamp: stamp.root.visible, phone: phone.visible, candles: candles?.root.visible ?? false,
     };
+    debug.flatFade = { gate: gate.fade, board: board.fade };
   }
 
   function applyPad(T: number): void {
@@ -417,10 +463,12 @@ export function createRoadWorld(opts: RoadWorldOpts = {}): RoadWorld {
       spike.setSprings(ctx.tier !== 'low');
       candles = add(createCandles(mats, ctx.story));
 
-      // The board's 5 × 7 table has no comma: the slot goes in ungrouped (kitb, ERRATA).
-      board.setText(ctx.data.solMark.toFixed(2), String(ctx.data.slot));
+      // The board's 5 × 7 table has no comma: the slot goes in ungrouped (kitb, ERRATA). On the
+      // example call's data its second row is `EXAMPLE · ENTRY MARK` (ERRATA 2026-12-04 18:15).
+      board.setData(ctx.data);
       gate.setCounter(ctx.data.slot, 1);
-      desk.setStory(ctx.story.tp, ctx.story.sl, ctx.data.solMark);
+      // The phone's source row says EXAMPLE under the example's mark (ERRATA 2026-12-04 18:15).
+      desk.setStory(ctx.story.tp, ctx.story.sl, ctx.data.solMark, isExampleData(ctx.data));
 
       registerAliases();
       tl = buildWorldTimeline(world, ladder, parts);

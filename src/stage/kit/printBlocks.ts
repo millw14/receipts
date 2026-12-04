@@ -47,6 +47,7 @@ import { canvasFont, ensureCanvasFonts, PRINT_INK, type CanvasFamily } from '../
 import { CANDLE_COUNT } from '../story';
 import { GREEN } from './candles';
 import { PRINT_FRONT_CLAMP, PRINT_FRONT_START, TAPE_W, HANG_Z } from './tape';
+import { EXAMPLE_MARK_LINE, isExampleData } from './example';
 import type {
   CreatePrintBlocks, IntroData, Mats, PrintBlocksProp, RevealBlock, StoryValues, TapeProp,
 } from '../types';
@@ -109,6 +110,16 @@ export function candleZ(i: number): number { return CANDLE_Z0 + CANDLE_DZ * i; }
 
 /** §1.4: §5.8's absent slot is printed as em dashes, never as a silently wrong 0. */
 export const ABSENT_SLOT = '———,———,———';
+
+/**
+ * What the stamp's imprint says (the record's text; the canvas draws the slot as Doto runs).
+ * ERRATA 2026-12-04 18:15: on the example call's data it is `EXAMPLE · ENTRY MARK`, never the
+ * live slot over the example's ENTRY; on live data `SLOT {slot}`, or §5.8's dashes.
+ */
+export function imprintLine(d: Pick<IntroData, 'slot' | 'solMark' | 'at'>): string {
+  if (isExampleData(d)) return EXAMPLE_MARK_LINE;
+  return `SLOT ${d.slot > 0 ? d.slot : ABSENT_SLOT}`;
+}
 
 // ---------------------------------------------------------------------------
 // Inks
@@ -1042,6 +1053,11 @@ export function createPrintBlocksKit(
   /**
    * The stamp's imprint, in world violet: `SLOT {slot}` in a speckled double-rule frame, a
    * degree off square because a hand stamped it. 'ON RECORD' is dropped (ERRATA 01:11).
+   *
+   * ON THE EXAMPLE CALL'S DATA (ERRATA 2026-12-04 18:15) the stamp prints `EXAMPLE · ENTRY MARK`
+   * instead: this is the tape line that pairs with the board's second row, and the ENTRY it sits
+   * above is the example's 142.31, which must never stand under a live slot. One line, centred in
+   * the same frame, in the same face and weight as the SLOT label.
    */
   const drawImprint = (dd: IntroData) => inCell('imprint', (w, h) => {
     const ppm = w / PRINT_W;
@@ -1060,19 +1076,31 @@ export function createPrintBlocksKit(
     rr(0.29 * ppm, 0.045 * ppm, 0.03 * ppm);
     const pad = 0.55 * ppm;
     const inner = w - 2 * pad;
-    const runs: DotoRun[] = dd.slot > 0
-      ? splitDotoNum(dd.slot, { group: true, frac: 0, sep: THIN_SPACE })
-      : [{ t: 'dash', s: ABSENT_SLOT }];
-    const line: LineSpec = { label: 'SLOT', weight: 600, runs };
-    const px = Math.min(fitLine(measure, line, inner), 0.95 * ppm);
-    const fit = lineAt(measure, line, px, inner);
-    const cap = capOf(px, 600);
-    const base = (h + cap) / 2;
-    ctx.font = canvasFont('mono', 600, px);
-    ctx.fillText('SLOT', pad, base);
-    drawRuns(runs, pad + inner - fit.valueW, base, px);
-    record('imprint', `SLOT ${dd.slot > 0 ? dd.slot : ABSENT_SLOT}`, base - cap, base, pad, pad + inner,
-      px, fit.gap / fit.cell, 'violet');
+    if (isExampleData(dd)) {
+      const s = imprintLine(dd);
+      const px = Math.min((inner / measure('mono', 600, 100, s)) * 100, 0.95 * ppm);
+      const cap = capOf(px, 600);
+      const base = (h + cap) / 2;
+      const tw = measure('mono', 600, px, s);
+      const x0 = pad + (inner - tw) / 2;
+      ctx.font = canvasFont('mono', 600, px);
+      ctx.fillText(s, x0, base);
+      record('imprint', s, base - cap, base, x0, x0 + tw, px, NaN, 'violet');
+    } else {
+      const runs: DotoRun[] = dd.slot > 0
+        ? splitDotoNum(dd.slot, { group: true, frac: 0, sep: THIN_SPACE })
+        : [{ t: 'dash', s: ABSENT_SLOT }];
+      const line: LineSpec = { label: 'SLOT', weight: 600, runs };
+      const px = Math.min(fitLine(measure, line, inner), 0.95 * ppm);
+      const fit = lineAt(measure, line, px, inner);
+      const cap = capOf(px, 600);
+      const base = (h + cap) / 2;
+      ctx.font = canvasFont('mono', 600, px);
+      ctx.fillText('SLOT', pad, base);
+      drawRuns(runs, pad + inner - fit.valueW, base, px);
+      record('imprint', imprintLine(dd), base - cap, base, pad, pad + inner,
+        px, fit.gap / fit.cell, 'violet');
+    }
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     const r = pack.rects.imprint;
     ctx.translate(r.x, r.y);

@@ -19,11 +19,11 @@ import {
 import { PARTS_LAYER, VERTEX_INK_UNIFORMS, vertexInkShaders } from './body';
 import {
   createFigure, HANDL_ELBOW_FLOOR, HANDR_ELBOW_FLOOR, HANDL_REST_TARGET, HANDL_REST_TARGET_2334, HANDL_REST_TARGET_FIG3,
-  INSEAM_FROM, INSEAM_TO, SCORE, SKIN_GRAIN_K, SWIVEL_RATE_DEG_S, seatedRest, tubeBlendAt,
+  INSEAM_FROM, INSEAM_TO, PRONATE_K, SCORE, SKIN_GRAIN_K, SWIVEL_RATE_DEG_S, pronateInForearm, seatedRest, tubeBlendAt,
 } from './buildPaper';
 import type { PaperFigure } from './buildPaper';
 import {
-  AUDITOR, AUDITOR_ARMS_AS_WRITTEN, AUDITOR_ARMS_FIG2, AUDITOR_REST, AUDITOR_STANCE_BONES,
+  AUDITOR, AUDITOR_ARMS_AS_WRITTEN, AUDITOR_ARMS_FIG2, AUDITOR_FOREARM_R_FIG3, AUDITOR_REST, AUDITOR_STANCE_BONES,
   AUDITOR_HIP_WIDTH, AUDITOR_STRIDE, AUDITOR_THIGH_X, CALLER, HH, SEATED_LEAN_FIX_DEG, SLOTS, SLOT_BITE,
   SLOT_SHADE,
 } from './cast';
@@ -37,11 +37,11 @@ import {
   VISOR_INK_DENSITY, bandPath, bobCut, bobWindowX, cupCentreX, hairMesh, headSurfaceR, shellApex,
   shellPoint, shellRidgeX, shellRings, visorInkLit, visorMesh,
 } from './accessories';
-import { palmFromDownDeg, solveArmToGrip, solveArmToTip, solveArmToWrist } from './ik';
+import { palmFromDownDeg, rollPalmDown, solveArmToGrip, solveArmToTip, solveArmToWrist } from './ik';
 import { radiusAt } from './cast';
 import {
   auditorMoves, axisOverlaps, callerMoves, CASCADE_CAP, HIPS_ABS, HIPS_AS_WRITTEN, MUG_DOWN_AT,
-  MUG_GRIP_YAW_DEG, MUG_LIFT_AT, PEN_LAND_S, PHONE_ABS, mugGripQuat, retargets, sameBoneOverlaps, travelTime,
+  MUG_GRIP_YAW_DEG, MUG_LIFT_AT, PEN_LAND_S, PEN_REST, PHONE_ABS, mugGripQuat, retargets, sameBoneOverlaps, travelTime,
 } from './moves';
 import { evalPose } from './pose';
 import { KEYS, FILM_GAUGE, aspectLens } from '../camera/keys';
@@ -1257,15 +1257,29 @@ describe('ERRATA 20:27 — the Auditor\'s crossed arms', () => {
 
   it('projects both forearms within ±15° of horizontal at K0 and K2, wrists past the midline', () => {
     const f = auditor();
-    for (const [T, id] of [[0, 'K0'], [19.2, 'K2']] as const) {
+    // ERRATA 12-04 18:10: K2 is graded at its hold, T 19.2, and here over the whole CROSSED part
+    // of that hold (cam4's 2b, T 17.7 → the hips move's start at 19.3), in 0.05 s steps.
+    const k2 = Array.from({ length: 32 }, (_, i) => +(17.7 + i * 0.05).toFixed(2));
+    expect(k2.at(-1)).toBe(19.25);
+    let worstK2R = 0;
+    for (const [T, id] of [[0, 'K0'], [19.2, 'K2'], ...k2.map((t) => [t, 'K2'] as const)] as const) {
       const g = grade(f, T, id);
-      expect(g.L, `${id} L`).toBeLessThanOrEqual(15);
-      expect(g.R, `${id} R`).toBeLessThanOrEqual(15);
-      expect(g.wxL, `${id} wristL`).toBeLessThan(0);          // his left wrist on his right
-      expect(g.wxR, `${id} wristR`).toBeGreaterThan(0);
-      expect(g.handIn, `${id} hands in torso`).toBe(0);
+      expect(g.L, `${id} L @${T}`).toBeLessThanOrEqual(15);
+      expect(g.R, `${id} R @${T}`).toBeLessThanOrEqual(15);
+      expect(g.wxL, `${id} wristL @${T}`).toBeLessThan(0);          // his left wrist on his right
+      expect(g.wxR, `${id} wristR @${T}`).toBeGreaterThan(0);
+      expect(g.handIn, `${id} hands in torso @${T}`).toBe(0);
+      if (id === 'K2') worstK2R = Math.max(worstK2R, g.R);
     }
-    // Measured: K0 11.2° / 10.5°, K2 1.4° / 7.8° (L / R); each wrist 0.022 m past the midline.
+    // Measured (fig6): K0 1.7° / 0.8°, K2 at T 19.2 1.0° / 5.9° (L / R), the right at most 6.1°
+    // over the crossed hold (T 19.1); wrists 0.060 / 0.081 m past the midline.
+    expect(worstK2R).toBeLessThanOrEqual(7);
+    // POSITIVE CONTROL for 18:10 — fig3's right forearm (X −85) under cam4's K2: 23.5° at T 19.2,
+    // 34.2° at T 17.7. It passed at cam3's K2 (9.3°); the station moved, the forearm did not.
+    f.setRest({ ...AUDITOR_REST, bones: { ...AUDITOR_REST.bones, ...AUDITOR_FOREARM_R_FIG3 } });
+    expect(grade(f, 19.2, 'K2').R).toBeGreaterThan(20);
+    expect(grade(f, 17.7, 'K2').R).toBeGreaterThan(30);
+    expect(grade(f, 0, 'K0').R).toBeLessThanOrEqual(15);        // K0 passed it then and passes now
     // POSITIVE CONTROL — the ruling's own numbers on this rig fail its own grade: 27.2° / 25.6°
     // at K0 (27.3° / 29.9° at K2), and each wrist stops 0.065 m short of the midline.
     f.setRest({ ...AUDITOR_REST, bones: { ...AUDITOR_REST.bones, ...AUDITOR_ARMS_AS_WRITTEN } });
@@ -1491,9 +1505,10 @@ describe('fig4 — the round-2 art pass', () => {
    * BLOCKER, the pen at K1. fig4's art pass asked penBack y ≥ 0.87 and ≥ 20 CSS px of barrel for
    * a pen standing 61° out of the heel of the fist. ERRATA 12-04 03:36 re-rules the grip: tip at
    * hand-local (0, −0.11, +0.10), "the barrel exits between thumb and index edge at ~45° to the
-   * pad". Measured at T 9.0 / 9.5 / 11.8: elevation 44.1° / 47.6° / 46.7°, penBack y 0.859 /
-   * 0.860 / 0.859, unoccluded barrel 18.5 / 18.6 / 18.8 CSS px (a 45° pen shows less of itself
-   * than a 61° one: fig4's 20 px is reported as not met, not redefined), clip ridge on K1.
+   * pad". Measured at T 9.0 / 9.5 / 11.8 (fig6, on fig5's exit and cam4's K1): elevation 43.5° /
+   * 45.5° / 45.9°, penBack y 0.858 / 0.857 / 0.858, unoccluded barrel 18.7 / 19.5 / 19.3 CSS px (a
+   * 45° pen shows less of itself than a 61° one: fig4's 20 px is reported as not met, not
+   * redefined), clip ridge on K1.
    */
   it('stands the pen up out of the fist where K1 sees it, its clip on the camera side', () => {
     const f = caller();
@@ -1537,7 +1552,12 @@ describe('fig4 — the round-2 art pass', () => {
       const axW = PEN_AXIS.clone().transformDirection(sock.matrixWorld);
       const toCam = cam.position.clone().sub(c.clone().applyMatrix4(sock.matrixWorld));
       toCam.sub(axW.clone().multiplyScalar(toCam.dot(axW))).normalize();
-      expect(offW.dot(toCam), `clip @${T}`).toBeGreaterThan(0.85);      // 0.996 / 0.998 / 0.9999
+      // ERRATA 12-04 18:10: the clip FACES K1 — 0.9982 / 0.9974 / 0.9991 (3.5° / 4.1° / 2.4° off).
+      expect(offW.dot(toCam), `clip @${T}`).toBeGreaterThan(0.99);
+      // POSITIVE CONTROL for 18:10: fig5's roll, 72, on the same barrel — 0.930 / 0.873 / 0.887.
+      const at72 = c.clone().sub(PEN_AXIS.clone().multiplyScalar(axisL)).normalize()
+        .applyAxisAngle(PEN_AXIS, THREE.MathUtils.degToRad(72 - PEN_ROLL_DEG)).transformDirection(sock.matrixWorld);
+      expect(at72.dot(toCam), `roll 72 @${T}`).toBeLessThan(0.95);
       // POSITIVE CONTROL for the roll: the same ridge un-rolled (`PEN_ROLL_DEG` taken back off)
       // stands 67°–76° round the barrel from the camera.
       const unrolled = c.clone().sub(PEN_AXIS.clone().multiplyScalar(axisL)).normalize()
@@ -1859,8 +1879,8 @@ describe('ERRATA 23:33 — chin, shoulders and the section count', () => {
     expect((['head', 'neck', 'chest', 'spine', 'handR'] as const).map((b) => sidesOf(b, CALLER))).toEqual([8, 8, 6, 6, 6]);
     expect((['head', 'neck', 'chest'] as const).map((b) => sidesOf(b, AUDITOR))).toEqual([6, 6, 6]);
     // fig5 polish: the Caller's + 34 are the bob's lock over the band (26) and its tail (8), twice
-    // with the hull.
-    for (const [spec, own, withHull] of [[CALLER, 1408, 2652], [AUDITOR, 1492, 2568]] as const) {
+    // with the hull. fig6 (ERRATA 12-04 18:10) mirrors the lock onto her right: + 34 / + 68 more.
+    for (const [spec, own, withHull] of [[CALLER, 1442, 2720], [AUDITOR, 1492, 2568]] as const) {
       const f = createFigure(spec, mats) as PaperFigure;
       expect([f.triangles, f.trianglesWithHull], spec.id).toEqual([own, withHull]);     // measured
       expect(f.triangles, `${spec.id} own`).toBeLessThanOrEqual(1600);
@@ -1873,10 +1893,12 @@ describe('ERRATA 23:33 — chin, shoulders and the section count', () => {
   });
 });
 
-describe('ERRATA 23:34 — the Caller\'s resting left hand, re-ruled', () => {
-  it('rests the wrist at (−8.25, 0.784, 8.96) — 23:34\'s point re-placed for 03:35\'s seat: elbow ≤ 0.08 m outboard, palm ≤ 20°, floor 0.788, mug clear', () => {
+describe('ERRATA 23:34 → 12-04 18:10 — the Caller\'s resting left hand, ruled at (−8.25, 0.784, 8.96)', () => {
+  it('rests the wrist at (−8.25, 0.784, 8.96) — 18:10\'s ruling (23:34\'s 9.02 re-placed for 03:35\'s seat): elbow ≤ 0.08 m outboard, palm ≤ 20°, floor 0.788, mug clear', () => {
     expect(HANDL_REST_TARGET.toArray()).toEqual([-8.25, 0.75 + CALLER.rings.handL![1], 8.96]);
     expect(HANDL_REST_TARGET.y).toBeCloseTo(0.784, 12);
+    // 23:34's superseded point, kept only as a control.
+    expect(HANDL_REST_TARGET_2334.toArray()).toEqual([-8.25, HANDL_REST_TARGET.y, 9.02]);
     const MUG = { x: -7.95, z: 9.15, r: 0.045 };
     const sweep = (f: PaperFigure) => {
       let out = -Infinity; let palm = 0; let floor = Infinity; let k1 = 0;
@@ -2304,8 +2326,10 @@ describe('fig4 polish — the round-4 verifier and art pass', () => {
         rigid = Math.max(rigid, skin(p, [[own, 1]]).distanceTo(surf));
       }
       expect(worst, `${bone} cuff ring off its cuff (m)`).toBeLessThan(0.003);
-      // POSITIVE CONTROL: the ring as c2ec406 built it, 1.0 to the forearm, stands off the cuff.
-      if (bone === 'forearmL') expect(rigid).toBeGreaterThan(0.02);
+      // POSITIVE CONTROL: the ring as c2ec406 built it, 1.0 to the forearm, stands off the cuff —
+      // 15.7 mm since fig6's `PRONATE_K` moved half the wrist's 139° twist into the forearm (it
+      // was > 20 mm with all of it at the wrist), still 5 × this test's bound.
+      if (bone === 'forearmL') expect(rigid).toBeGreaterThan(0.015);
     }
     c.dispose();
   });
@@ -2354,7 +2378,7 @@ describe('fig4 polish — the round-4 verifier and art pass', () => {
     f.dispose();
   });
 
-  it('M5: his thighs hang flush with §2.0\'s hip width, so the K5 hip outline steps ≤ 1 css px (rows 685–725)', () => {
+  it('M5: his thighs hang flush with §2.0\'s hip width, so the K5 hip outline steps ≤ 1 css px (rows 508–548)', () => {
     // auditor.svg note 8: axis = hip width / 2 − thigh r@0 = 0.0714; thighs span 0.2992 (§2.0's 1.19 HH).
     expect(AUDITOR_HIP_WIDTH).toBeCloseTo(1.19 * HH.auditor, 12);
     expect(AUDITOR_THIGH_X).toBeCloseTo(0.0714, 4);
@@ -2369,7 +2393,7 @@ describe('fig4 polish — the round-4 verifier and art pass', () => {
       g.setTime(35.6);
       const s = grow(silhouette(g, cam, 1440, 900, (n) => n === 'auditor.torso' || n.startsWith('auditor.leg')));
       let prev: [number, number] | null = null; let worst = 0;
-      for (let yc = 685; yc <= 725; yc += 2) {
+      for (let yc = 508; yc <= 548; yc += 2) { // the hips (pelvis css y 527, thighs 532–536) at cam4's K5
         const y = yc * 2; let a = -1; let b = -1;
         for (let x = 1200; x < 1640; x += 1) if (s.d[y * s.W + x]) { if (a < 0) a = x; b = x; }
         if (prev) worst = Math.max(worst, Math.abs(a - prev[0]) / 2, Math.abs(b - prev[1]) / 2);
@@ -2632,7 +2656,12 @@ describe('ERRATA 12-04 03:39 — the mug hand', () => {
     expect(MUG_GRIP_YAW_DEG).toBe(27);
     const f = caller();
     const sip = new THREE.Vector3(...MUG_LIFT_AT); const down = new THREE.Vector3(...MUG_DOWN_AT);
-    for (const T of [sipT, 41.9]) {
+    // fig6, ERRATA 12-04 18:10 ("the carried mug sits on socket handL.mug at the sip (T 41.2)"):
+    // at 41.2 the socket is on `MUG_LIFT_AT`, (−7.996, 1.022, 8.925), 0.4913 m from her left
+    // shoulder, hand +X straight up; `kit/desk.ts` hangs the mug's grip point on it at hold 1, which
+    // puts the mug's base at (−7.947, 0.970, 8.970) (fig6 mug probe, desk.ts's own placement law).
+    expect(sipT).toBeLessThan(41.2);
+    for (const T of [sipT, 41.2, 41.9]) {
       f.setTime(T);
       f.root.updateMatrixWorld(true);
       expect(socketAt(f).distanceTo(sip), `socket @${T}`).toBeLessThan(1e-9);
@@ -2881,19 +2910,35 @@ describe('fig5 polish — the round-5 verifier', () => {
     f.dispose();
   }, 60_000);
 
-  it('laps one lock of the bob over the band\'s fold: no band point without hair or a cup on the K1 camera line', () => {
+  it('laps a lock of the bob over each of the band\'s folds, mirrored: no band point without hair or a cup on the K1 camera line', () => {
     expect(LOCK).toEqual({ over: 0.0005, wide: 0.0006, up: 0.0022, down: 0.0032, root: 0.004, tail: 0.003 });
-    // The lock is 26 triangles of sleeve + 8 of tail, closed (the 20:25 block's `openEdges` reads
-    // the same mesh), and all of it is on her LEFT (+X): the right shoulder faces K1.
+    // Each lock is 26 triangles of sleeve + 8 of tail, closed (the 20:25 block's `openEdges` reads
+    // the same mesh). fig5 built it on her LEFT (+X) only; ERRATA 12-04 18:10 ("mirrors the crown
+    // hair lock") puts its mirror on her right (−X): 34 triangles each side, vertex for vertex
+    // x → −x.
     const withLock = hairMesh().geometry;
     const bare = hairMesh(HEAD_SIDES, false).geometry;
     const nBare = bare.getAttribute('position').count;
-    expect((withLock.getAttribute('position').count - nBare) / 3).toBe(34);
+    expect((withLock.getAttribute('position').count - nBare) / 3).toBe(68);
     const wp = withLock.getAttribute('position');
-    let minX = Infinity; let maxOver = 0;
+    let maxOver = 0;
     const ridgeTop = Math.max(...bandPath(BAND.proud).map((p) => p.y));
-    for (let i = nBare; i < wp.count; i += 1) { minX = Math.min(minX, wp.getX(i)); maxOver = Math.max(maxOver, wp.getY(i) - ridgeTop); }
-    expect(minX).toBeGreaterThan(-1e-9);
+    const side: Record<'L' | 'R', THREE.Vector3[]> = { L: [], R: [] };
+    // The left lock is built first, then the right: 34 triangles each, every vertex on its own
+    // side of the midline (the tails' tips and end caps sit on the apex, x = 0).
+    for (let i = nBare; i < wp.count; i += 1) {
+      const v = new THREE.Vector3().fromBufferAttribute(wp, i);
+      maxOver = Math.max(maxOver, v.y - ridgeTop);
+      side[i - nBare < 34 * 3 ? 'L' : 'R'].push(v);
+    }
+    expect(Math.min(...side.L.map((v) => v.x))).toBeGreaterThan(-1e-9);
+    expect(Math.max(...side.R.map((v) => v.x))).toBeLessThan(1e-9);
+    // Every vertex of the right lock is a left one mirrored (and back): the bob is symmetric.
+    const mirrored = (from: THREE.Vector3[], to: THREE.Vector3[]) => Math.max(...from.map((v) => Math.min(...to.map((u) => u.distanceTo(new THREE.Vector3(-v.x, v.y, v.z))))));
+    expect(mirrored(side.L, side.R)).toBeLessThan(1e-9);
+    expect(mirrored(side.R, side.L)).toBeLessThan(1e-9);
+    // POSITIVE CONTROL: the left lock is NOT its own mirror (so the check above can fail).
+    expect(mirrored(side.L, side.L)).toBeGreaterThan(0.01);
     expect(maxOver).toBeLessThan(2 * LOCK.over);                         // nothing of it tops the band's apex by 1 mm
     // The grade's own geometry: every sample of the band's surface, on the line from the K1 camera,
     // has the bob or a cup somewhere on that line (so no band px can lie outside their silhouettes).
@@ -2944,3 +2989,120 @@ describe('fig5 polish — the round-5 verifier', () => {
   }, 60_000);
 });
 
+// ---------------------------------------------------------------------------------------------
+// fig6 — ERRATA 12-04 18:10's figure items under cam4's keys, each with its positive control.
+// (20:27 at K2: the 20:27 block. PEN_ROLL_DEG: the K1 pen block. The crown lock and the mug: the
+// fig5 polish and 03:39 blocks. The rest point: the 23:34 → 18:10 block.)
+// ---------------------------------------------------------------------------------------------
+
+describe('fig6 — ERRATA 12-04 18:10, the Caller\'s hands', () => {
+  /** The armR / armL vertices that are ≥ 0.5 on `bone`, skinned on the CPU at the current pose. */
+  const skinnedOn = (f: PaperFigure, mesh: 'armR' | 'armL', bone: 'handR' | 'handL') => {
+    const arm = f.root.getObjectByName(`caller.${mesh}`) as THREE.SkinnedMesh;
+    const si = arm.geometry.getAttribute('skinIndex'); const sw = arm.geometry.getAttribute('skinWeight');
+    const bi = f.rig.boneIndex[bone];
+    const ids: number[] = [];
+    for (let i = 0; i < si.count; i += 1) {
+      let w = 0;
+      for (let k = 0; k < 4; k += 1) if (si.getComponent(i, k) === bi) w += sw.getComponent(i, k);
+      if (w >= 0.5) ids.push(i);
+    }
+    return { arm, ids };
+  };
+
+  it('lays the writing mitten ≤ 8 mm over the pad from her turn on (T ≥ 14.5), never through it', () => {
+    expect(PEN_REST).toEqual([-12, -28, -5]);
+    const sweep = (to?: Euler3) => {
+      const f = createFigure(CALLER, mats) as PaperFigure;
+      seatedRest(f, PAD);
+      f.schedule(callerMoves(PAD).map((m) => (to && m.id === 'caller.penRest'
+        ? { ...m, bones: { handR: { from: m.bones!.handR!.from, to } } } : m)));
+      f.setDrift(false);
+      const { arm, ids } = skinnedOn(f, 'armR', 'handR');
+      let pre = Infinity; let postMin = Infinity; let postMax = -Infinity; let n = 0;
+      const v = new THREE.Vector3();
+      for (let i = 1200; i <= 5100; i += 5) {                            // T 12.00 – 51.00, 0.05 s
+        const T = i / 100;
+        f.setTime(T);
+        f.root.updateMatrixWorld(true);
+        arm.skeleton.update();
+        let low = Infinity;
+        for (const k of ids) low = Math.min(low, arm.getVertexPosition(k, v).applyMatrix4(arm.matrixWorld).y);
+        const mm = (low - PAD_TOP_Y) * 1000;
+        if (T < 14.5) pre = Math.min(pre, mm);
+        else { postMin = Math.min(postMin, mm); postMax = Math.max(postMax, mm); n += 1; }
+      }
+      f.dispose();
+      return { pre, postMin, postMax, n, verts: ids.length };
+    };
+    const now = sweep();
+    expect(now.verts).toBeGreaterThan(100);                                // 126 mitten vertices
+    expect(now.n).toBe(731);
+    expect(now.postMax, 'hover after the turn, mm').toBeLessThanOrEqual(8); // measured 2.22
+    expect(now.postMin).toBeGreaterThanOrEqual(-0.1);                       // on the hand floor
+    expect(now.pre, 'T 12–14.5, mm').toBeGreaterThanOrEqual(-0.1);          // 0.49: the pen-rest never dips it in
+    // POSITIVE CONTROL: fig5's pen rest, X −12 alone, leaves it hovering 30.1 mm up after the turn.
+    const fig5 = sweep([PEN_REST[0], 0, 0]);
+    expect(fig5.postMin).toBeGreaterThan(25);
+  }, 60_000);
+
+  it('pronates half the resting left hand\'s palm-down twist in the forearm: the wrist ring keeps ≥ 0.7 of itself, the hand\'s world pose unchanged', () => {
+    expect(PRONATE_K).toBe(0.5);
+    const f = caller();
+    f.setDrift(false);
+    const arm = f.root.getObjectByName('caller.armL') as THREE.SkinnedMesh;
+    const si = arm.geometry.getAttribute('skinIndex'); const sw = arm.geometry.getAttribute('skinWeight');
+    const bH = f.rig.boneIndex.handL; const bF = f.rig.boneIndex.forearmL;
+    const on = (i: number, b: number) => {
+      let w = 0;
+      for (let k = 0; k < 4; k += 1) if (si.getComponent(i, k) === b) w += sw.getComponent(i, k);
+      return w;
+    };
+    // The wrist ring: every vertex split 50/50 between forearm and hand.
+    const ring: number[] = [];
+    for (let i = 0; i < si.count; i += 1) if (Math.abs(on(i, bH) - 0.5) < 1e-6 && Math.abs(on(i, bF) - 0.5) < 1e-6) ring.push(i);
+    expect(ring).toHaveLength(72);
+    const bp = arm.geometry.getAttribute('position');
+    const handBindInv = arm.skeleton.boneInverses[arm.skeleton.bones.findIndex((b) => b === f.rig.bones.handL)];
+    const bindR = ring.map((i) => {
+      const p = new THREE.Vector3().fromBufferAttribute(bp, i).applyMatrix4(arm.bindMatrix).applyMatrix4(handBindInv);
+      return Math.hypot(p.x, p.z);
+    });
+    /** The skinned ring's least radius about the hand's own axis, as a share of its bind radius. */
+    const shrink = () => {
+      f.root.updateMatrixWorld(true);
+      arm.skeleton.update();
+      const toHand = new THREE.Matrix4().copy(f.rig.bones.handL.matrixWorld).invert();
+      return Math.min(...ring.map((i, k) => {
+        const p = arm.getVertexPosition(i, new THREE.Vector3()).applyMatrix4(arm.matrixWorld).applyMatrix4(toHand);
+        return Math.hypot(p.x, p.z) / bindR[k];
+      }));
+    };
+    const twist = (q: THREE.Quaternion) => THREE.MathUtils.radToDeg(2 * Math.atan2(q.y, q.w));
+    for (const T of [0, 9.0, 9.5, 11.8, 20, 37.9]) {
+      f.setTime(T);
+      const live = shrink();
+      expect(live, `ring @${T}`).toBeGreaterThan(0.7);                    // measured 0.770 – 0.801
+      expect(Math.abs(twist(f.rig.bones.handL.quaternion)), `hand twist @${T}`).toBeLessThan(75);   // 69.6 – 70.9°
+      expect(Math.abs(twist(f.rig.bones.forearmL.quaternion)), `forearm twist @${T}`).toBeGreaterThan(65);
+      // POSITIVE CONTROL (k 0, fig5's arm): the same frame re-solved and rolled palm-down with the
+      // whole twist at the wrist — 137.6° – 142.0° — pinches the ring to 0.31 – 0.33 (the hook at K1).
+      solveArmToWrist(f.rig, 'L', HANDL_REST_TARGET, HANDL_ELBOW_FLOOR);
+      rollPalmDown(f.rig, 'L');
+      f.root.updateMatrixWorld(true);
+      expect(Math.abs(twist(f.rig.bones.handL.quaternion)), `k0 twist @${T}`).toBeGreaterThan(130);
+      expect(shrink(), `k0 ring @${T}`).toBeLessThan(0.4);
+      // The split itself moves nothing: the hand's world rotation and wrist point are the same
+      // before and after it (it turns the forearm about its own axis, through the wrist).
+      const q0 = f.rig.bones.handL.getWorldQuaternion(new THREE.Quaternion());
+      const p0 = new THREE.Vector3().setFromMatrixPosition(f.rig.bones.handL.matrixWorld);
+      const theta = pronateInForearm(f.rig, 'L', PRONATE_K);
+      f.root.updateMatrixWorld(true);
+      expect(Math.abs(theta)).toBeGreaterThan(130);
+      expect(f.rig.bones.handL.getWorldQuaternion(new THREE.Quaternion()).angleTo(q0)).toBeLessThan(1e-6);
+      expect(new THREE.Vector3().setFromMatrixPosition(f.rig.bones.handL.matrixWorld).distanceTo(p0)).toBeLessThan(1e-9);
+      expect(shrink()).toBeGreaterThan(0.7);
+    }
+    f.dispose();
+  }, 60_000);
+});

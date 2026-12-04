@@ -28,6 +28,7 @@ import * as THREE from 'three';
 import type {
   CreateInkPaperMaterial, InkPaperParams, InkUniforms, Mats, Vec3,
 } from '../types';
+import { sunAt } from '../camera/light';
 import { sharedGrainTexture } from '../textures/grain';
 import { sharedWorleyTexture } from '../textures/worley';
 import { annotateCutEdges, CUT_EDGE_ATTRIBUTE, CUT_FAR } from './cutEdges';
@@ -78,7 +79,11 @@ export const GRAIN = {
    * On the 1b tile that was 0.44 (measured 1.0047). On the rebuilt Worley tile at GRAIN_AMP
    * 0.765 (mat2, 2026-12-03) 0.44 read 1.15–1.2, at the band's top, so it is **0.36**:
    * `printerFace` 0.989 at 1440 × 900 DPR 1.8, 1.026 at 1920 × 1080 DPR 1.42, 1.008 and
-   * 1.014 at DPR 1 — all inside (4c)'s 0.8–1.2.
+   * 1.014 at DPR 1 — all inside (4c)'s 0.8–1.2. Since ERRATA 2026-12-04 18:10 the shade side
+   * reads its grain half an octave finer at 0.84 (SHADE_GRAIN_* in inkpaper.glsl.ts, mat5
+   * polish) and the same four read 0.848 / 0.855 / 0.841 / 0.848 (1440 DPR 1.8, 1920 DPR 1.42,
+   * 1440 DPR 1, 1920 DPR 1), still inside: the band's floor is where 18:10's fibre band and
+   * this row meet (see SHADE_GRAIN_OCTAVES).
    *
    * It is the PRINTER ROW's number and moves nothing else graded: `tapeFace` and
    * `callerFigure` are on GRAIN.paper and GRAIN.figure. The two readings §1.7 and §1.8 give for this row cannot both be literal —
@@ -104,14 +109,14 @@ export const GRAIN = {
  * re-points these five back onto the merged set after the clone — see the comment there.
  */
 export const inkUniforms: InkUniforms = {
-  /** WORLD space, TOWARD the sun. DESIGN §1.6's loader start: az −18°, elevation 10°. */
-  uSunDir: {
-    value: new THREE.Vector3(
-      Math.cos(THREE.MathUtils.degToRad(10)) * Math.sin(THREE.MathUtils.degToRad(-18)),
-      Math.sin(THREE.MathUtils.degToRad(10)),
-      -Math.cos(THREE.MathUtils.degToRad(10)) * Math.cos(THREE.MathUtils.degToRad(-18)),
-    ).normalize(),
-  },
+  /**
+   * WORLD space, TOWARD the sun. The default is the sun at path time 0 as `cam`'s light.ts states
+   * it — `sunAt(0)`, i.e. AZ_0 / ELEV_0 (ERRATA 2026-12-04 01:13: −15.4° / 8.2°) — read from there
+   * and not copied (ERRATA 2026-12-04 18:10, "every stale sun copy reads light.ts"). It is only the
+   * value a material sees before a world's first `syncSun`. The literal −18° / 10° (DESIGN §1.6's
+   * loader start, before 01:13) was the stale copy this replaces.
+   */
+  uSunDir: { value: sunDirFrom(sunAt(0).azDeg, sunAt(0).elevDeg) },
   /** DEVICE px (CSS size × DPR). DESIGN §1.7: line widths are "in device px". */
   uResolution: { value: new THREE.Vector2(1, 1) },
   uGrainTex: { value: null },

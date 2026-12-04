@@ -58,15 +58,35 @@ export const SHADE_LIT_FLOOR = 0.26;
 export const BACKFACE_DROP = 0.38;
 
 /**
- * Cast shadows are CUT-PAPER HARD (ERRATA 2026-12-03 21:24 (a)): three's PCF result s becomes
- * `smoothstep(SHADOW_HARD_LO, SHADOW_HARD_HI, s)` before anything else reads it. r187's PCF is
- * five Vogel-disk taps of a hardware 2×2 compare, so s ramps over about two texels; the
+ * Cast shadows are CUT-PAPER HARD (ERRATA 2026-12-03 21:24 (a)): the PCF result s becomes
+ * `smoothstep(SHADOW_HARD_LO, SHADOW_HARD_HI, s)` before anything else reads it. The PCF is
+ * SHADOW_PCF_TAPS taps of a hardware 2×2 compare, so s ramps over about two texels; the
  * smoothstep keeps the middle 30 % of that ramp, under one texel, which is the cut edge of the
  * style tile — and it is the ONLY place a shadow may be partial. The fringe outside it is
  * binary ink dots (STIPPLE_FRINGE_CSS), never a grey multiply.
  */
 export const SHADOW_HARD_LO = 0.35;
 export const SHADOW_HARD_HI = 0.65;
+
+/**
+ * Shadow: the PCF's taps (ERRATA 2026-12-04 18:10 item 2) — a FIXED 3 × 3 at one-texel spacing,
+ * weights [1, 2, 1] ⊗ [1, 2, 1] / 16, each tap a hardware 2 × 2 compare, in place of r187's five
+ * Vogel taps turned per pixel by interleaved gradient noise. The noise is right for a soft
+ * shadow and wrong for a hardened one: SHADOW_HARD_LO/HI snap its per-pixel dither to ink or
+ * paper, which drew the sprayed, lumpy edges at M1/M5 and on the crane. A deterministic tent
+ * makes s a smooth function of position, so the hardened 0.5 contour is a smooth curve through
+ * the texel staircase. A 4 cm desk leg on the Mobile tier's 1024 map (2.56 cm texel at M1) covers
+ * 63 % of the kernel at its centre line (s ≈ 0.37), so its shadow survives the hardening; the
+ * cost is 9 fetches per lookup instead of 5.
+ *
+ * A WIDER KERNEL DOES NOT STRAIGHTEN M1 (mat5 polish r2). The 2048 map's notches on the trestle
+ * shadows at M1 are the texel staircase of a diagonal edge, several texels long per step; a tent
+ * wide enough to average a step out also rounds the corners and erodes the chair legs' 2 cm
+ * shadows below the hardening. Measured as ink-mask XOR against the 8192 control (see
+ * TIER_SHADOW_RES): this 3 × 3 tent 4.8 %, a 5 × 5 tent [1, 2, 3, 2, 1]² / 81 5.7 % (rounder
+ * blobs, thin bars fading). Only texel density moves it (4096: 2.2 %).
+ */
+export const SHADOW_PCF_TAPS = 9;
 
 /**
  * Stipple: the fringe's CAP in metres (ERRATA 21:24 (c), "capped at 1.0 m in world"). It was
@@ -124,6 +144,25 @@ export const STIPPLE_FALLOFF = 3;
  */
 export const STIPPLE_GRAZE_START = 10;
 export const STIPPLE_GRAZE_END = 24;
+
+/**
+ * Stipple: the OVERHEAD FADE (ERRATA 2026-12-04 18:10, "the crane and aerial shadows read as
+ * flat ink-paper shade with a clean edge, no sprayed lines"), in degrees of CAMERA pitch below
+ * the horizon. The ink-dot fringe is an eye-level device: under a raking eye the dots stand for
+ * the torn lip of a cut shadow. Seen from above, a shadow is a cut-paper shape lying on paper,
+ * and the same dots — a full 8 CSS px around a 40 px Auditor on the crane, around the printer at
+ * K6 — read as spray paint. The fringe weight is scaled by 1 − smoothstep(START, END) of the
+ * camera's pitch, so the dots thin out (still binary, never a grey multiply) and are gone past
+ * END; there the block is skipped and the hardened PCF edge is the whole edge.
+ *
+ * Measured (camera pitch on /?shot=1 at 1440 × 900): every stop from 0 to 11300 reads +5.3° …
+ * −11.5° (K4 −7.8°), K7 −18.7° (kept, 3.3° of margin), the crane −43.6° at 12060 (gone), K6 /
+ * the aerial −85.9° (gone). The fade runs over the crane's rise, about scroll 11650–11950, where
+ * the camera is moving. Speck count (ink pixels with < 12 of 24 ink neighbours) on the aerial's
+ * printer shadow 486 → 9, on the crane's Auditor shadow 72 → 30 (thin limbs).
+ */
+export const STIPPLE_OVERHEAD_START = 22;
+export const STIPPLE_OVERHEAD_END = 36;
 
 /**
  * Shadow: the DEPTH BIAS, in shadow-map TEXELS along the light (ERRATA 21:24 (e)), replacing
@@ -292,6 +331,60 @@ export const GRAIN_AMP = 0.765;
  * every one inside accept (4c)'s 3–5 / 0.8–1.2 / 6–8. callerFigure is the binding row: 0.80
  * took it past 8 at 1920 DPR 1.
  */
+
+/**
+ * SHADE FIBRE (ERRATA 2026-12-04 18:10, "04:41 fibre half"): on world props in shade the paper's
+ * fine structure — band-pass 3–12 device px at dpr 2 — reads 60–140 % of the DOM card's paper at
+ * the same scale and tone, while lit faces keep §1.7's ±20 % and printerFace (a SHADE patch, see
+ * GRAIN_AMP's note) keeps 0.8–1.2 — and ERRATA 2026-12-03 20:34 still holds every blob to
+ * 1–1.5 CSS px. THE THREE DO NOT MEET (mat5 polish, sent for a ruling); this is the point that
+ * holds the two older rows and comes nearest the band.
+ *
+ * THE METRIC. mat5v's annulus (an ideal 2D band-pass, periods 3–12 device px, 64 px Hann tiles,
+ * median of the clean tiles; validated on synthetic sinusoids) on 1440 × 900 dpr 2. The DOM
+ * reference is §5.7's grain under #r-grain on /leaderboard at the props' tones: 0.353 at L* 23.4,
+ * 0.359 at 29.2, 0.345 at 30.4. (The first mat5 pass read a difference of Gaussians that passed
+ * 82 % of a 2 px period and 43 % of a 10 px one; its 1.5-octave COARSER shade grain only moved
+ * energy to where that filter was blind, and drew 2.8 CSS px blobs, against 20:34.)
+ *
+ * WHY THEY DO NOT MEET. printerFace is the TOTAL σ_L* of the same kind of surface the band
+ * measures. A 1–1.5 CSS px blob puts 75–80 % of its σ inside periods of 1.5–6 CSS px (lab
+ * printerFace: band 0.788 of total 0.983 at the old grain), so a band ≤ 140 % of 0.353 = 0.494
+ * caps printerFace near 0.62, and printerFace ≥ 0.8 floors the band near 160 %. The DOM paper
+ * itself carries only 0.35 of its 0.53 in-tile σ in the band: the rest is its 12–48 CSS px
+ * cloud, which 20:34 calls mottling on a world surface.
+ *
+ * THE LEVERS (each measured, 1440 × 900 dpr 2, band as % of the DOM at that tone; printerFace at
+ * 1440 d2 / 1920 d1.42 / 1440 d1 / 1920 d1; blob = the K0 printer face's ACF half-width in
+ * device px at dpr 2, i.e. CSS px of blob — 20:34 allows 1–1.5):
+ *   old grain (shift 0, gain 1)          K0 210, 2a 214, 3a board 241, 3a post 248 · PF 0.983 · blob 1.67
+ *   mat5 pass 1 (+1.5 coarser, 1.1)      K0 152, 2a 148, 3a board 169, 3a post 204 · PF 0.928 · blob 2.76
+ *   +0.5 coarser at 0.75                 K0 158, 2a 151, 3a board 179, 3a post 178 · PF 0.723 · blob 1.76
+ *   −0.25 finer at 0.85                  K0 173, 2a 180, 3a board 196, 3a post 203 · PF 0.854 / 0.866 / 0.802 / 0.852 · blob 1.46
+ *   −0.5 finer at 0.82, every DPR        K0 156, 2a 160, 3a board 176, 3a post 184 · PF 0.829 / 0.825 / 0.736 / 0.806 · blob 1.15
+ *   SHIPPED: −0.5 finer from DPR 1.6 (none at ≤ 1.2), at 0.84
+ *                                        K0 159, 2a 163, 3a board 180, 3a post 188 · PF 0.848 / 0.855 / 0.841 / 0.848 · blob 1.15
+ *   (σ_band 0.562 / 0.576 / 0.647 / 0.675 against the DOM's 0.353 / 0.353 / 0.359 / 0.359; the
+ *   3a post on 32 px tiles beside its score line, the DOM on the same; the lab's printerFace
+ *   rect reads 0.638 of a 0.684 total.)
+ * A finer blob sends σ past the band's 3 px end, which is the one direction that lowers the
+ * band at a fixed printerFace, and 20:34's 1 CSS px floor stops it at −0.5. On a DPR 1 display a
+ * 1.16 CSS px blob is 1.16 device px, under the pixel's own footprint, where the footprint model
+ * (GRAIN_RHO) over-promises and printerFace fell to 0.736; there the shift is not taken
+ * (SHADE_GRAIN_DPR_LO/HI), the blob stays the old grain's and the gain alone applies.
+ *
+ * WHY THE GROUND AND GRAZING FACES ARE DIFFERENT. On a grazing face the sheet grain draws
+ * streaks, and the ground's cast shadows are the crane's and the aerial's "flat ink-paper
+ * shade". There the shift is not taken and the grain is kept at SHADE_GRAIN_GAIN_FLAT.
+ *
+ * Lit faces keep shadeK 0 and are bit for bit the old grain: tapeFace 3.499 and callerFigure
+ * 7.606 at 1440 d2 in every row above.
+ */
+export const SHADE_GRAIN_OCTAVES = -0.5;
+export const SHADE_GRAIN_GAIN = 0.84;
+export const SHADE_GRAIN_GAIN_FLAT = 0.3;
+export const SHADE_GRAIN_DPR_LO = 1.2;
+export const SHADE_GRAIN_DPR_HI = 1.6;
 
 /**
  * Grain: DESIGN §5.7's world scale, verbatim — `s = 2^floor(log2(viewDepth)) × 0.012 m`, the
@@ -521,6 +614,33 @@ export const CUT_CAP = 0.2;
  */
 export const CUT_FACE_LO = 6;
 export const CUT_FACE_HI = 12;
+/**
+ * ...and a LONG NARROW face needs far more (ERRATA 2026-12-04 18:10, mat4 small items (6)): a
+ * trestle leg at K1 (world=road 3240, 1440 dpr 2) is two faces 18 and 28 device px across, 7 and 11
+ * hairline widths, so 6 -> 12 rimmed both sides of both faces and the leg read outline, rim, shade,
+ * rim, crease, rim, shade, rim, outline. On a face whose on-screen length is CUT_NARROW_LO -> HI
+ * times its width the size window moves to CUT_FACE_NARROW_LO -> HI: 14 -> 22 hairlines, 36 -> 56
+ * device px at dpr 2, so a leg or a stretcher reads outline, shade, crease, shade, outline, while a
+ * gate post at 2a (70 device px across) keeps its die-cut rim. The on-screen aspect is read off the
+ * face's own two pairs of cut planes (cutEdges.ts puts an opposite pair in slots x, y first and the
+ * second pair in z, w: a pair's distances sum to its separation, and each slot's gradient is its
+ * scale on screen).
+ */
+export const CUT_FACE_NARROW_LO = 14;
+export const CUT_FACE_NARROW_HI = 22;
+export const CUT_NARROW_LO = 3;
+export const CUT_NARROW_HI = 5;
+/**
+ * ...and only on a THIN MEMBER (mat5 polish, the verifier's over-reach finding): the face's
+ * narrow pair is at most CUT_NARROW_M apart in the WORLD, fading out by CUT_NARROW_M_HI — the
+ * 0.06 m of mat4's thin-side rule (CUT_THIN_M, ERRATA 2026-12-04 18:10). On screen alone the
+ * window could not tell a K1 desk leg (0.04 m square, faces 7 and 11 hairlines) from the 3a
+ * gate's 0.70 m legs seen from afar (front 15.7, side 9.4 hairlines at 1440 dpr 2): 14 -> 22 by
+ * aspect alone took the gate's rims from 67.8 / 68.2 L* to 28.4 / 29.8. The desk's legs and
+ * stretchers are 0.04; the next widest long member, the board's posts, is 0.30.
+ */
+export const CUT_NARROW_M = 0.06;
+export const CUT_NARROW_M_HI = 0.09;
 
 /**
  * The vertex shader.
@@ -936,13 +1056,43 @@ float shadowBiasDepth() {
   return -${SHADOW_BIAS_TEXELS.toFixed(4)} * texelM * depthPerM;
 }
 
+// THE FILTER IS DETERMINISTIC (SHADOW_PCF_TAPS, ERRATA 2026-12-04 18:10 item 2). r187's
+// getShadow() turns its five Vogel taps by interleaved gradient noise PER PIXEL, so the raw value
+// along an edge carries a pixel-scale dither; the hardening below then snaps that dither to ink
+// or paper and the cut edge comes out as a sprayed, lumpy line (M1/M5 on the Mobile tier's 1024
+// map, the Auditor's shadow on the crane). Here the taps are a fixed 3 × 3 tent at one texel,
+// each a hardware 2 × 2 compare: the raw value is a smooth function of position, so the 0.5
+// contour the hardening keeps is a smooth curve through the texel staircase, not the staircase.
+#if defined( SHADOWMAP_TYPE_PCF )
+float shadowPcf(vec3 q, vec2 mapSize, float intensity) {
+  vec2 tx = 1.0 / mapSize;
+  float acc = 0.0;
+  for (int j = -1; j <= 1; j++) {
+    for (int i = -1; i <= 1; i++) {
+      float w = float((2 - abs(i)) * (2 - abs(j)));
+      acc += w * texture(directionalShadowMap[0], vec3(q.xy + vec2(float(i), float(j)) * tx, q.z));
+    }
+  }
+  return mix(1.0, acc * 0.0625, intensity);
+}
+#endif
+
 float shadowAtWorld(vec3 wp, float fallback) {
   DirectionalLightShadow s = directionalLightShadows[0];
   vec4 c = directionalShadowMatrix[0] * vec4(wp, 1.0);
   vec3 q = c.xyz / c.w;
   bool inside = q.x >= 0.0 && q.x <= 1.0 && q.y >= 0.0 && q.y <= 1.0 && q.z <= 1.0;
   if (!inside) return fallback;
+#if defined( SHADOWMAP_TYPE_PCF )
+#ifdef USE_REVERSED_DEPTH_BUFFER
+  q.z -= gShadowBias;
+#else
+  q.z += gShadowBias;
+#endif
+  float raw = shadowPcf(q, s.shadowMapSize, s.shadowIntensity);
+#else
   float raw = getShadow(directionalShadowMap[0], s.shadowMapSize, s.shadowIntensity, gShadowBias, s.shadowRadius, c);
+#endif
   return smoothstep(${SHADOW_HARD_LO.toFixed(4)}, ${SHADOW_HARD_HI.toFixed(4)}, raw);
 }
 
@@ -1032,7 +1182,11 @@ void main() {
   float c0 = shadowAtWorld(sp, 1.0);
   shadow = mix(1.0, receiveShadow ? c0 : 1.0, uShadowOn);
 
-  if (uStipple * uStippleOn > 0.5) {
+  // THE OVERHEAD FADE (STIPPLE_OVERHEAD_START/END): viewMatrix[1][2] is the camera's own z axis
+  // in world y, i.e. the sine of its pitch below the horizon. A uniform, so the branch below
+  // stays in uniform control flow for its derivatives.
+  float overheadK = smoothstep(${Math.sin((STIPPLE_OVERHEAD_START * Math.PI) / 180).toFixed(6)}, ${Math.sin((STIPPLE_OVERHEAD_END * Math.PI) / 180).toFixed(6)}, viewMatrix[1][2]);
+  if (uStipple * uStippleOn > 0.5 && overheadK < 0.999) {
     // CUT EDGE + INK-DOT FRINGE (ERRATA 2026-12-03 21:24). §1.7's
     //   s' = pow(mix(1.0, s * (0.1 + 0.9 * spray), edge), 2.0)
     // only ever multiplied toward grey: whatever the spray's scale, its mean lifted the lit
@@ -1100,7 +1254,7 @@ void main() {
         abs(shadowAtWorld(sp + q * r, c0) - c0) + abs(shadowAtWorld(sp - q * r, c0) - c0);
       float frac = min(ring * 0.125, 0.5);
       const float ONE_TAP = 0.07612047;                 // 1 - cos(pi / 8)
-      float w = clamp((1.0 - cos(PI * frac) - ONE_TAP) / (1.0 - ONE_TAP), 0.0, 1.0);
+      float w = clamp((1.0 - cos(PI * frac) - ONE_TAP) / (1.0 - ONE_TAP), 0.0, 1.0) * (1.0 - overheadK);
 
       // THE GRAZING FADE (STIPPLE_GRAZE_START/END): toward spray 1, i.e. toward no dots.
       float ndvS = abs(dot(N, normalize(cameraPosition - vWorld)));
@@ -1151,8 +1305,41 @@ void main() {
     float wPx = ${CUT_LINE_HALF_PX.toFixed(4)} + ${CUT_EDGE_CSS.toFixed(4)} * dprC;
     float band = 1.0 - smoothstep(wPx - 0.5, wPx + 0.5, ePx);
     float cap = 1.0 - smoothstep(${(0.75 * CUT_CAP).toFixed(4)}, ${CUT_CAP.toFixed(4)}, eN);
-    // A face only a few hairlines across keeps its shade (CUT_FACE_LO/HI): a trestle leg at M1.
-    float small = smoothstep(${CUT_FACE_LO.toFixed(1)}, ${CUT_FACE_HI.toFixed(1)}, faceInv / wPx);
+    // The face's on-screen ASPECT, from its two pairs of cut planes (CUT_FACE_NARROW_LO/HI): a pair
+    // is two slots whose screen gradients point opposite ways, and its distances sum to the pair's
+    // separation, which the slot's own scale turns into device px. A face without two such pairs
+    // (a thin side's zeros, a triangle, a lone plane) reads aspect 1.
+    vec2 gx0 = vec2(cgx.x, cgy.x); vec2 gx1 = vec2(cgx.y, cgy.y);
+    vec2 gz0 = vec2(cgx.z, cgy.z); vec2 gz1 = vec2(cgx.w, cgy.w);
+    float lA = length(gx0) * length(gx1);
+    float lB = length(gz0) * length(gz1);
+    bool pairA = lA > 1e-12 && dot(gx0, gx1) < -0.9 * lA && cv.x + cv.y < 512.0;
+    bool pairB = lB > 1e-12 && dot(gz0, gz1) < -0.9 * lB && cv.z + cv.w < 512.0;
+    float sepA = (cv.x + cv.y) * cinv.x;
+    float sepB = (cv.z + cv.w) * cinv.z;
+    float aspect = (pairA && pairB) ? max(sepA, sepB) / max(min(sepA, sepB), 1e-3) : 1.0;
+    // ...and its WORLD width (CUT_NARROW_M): the same pairs' separations in metres. A slot is
+    // linear over the face, so its world gradient follows from its screen gradient and the
+    // face's own screen-to-world Jacobian (G = J^T J): |grad_w s|^2 = g^T G^-1 g. A pair's
+    // distances sum to its separation in slot units, and 1 / |grad_w s| is a slot unit in metres.
+    vec3 pdx = dFdx(vWorld);
+    vec3 pdy = dFdy(vWorld);
+    float j00 = dot(pdx, pdx);
+    float j01 = dot(pdx, pdy);
+    float j11 = dot(pdy, pdy);
+    float jdet = max(j00 * j11 - j01 * j01, 1e-30);
+    float wgA = (j11 * cgx.x * cgx.x - 2.0 * j01 * cgx.x * cgy.x + j00 * cgy.x * cgy.x) / jdet;
+    float wgB = (j11 * cgx.z * cgx.z - 2.0 * j01 * cgx.z * cgy.z + j00 * cgy.z * cgy.z) / jdet;
+    float widthM = (pairA && pairB)
+      ? min((cv.x + cv.y) * inversesqrt(max(wgA, 1e-20)), (cv.z + cv.w) * inversesqrt(max(wgB, 1e-20)))
+      : 1e3;
+    float narrowK = smoothstep(${CUT_NARROW_LO.toFixed(1)}, ${CUT_NARROW_HI.toFixed(1)}, aspect)
+      * (1.0 - smoothstep(${CUT_NARROW_M.toFixed(4)}, ${CUT_NARROW_M_HI.toFixed(4)}, widthM));
+    // A face only a few hairlines across keeps its shade (CUT_FACE_LO/HI): a trestle leg at M1; a
+    // long narrow one needs more (CUT_FACE_NARROW_LO/HI): the same leg at K1.
+    float smallLo = mix(${CUT_FACE_LO.toFixed(1)}, ${CUT_FACE_NARROW_LO.toFixed(1)}, narrowK);
+    float smallHi = mix(${CUT_FACE_HI.toFixed(1)}, ${CUT_FACE_NARROW_HI.toFixed(1)}, narrowK);
+    float small = smoothstep(smallLo, smallHi, faceInv / wPx);
     cutK = ${CUT_LIFT.toFixed(4)} * band * cap * small * uCutEdge * (1.0 - uUnlit);
   }
 
@@ -1226,7 +1413,29 @@ void main() {
     // The sheet grain's derivatives, taken here in uniform control flow.
     vec3 sheetDx = dFdx(vWorld);
     vec3 sheetDy = dFdy(vWorld);
-    float o = log2(max(vGrainDepth, 0.05));
+    float ndv = abs(dot(N, normalize(cameraPosition - vWorld)));
+    // The grazing fade (GRAIN_GRAZE_START/END): past a 6:1 squeeze the grain can only be
+    // drawn as streaks and converging column means, so it is faded rather than drawn wrong.
+    float graze = smoothstep(${(1 / GRAIN_GRAZE_END).toFixed(6)}, ${(1 / GRAIN_GRAZE_START).toFixed(6)}, ndv);
+
+    float dpr = uCssHeight > 1.0 ? uResolution.y / uCssHeight : ${GRAIN_REF_DPR.toFixed(4)};
+
+    // SHADE FIBRE (SHADE_GRAIN_*, ERRATA 2026-12-04 18:10). shadeK is 1 where the law has put
+    // the paper in shade; paper that reads as paper — lit, unlit flats, the backlit glow, the
+    // cut edge's lifted paper — keeps shadeK 0 and is the old grain bit for bit. A prop face
+    // that FACES the lens reads its shade grain SHADE_GRAIN_OCTAVES FINER (a negative shift) at
+    // SHADE_GRAIN_GAIN, on a display dense enough to draw it (SHADE_GRAIN_DPR_LO/HI); a grazing
+    // face and the ground keep the fine grain at SHADE_GRAIN_GAIN_FLAT.
+    float shadeK = 1.0 - clamp(max(max(f, uUnlit), max(uGlow * back * (1.0 - inkCov), cutK)), 0.0, 1.0);
+#ifdef GROUND
+    float faceK = 0.0;
+#else
+    float faceK = graze;
+#endif
+    float dprK = smoothstep(${SHADE_GRAIN_DPR_LO.toFixed(4)}, ${SHADE_GRAIN_DPR_HI.toFixed(4)}, dpr);
+    float shadeShift = ${SHADE_GRAIN_OCTAVES.toFixed(4)} * shadeK * faceK * dprK;
+    float shadeGain = mix(1.0, mix(${SHADE_GRAIN_GAIN_FLAT.toFixed(4)}, ${SHADE_GRAIN_GAIN.toFixed(4)}, faceK), shadeK);
+    float o = log2(max(vGrainDepth, 0.05)) + shadeShift;
     float lo = floor(o);
     float t = o - lo;
     float s0 = ${GRAIN_S0_M.toFixed(4)} * exp2(lo);
@@ -1243,18 +1452,14 @@ void main() {
     // and multiplying by the reference case's makes sigma a property of uGrainK alone: the
     // same at DPR 1 and 2, at 1440 and 1920, at the start of an octave and its middle, and on
     // paper seen face-on or at 12 degrees.
-    float ndv = abs(dot(N, normalize(cameraPosition - vWorld)));
-    float dpr = uCssHeight > 1.0 ? uResolution.y / uCssHeight : ${GRAIN_REF_DPR.toFixed(4)};
     float squeeze = min(1.0 / max(ndv, 1e-3), ${GRAIN_COMP_SQUEEZE_MAX.toFixed(1)});
-    float k0 = 1.0 / (${(GRAIN_RHO * GRAIN_BLOB0_CSS).toFixed(6)} * exp2(-t) * dpr);
+    // The blob is 2^shadeShift the size on screen in shade, and the footprint model has to know.
+    float k0 = 1.0 / (${(GRAIN_RHO * GRAIN_BLOB0_CSS).toFixed(6)} * exp2(shadeShift - t) * dpr);
     float k1 = 0.5 * k0;
     float r0 = 1.0 / ((1.0 + k0) * (1.0 + k0 * squeeze));
     float r1 = 1.0 / ((1.0 + k1) * (1.0 + k1 * squeeze));
     float realised = length(w) * sqrt((1.0 - t) * (1.0 - t) * r0 + t * t * r1);
     float g = ((1.0 - t) * n0 + t * n1) * ${Math.sqrt(GRAIN_R_REF).toFixed(6)} / max(realised, 1e-4);
-    // The grazing fade (GRAIN_GRAZE_START/END): past a 6:1 squeeze the grain can only be
-    // drawn as streaks and converging column means, so it is faded rather than drawn wrong.
-    float graze = smoothstep(${(1 / GRAIN_GRAZE_END).toFixed(6)}, ${(1 / GRAIN_GRAZE_START).toFixed(6)}, ndv);
 
     // THE SHEET GRAIN (GRAIN_SHEET): what a grazing surface draws INSTEAD of the faded world
     // grain — the same tile, stuck to the surface, stretched 2^k along the view ray's trace so
@@ -1305,7 +1510,7 @@ void main() {
       gAmp = 1.0;
     }
     // Where the sheet grain is not read this is the 1b-d expression, term for term.
-    color *= max(1.0 + ${GRAIN_AMP.toFixed(4)} * uGrainK * gAmp * (2.0 * g), 0.0);
+    color *= max(1.0 + ${GRAIN_AMP.toFixed(4)} * uGrainK * shadeGain * gAmp * (2.0 * g), 0.0);
   }
 
 #ifdef GROUND
