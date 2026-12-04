@@ -235,9 +235,9 @@ export const SILO_SINK = 3;
  *   - a roll is partly behind the printer at K2, K3 or K5 (it must clear the printer's
  *     silhouette by >= 40 CSS px or sit wholly behind it);
  *   - two rolls overlap or touch (< 20 px) in any frame.
- * Row 0 is the HERO roll: the one roll in the K0 frame, 4.0° right of K0's look line
- * (CSS x 1158–1325 at 1440 × 900), 15.1° clear of the Caller at −11.1° and 210 px clear of the
- * printer. It sits wholly behind the printer at K2. Rows 1–4 are out of the K0 frame and
+ * Row 0 is the HERO roll: the one roll in the K0 frame, right of K0's look line (CSS x 1148–1286
+ * at 1440 × 900 since polish 2), clear of the Caller at −11.1° and 200 px clear of the printer. It
+ * sits wholly behind the printer at M0 and at cam4's K2. Rows 1–4 are out of the K0 frame and
  * dress K2, K3, K5 and K7.
  *
  * ROW 0 WAS MOVED BACK in the kitC4 polish, from (46.7, −420.0) to (52.2, −498.5): ×1.15 along
@@ -247,6 +247,18 @@ export const SILO_SINK = 3;
  * x 1290 — so the roll and the hill read as one outline. At 498.5 m its top is at y 549: 26 px
  * under the apex, and the roll stands in front of the hill's face. It is in and out of the same
  * frames as before at every dumped camera of both key sets.
+ *
+ * ROW 0 WAS MOVED AGAIN in kitC4 polish 2, from (52.2, −498.5) to (55.1, −617.5): 620.0 m out at
+ * 5.10° right of −Z. At 498.5 m M0 (390 × 844, T 0–2.4) showed 10 CSS px of the roll's spiral past
+ * the printer's right edge (407 px of it rendered, the printer's corner at x 302.6, the roll's right
+ * edge at 313.1). M0's eye is 10.1 m left of K0's, so no row on K0's ray can hide behind the
+ * printer at M0; this one sits 6 CSS px inside the printer's right edge at every M0 frame of 375,
+ * 390 and 430 px wide under both key sets (0 visible px), and at K0 it moves 24 px left and 21 px
+ * down (1440 × 900: x 1148–1286, 200 px clear of the printer). Graded on the real silhouettes
+ * (`scr/out/kitC4/p2/tools/rollm.mjs`: main-pass masks at every hold of the keys at 80d6cdb and of
+ * cam4's at 4c0c145): cam4's K2 hides it wholly behind the printer. The 80d6cdb K2 frame cannot
+ * do both: its printer stands 35 px inside the hole's left edge, and any row hidden at M0 shows a
+ * slice in that gap there (22 px wide at 1440, where the 498.5 m row showed 4 px).
  *
  * ROW 3 WAS MOVED in the kitC4 polish, from (−271.6, −416.8) to (−407.1, −254.4): 480 m out at
  * 302° (−58° from −Z). Where it stood, spindle 0 stood in front of it at K3 and K5 (the roll at
@@ -260,7 +272,7 @@ export const SILO_SINK = 3;
  * is out of every other hold frame.
  */
 export const SILO_TABLE: ReadonlyArray<readonly [number, number]> = [
-  [52.2, -498.5],
+  [55.1, -617.5],
   [-499.6, -601.3],
   [137.1, -522.9],
   [-407.1, -254.4],
@@ -278,8 +290,8 @@ export const SILO_BODY = '#E6E1EC';
 /**
  * The distance the rolls' haze is taken at, metres: the hero roll's 422.6 m as first placed. The
  * rolls' tones as drawn (body L* 91.5, cap 84.4, line 63.3) were solved and graded at this haze,
- * so it stays where it was when the hero roll moved back to 501 m in the kitC4 polish: moving a
- * roll does not repaint all five.
+ * so it stays where it was when the hero roll moved back to 501 m (kitC4 polish) and to 620 m
+ * (polish 2): moving a roll does not repaint all five.
  */
 export const SILO_HAZE_M = Math.hypot(46.7, 420.0);
 export const SILO_CAP = '#C6BDD6';
@@ -448,9 +460,24 @@ export const CLOUD_SHADE = '#D2C9E3';
  * whole but 14 px under the hole's top edge (the search asks 16). It is cut by no hole edge
  * anywhere and stands 10.0° from the sun at its nearest point; x0 −250 is the nearest row that
  * is 5° off it, and the rows between are cut at cam4's K5 (x0 −250 … −180) or flagged at M7.
+ *
+ * ROW 0 WAS MOVED in kitC4 polish 2, from (−620, 120, −1500, 90) to (−780, 180, −1150, 70). Where it
+ * stood the K3 hold showed a stub of it beside the gate's right leg (1440 × 900: 242 of its 544 px
+ * visible at x 766–853, y 556–565, the rest behind the leg and the printer, at all four artboards
+ * and under cam4's 4c0c145 keys too), and cam4's K5 cut it at the hole's left edge (x 442–557,
+ * edge at 480). `scr/out/kitC4/p2/tools/cl0m.mjs` grades a row on the REAL silhouettes: at every
+ * hold of both key sets (four desktop artboards, the 390 px mobile ladder) it renders the frame
+ * with and without the main pass and takes the difference as the occluder mask. A cloud passes a
+ * hold if it is unseen (<= 3 px) or whole: inside the hole by 16 px (24 mobile), no pixel hidden
+ * and none within 8 px of a silhouette, 16 px clear of the rolls, spindle tops and other clouds;
+ * K0 and M0 must not see it. This row is whole at K3 (x 433–506, y 460–471 at 1440, under the board,
+ * left of the plumb line) and the 80d6cdb K5 (25 px inside the hole), unseen everywhere else, and 11 px from the nearest hole-edge
+ * cut across every dumped hold (`edge2.mjs`; 375, 390 and 430 px mobile included). The window is
+ * narrow: 10 m further left the 80d6cdb K5 cuts it, 20 m right M7's left edge does; nearer in z
+ * than −1150 it meets the K5 edge, farther it meets M7. The drift band keeps x0 >= −800.
  */
 export const CLOUD_TABLE: ReadonlyArray<readonly [number, number, number, number]> = [
-  [-620, 120, -1500, 90],
+  [-780, 180, -1150, 70],
   [-110, 200, -1500, 60],
   [60, 200, -1100, 90],
 ];

@@ -31,6 +31,7 @@ import { CUT_CLOSE_P, CUT_OPEN_P, CUT_SETKEY_P, createLadder } from '../timeline
 import { INKPAPER_FRAG, INKPAPER_VERT, TERMINATOR, TERMINATOR_WIDTH } from '../materials/inkpaper.glsl';
 import { FILM_GAUGE, KEYS, aspectLens, upOf } from '../camera/keys';
 import { lcg } from '../textures/worley';
+import { CROWN_Y, DEPTH, FRONT_TOP_Y, HALF_W } from './printer';
 import {
   CROWD_PAIR, CROWD_PAIR_GAP_M, CROWD_YAW_JITTER_DEG, CROWD_Z, CROWD_Z_JITTER, DOLL_A, DOLL_B,
   createCrowd, crowdRows, dollOutline, dollTriangles,
@@ -867,8 +868,10 @@ describe('horizon: the cloud placements (art direction POLISH "cloud re-seed")',
     expect(spindleHits(CLOUD_TABLE)).toEqual([]);
   });
 
-  it('...and of the 60 m spindle tops the table was first solved against', () => {
-    expect(spindleHits(CLOUD_TABLE, spinTops60)).toEqual([]);
+  it('...and rows 1 and 2 of the 60 m spindle tops the table was first solved against', () => {
+    // Row 0 was re-solved in kitC4 polish 2 against the spindles as they stand (the test above): it
+    // now crosses where the 1b-b spindle 0 stood at (−175.76, −250), which the first polish moved.
+    expect(spindleHits(CLOUD_TABLE.slice(1), spinTops60)).toEqual([]);
   });
 
   it('POSITIVE CONTROL: the 1b-b spread put a cloud on a (60 m) spindle top', () => {
@@ -1002,6 +1005,108 @@ describe('horizon: the spindles are receipt spikes, not masts (ERRATA 2026-12-04
     expect(Math.hypot(...SILO_TABLE[3])).toBeCloseTo(480, 0);
     expect(SPINDLE_TABLE).toHaveLength(SPINDLE.count);
     expect(SILO_TABLE).toHaveLength(SILO.count);
+  });
+});
+
+describe('horizon: polish 2 placements (the hero roll at M0, cloud 0 at K3)', () => {
+  /** A key's camera as the rig poses it at a hold (zoom 1: phones and the 16:10 desktops). */
+  const cam = (id: keyof typeof KEYS, w: number, h: number, dolly = 1): THREE.PerspectiveCamera => {
+    const k = KEYS[id];
+    const c = new THREE.PerspectiveCamera(50, w / h, 1, 5000);
+    c.filmGauge = FILM_GAUGE;
+    c.setFocalLength(k.f);
+    const up = upOf(k);
+    c.up.set(up[0], up[1], up[2]);
+    const look = new THREE.Vector3(...k.look);
+    c.position.copy(new THREE.Vector3(...k.pos).sub(look).multiplyScalar(dolly).add(look));
+    c.lookAt(look);
+    c.updateMatrixWorld(true);
+    c.updateProjectionMatrix();
+    return c;
+  };
+  type Box = { x0: number; x1: number; y0: number; y1: number };
+  const box = (c: THREE.PerspectiveCamera, w: number, h: number, pts: THREE.Vector3[]): Box => {
+    const b: Box = { x0: Infinity, x1: -Infinity, y0: Infinity, y1: -Infinity };
+    for (const p of pts) {
+      const s = p.clone().project(c);
+      const X = ((s.x + 1) / 2) * w; const Y = ((1 - s.y) / 2) * h;
+      b.x0 = Math.min(b.x0, X); b.x1 = Math.max(b.x1, X); b.y0 = Math.min(b.y0, Y); b.y1 = Math.max(b.y1, Y);
+    }
+    return b;
+  };
+  /** A roll: both end rims of the r 15 × 25 cylinder, sunk SILO_SINK. */
+  const roll = ([x, z]: readonly number[]): THREE.Vector3[] => {
+    const o: THREE.Vector3[] = [];
+    for (const dz of [-SILO.len / 2, SILO.len / 2]) for (let i = 0; i < 32; i += 1) {
+      const a = (i / 32) * Math.PI * 2;
+      o.push(new THREE.Vector3(x + Math.cos(a) * SILO.r, SILO.r - SILO_SINK + Math.sin(a) * SILO.r, z + dz));
+    }
+    return o;
+  };
+  /** The printer body's box: x ±HALF_W, y 0 → the crown, z −DEPTH → the front face at 0. */
+  const printerBox = (): THREE.Vector3[] => {
+    const o: THREE.Vector3[] = [];
+    for (const x of [-HALF_W, HALF_W]) for (const y of [0, CROWN_Y]) for (const z of [-DEPTH, 0]) o.push(new THREE.Vector3(x, y, z));
+    return o;
+  };
+  const PHONES: Array<[number, number]> = [[375, 812], [390, 844], [430, 932]];
+  /** CSS px the roll's right edge stands inside the printer's front-right edge at M0 (negative: it peeks). */
+  const m0Inset = (row: readonly number[]): number => {
+    let min = Infinity;
+    for (const [w, h] of PHONES) for (const d of [1, 0.97]) {
+      const c = cam('M0', w, h, d);
+      const r = box(c, w, h, roll(row));
+      const edge = box(c, w, h, [new THREE.Vector3(HALF_W, 0, 0), new THREE.Vector3(HALF_W, FRONT_TOP_Y, 0)]);
+      expect(r.y0).toBeGreaterThan(edge.y0);           // the whole roll is under the printer's front top edge
+      min = Math.min(min, edge.x0 - r.x1);
+    }
+    return min;
+  };
+
+  it('hides the hero roll behind the printer at M0 (375, 390 and 430 px wide; the hold\'s 3 % dolly)', () => {
+    // 4.2 px on these key poses (the rendered hold, masks at 375 / 390 / 430 px, keeps 6 px and shows 0 px of it)
+    expect(m0Inset(SILO_TABLE[0])).toBeGreaterThanOrEqual(3);
+  });
+
+  it('POSITIVE CONTROL: the roll at (52.2, −498.5) peeked past the printer\'s right edge at M0', () => {
+    expect(m0Inset([52.2, -498.5])).toBeLessThan(-5);              // −13.7 px: the 10 px of spiral the page showed
+  });
+
+  it('keeps the hero roll the K0 roll: wholly in frame and >= 40 px clear of the printer at 1440 and 1280', () => {
+    for (const [w, h] of [[1440, 900], [1280, 800]] as const) {
+      const c = cam('K0', w, h);
+      const r = box(c, w, h, roll(SILO_TABLE[0])); const p = box(c, w, h, printerBox());
+      expect(r.x0 - p.x1).toBeGreaterThanOrEqual(40);
+      expect(r.x1).toBeLessThanOrEqual(w - 88);
+    }
+  });
+
+  /** Cloud 0's box at T, against the printer's, at the K3 hold. */
+  const k3Gap = (row: readonly number[]): number => {
+    let min = Infinity;
+    for (const [w, h] of [[1440, 900], [1280, 800]] as const) for (const T of [24, 25.6, 27]) {
+      const c = cam('K3', w, h);
+      const x = cloudX(row[0], T);
+      const cl = box(c, w, h, [-1, 1].flatMap((a) => [-4.4, 4.4].map((b) => new THREE.Vector3(x + (a * row[3]) / 2, row[1] + b, row[2]))));
+      const p = box(c, w, h, printerBox());
+      // the horizontal gap if they share rows, else the vertical one; negative when the boxes overlap
+      const gx = Math.max(p.x0 - cl.x1, cl.x0 - p.x1); const gy = Math.max(p.y0 - cl.y1, cl.y0 - p.y1);
+      min = Math.min(min, Math.max(gx, gy));
+    }
+    return min;
+  };
+
+  it('stands cloud 0 clear of the printer at the K3 hold, not half behind it (the old stub beside the gate leg)', () => {
+    expect(k3Gap(CLOUD_TABLE[0])).toBeGreaterThanOrEqual(200);      // 264 px
+  });
+
+  it('POSITIVE CONTROL: cloud 0 at (−620, 120, −1500, 90) overlapped the printer at K3', () => {
+    expect(k3Gap([-620, 120, -1500, 90])).toBeLessThan(0);          // −50 px
+  });
+
+  it('keeps cloud 0 inside the drift band, so the wrap never moves it during the intro', () => {
+    expect(CLOUD_TABLE[0][0]).toBeGreaterThanOrEqual(-CLOUD_WRAP / 2);
+    expect(cloudX(CLOUD_TABLE[0][0], 51)).toBeCloseTo(CLOUD_TABLE[0][0] + CLOUD_DRIFT * 51, 9);
   });
 });
 
