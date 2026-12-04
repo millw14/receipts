@@ -18,7 +18,7 @@
  */
 import * as THREE from 'three';
 import type { BoneName, FigureSpec, SocketName, Vec3 } from '../types';
-import { PELVIS_SEATED_Y, REST_OFFSET, SEGMENT, boneRadiusAt } from './cast';
+import { AUDITOR_THIGH_X, PELVIS_SEATED_Y, REST_OFFSET, SEGMENT, boneRadiusAt } from './cast';
 
 export const DEG = Math.PI / 180;
 
@@ -109,6 +109,8 @@ export function restOffsetOf(spec: FigureSpec, b: Exclude<BoneName, 'root'>): Ve
   const k = spec.boneScale[b] ?? 1;
   const off = REST_OFFSET[b];
   const y = b === 'pelvis' && spec.seated ? PELVIS_SEATED_Y : off[1];
+  // auditor.svg note 8: his thighs hang flush with §2.0's hip width (cast.ts `AUDITOR_THIGH_X`).
+  if (spec.id === 'auditor' && (b === 'thighL' || b === 'thighR')) return [Math.sign(off[0]) * AUDITOR_THIGH_X, y * k, off[2] * k];
   return [off[0] * k, y * k, off[2] * k];
 }
 

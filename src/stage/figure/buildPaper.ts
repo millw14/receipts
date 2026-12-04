@@ -39,8 +39,8 @@ import type {
 import {
   AUDITOR_RING_SCALE, CALLER_RINGS, SLOT_BITE, SLOT_SHADE, type Slot, radiusAt, restFor,
 } from './cast';
-import { CHAIN_NAMES, DEG, type ChainName, type Rig, createRig } from './rig';
-import { HEAD_SIDES, chainGeometry, thumbGeometry } from './skin';
+import { CHAINS, CHAIN_NAMES, DEG, type ChainName, type Rig, createRig } from './rig';
+import { AUDITOR_CROWN_APEX, CAP_APEX, HEAD_SIDES, chainGeometry, planRings, thumbGeometry } from './skin';
 import {
   FIGURE_EDGE_DEG, SkinnedLines, edgePointsFor, hardEdges, polylinePoints, ringPoints, runPoints,
   type SkinPoint,
@@ -181,20 +181,49 @@ export function resampleCorners(pts: THREE.Vector3[], n: number): THREE.Vector3[
 }
 
 /**
+ * The skinned tube's own influences at `t` along `bone` (fig4 polish): the two planned rings that
+ * bracket `t` on that bone, their weights lerped, returned as the secondary influence. A score
+ * ring drawn with these deforms with the band it sits on — at the 0.94 fillet the forearm ring
+ * is 50/50 with the hand, so a cuff ring skinned 1.0 to the forearm parted from the cuff by up to
+ * 0.05 m whenever the hand turned (the Caller's rolled-down left mitten at K1).
+ */
+export function tubeBlendAt(
+  rig: Rig, spec: FigureSpec, bone: Exclude<BoneName, 'root'>, t: number,
+): { b2: number; w2: number } {
+  const chain = (Object.keys(CHAINS) as ChainName[]).find((c) => (CHAINS[c] as readonly string[]).includes(bone))!;
+  const rings = planRings(rig, spec, chain).filter((x) => x.bone === bone).sort((a, b) => a.t - b.t);
+  const own = rig.boneIndex[bone];
+  const otherW = (x: (typeof rings)[number]) => (x.b1 === own ? (x.b2 === own ? 0 : x.w2) : x.w1);
+  const otherB = (x: (typeof rings)[number]) => (x.b1 === own ? x.b2 : x.b1);
+  let lo = rings[0];
+  let hi = rings[rings.length - 1];
+  for (let i = 0; i + 1 < rings.length; i += 1) {
+    if (rings[i].t <= t && t <= rings[i + 1].t) { lo = rings[i]; hi = rings[i + 1]; break; }
+  }
+  const f = hi.t > lo.t ? THREE.MathUtils.clamp((t - lo.t) / (hi.t - lo.t), 0, 1) : 0;
+  const w2 = otherW(lo) * (1 - f) + otherW(hi) * f;
+  const b2 = otherW(hi) > 0 ? otherB(hi) : otherB(lo);
+  return { b2, w2 };
+}
+
+/**
  * §2.3's score-line table, with §2.3's own segment counts. Head lines are authored in
- * `headCentre`'s frame (see `accessories.ts`), so they ride the meshes they draw on.
+ * `headCentre`'s frame (see `accessories.ts`), so they ride the meshes they draw on. Rings on
+ * a skinned tube take the tube's own influences there (`tubeBlendAt`); the garters' rings stay
+ * rigid on the upper arm, like the torus they score.
  */
 function scorePoints(rig: Rig, spec: FigureSpec, headCentre: THREE.Object3D): SkinPoint[] {
   const pts: SkinPoint[] = [];
   const r = (b: Exclude<BoneName, 'root'>, t: number): number => radiusAt(spec.rings[b]!, t);
+  const on = (b: Exclude<BoneName, 'root'>, t: number) => tubeBlendAt(rig, spec, b, t);
   const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
 
   if (spec.id === 'caller') {
     // "Collar ring at chest 85 % (r 0.176)" — 24.
-    pts.push(...ringPoints(rig, 'chest', 0.85, 0.176, 24));
+    pts.push(...ringPoints(rig, 'chest', 0.85, 0.176, 24, 1, 'hex', on('chest', 0.85)));
     // "cuff rings at forearm 92 %, both arms" — 24 each.
-    pts.push(...ringPoints(rig, 'forearmL', 0.92, r('forearmL', 0.92) * SCORE_PROUD, 24));
-    pts.push(...ringPoints(rig, 'forearmR', 0.92, r('forearmR', 0.92) * SCORE_PROUD, 24));
+    pts.push(...ringPoints(rig, 'forearmL', 0.92, r('forearmL', 0.92) * SCORE_PROUD, 24, 1, 'hex', on('forearmL', 0.92)));
+    pts.push(...ringPoints(rig, 'forearmR', 0.92, r('forearmR', 0.92) * SCORE_PROUD, 24, 1, 'hex', on('forearmR', 0.92)));
     // ERRATA 23:32: "Score lines run on the fringe, on both window sides and on the hem." All
     // on the shell's cut edges, 1 mm proud: the fringe across the face window (§2.3's 16), each
     // window side from the hem up to the fringe (8), and the hem round the whole cut ring 0,
@@ -218,7 +247,7 @@ function scorePoints(rig: Rig, spec: FigureSpec, headCentre: THREE.Object3D): Sk
       pts.push(...polylinePoints(rig, 'head', headCentre, resampleCorners(crest, SCORE.band)));
     }
     // "sweater hem ring at pelvis 30 %" — 48.
-    pts.push(...ringPoints(rig, 'pelvis', 0.30, r('pelvis', 0.30) * SCORE_PROUD, 48));
+    pts.push(...ringPoints(rig, 'pelvis', 0.30, r('pelvis', 0.30) * SCORE_PROUD, 48, 1, 'hex', on('pelvis', 0.30)));
     return pts;
   }
 
@@ -236,7 +265,7 @@ function scorePoints(rig: Rig, spec: FigureSpec, headCentre: THREE.Object3D): Sk
     pts.push(...polylinePoints(rig, 'head', headCentre, run));
   }
   // "waistcoat hem ring at pelvis 45 %" — 46.
-  pts.push(...ringPoints(rig, 'pelvis', 0.45, r('pelvis', 0.45) * SCORE_PROUD, 46));
+  pts.push(...ringPoints(rig, 'pelvis', 0.45, r('pelvis', 0.45) * SCORE_PROUD, 46, 1, 'hex', on('pelvis', 0.45)));
   // "waistcoat front: 2 vertical strokes 0.055 apart from chest 20 % to pelvis 45 %" — 8 each.
   {
     rig.bones.chest.updateWorldMatrix(true, false);
@@ -257,10 +286,10 @@ function scorePoints(rig: Rig, spec: FigureSpec, headCentre: THREE.Object3D): Sk
   pts.push(...ringPoints(rig, 'upperArmL', GARTER.at, gr('upperArmL'), 24, 1, 'circle'));
   pts.push(...ringPoints(rig, 'upperArmR', GARTER.at, gr('upperArmR'), 24, 1, 'circle'));
   // "collar ring at chest 88 %" — 24.
-  pts.push(...ringPoints(rig, 'chest', 0.88, r('chest', 0.88) * SCORE_PROUD, 24));
+  pts.push(...ringPoints(rig, 'chest', 0.88, r('chest', 0.88) * SCORE_PROUD, 24, 1, 'hex', on('chest', 0.88)));
   // "cuff rings at forearm 94 %" — 24 each.
-  pts.push(...ringPoints(rig, 'forearmL', 0.94, r('forearmL', 0.94) * SCORE_PROUD, 24));
-  pts.push(...ringPoints(rig, 'forearmR', 0.94, r('forearmR', 0.94) * SCORE_PROUD, 24));
+  pts.push(...ringPoints(rig, 'forearmL', 0.94, r('forearmL', 0.94) * SCORE_PROUD, 24, 1, 'hex', on('forearmL', 0.94)));
+  pts.push(...ringPoints(rig, 'forearmR', 0.94, r('forearmR', 0.94) * SCORE_PROUD, 24, 1, 'hex', on('forearmR', 0.94)));
   return pts;
 }
 
@@ -464,7 +493,9 @@ export const createFigure: CreateFigure = (spec: FigureSpec, m: Mats): Figure =>
 
   // ---- the five chains -----------------------------------------------------
   for (const chain of CHAIN_NAMES) {
-    const built = chainGeometry(rig, spec, chain as ChainName);
+    // The Auditor's crown fan sits flatter, inside his crop (`AUDITOR_CROWN_APEX`).
+    const apex = spec.id === 'auditor' && chain === 'torso' ? { start: CAP_APEX.start, end: AUDITOR_CROWN_APEX } : undefined;
+    const built = chainGeometry(rig, spec, chain as ChainName, { apex });
     const mesh = new THREE.SkinnedMesh(built.geometry, built.slots.map((s) => slotMaterial(m, spec, s)));
     mesh.name = `${spec.id}.${chain}`;
     mesh.castShadow = true;
@@ -625,10 +656,11 @@ export const createFigure: CreateFigure = (spec: FigureSpec, m: Mats): Figure =>
   let restFlexDeg: number | null = null;
   const handPointsL = handLocalPoints(rig, meshes, 'handL');
 
-  // §2.2's standing note "feet 0.22 apart" is NOT applied as an offset change: §2.2's own thigh
-  // offset ±0.085 scaled by his 1.19 puts his hips 0.2023 m apart. ERRATA 23:36's contrapposto
-  // stride is a POSE (cast.ts `AUDITOR_STANCE_BONES`): heels 0.22 m apart along his facing and
-  // 0.2422 m across, soles on y 0 through every move. `figure.test.ts` measures both.
+  // §2.2's standing note "feet 0.22 apart" is NOT applied as an offset change: his thigh axes
+  // sit flush with §2.0's hip width (auditor.svg note 8, cast.ts `AUDITOR_THIGH_X`), 0.1428 m
+  // apart. ERRATA 23:36's contrapposto stride is a POSE (cast.ts `AUDITOR_STANCE_BONES`): heels
+  // 0.22 m apart along his facing and 0.1828 m across, soles on y 0 through every move.
+  // `figure.test.ts` measures both.
 
   /** The Euler half of a pose: root, every bone from rest ∘ moves, and (optionally) drift. */
   const poseEulers = (ev: ReturnType<typeof evalPose>, drift: boolean) => {

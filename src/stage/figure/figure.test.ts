@@ -15,19 +15,20 @@ import { BITE, GRAIN, createMats, shadeOf } from '../materials/InkPaperMaterial'
 import { PAD_C, PAD_L, PAD_TOP_Y, PAD_W, PAD_YAW, PAD_LINES_V as DESK_LINES_V } from '../kit/desk';
 import {
   createFigure, HANDL_ELBOW_FLOOR, HANDL_REST_TARGET, HANDL_REST_TARGET_FIG3, SCORE, SKIN_GRAIN_K,
-  SWIVEL_RATE_DEG_S, seatedRest,
+  SWIVEL_RATE_DEG_S, seatedRest, tubeBlendAt,
 } from './buildPaper';
 import type { PaperFigure } from './buildPaper';
 import {
   AUDITOR, AUDITOR_ARMS_AS_WRITTEN, AUDITOR_ARMS_FIG2, AUDITOR_REST, AUDITOR_STANCE_BONES,
-  AUDITOR_STRIDE, CALLER, SEATED_LEAN_FIX_DEG, SLOTS, SLOT_BITE, SLOT_SHADE,
+  AUDITOR_HIP_WIDTH, AUDITOR_STRIDE, AUDITOR_THIGH_X, CALLER, HH, SEATED_LEAN_FIX_DEG, SLOTS, SLOT_BITE,
+  SLOT_SHADE,
 } from './cast';
 import {
   createDoll, dollProfile, minTripleCross, DOLL_A_HAT, DOLL_B_PHONE, DOLL_CROTCH, DOLL_HEIGHT,
   DOLL_POINTS, DOLL_TRIS,
 } from './dolls';
 import {
-  BAND, BOB_WINDOW_K, CUP, CUP_SINK, FRINGE_T, FRINGE_Y, HEAD_CENTRE_Y, PEN, PEN_AXIS, SHELL, VISOR,
+  BAND, BOB_WINDOW_K, CROP_PROFILE, CROP_THICK, CUP, CUP_SINK, FRINGE_T, FRINGE_Y, HEAD_CENTRE_Y, PEN, PEN_AXIS, SHELL, VISOR,
   VISOR_INK_DENSITY, bandPath, bobCut, bobWindowX, cupCentreX, hairMesh, headSurfaceR, shellApex,
   shellPoint, shellRidgeX, shellRings, visorInkLit, visorMesh,
 } from './accessories';
@@ -38,13 +39,15 @@ import {
   MUG_LIFT_AT, PEN_LAND_S, PHONE_ABS, retargets, sameBoneOverlaps, travelTime,
 } from './moves';
 import { evalPose } from './pose';
-import { KEYS, FILM_GAUGE } from '../camera/keys';
+import { KEYS, FILM_GAUGE, aspectLens } from '../camera/keys';
 import { PAD_LINES_V, padLines, penSchedule, penTrack, padToWorld } from './pen';
 import { FIGURE_EDGE_DEG, hardEdges } from './lines';
 import { CHAIN_NAMES, createRig, type ChainName } from './rig';
-import { HEAD_SIDES, SHOULDER_SLOPE, chainGeometry, planRings, thumbGeometry } from './skin';
+import {
+  AUDITOR_CROWN_APEX, CAP_APEX, HEAD_SIDES, SHOULDER_SLOPE, chainGeometry, planRings, thumbGeometry,
+} from './skin';
 import type { Slot } from './cast';
-import type { BoneName, Euler3, Pose } from '../types';
+import type { BoneName, Euler3, KeyId, Pose } from '../types';
 
 const mats = createMats();
 /** §2.6 writes on the pad's TOP surface, so the pad plane is `PAD_TOP_Y`, not `PAD_C.y`. */
@@ -1198,13 +1201,15 @@ describe('ERRATA 20:35 — the phone reach ends at the pectoral line', () => {
     // director's "wrist at y 1.253 m and 0.36 m in front of the chest" at T 35.6 — on the stance
     // they read it on. ERRATA 23:36 stood him on his soles (root +0.036, the pelvis and spine
     // counter-rolled), which carries the same arm 34 mm up: y 1.287, still under the gate's 1.33.
+    // fig4 polish: note 8's flush thighs re-solved the stance (root +0.0353, pelvis Z −8.47), so
+    // the same arm sits 1.1 mm lower: y 1.286.
     f.setTime(35.6);
     const D = THREE.MathUtils.degToRad;
     f.rig.bones.upperArmR.rotation.set(D(-34), D(16), D(22));
     f.rig.bones.forearmR.rotation.set(D(-82 + 2 * smoothstepAt(35.6)), 0, 0);
     f.rig.bones.handR.rotation.set(D(-2), 0, 0);
     const old = measure(f);
-    expect(old.y).toBeCloseTo(1.287, 3);
+    expect(old.y).toBeCloseTo(1.286, 3);
     expect(old.y).toBeLessThan(1.33);
     expect(old.fwd).toBeCloseTo(0.36, 2);
     f.dispose();
@@ -1779,12 +1784,14 @@ describe('ERRATA 23:36 — the Auditor\'s contrapposto stride', () => {
     expect(AUDITOR_REST.bones.shinR).toEqual([0, 0, 0]);          // the planted leg, straight
     expect(AUDITOR_REST.bones.pelvis![2]).toBeLessThan(0);        // the free (left) hip drops
     const f = auditor();
-    // His hips are 0.2022 m apart at rest; "0.04 m out" is read as 0.04 beyond that: 0.2422.
+    // His hips are 2 × AUDITOR_THIGH_X = 0.1428 m apart at rest (auditor.svg note 8's flush
+    // thighs; 0.2022 before fig4's polish); "0.04 m out" is read as 0.04 beyond that: 0.1828.
+    expect(2 * AUDITOR_THIGH_X + AUDITOR_STRIDE.out).toBeCloseTo(0.1828, 4);
     for (let T = 0; T <= 51 + 1e-9; T += 0.5) {
       f.setTime(T);
       const s = stride(f);
       expect(s.fwd, `fwd @${T}`).toBeCloseTo(0.22, 4);
-      expect(s.out, `out @${T}`).toBeCloseTo(0.2422, 4);
+      expect(s.out, `out @${T}`).toBeCloseTo(2 * AUDITOR_THIGH_X + AUDITOR_STRIDE.out, 4);
       expect(s.lowL, `left sole @${T}`).toBeCloseTo(0, 4);       // no float, no sink (±0.05 mm)
       expect(s.lowR, `right sole @${T}`).toBeCloseTo(0, 4);
     }
@@ -1885,5 +1892,308 @@ describe('ERRATA 23:37 — no joint jumps', () => {
     expect(raw * 1000).toBeGreaterThan(10);                                  // measured 13.1
     expect(SWIVEL_RATE_DEG_S).toBe(60);
     c.dispose();
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+// fig4 polish — the round-4 verifier's must-fix and the art pass's MAJORs, each with its control.
+// ---------------------------------------------------------------------------------------------
+
+/** A key camera at an artboard size, through camera/keys.ts's own aspect lens (zoom + shift). */
+function polishCam(id: KeyId, w = 1440, h = 900): THREE.PerspectiveCamera {
+  const k = KEYS[id];
+  const c = new THREE.PerspectiveCamera(50, w / h, 0.05, k.far);
+  c.filmGauge = FILM_GAUGE;
+  if (k.up) c.up.set(...k.up);
+  c.position.set(...k.pos);
+  c.setFocalLength(k.f);
+  c.lookAt(...k.look);
+  const lens = aspectLens(id, w, h);
+  c.zoom = lens.zoom;
+  if (lens.shiftY !== 0) c.setViewOffset(c.aspect, 1, 0, lens.shiftY, c.aspect, 1);
+  c.updateProjectionMatrix();
+  c.updateMatrixWorld(true);
+  return c;
+}
+
+interface Sil { W: number; H: number; d: Uint8Array }
+/**
+ * A CPU silhouette of a posed figure in DEVICE px at dpr 2: its meshes (skinned or rigid), not the
+ * inverted hull and not the line passes. `keep` picks meshes by name, `vtx` triangles by vertex.
+ * Checked against the dpr-2 renders this polish made (K3 gaps, K5 hip rows): dilated by 2 device px
+ * (`grow`) it gives the rendered outlined silhouette to within 0.5 css px.
+ */
+function silhouette(f: PaperFigure, cam: THREE.Camera, w = 1440, h = 900,
+  keep: (name: string) => boolean = () => true, vtx?: (m: THREE.Mesh, i: number) => boolean): Sil {
+  const W = w * 2; const H = h * 2; const d = new Uint8Array(W * H);
+  f.root.updateMatrixWorld(true);
+  const v = new THREE.Vector3();
+  f.root.traverse((o) => {
+    const m = o as THREE.Mesh;
+    if (!m.isMesh || (o as unknown as { isLineSegments2?: boolean }).isLineSegments2) return;
+    const mat = m.material as THREE.ShaderMaterial;
+    if (!Array.isArray(mat) && mat?.uniforms?.uWidthPx) return;               // the hull
+    if (!keep(o.name)) return;
+    for (let p: THREE.Object3D | null = o; p; p = p.parent) if (!p.visible) return;
+    const pos = m.geometry.getAttribute('position');
+    const sk = (m as THREE.SkinnedMesh).isSkinnedMesh ? (m as THREE.SkinnedMesh) : null;
+    const px = new Float32Array(pos.count * 2);
+    for (let i = 0; i < pos.count; i += 1) {
+      if (sk) sk.getVertexPosition(i, v); else v.fromBufferAttribute(pos, i);
+      v.applyMatrix4(m.matrixWorld).project(cam);
+      px[i * 2] = (v.x * 0.5 + 0.5) * W; px[i * 2 + 1] = (0.5 - v.y * 0.5) * H;
+    }
+    const idx = m.geometry.getIndex();
+    const n = idx ? idx.count : pos.count;
+    for (let t = 0; t < n; t += 3) {
+      const [a, b, c] = [t, t + 1, t + 2].map((j) => (idx ? idx.getX(j) : j));
+      if (vtx && !(vtx(m, a) && vtx(m, b) && vtx(m, c))) continue;
+      const [ax, ay, bx, by, cx, cy] = [px[a * 2], px[a * 2 + 1], px[b * 2], px[b * 2 + 1], px[c * 2], px[c * 2 + 1]];
+      const area = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
+      if (Math.abs(area) < 1e-9) continue;
+      for (let y = Math.max(0, Math.floor(Math.min(ay, by, cy))); y <= Math.min(H - 1, Math.ceil(Math.max(ay, by, cy))); y += 1) {
+        for (let x = Math.max(0, Math.floor(Math.min(ax, bx, cx))); x <= Math.min(W - 1, Math.ceil(Math.max(ax, bx, cx))); x += 1) {
+          const sx = x + 0.5; const sy = y + 0.5;
+          const w0 = ((bx - sx) * (cy - sy) - (by - sy) * (cx - sx)) / area;
+          const w1 = ((cx - sx) * (ay - sy) - (cy - sy) * (ax - sx)) / area;
+          if (w0 >= 0 && w1 >= 0 && 1 - w0 - w1 >= 0) d[y * W + x] = 1;
+        }
+      }
+    }
+  });
+  return { W, H, d };
+}
+/** Grow a silhouette by a disc of `r` device px (the 1.5 px hull plus the line's antialiasing). */
+function grow(s: Sil, r = 2): Sil {
+  const d = new Uint8Array(s.W * s.H);
+  for (let y = 0; y < s.H; y += 1) for (let x = 0; x < s.W; x += 1) {
+    if (!s.d[y * s.W + x]) continue;
+    for (let dy = -r; dy <= r; dy += 1) for (let dx = -r; dx <= r; dx += 1) {
+      const X = x + dx; const Y = y + dy;
+      if (dx * dx + dy * dy <= r * r && X >= 0 && Y >= 0 && X < s.W && Y < s.H) d[Y * s.W + X] = 1;
+    }
+  }
+  return { ...s, d };
+}
+const cssAt = (p: THREE.Vector3, cam: THREE.Camera, w = 1440, h = 900): [number, number] => {
+  const n = p.clone().project(cam);
+  return [(n.x * 0.5 + 0.5) * w, (0.5 - n.y * 0.5) * h];
+};
+/** The verifier's walk: background run from the spine column out to the arm, elbow row ± 4 css rows. */
+function elbowGap(s: Sil, spineX: number, ex: number, ey: number): number[] {
+  const dir = Math.sign(ex - spineX);
+  const out: number[] = [];
+  for (let dy = -4; dy <= 4; dy += 1) {
+    const y = Math.round((ey + dy) * 2);
+    let x = Math.round(spineX * 2); let st = 0; let t = -1; let a = -1;
+    for (let k = 0; k < 600; k += 1, x += dir) {
+      const on = s.d[y * s.W + x] === 1;
+      if (st === 0 && !on) { t = x - dir; st = 1; } else if (st === 1 && on) { a = x; break; }
+    }
+    out.push(a < 0 ? Infinity : (Math.abs(a - t) - 1) / 2);
+  }
+  return out;
+}
+
+/** c2ec406's left hips arm (fig4's builder), kept as the controls' "before". */
+const HIPS_L_C2EC406 = { upperArmL: [46.0, -38.5, 29.0], forearmL: [-103.2, 0, 0], handL: [35.4, -38.8, 22.7] } as const;
+const withLeftArm = (L: typeof HIPS_L_C2EC406): ReturnType<typeof auditorMoves> => {
+  const rel = (b: BoneName, abs: readonly number[]): Euler3 => {
+    const r = AUDITOR_REST.bones[b] ?? [0, 0, 0];
+    return [abs[0] - r[0], abs[1] - r[1], abs[2] - r[2]];
+  };
+  return auditorMoves().map((m) => {
+    if (m.id === 'auditor.hips.fore') {
+      return { ...m, bones: { ...m.bones!, forearmL: { from: [0, 0, 0], to: rel('forearmL', L.forearmL) }, handL: { from: [0, 0, 0], to: rel('handL', L.handL) } } };
+    }
+    if (m.id === 'auditor.hips.upper') return { ...m, bones: { ...m.bones!, upperArmL: { from: [0, 0, 0], to: rel('upperArmL', L.upperArmL) } } };
+    return m;
+  });
+};
+
+describe('fig4 polish — the round-4 verifier and art pass', () => {
+  it('23:30 (e) WITH the outline: K3 from behind, left arm gap ≥ 12 css px at the elbow row and ≥ 9 over ±4 rows, T 24–27', () => {
+    const cam = polishCam('K3');
+    const gaps = (f: PaperFigure, T: number) => {
+      f.setTime(T);
+      const s = grow(silhouette(f, cam));
+      const e = cssAt(worldOf(f, 'forearmL'), cam);
+      return elbowGap(s, cssAt(worldOf(f, 'spine'), cam)[0], e[0], e[1]);
+    };
+    const f = auditor();
+    for (const T of [24, 25.6, 27]) {
+      const g = gaps(f, T);
+      expect(g[4], `elbow row @${T}`).toBeGreaterThanOrEqual(12);           // proxy 22 / 24 / 23.5; dpr-2 render 23.5 / 24.5 / 23.5
+      expect(Math.min(...g), `±4 rows @${T}`).toBeGreaterThanOrEqual(9);    // proxy 10 / 10.5 / 9.5; render 9.5 / 10 / 9.5
+    }
+    // The left arm's swivel (moves.ts `HIPS_ABS`) kept the wrist on the waist: 23:30 (a)–(d) are
+    // still graded by their own tests above. POSITIVE CONTROL: c2ec406's left arm on this stance
+    // closes the gap under 12 at T 27 (proxy 11; the verifier's render of c2ec406 10.5).
+    const old = createFigure(AUDITOR, mats) as PaperFigure;
+    old.schedule(withLeftArm(HIPS_L_C2EC406));
+    expect(gaps(old, 27)[4]).toBeLessThan(12);
+    expect(Math.min(...gaps(old, 24))).toBeLessThan(9);                      // proxy 6
+    old.dispose();
+    f.dispose();
+  });
+
+  it('K5: the left mitten shows its broad face — ≥ 1.8 × c2ec406\'s projected area, ≥ 6 css px across', () => {
+    const area = (f: PaperFigure, id: KeyId, w: number, h: number) => {
+      f.setTime(35.6);
+      const hb = f.rig.boneIndex.handL;
+      const onHand = (m: THREE.Mesh, i: number) => {
+        const si = m.geometry.getAttribute('skinIndex'); const sw = m.geometry.getAttribute('skinWeight');
+        if (!si) return true;
+        let best = -1; let bw = -1;
+        for (let k = 0; k < 4; k += 1) if (sw.getComponent(i, k) > bw) { bw = sw.getComponent(i, k); best = si.getComponent(i, k); }
+        return best === hb;
+      };
+      const s = silhouette(f, polishCam(id, w, h), w, h, (n) => n === 'auditor.armL' || n === 'auditor.thumbL', onHand);
+      const pts: Array<[number, number]> = [];
+      for (let y = 0; y < s.H; y += 1) for (let x = 0; x < s.W; x += 1) if (s.d[y * s.W + x]) pts.push([x, y]);
+      const mx = pts.reduce((a, p) => a + p[0], 0) / pts.length; const my = pts.reduce((a, p) => a + p[1], 0) / pts.length;
+      let xx = 0; let yy = 0; let xy = 0;
+      for (const [x, y] of pts) { xx += (x - mx) ** 2; yy += (y - my) ** 2; xy += (x - mx) * (y - my); }
+      const th = 0.5 * Math.atan2(2 * xy, xx - yy);
+      const across = pts.map(([x, y]) => -(x - mx) * Math.sin(th) + (y - my) * Math.cos(th));
+      return { css2: pts.length / 4, minor: (Math.max(...across) - Math.min(...across) + 1) / 2 };
+    };
+    const f = auditor();
+    const old = createFigure(AUDITOR, mats) as PaperFigure;
+    old.schedule(withLeftArm(HIPS_L_C2EC406));
+    const now = area(f, 'K5', 1440, 900); const was = area(old, 'K5', 1440, 900);
+    expect(now.css2 / was.css2).toBeGreaterThanOrEqual(1.8);                // 328 / 176 = 1.86
+    expect(now.minor).toBeGreaterThanOrEqual(6);                            // 13.0 (c2ec406 8.3)
+    const nowM = area(f, 'M5', 390, 844); const wasM = area(old, 'M5', 390, 844);
+    expect(nowM.css2 / wasM.css2).toBeGreaterThanOrEqual(1.8);              // 214 / 110 = 1.95
+    // The swivel turned the BACK of the hand to K5 (a back-of-hand rest), palm onto the hip.
+    f.setTime(35.6); f.root.updateMatrixWorld(true);
+    const palm = new THREE.Vector3(0, 0, 1).transformDirection(f.rig.bones.handL.matrixWorld);
+    const toCam = polishCam('K5').position.clone().sub(worldOf(f, 'handL')).normalize();
+    expect(palm.dot(toCam)).toBeLessThan(-0.8);                             // −0.94
+    old.dispose();
+    f.dispose();
+  });
+
+  it('M2: the cuff score ring takes the skinned cuff\'s influences and rides it at K1 T 9.5', () => {
+    // Bind-space rings from a fresh rig; skinning matrices from the posed figure.
+    const bind = createRig(CALLER);
+    const c = caller();
+    c.setTime(9.5);
+    c.root.updateMatrixWorld(true);
+    const sk = c.rig.skeleton;
+    const M = sk.bones.map((b, i) => new THREE.Matrix4().multiplyMatrices(b.matrixWorld, sk.boneInverses[i]));
+    const skin = (p: THREE.Vector3, ws: Array<[number, number]>) => ws
+      .reduce((acc, [b, w]) => acc.addScaledVector(p.clone().applyMatrix4(M[b]), w), new THREE.Vector3());
+    for (const [chain, bone] of [['armL', 'forearmL'], ['armR', 'forearmR']] as const) {
+      const rings = planRings(bind, CALLER, chain).filter((r) => r.bone === bone);
+      const ra = rings.find((r) => r.t === 0.5)!; const rb = rings.find((r) => r.t === 0.94)!;
+      const s = (0.92 - 0.5) / (0.94 - 0.5);
+      const blend = tubeBlendAt(c.rig, CALLER, bone, 0.92);
+      const own = c.rig.boneIndex[bone];
+      let worst = 0; let rigid = 0;
+      for (let k = 0; k < 6; k += 1) {
+        const ang = (k / 6) * Math.PI * 2;
+        const at = (r: typeof ra) => r.center.clone().addScaledVector(r.a1, Math.cos(ang) * r.r).addScaledVector(r.a2, Math.sin(ang) * r.r * r.zScale);
+        const pa = at(ra); const pb = at(rb);
+        // The mesh's surface there: its two rings, skinned, then the quad's straight line between them.
+        const wa: Array<[number, number]> = [[ra.b1, ra.w1], [ra.b2, ra.w2]];
+        const wb: Array<[number, number]> = [[rb.b1, rb.w1], [rb.b2, rb.w2]];
+        const surf = skin(pa, wa).multiplyScalar(1 - s).add(skin(pb, wb).multiplyScalar(s));
+        const p = pa.clone().lerp(pb, s);
+        worst = Math.max(worst, skin(p, [[own, 1 - blend.w2], [blend.b2, blend.w2]]).distanceTo(surf));
+        rigid = Math.max(rigid, skin(p, [[own, 1]]).distanceTo(surf));
+      }
+      expect(worst, `${bone} cuff ring off its cuff (m)`).toBeLessThan(0.003);
+      // POSITIVE CONTROL: the ring as c2ec406 built it, 1.0 to the forearm, stands off the cuff.
+      if (bone === 'forearmL') expect(rigid).toBeGreaterThan(0.02);
+    }
+    c.dispose();
+  });
+
+  it('M4: the Auditor\'s crown fan sits inside his crop, its apex ≥ 3 mm under it', () => {
+    const cropTop = (z: number): number => {
+      let best = -Infinity;
+      for (let i = 0; i < CROP_PROFILE.length; i += 1) {
+        const [z0, y0] = CROP_PROFILE[i]; const [z1, y1] = CROP_PROFILE[(i + 1) % CROP_PROFILE.length];
+        if ((z0 - z) * (z1 - z) > 0 || z0 === z1) continue;
+        best = Math.max(best, y0 + ((z - z0) / (z1 - z0)) * (y1 - y0));
+      }
+      return best;
+    };
+    const clearance = (f: PaperFigure) => {
+      f.setTime(35.6); f.root.updateMatrixWorld(true);
+      const hc = f.root.getObjectByName('auditor.headCentre')!;
+      const inv = new THREE.Matrix4().copy(hc.matrixWorld).invert();
+      const torso = f.root.getObjectByName('auditor.torso') as THREE.SkinnedMesh;
+      const si = torso.geometry.getAttribute('skinIndex'); const sw = torso.geometry.getAttribute('skinWeight');
+      const v = new THREE.Vector3();
+      let all = Infinity; let apex = Infinity;
+      for (let i = 0; i < torso.geometry.getAttribute('position').count; i += 1) {
+        let w = 0;
+        for (let k = 0; k < 4; k += 1) if (si.getComponent(i, k) === f.rig.boneIndex.head) w += sw.getComponent(i, k);
+        if (w < 0.5) continue;
+        torso.getVertexPosition(i, v); v.applyMatrix4(torso.matrixWorld).applyMatrix4(inv);
+        if (v.y < VISOR.topY - 0.02) continue;
+        const c = Math.min(cropTop(v.z) - v.y, CROP_THICK / 2 - Math.abs(v.x));
+        all = Math.min(all, c);
+        if (Math.hypot(v.x, v.z) < 1e-6) apex = c;
+      }
+      return { all, apex };
+    };
+    expect(AUDITOR_CROWN_APEX).toBe(0.06);
+    const f = auditor();
+    const now = clearance(f);
+    expect(now.apex).toBeGreaterThanOrEqual(0.003);                         // 5.1 mm
+    expect(now.all).toBeGreaterThan(0);                                     // the crown ring's rim: 0.68 mm
+    // POSITIVE CONTROL: the shared CAP_APEX.end crown (c2ec406) stands 4.96 mm OUT through the crop.
+    const torso = f.root.getObjectByName('auditor.torso') as THREE.SkinnedMesh;
+    torso.geometry = chainGeometry(createRig(AUDITOR), AUDITOR, 'torso', { apex: CAP_APEX }).geometry;
+    expect(clearance(f).apex).toBeLessThan(-0.004);
+    // The Caller's crown (and her shell, which copies it) keeps CAP_APEX.end.
+    expect(shellApex().y).toBeCloseTo(shellRings().at(-1)!.y + CAP_APEX.end * shellRings().at(-1)!.rx, 9);
+    f.dispose();
+  });
+
+  it('M5: his thighs hang flush with §2.0\'s hip width, so the K5 hip outline steps ≤ 1 css px (rows 685–725)', () => {
+    // auditor.svg note 8: axis = hip width / 2 − thigh r@0 = 0.0714; thighs span 0.2992 (§2.0's 1.19 HH).
+    expect(AUDITOR_HIP_WIDTH).toBeCloseTo(1.19 * HH.auditor, 12);
+    expect(AUDITOR_THIGH_X).toBeCloseTo(0.0714, 4);
+    const f = auditor();
+    expect(f.rig.bones.thighL.position.x).toBeCloseTo(AUDITOR_THIGH_X, 12);
+    expect(f.rig.bones.thighR.position.x).toBeCloseTo(-AUDITOR_THIGH_X, 12);
+    expect(2 * (AUDITOR_THIGH_X + AUDITOR.rings.thighL![0])).toBeCloseTo(0.2992, 4);
+    // The Caller's §2.2 axis is untouched (flush to 0.4 mm already).
+    expect(createRig(CALLER).bones.thighL.position.x).toBe(0.085);
+    const cam = polishCam('K5');
+    const steps = (g: PaperFigure) => {
+      g.setTime(35.6);
+      const s = grow(silhouette(g, cam, 1440, 900, (n) => n === 'auditor.torso' || n.startsWith('auditor.leg')));
+      let prev: [number, number] | null = null; let worst = 0;
+      for (let yc = 685; yc <= 725; yc += 2) {
+        const y = yc * 2; let a = -1; let b = -1;
+        for (let x = 1200; x < 1640; x += 1) if (s.d[y * s.W + x]) { if (a < 0) a = x; b = x; }
+        if (prev) worst = Math.max(worst, Math.abs(a - prev[0]) / 2, Math.abs(b - prev[1]) / 2);
+        prev = [a, b];
+      }
+      return worst;
+    };
+    expect(steps(f)).toBeLessThanOrEqual(1);                                // proxy 1.0; dpr-2 render 1.0 (c2ec406 4.0)
+    // POSITIVE CONTROL: c2ec406's ±0.1012 axis on c2ec406's stance shows a ledge. The legs are
+    // built flush and their bones pushed out after the bind, so the 50/50 joint rings move only
+    // half way: a smaller ledge than c2ec406's own (its dpr-2 render steps 4.0), and still caught.
+    const old = createFigure(AUDITOR, mats) as PaperFigure;
+    old.schedule(auditorMoves());
+    old.rig.bones.thighL.position.x = 0.085 * 1.19; old.rig.bones.thighR.position.x = -0.085 * 1.19;
+    old.setRest({
+      ...AUDITOR_REST, rootPos: [AUDITOR_REST.rootPos[0], 0.03601, AUDITOR_REST.rootPos[2]],
+      bones: {
+        ...AUDITOR_REST.bones, pelvis: [0, -4, -5.724], spine: [-0.400, 3.980, 5.738],
+        thighR: [1.312, 0, 5.632], footR: [-1.313, 4.129, 0.095], thighL: [-14.626, 0, 8.785], footL: [6.655, 1.785, -2.779],
+      },
+    });
+    expect(steps(old)).toBeGreaterThan(1);                                  // 1.5
+    old.dispose();
+    f.dispose();
   });
 });

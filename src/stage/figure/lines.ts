@@ -229,7 +229,7 @@ export function edgePointsFor(
  */
 export function ringPoints(
   rig: Rig, bone: Exclude<BoneName, 'root'>, t: number, r: number, n: number, zScale = 1,
-  shape: 'hex' | 'circle' = 'hex',
+  shape: 'hex' | 'circle' = 'hex', blend: { b2: number; w2: number } | null = null,
 ): SkinPoint[] {
   const seg = rig.segment[bone];
   const b = rig.bones[bone];
@@ -255,10 +255,17 @@ export function ringPoints(
     }
     ring.push(corners[6]);
   }
+  // fig4 polish (art MAJOR, K1: the cuff ring floated 0.05 m off the rolled-down left mitten):
+  // a ring drawn ON a skinned tube takes the tube's own two influences at `t` (`blend`), so it
+  // deforms with the surface it scores instead of riding the bone rigidly. `null` = 1.0 to
+  // `bone`, for a line on a RIGID accessory (the garters' torus).
+  const w1 = blend ? 1 - blend.w2 : 1;
+  const b2 = blend ? blend.b2 : bi;
+  const w2 = blend ? blend.w2 : 0;
   const pts: SkinPoint[] = [];
   for (let k = 0; k < n; k += 1) {
-    pts.push({ p: ring[k], b1: bi, w1: 1, b2: bi, w2: 0 });
-    pts.push({ p: ring[k + 1], b1: bi, w1: 1, b2: bi, w2: 0 });
+    pts.push({ p: ring[k], b1: bi, w1, b2, w2 });
+    pts.push({ p: ring[k + 1], b1: bi, w1, b2, w2 });
   }
   return pts;
 }

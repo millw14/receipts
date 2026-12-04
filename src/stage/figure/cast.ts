@@ -247,6 +247,20 @@ const scaleRings = (
 /** The Auditor's radii: §2.3's Caller column × §2.3's ring factor, computed, never retyped. */
 export const AUDITOR_RINGS = scaleRings(CALLER_RINGS, AUDITOR_RING_SCALE);
 
+/**
+ * THE AUDITOR'S THIGH AXIS, |x| about the pelvis — auditor.svg "RING AND SEAM FIXES" note 8, which
+ * the rig had not carried out (fig4 polish; the round-4 art pass's MAJOR "the silhouette steps
+ * outward at the hip … a 3 to 5 css px ledge each side … he reads as a mannequin on stilts").
+ * §2.2's ±0.085 × his thigh factor 1.19 put the axis at ±0.1012, and with §2.3's thigh r@0 0.0782
+ * the thighs spanned 0.3587 m against §2.0's hip width of 1.19 HH = 0.2992 m: thighs wider than
+ * hips, which is the ledge and which turned his 0.75 hip/shoulder read into 0.90. The sheet sets
+ * the thighs FLUSH with §2.0's hip width: axis = hip width / 2 − thigh r@0 = 0.0714. The Caller's
+ * §2.2 value is already flush to 0.4 mm (the sheet's evidence that flush is the rule), so hers is
+ * unchanged. Only x moves; y (−0.0476) and the pelvis drop ring under it are as before.
+ */
+export const AUDITOR_HIP_WIDTH = 1.19 * HH.auditor;
+export const AUDITOR_THIGH_X = AUDITOR_HIP_WIDTH / 2 - AUDITOR_RINGS.thighL[0];
+
 // ---------------------------------------------------------------------------
 // The nine inks (DESIGN §2.1), their bites (§1.7) and the four explicit shades
 // ---------------------------------------------------------------------------
@@ -390,22 +404,30 @@ export const CALLER_REST: Pose = {
  * Solved on this rig (Newton on pelvis Z and both thighs' X/Z, with the pelvis yawed −4° so the
  * free hip comes forward with its foot): the right leg is straight under its hip (shin 0), the
  * left knee bends 8° (shin X +8), the ankles (= heels: the foot hangs forward from the ankle)
- * sit 0.2200 m apart along his facing and 0.2422 m across — §2.2's 0.2022 rest gap + 0.04 — at
- * one height, and each foot is turned level and straight along the root's facing. A straight
- * leg is 0.9996 m and the bent one 0.9972 m, and the free foot's 0.22 m reach lowers its ankle,
- * so the free hip drops: pelvis Z −5.72° (left hip DOWN — §2.2's old +2 raised it, which is
- * weight on the LEFT leg). The spine takes the exact inverse of the pelvis rotation, so the
- * chest, the arms and every authored torso move above it are where they were (chest axis tilt
- * 0.000°). The soles' lowest vertex is then −0.03601 m, so the root lifts by that much.
+ * sit 0.2200 m apart along his facing and 0.1828 m across — the 0.1428 rest gap between his
+ * flush thigh axes (`AUDITOR_THIGH_X`) + 0.04 — at one height, and each foot is turned level and
+ * straight along the root's facing. A straight leg is 0.9996 m and the bent one 0.9972 m, and the
+ * free foot's 0.22 m reach lowers its ankle, so the free hip drops: pelvis Z −8.47° (left hip
+ * DOWN — §2.2's old +2 raised it, which is weight on the LEFT leg). The spine takes the exact
+ * inverse of the pelvis rotation, so the chest, the arms and every authored torso move above it
+ * keep their orientation (chest axis tilt 0.000°). The soles' lowest vertex is then −0.03530 m,
+ * so the root lifts by that much.
+ *
+ * fig4 polish re-solved it for note 8's flush thighs, by the same method: the right ankle under
+ * the right hip across his facing, thighR X held at fig4's 1.312, and pelvis Z, thighR Z and
+ * thighL X/Z solved for the four conditions above. POSITIVE CONTROL: on the old ±0.1012 axis that
+ * solve returns fig4's constants to 0.007° and its lift to 0.01 mm (pelvis Z −5.726, thighL
+ * [−14.626, 0, 8.792], lift 0.03600). On the 0.2022 gap the hip dropped 5.72°; on the narrower
+ * 0.1428 gap the same 0.22 m reach needs 8.47°.
  */
 export const AUDITOR_STANCE_BONES: Pose['bones'] = {
-  pelvis: [0, -4, -5.724],
-  spine: [-0.400, 3.980, 5.738],
-  thighR: [1.312, 0, 5.632], shinR: [0, 0, 0], footR: [-1.313, 4.129, 0.095],
-  thighL: [-14.626, 0, 8.785], shinL: [8, 0, 0], footL: [6.655, 1.785, -2.779],
+  pelvis: [0, -4, -8.471],
+  spine: [-0.590, 3.956, 8.492],
+  thighR: [1.312, 0, 8.378], shinR: [0, 0, 0], footR: [-1.305, 4.191, 0.095],
+  thighL: [-15.010, 0, 11.530], shinL: [8, 0, 0], footL: [6.907, 1.028, -2.672],
 };
 /** The root lift that puts both soles' lowest vertex on y 0 under the stance above. */
-export const AUDITOR_STANCE_LIFT = 0.03601;
+export const AUDITOR_STANCE_LIFT = 0.03530;
 
 /** ERRATA 23:36's targets, heel to heel along his facing and across it. */
 export const AUDITOR_STRIDE = { forward: 0.22, out: 0.04, kneeDeg: 8 } as const;

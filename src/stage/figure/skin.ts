@@ -99,6 +99,16 @@ export const PELVIS_BURY = 0.03;
  */
 export const CAP_APEX = { start: 0.15, end: 0.30 } as const;
 
+/**
+ * The AUDITOR's crown fan only (the torso chain's end cap), raised 0.06 of the crown radius, not
+ * `CAP_APEX.end`'s 0.30 (fig4 polish, the round-4 art pass's MAJOR "skin quad pokes through the top
+ * of the crop at K3, K5 and M5"). His crown is under the crop (`accessories.ts` `CROP_PROFILE`, top
+ * 0.1376 at z 0 about the head centre), and the 0.30 apex stood at 0.1425, 4.96 mm OUT through it;
+ * at 0.06 it is at 0.1325, 5.1 mm inside (`figure.test.ts`). The crop hides the crown entirely, so
+ * the flatter fan's rim crease draws nothing. The Caller's crown keeps 0.30 (her shell copies it).
+ */
+export const AUDITOR_CROWN_APEX = 0.06;
+
 /** Radii within this (metres) merge a joint's two rings into one. */
 export const RING_MERGE_EPS = 0.002;
 /** Segment directions within this (degrees) merge a joint's two rings into one. */

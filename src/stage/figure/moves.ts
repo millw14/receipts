@@ -82,11 +82,22 @@ const relA = (bone: BoneName, abs: Euler3): Euler3 => {
  * mitten tips 0.001–0.045 m off it; no arm axis sample inside the hull from T 21.2 (right) and
  * 21.8 (left) on — before that the forearms are still leaving 23:31's crossed rest, whose axes sit
  * up to 0.039 m inside the chest hull at T 19.3 itself (see the test for that conflict).
+ *
+ * fig4 POLISH, the LEFT arm only (the round-4 verifier's must-fix and the art pass's two MAJORs on
+ * it). (1) 23:30 (e) measured WITH the 1.2 px outline on the dpr-2 K3 frame was 12.5 / 12.0 / 10.5
+ * css px at T 24 / 25.6 / 27, under 12. The arm is swivelled +30° about its shoulder→wrist line,
+ * so the wrist stays on the seam and the elbow swings out and back: 23.5 / 24.5 / 23.5 rendered,
+ * ≥ 9.5 over ±4 rows. (2) At K5 the mitten was edge-on, a white blade at the hip: it is rolled −80°
+ * about its own length so its back faces K5 (a back-of-hand rest, palm on the hip; 1.86× the
+ * projected area). That roll is a 104° wrist twist, which pinches a linear-blend wrist like a
+ * candy wrapper, so half of it (−51.8°) rides the forearm's own Y roll. c2ec406's left arm was
+ * upperArmL (46.0, −38.5, 29.0), forearmL (−103.2, 0, 0), handL (35.4, −38.8, 22.7), kept in
+ * `figure.test.ts` as both controls; 23:30 (a)–(d) are re-graded there on these values.
  */
 export const HIPS_ABS = {
-  upperArmL: [46.0, -38.5, 29.0] as Euler3, upperArmR: [59.5, 46.4, -49.8] as Euler3,
-  forearmL: [-103.2, 0, 0] as Euler3, forearmR: [-107.9, 0, 0] as Euler3,
-  handL: [35.4, -38.8, 22.7] as Euler3, handR: [79.8, 49.6, -53.6] as Euler3,
+  upperArmL: [69.15, -53.32, 66.71] as Euler3, upperArmR: [59.5, 46.4, -49.8] as Euler3,
+  forearmL: [-103.2, -51.8, 0] as Euler3, forearmR: [-107.9, 0, 0] as Euler3,
+  handL: [45.53, -52.02, -0.84] as Euler3, handR: [79.8, 49.6, -53.6] as Euler3,
 } as const;
 
 /** §2.5's hips pose as written (ERRATA 20:27 left it), the 23:30 positive control. */
