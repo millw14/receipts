@@ -343,52 +343,44 @@ export const AUDITOR: FigureSpec = {
 };
 
 /**
- * The forward lean added to §2.2's `spine X +8`, degrees — A MEASURED DEVIATION FROM §2.2,
- * reported as one.
+ * The forward lean added to §2.2's `spine X +8`, degrees. WITHDRAWN by ERRATA 12-04 03:35 ("reach
+ * is fixed by geometry, not posture … The 22° deviation is withdrawn"): 0.
  *
- * EVERY FIGURE BELOW WAS RE-MEASURED AT THE WAVE 1b-b MERGE and six of them replaced; the
- * instrument is `createRig(CALLER)` posed to `CALLER_REST` with `spine X` overridden, the
- * shoulder read off `upperArmR.matrixWorld`, and 41 samples per stroke of `penTrack`'s own
- * three strokes (123 points; identical at 201/stroke). Fix values here are SEATED_LEAN_FIX_DEG,
- * so "+22" is `spine X 30`.
+ * The history, so nobody re-derives it. With §2.2's seated root at z 8.36 the pad was 117 mm out
+ * of the pen's reach at §2.2's own spine X +8 (shoulder → farthest of §2.6's pen points 647 mm,
+ * against a 530 mm tip reach), and fig1 bought the reach with +22° of spine. That hunch is what
+ * the round-4 art pass graded as a box-headed robot: at K1 T 9.5 the face was 1.4 % of the head
+ * silhouette and the shoulders stood at ear height.
  *
- * At §2.2's own `spine X +8` the Caller's right shoulder sits **647.211 mm** from the farthest
- * of §2.6's pen points, against a maximum tip reach of **530.158 mm** (`maxTipReach`, the exact
- * bound of the analytic solve). The pad is **117.053 mm** out of reach at rest — all 123
- * samples clamp, worst residual 117.053 mm — so no solver puts the pen on the paper and §2.5's
- * own first row ("0 → 7.4 … pen hovering 4.5 cm above the pad") cannot be posed either. §2.5's
- * authored `spine X +8 → +11` closes 3° of it and leaves 98.407 mm.
+ * 03:35 moves the chair instead (`kit/desk.ts` `CHAIR_C` z 8.32 → 8.42) and the seated root with
+ * it (`CALLER_SEAT_Z`); 03:36 moves the pen tip to the edge of a rolled mitten (`rig.ts`
+ * `PEN_TIP_LOCAL`, `WRIST_ROLL_DEG`). Measured on that body (`figure.test.ts`, "ERRATA 03:35" and
+ * "never puts the hand through the desk"): every sample of §2.6's three lines solves with
+ * residual 0 and no clamp at spine X +8 → +11 and head X ≤ +4, and the ear stands 0.220 m above
+ * the acromion at T 9.5 (0.130 m with the withdrawn posture put back on the same seat).
  *
- * +22 is the smallest even value that puts EVERY pen point inside the reach with margin:
- * measured, the farthest point goes from **534.841 mm at +18** (4.683 mm over, 26 of 123
- * samples still clamped) to **510.275 mm at +22**, which is **19.883 mm** inside the bound,
- * with 0 of 123 clamped, worst residual 2.5e-12 mm, and the elbow spanning **127.800°–148.466°**
- * rather than locked at 179.806°–179.815°. At +26 the margin is 43.961 mm and the elbow spans
- * 116.876°–132.927°, but her eye height falls to **0.9677 m**; +22 is the least lean that works.
- *
- * WHAT +22 COSTS §2.1'S EYE HEIGHT, and what §2.2 costs it anyway. `head.eyes` world y is
- * 0.994498235100138 at the shipped rest and 0.974569835691472 while `caller.lean` holds
- * `spine X 33`, against §2.1's stated seated 1.16 m — missed by ~0.17 m. The lean is not the
- * whole of that gap: at §2.2's OWN +8 the socket is already at 1.1061971901008065 m, so §2.1's
- * 1.16 is unreachable from §2.2's offset chain before any lean is added.
- *
- * THE CAUSE IS NOT IN THIS FILE. It is the combination of §2.2's seated root at z 8.36,
- * `kit/desk.ts`'s pad centre at z 8.95 with a 0.30 m pad, and §2.6's baselines at v 0.060 to
- * 0.088 FROM THE TOP EDGE — which put the three lines at z 9.012 to 9.040, the far third of a
- * pad whose far edge is 0.74 m from her hip. Two of those three numbers belong to other
- * owners, so this is filed for the orchestrator rather than fixed here.
+ * The constant stays, at 0, because `moves.ts` re-exports it as `WRITE_LEAN_DEG` through the
+ * figure barrel.
  */
-export const SEATED_LEAN_FIX_DEG = 22;
+export const SEATED_LEAN_FIX_DEG = 0;
+
+/** ERRATA 12-04 03:35: the seated root follows the chair 0.10 m toward the desk (§2.2's z 8.36). */
+export const CALLER_SEAT_Z = 8.46;
+
+/** ERRATA 12-04 03:35: head pitch ≤ +4 relative to the neck. */
+export const CALLER_HEAD_REST_X = 2;
+export const CALLER_HEAD_WRITE_X = 4;
+export const CALLER_HEAD_ROAD_X = -8;
 
 /** DESIGN §2.2's "Caller seated rest pose", degrees, XYZ. */
 export const CALLER_REST: Pose = {
-  rootPos: [-8.40, 0, 8.36],
+  rootPos: [-8.40, 0, CALLER_SEAT_Z],
   rootYaw: 0,
   bones: {
     thighL: [-88, 0, 0], thighR: [-88, 0, 0],
     shinL: [92, 0, 0], shinR: [92, 0, 0],
     footL: [-4, 0, 0], footR: [-4, 0, 0],
-    spine: [8 + SEATED_LEAN_FIX_DEG, 0, 0], chest: [6, 0, 0], head: [14, 0, 0],
+    spine: [8 + SEATED_LEAN_FIX_DEG, 0, 0], chest: [6, 0, 0], head: [CALLER_HEAD_REST_X, 0, 0],
     // §2.2's pose block does not list the neck, but §2.5's first Caller move reads
     // "neck X +4 → +8" at T 6.3 — a move's `from` is the rest value by definition, so the
     // seated neck rests at +4. Taken from §2.5 rather than invented.

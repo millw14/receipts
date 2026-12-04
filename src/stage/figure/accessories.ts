@@ -38,7 +38,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { CALLER_RINGS, HEAD_Z_SCALE, RING_T, SEGMENT, headRadiusAt, type Slot } from './cast';
-import { DEG, type Rig } from './rig';
+import { DEG, PEN_TIP_LOCAL, type Rig } from './rig';
 import { CAP_APEX, HEAD_SIDES } from './skin';
 
 /** §2.2: "head 0.24 (centre +0.11)". Every head accessory below is authored about it. */
@@ -163,8 +163,49 @@ export const CUP = { r: 0.050, h: 0.030, y: 0.004 } as const;
 export const CUP_SINK = 0.002;
 /** ERRATA 20:25: "the headphone cups sit at ear height on the shell's surface". Centre |x|. */
 export const cupCentreX = (): number => shellRidgeX(CUP.y) - CUP_SINK + CUP.h / 2;
-/** §2.3's band tube r 0.012; ERRATA 20:25: its path is the shell's radius + 1 mm. */
-export const BAND = { tube: 0.012, proud: 0.001 } as const;
+/**
+ * §2.3's band, r 0.012; ERRATA 20:25: it "runs over the crown at the shell's radius + 1 mm".
+ *
+ * fig5 (ERRATA 12-04 03:42, "zero band px outside the union of the hair and cup silhouettes at
+ * K1 T 9.5"): `tube` is the band's HALF-WIDTH along the head's Z and `proud` is where its CREST
+ * runs, 1 mm over the shell's ridge; `rise` is the radial half-height of its section. Until fig5
+ * the section was a round r 0.012 tube CENTRED on the + 1 mm path, so its crest stood 13 mm off
+ * the hair — at K1 a black horn past the far crown: 236 band px outside the union of the hair
+ * and cup silhouettes, measured at dpr 2 on the `?ids=1` mask against the same mask rendered
+ * with `&hide=band`. Now it is a strap LAID ON the shell: crest at + 1 mm, the rest of the
+ * section below it and mostly inside the hair. `rise` was scanned: 0.004 leaves 22 px outside,
+ * 0.0086 leaves 7 (a 5 × 8 px sliver where the + 1 mm crest crosses the far crown's own
+ * silhouette — the ruled 1 mm itself; only `proud` 0 removes it, and that buries the band).
+ */
+export const BAND = { tube: 0.012, proud: 0.001, rise: 0.0086 } as const;
+
+/**
+ * fig5 polish — the LOCK over the band (ERRATA 12-04 03:42's "ZERO band px outside the union of
+ * the hair and cup silhouettes at K1 T 9.5", with 20:25's "shell's radius + 1 mm" still in force
+ * along the band, so the fix is the hair's and not the band's).
+ *
+ * A strap 1 mm proud of a convex shell IS the outline wherever it runs over the horizon. At K1
+ * that is the crown's far shoulder: the band's mitre at the shell's top ring on her left (+X),
+ * where K1 looks across the crown fan at 16° and the band's fold — its hex section turns about
+ * the corner's own normal while the shell's octagon falls away horizontally, so the strap's +Z
+ * edge stands 2.1 mm off the bob there — showed past the hair: 7 device px at x 962–966,
+ * y 642–649 of the 2880 × 1800 mask. In the head's frame the unbacked part of the band is the
+ * fold itself, from 2.2 mm down the side to 1.4 mm up the crown, z 1.3–10.4 mm, and 0.8 mm of
+ * the crest 8–11 mm up the crown run (a camera-line ray test at T 9.0 / 9.5 / 11.8: of 345,384
+ * samples of the band, 496 at T 9.5 had no hair or cup anywhere on the line).
+ *
+ * So one lock of the bob laps over the band at that fold: a closed sleeve of hair on the band's
+ * own surface, `over` above its top faces and `wide` outside its walls, from `down` along the
+ * side run to `up` along the crown run, rooted `root` under the strap's edge inside the shell;
+ * and its tail, a blade `over` above the crest and `tail` wide at its root, up the crown run to
+ * the apex. With both: 0 of the 345,384 at all three T, and 0 band px outside on the masks
+ * (512 band px at K1 T 9.5; the sleeve alone leaves 9 samples on the crest).
+ * It is on her LEFT shoulder only, on purpose: the right one faces K1, where the same lock would
+ * be a hair stripe across the strap. The shell's rings, its apex and the band are untouched
+ * (`bandMesh` is vertex-for-vertex what it was): 20:25's numbers are measured against
+ * `shellRings`.
+ */
+export const LOCK = { over: 0.0005, wide: 0.0006, up: 0.0022, down: 0.0032, root: 0.004, tail: 0.003 } as const;
 
 /**
  * §2.3's visor row, plus auditor.svg's derived vertical placement (§2.3 gives none): the ring's
@@ -208,28 +249,46 @@ export const PENCIL = { len: 0.14, acrossFlats: 0.009 } as const;
 
 /**
  * §1.3's P0 pen: "r 0.0045 × 0.14, in her right hand (socket handR.pen), violet barrel,
- * highlighter clip". The tip is the socket's origin, §2.6's (0, −0.02, +0.13) — the point
- * `ik.ts` solves onto the pad — and the barrel runs back from it along `PEN_AXIS` into the heel
- * of the fist. The last 12 mm is a ballpoint cone. The clip is 0.030 × 0.006, 0.02 m from the
- * back end, on the ridge that faces K1 (see `penClipMesh`).
+ * highlighter clip". The tip is the socket's origin (`rig.ts` `PEN_TIP_LOCAL`) — the point
+ * `ik.ts` solves onto the pad — and the barrel runs back from it along `PEN_AXIS`. The last
+ * 12 mm is a ballpoint cone. The clip is 0.030 × 0.006, 0.02 m from the back end, on the ridge
+ * that faces K1 (see `penClipMesh`).
  */
 export const PEN = { r: 0.0045, len: 0.14, cone: 0.012, clipLen: 0.030, clipW: 0.006, clipFromBack: 0.02 } as const;
 /**
- * Unit vector, hand-local, from the barrel's back end toward the tip.
+ * `PEN_EXIT`: the hand-local point where the barrel leaves the mitten. `PEN_AXIS`: the unit
+ * vector, hand-local, from the barrel's back end toward the tip — the line through both.
  *
- * fig4, the round-2 art pass's BLOCKER: the old axis, (0, 0.02, 0.13) straight down the palm
- * normal, put 0 pen px on screen at K1 T 9.0/9.5/11.8 — the barrel lay 9° off the pad,
- * behind the mitten and forearm. §2.6 fixes only the TIP, 0.13 m off the palm, so a 0.14 m
- * pen can reach at most 1 cm past the palm plane: it cannot come out of the back of the fist,
- * only lean. This leans the back end 35° off the palm normal toward the wrist (+Y, 80° round
- * from the little-finger edge +X): back end at hand-local (0.014, 0.059, 0.015), in the heel
- * of the hand where the forearm meets it (the probe's closest gap to the arm surface is
- * 0.4 mm, so it reads held, not floating). That stands the barrel 61.4° above the pad at
- * T9.5 — the art director's ~62° — with penBack y 0.877 / 0.880 / 0.896 at T 9.0 / 9.5 / 11.8
- * (ask ≥ 0.87), and it clears the mitten's silhouette from K1: measured on the red/green
- * material probe in kitC K1 at 1440×900, see the fig4 hand-off.
+ * ERRATA 12-04 03:36: "the barrel exits between thumb and index edge at ~45° to the pad", graded
+ * as "barrel px leave the mitten silhouette in its distal third, no barrel px inside the cuff
+ * band". The exit is on the thumb-side skin of the curled mitten (`skin.ts` `MITTEN_CURL`), 76 %
+ * of the way down its 0.161 m (−Y), so 89 mm of the pen is grip and nib and 51 mm stands out of
+ * the fist; the back end is at hand-local y −0.130 (−0.163 since polish 2, below), the far end of the hand from the cuff.
+ * Measured on the rolled wrist (`rig.ts` `WRIST_ROLL_DEG`): 44.1° / 47.6° / 46.7° off the pad at
+ * T 9.0 / 9.5 / 11.8, penBack y 0.859 / 0.860 / 0.859, and on the `?ids=1` mask at K1 T 9.5 the
+ * pen's px leave the mitten at 0.71–0.78 of its length with 0 px on or touching the forearm.
+ *
+ * What it replaced. fig4 leaned a pen whose tip stood 0.13 m off a flat palm back into the heel
+ * of the fist (back end at hand-local (0.014, +0.059, 0.015), 61.4° off the pad): at K1 that read
+ * as a stylus through the wrist — 30 of its px touched the forearm on the same mask.
+ *
+ * fig5 polish 2: the exit was (−0.030, −0.123, 0.017) until the writing wrist's roll came down to
+ * 81° (`rig.ts` `WRIST_ROLL_DEG`) for the elbow floor; on that wrist the same barrel stood 46.1° /
+ * 49.5° / 49.0° at T 9.0 / 9.5 / 11.8, and 49.9° on average over the 137 pen-down samples of the
+ * write (T 7.4–12.02 every 0.02 s, tip within 0.5 mm of the pad; min 48.5, max 51.2). The barrel
+ * is now turned about the TIP — the tip, the IK and the hand are untouched — down to 45.5° at
+ * T 9.5 and 20° round world up toward the fingertips: pen-down mean 45.4° (min 44.6, max 46.3),
+ * 43.5° / 45.5° / 45.9° at the three frames, 63.0° at the hold after her turn (was 66.8°).
+ * Straight down alone (heading kept) cost the stub 2 px at K1 (16.0 / 16.5 / 16.5 css px of
+ * unoccluded barrel at 1440 × 900, against 18.1 / 18.7 / 18.6); with the 20° the stub shows 18.7 /
+ * 19.5 / 19.3. The exit moves 21.8 mm along the thumb side toward the curled fingers, at the same
+ * 89.2 mm from the tip (so the same 51 mm stands out of the fist), and on the `?ids=1` mask at K1
+ * T 9.5 the pen's px leave the mitten at 0.84–0.89 of its length, 0 px on or touching the forearm.
  */
-export const PEN_AXIS = new THREE.Vector3(-0.0996, -0.5649, 0.8192).normalize();
+export const PEN_EXIT = [-0.0319, -0.1436, 0.0238] as const;
+export const PEN_AXIS = new THREE.Vector3(
+  PEN_TIP_LOCAL[0] - PEN_EXIT[0], PEN_TIP_LOCAL[1] - PEN_EXIT[1], PEN_TIP_LOCAL[2] - PEN_EXIT[2],
+).normalize();
 
 export interface Accessory {
   mesh: THREE.Mesh;
@@ -350,7 +409,7 @@ export function bobCut(ring: ShellRing, sides = HEAD_SIDES, proud = 0): BobCut {
  * hem (straight, all round), the fringe across the window and both window sides back to the head
  * surface. The shell above the fringe, its offset, widening and crown are 20:25's, unchanged.
  */
-export function hairMesh(sides = HEAD_SIDES): THREE.Mesh {
+export function hairMesh(sides = HEAD_SIDES, lock = true): THREE.Mesh {
   const rings = shellRings(sides);
   const fi = rings.findIndex((r) => r.t === FRINGE_T);
   const pos: number[] = [];
@@ -410,6 +469,46 @@ export function hairMesh(sides = HEAD_SIDES): THREE.Mesh {
       const a = cuts[j].shell.at(end)!; const b = cuts[j + 1].shell.at(end)!;
       const c = cuts[j].head.at(end)!; const d = cuts[j + 1].head.at(end)!;
       quad(a, c, b, d, ref);
+    }
+  }
+  // The lock over the band's fold at the crown's left shoulder (`LOCK`): a closed sleeve.
+  // (`lock` false builds the bob without it — the measurement's control, nothing draws it.)
+  if (lock) {
+    const { path, rings: band, normals } = bandRings(sides);
+    const i = (path.length - 1) / 2 - 1;                    // the shell's top ring on +X
+    const n = normals[i];
+    const Z = new THREE.Vector3(0, 0, 1);
+    const along = (j: number, s: number) => band[i].map((v, k) => v.clone().lerp(band[j][k], s / path[i].distanceTo(path[j])));
+    const sect = [along(i - 1, LOCK.down), band[i], along(i + 1, LOCK.up)].map((r) => [
+      r[5].clone().addScaledVector(n, -LOCK.root).addScaledVector(Z, -LOCK.wide),
+      r[5].clone().addScaledVector(n, LOCK.over).addScaledVector(Z, -LOCK.wide),
+      r[0].clone().addScaledVector(n, LOCK.over),
+      r[1].clone().addScaledVector(n, LOCK.over).addScaledVector(Z, LOCK.wide),
+      r[1].clone().addScaledVector(n, -LOCK.root).addScaledVector(Z, LOCK.wide),
+    ]);
+    const mid = (r: THREE.Vector3[]) => r.reduce((a, v) => a.add(v), new THREE.Vector3()).multiplyScalar(1 / r.length);
+    for (let s = 0; s + 1 < sect.length; s += 1) {
+      const axis = mid([...sect[s], ...sect[s + 1]]);
+      for (let m = 0; m < 5; m += 1) {
+        const a = sect[s][m]; const b = sect[s][(m + 1) % 5]; const c = sect[s + 1][m]; const d = sect[s + 1][(m + 1) % 5];
+        quad(a, b, c, d, mid([a, b, c, d]).sub(axis));
+      }
+    }
+    for (const [e, o] of [[0, 1], [sect.length - 1, sect.length - 2]] as const) {
+      const out = mid(sect[e]).sub(mid(sect[o]));
+      for (let m = 1; m + 1 < 5; m += 1) triOut(pos, idx, sect[e][0], sect[e][m], sect[e][m + 1], out);
+    }
+    // Its tail: a blade up the crown run's crest, fold to apex (`LOCK.tail` wide at its root).
+    const crest = bandPath(BAND.proud + LOCK.over, CUP.y, sides);
+    const under = bandPath(-LOCK.root, CUP.y, sides);
+    const at = (p: THREE.Vector3, z: number) => new THREE.Vector3(p.x, p.y, z);
+    const w = LOCK.tail;
+    for (const sgn of [1, -1]) {
+      quad(crest[i], crest[i + 1], at(under[i], sgn * w), at(under[i + 1], sgn * w), new THREE.Vector3(0, 0, sgn));
+    }
+    quad(at(under[i], w), at(under[i + 1], w), at(under[i], -w), at(under[i + 1], -w), under[i].clone().add(under[i + 1]).multiplyScalar(-0.5));
+    for (const [e, o] of [[i, i + 1], [i + 1, i]] as const) {
+      triOut(pos, idx, crest[e], at(under[e], w), at(under[e], -w), crest[e].clone().sub(crest[o]));
     }
   }
   const g = flatIndexed(pos, idx.map((_, i) => i));
@@ -473,8 +572,35 @@ export function bandPath(proud: number, fromY: number = CUP.y, sides = HEAD_SIDE
 }
 
 /**
- * The band (ERRATA 20:25): a hex tube, §2.3's tube r 0.012, swept along `bandPath` at the
- * shell's radius + 1 mm, ends closed. Its two ends run down into the cups.
+ * The band's swept section: its path (ends on the cups' centres, see `bandMesh`), the section's
+ * outward normal at each path point, and one hex ring per point — vertex 0 the crest, ON the
+ * path; 1 and 5 the strap's two edges (+Z and −Z); the rest below. `bandMesh` sweeps it and the
+ * bob's `LOCK` laps over it, so the two cannot drift apart.
+ */
+function bandRings(sides = HEAD_SIDES): { path: THREE.Vector3[]; normals: THREE.Vector3[]; rings: THREE.Vector3[][] } {
+  const path = bandPath(BAND.proud, CUP.y, sides);
+  path[0] = new THREE.Vector3(cupCentreX(), CUP.y, 0);
+  path[path.length - 1] = new THREE.Vector3(-cupCentreX(), CUP.y, 0);
+  const Z = new THREE.Vector3(0, 0, 1);
+  const normals = path.map((p, i) => {
+    const a = path[Math.max(i - 1, 0)];
+    const b = path[Math.min(i + 1, path.length - 1)];
+    const t = b.clone().sub(a).normalize();
+    const n = new THREE.Vector3(t.y, -t.x, 0);
+    return n.dot(p) < 0 ? n.negate() : n;
+  });
+  const rings = path.map((p, i) => Array.from({ length: 6 }, (_, k) => {
+    const ang = (k / 6) * Math.PI * 2;
+    // The crest (ang 0) is ON the path; every other vertex of the section is below it.
+    return p.clone().addScaledVector(normals[i], (Math.cos(ang) - 1) * BAND.rise).addScaledVector(Z, Math.sin(ang) * BAND.tube);
+  }));
+  return { path, normals, rings };
+}
+
+/**
+ * The band (ERRATA 20:25): a hex-section strap, §2.3's r 0.012 across, swept with its CREST on
+ * `bandPath` at the shell's radius + 1 mm (see `BAND`), ends closed. Its two ends run down into
+ * the cups.
  *
  * fig4 (the round-2 art pass's POLISH: "the band end pokes past the cup as a spike about
  * 3 CSS px long at K1"): the path's end points were the ridge + 1 mm at ear height, 2 mm
@@ -485,24 +611,9 @@ export function bandPath(proud: number, fromY: number = CUP.y, sides = HEAD_SIDE
  * `bandPath` itself — the crest score's path too — is unchanged.
  */
 export function bandMesh(sides = HEAD_SIDES): THREE.Mesh {
-  const path = bandPath(BAND.proud, CUP.y, sides);
-  path[0] = new THREE.Vector3(cupCentreX(), CUP.y, 0);
-  path[path.length - 1] = new THREE.Vector3(-cupCentreX(), CUP.y, 0);
+  const { path, rings: rs } = bandRings(sides);
   const pos: number[] = [];
   const idx: number[] = [];
-  const Z = new THREE.Vector3(0, 0, 1);
-  const ringAt = (i: number): THREE.Vector3[] => {
-    const a = path[Math.max(i - 1, 0)];
-    const b = path[Math.min(i + 1, path.length - 1)];
-    const t = b.clone().sub(a).normalize();
-    const n = new THREE.Vector3(t.y, -t.x, 0);
-    if (n.dot(path[i]) < 0) n.negate();
-    return Array.from({ length: 6 }, (_, k) => {
-      const ang = (k / 6) * Math.PI * 2;
-      return path[i].clone().addScaledVector(n, Math.cos(ang) * BAND.tube).addScaledVector(Z, Math.sin(ang) * BAND.tube);
-    });
-  };
-  const rs = path.map((_, i) => ringAt(i));
   for (let i = 0; i + 1 < rs.length; i += 1) {
     const mid = path[i].clone().add(path[i + 1]).multiplyScalar(0.5);
     for (let k = 0; k < 6; k += 1) {
@@ -656,9 +767,17 @@ export function pencilMesh(): THREE.Mesh {
   return mesh;
 }
 
-/** The rotation that takes +Y onto `PEN_AXIS`, so a Y-axis cylinder lies along the pen. */
+/**
+ * fig5: the pen's roll about its own axis, degrees, so the clip's ridge faces K1. With the
+ * barrel re-aimed (ERRATA 12-04 03:36) the +Z ridge of the un-rolled frame stood 67°–76° round
+ * the barrel from the camera at T 9.0 / 9.5 / 11.8 (measured: 67.1, 75.5, 72.9).
+ */
+export const PEN_ROLL_DEG = 72;
+
+/** The rotation that takes +Y onto `PEN_AXIS` (a Y-axis cylinder lies along the pen), rolled. */
 const penFrame = (): THREE.Quaternion => new THREE.Quaternion()
-  .setFromUnitVectors(new THREE.Vector3(0, 1, 0), PEN_AXIS);
+  .setFromAxisAngle(PEN_AXIS, THREE.MathUtils.degToRad(PEN_ROLL_DEG))
+  .multiply(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), PEN_AXIS));
 
 /**
  * §1.3's pen barrel, in the `handR.pen` socket's frame: a 6-sided prism r 0.0045 and a 12 mm
@@ -692,10 +811,9 @@ export function penMesh(): THREE.Mesh {
 export function penClipMesh(): THREE.Mesh {
   const g = new THREE.BoxGeometry(PEN.clipW, PEN.clipLen, 0.0015);
   // Centre 0.02 m + half the clip from the back end. A three hex cylinder has a VERTEX ridge
-  // on ±Z, so the clip sits r + half its thickness out on one of them. fig4: the +Z ridge.
-  // Under `penFrame` it is the one that faces K1 — the camera's direction, resolved across the
-  // barrel, is 176° from the −Z ridge the clip sat on before, which is why the old clip read
-  // 0 px even with the arm hidden.
+  // on ±Z, so the clip sits r + half its thickness out on one of them: the +Z ridge, which
+  // `penFrame`'s roll (`PEN_ROLL_DEG`) turns to face K1 — the ridge's direction against the
+  // camera's, resolved across the barrel, is 0.996 / 0.998 / 0.9999 at T 9.0 / 9.5 / 11.8.
   const fromTip = PEN.len - PEN.clipFromBack - PEN.clipLen / 2;
   g.translate(0, -fromTip, PEN.r + 0.00075);
   g.applyQuaternion(penFrame());

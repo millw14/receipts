@@ -66,8 +66,13 @@ export const TRESTLE_LEGS: readonly TrestleLeg[] = LEG_XS.flatMap((x) => [-1, 1]
   foot: [x, 0, DESK_C.z + sz * LEG_FOOT_DZ] as Vec3,
 })));
 
-/** Chair: seat 0.44 × 0.42 at y 0.46, back 0.40 tall, at (−8.40, 0, 8.32). */
-export const CHAIR_C = { x: -8.4, z: 8.32 } as const;
+/**
+ * Chair: seat 0.44 × 0.42 at y 0.46, back 0.40 tall, at (−8.40, 0, 8.42).
+ * ERRATA 12-04 03:35 (owner `fig`, round 5): moved 0.10 m toward the desk from §1.3's z 8.32, with
+ * the seated root (`figure/cast.ts` `CALLER_REST`, z 8.36 → 8.46), so the pad is inside her reach
+ * at §2.2's own spine lean and `SEATED_LEAN_FIX_DEG` is withdrawn.
+ */
+export const CHAIR_C = { x: -8.4, z: 8.42 } as const;
 export const SEAT_W = 0.44;
 export const SEAT_D = 0.42;
 export const SEAT_Y = 0.46;

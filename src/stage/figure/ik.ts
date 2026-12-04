@@ -16,12 +16,16 @@
  * roll between frames.
  *
  * WHY THERE IS A SECOND FUNCTION. The thing §2.6 puts on the paper is the PEN TIP, which is
- * 0.1315 m from the wrist in hand space (`(0, −0.02, +0.13)`) and the hand's rotation is a
- * fixed −20° X off the forearm — so the wrist target that puts the TIP on a given point
- * depends on the solve's own output. `solveArmToTip` closes that loop by fixed-point
- * iteration: solve, read the tip, move the wrist target by the residual, repeat. It converges
- * to under a micrometre in 4 iterations on a reachable target and it REPORTS the residual
- * rather than hiding it, which is what makes the 2 mm accept measurable instead of asserted.
+ * off the wrist in hand space (`rig.ts` `PEN_TIP_LOCAL`: §2.6's (0, −0.02, +0.13) until ERRATA
+ * 12-04 03:36, (0, −0.11, +0.10) since) and the hand is RIGID on the forearm (`wristQuat`) — so
+ * the wrist target that puts the TIP on a given point depends on the solve's own output.
+ * `solveArmToTip` solves that exactly (a virtual second segment, see its own comment) and
+ * REPORTS the residual rather than hiding it, which is what makes the 2 mm accept measurable.
+ *
+ * AND A THIRD (fig5, ERRATA 12-04 03:39). `solveArmToGrip` is for a hand that must arrive at a
+ * WORLD orientation — the mug hand, which has to keep the mug upright. There the hand is not
+ * rigid on the forearm: the wrist point is the target minus the rotated grip offset, the arm is
+ * solved to that wrist, and the hand's local rotation is whatever makes it `handWorld`.
  *
  * ---------------------------------------------------------------------------------------
  * THE WRIST FLOOR — A DEVIATION FROM §2.6'S POLE, ADDED AT THE WAVE 1b-b MERGE AND FILED.
@@ -43,16 +47,18 @@
  * elbow y 0.826–0.838 against a shoulder at 0.9226. The same instrument with the floor OFF
  * still reads −100.4807 mm and 463/463, which is the positive control.
  *
- * WHAT IS FILED, not decided here: §2.6 authors the pole as "the shoulder + (−0.30, −0.40,
- * +0.10)", and this overrides it by up to 53.312° whenever that pole would bury the hand. The
- * alternative the orchestrator may prefer is re-pointing §2.6's hand frame (`WRIST_X_DEG`
- * −20°, which is what aims the pen UP-forward out of the wrist and is the real cause). The
- * constraint is off unless a caller passes a floor, so a ruling either way is one call site.
+ * WHAT WAS FILED: §2.6 authors the pole as "the shoulder + (−0.30, −0.40, +0.10)", and this
+ * overrode it by up to 53.312° (139° once fig4's mitten floor joined it) whenever that pole would
+ * bury the hand; the alternative offered was re-pointing §2.6's hand frame. ERRATA 12-04 03:36 is
+ * that ruling. On the rolled wrist (`rig.ts` `WRIST_ROLL_DEG`) the pole alone keeps the wrist
+ * 38 mm over the paper and the forearm out of the slab in every frame, and the floors only steer
+ * the mitten's edge: 17.5° of swivel at most (`figure.test.ts`, "never puts the hand through the
+ * desk"). The numbers above are the flat hand's, kept as the record of why the floor exists.
  * ---------------------------------------------------------------------------------------
  */
 import * as THREE from 'three';
 import type { BoneName, SolveTwoBone, Vec3 } from '../types';
-import { DEG, PEN_TIP_LOCAL, WRIST_X_DEG, type Rig } from './rig';
+import { DEG, PEN_TIP_LOCAL, wristQuat, type Rig } from './rig';
 
 /** §2.6: "the pole vector is the shoulder + (−0.30, −0.40, +0.10) in figure space". */
 export const POLE_OFFSET: Vec3 = [-0.30, -0.40, 0.10];
@@ -157,6 +163,12 @@ export interface ArmSolve {
  * solve, residual 0 to float precision, and `maxTipReach` is `l1 + l2v` — which is LONGER than
  * a straight arm's tip reach (0.5301 m against 0.5109 m for the Caller), because the arm
  * reaches furthest with the forearm bent to aim the pen outward, not with the elbow locked.
+ *
+ * fig5: the worked numbers above are §2.6's flat hand. The solve itself is general in the hand's
+ * fixed rotation (`handQuat`, default `wristQuat`) and in the tip offset: with a ROLLED wrist the
+ * tip also sits `o_f.x` off the bend plane, along the elbow's hinge, and the hinge is tipped out
+ * of the shoulder–elbow–tip plane to carry it (the body's "THE HINGE"). With no roll that term is
+ * 0 and the closed form is the one above, bit for bit.
  */
 export function solveArmToTip(
   rig: Rig,
@@ -182,6 +194,13 @@ export function solveArmToTip(
    * stays exact (the axis passes through it); the floors are the caller's responsibility.
    */
   forceSwivelDeg?: number,
+  /**
+   * fig5: the hand's fixed rotation on the forearm. Omitted, it is the writing hand's
+   * (`wristQuat`: rolled onto its edge, then §2.6's X −20). The tests pass the pre-fig5 hand
+   * (X −20 alone) as their control. The mug hand does not come through here at all: it is held
+   * at a WORLD orientation, `solveArmToGrip`.
+   */
+  handQuat?: THREE.Quaternion,
 ): ArmSolve {
   const upperName = (side === 'L' ? 'upperArmL' : 'upperArmR') as Exclude<BoneName, 'root'>;
   const foreName = (side === 'L' ? 'forearmL' : 'forearmR') as Exclude<BoneName, 'root'>;
@@ -193,14 +212,18 @@ export function solveArmToTip(
   const l1 = rig.segment[upperName].len;
   const l2 = rig.segment[foreName].len;
 
-  // §2.6's fixed wrist, applied before anything is measured through the hand.
-  handBone.rotation.set(WRIST_X_DEG * DEG, 0, 0);
+  // §2.6's fixed wrist (rolled, fig5: `rig.ts` `wristQuat`), applied before anything is
+  // measured through the hand.
+  const wq = handQuat ?? wristQuat();
+  handBone.quaternion.copy(wq);
 
   const k = rig.handScale;
-  const oF = new THREE.Vector3(tipLocal[0] * k, tipLocal[1] * k, tipLocal[2] * k)
-    .applyAxisAngle(new THREE.Vector3(1, 0, 0), WRIST_X_DEG * DEG);
+  const oF = new THREE.Vector3(tipLocal[0] * k, tipLocal[1] * k, tipLocal[2] * k).applyQuaternion(wq);
   const along = l2 - oF.y;
-  const l2v = Math.hypot(along, oF.z);
+  // fig5: `rho` is the virtual second segment IN the forearm's own bend plane (the header's
+  // `l2v`); a rolled wrist also carries the tip `oF.x` out of that plane, along the elbow's hinge.
+  const rho = Math.hypot(along, oF.z);
+  const l2v = Math.hypot(rho, oF.x);
   const phi = Math.atan2(oF.z, along);
 
   upperBone.updateWorldMatrix(true, false);
@@ -213,12 +236,26 @@ export function solveArmToTip(
   const clamped = dist > l1 + l2v || dist < Math.abs(l1 - l2v);
 
   // The VIRTUAL solve puts `fore`'s −Y along elbow→tip.
-  const { upper, fore: foreVirtual } = solveTwoBone(shoulder, l1, l2v, tipTarget, poleWorld);
+  const { upper: upperPlane, fore: foreVirtual } = solveTwoBone(shoulder, l1, l2v, tipTarget, poleWorld);
 
-  // The bend-plane normal is the virtual frame's own local X.
-  const nAxis = new THREE.Vector3(1, 0, 0).applyQuaternion(foreVirtual);
+  // The normal of the shoulder–elbow–tip plane is the virtual frame's own local X.
+  const planeN = new THREE.Vector3(1, 0, 0).applyQuaternion(foreVirtual);
   const virtualDir = new THREE.Vector3(0, -1, 0).applyQuaternion(foreVirtual);
-  const foreDir = virtualDir.clone().applyAxisAngle(nAxis, phi);
+  const upDir = new THREE.Vector3(0, -1, 0).applyQuaternion(upperPlane);
+
+  // THE HINGE. The elbow turns about one axis, perpendicular to the upper arm, and the tip sits
+  // `oF.x` along it. So the hinge is the unit vector X with X·upDir = 0 and X·(elbow→tip) = oF.x:
+  // the plane normal tipped by α toward `inPlane` (the in-plane perpendicular of the upper arm),
+  // sin α = oF.x / (elbow→tip · inPlane). With no roll, oF.x is 0, α is 0 and this is the plane
+  // normal itself — the closed form of every round before fig5, bit for bit.
+  const inPlane = new THREE.Vector3().crossVectors(planeN, upDir).normalize();
+  const lever = l2v * inPlane.dot(virtualDir);
+  const sinA = Math.abs(lever) < 1e-9 ? 0 : THREE.MathUtils.clamp(oF.x / lever, -1, 1);
+  const nAxis = planeN.clone().multiplyScalar(Math.sqrt(1 - sinA * sinA)).addScaledVector(inPlane, sinA).normalize();
+  const upper = sinA === 0 ? upperPlane : frameFor(upDir, nAxis, new THREE.Quaternion());
+  // What is left of elbow→tip in the forearm's own plane, then the header's φ about the hinge.
+  const inFore = virtualDir.clone().multiplyScalar(l2v).addScaledVector(nAxis, -oF.x).normalize();
+  const foreDir = inFore.applyAxisAngle(nAxis, phi);
   const fore = new THREE.Quaternion();
   frameFor(foreDir, nAxis, fore);
 
@@ -316,6 +353,12 @@ function swivelForWristY(
 export interface HandFloor {
   y: number;
   points: readonly THREE.Vector3[];
+  /**
+   * fig5 polish: the world y the ELBOW JOINT may not go under — the desk top + the forearm's ring
+   * radius at its elbow end, the writing arm's twin of `solveArmToWrist`'s `minElbowY`. One more
+   * row of the same scan: the elbow rides the same shoulder→tip axis, so the tip cannot move.
+   */
+  elbowY?: number;
 }
 
 /** The scan step and the boundary tolerance of `swivelForHandFloor`, degrees. */
@@ -360,6 +403,10 @@ function swivelForHandFloor(
   };
   if (Number.isFinite(minWristY)) add(new THREE.Vector3().setFromMatrixPosition(hm), minWristY);
   for (const p of floor.points) add(p.clone().applyMatrix4(hm), floor.y);
+  if (floor.elbowY !== undefined) {
+    const foreName = (side === 'L' ? 'forearmL' : 'forearmR') as Exclude<BoneName, 'root'>;
+    add(new THREE.Vector3().setFromMatrixPosition(rig.bones[foreName].matrixWorld), floor.elbowY);
+  }
   const slack = (deg: number): number => {
     const t = deg * DEG; const c = Math.cos(t); const s = Math.sin(t);
     let m = Infinity;
@@ -507,6 +554,34 @@ export function solveArmToWrist(
   };
 }
 
+/**
+ * fig5 (ERRATA 12-04 03:39): the arm solved so a HAND-LOCAL point (the mug socket) lands on a
+ * world target while the hand is held at a WORLD orientation — a carried mug stays upright.
+ *
+ * Until fig5 the mug arm ran `solveArmToTip` with the PEN's tip offset and the writing wrist,
+ * which put a point 13 cm off the palm on a target 0.697 m from a shoulder with 0.53 m of reach
+ * (fig4, measured): a clamped, locked arm holding nothing. Here the wrist's own point is known
+ * outright — `target − handWorld · local` — so this is `solveArmToWrist` on that point (its
+ * elbow floor included) and then the hand turned, on the forearm it was given, to `handWorld`.
+ * The residual is the SOCKET's distance from its target; `clamped` / `reachShort` are the wrist's.
+ */
+export function solveArmToGrip(
+  rig: Rig, side: 'L' | 'R', target: THREE.Vector3, local: Vec3, handWorld: THREE.Quaternion,
+  minElbowY?: number,
+): ArmSolve {
+  const foreBone = rig.bones[(side === 'L' ? 'forearmL' : 'forearmR') as BoneName];
+  const handBone = rig.bones[(side === 'L' ? 'handL' : 'handR') as BoneName];
+  const k = rig.handScale;
+  const off = new THREE.Vector3(local[0] * k, local[1] * k, local[2] * k).applyQuaternion(handWorld);
+  const res = solveArmToWrist(rig, side, target.clone().sub(off), minElbowY);
+  foreBone.updateWorldMatrix(true, false);
+  const foreQ = new THREE.Quaternion().setFromRotationMatrix(_m.extractRotation(foreBone.matrixWorld));
+  handBone.quaternion.copy(foreQ.invert().multiply(handWorld));
+  handBone.updateWorldMatrix(true, true);
+  const tip = new THREE.Vector3(local[0], local[1], local[2]).applyMatrix4(handBone.matrixWorld);
+  return { ...res, residual: tip.distanceTo(target), tip };
+}
+
 /** The pen tip in world space, as the rig stands. One matrix read, no solve. */
 export function penTipWorld(rig: Rig, side: 'L' | 'R' = 'R', out = new THREE.Vector3()): THREE.Vector3 {
   const hand = rig.bones[(side === 'L' ? 'handL' : 'handR') as BoneName];
@@ -527,9 +602,8 @@ export function maxTipReach(rig: Rig, side: 'L' | 'R' = 'R', tipLocal: Vec3 = PE
   const l1 = rig.segment[upperName].len;
   const l2 = rig.segment[foreName].len;
   const k = rig.handScale;
-  const oF = new THREE.Vector3(tipLocal[0] * k, tipLocal[1] * k, tipLocal[2] * k)
-    .applyAxisAngle(new THREE.Vector3(1, 0, 0), WRIST_X_DEG * DEG);
-  return l1 + Math.hypot(l2 - oF.y, oF.z);
+  const oF = new THREE.Vector3(tipLocal[0] * k, tipLocal[1] * k, tipLocal[2] * k).applyQuaternion(wristQuat());
+  return l1 + Math.hypot(l2 - oF.y, oF.z, oF.x);
 }
 
 /** The straight-arm tip reach, for the record: the elbow locked, the pen sticking out. */
@@ -540,7 +614,7 @@ export function straightArmTipReach(rig: Rig, side: 'L' | 'R' = 'R'): number {
   const l2 = rig.segment[foreName].len;
   const k = rig.handScale;
   const o = new THREE.Vector3(PEN_TIP_LOCAL[0] * k, PEN_TIP_LOCAL[1] * k, PEN_TIP_LOCAL[2] * k)
-    .applyAxisAngle(new THREE.Vector3(1, 0, 0), WRIST_X_DEG * DEG);
+    .applyQuaternion(wristQuat());
   return new THREE.Vector3(o.x, -(l1 + l2) + o.y, o.z).length();
 }
 

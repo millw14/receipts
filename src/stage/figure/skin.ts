@@ -48,22 +48,32 @@ export const HEX_SIDES = 6;
 
 /**
  * ERRATA 20:25 / 20:26: "If the art director judges the hex reads as a bolt at K1 or K5, head
- * and hair may both go to octagons inside the 3.5 k budget." The head ring's side count, read by
- * the hair shell too so the two keep the same section. 6 = the hex was kept (see the commit's
- * K1/K5 hex-vs-octagon renders); the band builder stitches any count onto the neck's 6.
+ * and hair may both go to octagons inside the 3.5 k budget." ERRATA 23:33: "If the K1 and K5
+ * crops at dpr 2 still read as robots after those two changes, the head and neck (only) move to
+ * 8-sided sections … Render both and say which you chose."
+ *
+ * fig5 CHOSE THE OCTAGON FOR THE CALLER. With ERRATA 12-04 03:35 her head is upright and her
+ * face is on screen at K1 and through the whole B1 hold, where the road art pass read the hex as
+ * "a box-headed robot" (BLOCKER): three flat faces across a 150 px head. Both were rendered at K1
+ * T 9.5, dpr 2 (the round's `K1-hex` / `K1-oct` crops); the octagon's 45° facets read as a
+ * rounded bob. The hair shell reads this count too, so the two keep one section, and the band
+ * builder stitches any count onto the chest's 6.
+ *
+ * THE AUDITOR STAYS HEX (`AUDITOR_HEAD_SIDES`). His skull is under the crop and the visor at
+ * every key; on an octagon its crown ring stands 1.7 mm OUTSIDE the crop slab (measured —
+ * `figure.test.ts` "M4"), i.e. skin through his hair, for a section nobody sees.
  */
-export const HEAD_SIDES: number = 6;
+export const HEAD_SIDES: number = 8;
+export const AUDITOR_HEAD_SIDES: number = 6;
 
-/**
- * ERRATA 23:33: "the head and neck (only) move to 8-sided sections" if the K1/K5 crops still read
- * as robots after the chin and shoulder changes. The neck follows the head's count.
- */
-export const NECK_SIDES: number = HEAD_SIDES;
+/** The head (and neck) section of a figure: the Caller's octagon, the Auditor's hex. */
+export function headSidesFor(spec: Pick<FigureSpec, 'id'>): number {
+  return spec.id === 'caller' ? HEAD_SIDES : AUDITOR_HEAD_SIDES;
+}
 
-/** Sides of a bone's rings. */
-export function sidesOf(bone: Exclude<BoneName, 'root'>): number {
-  if (bone === 'head') return HEAD_SIDES;
-  if (bone === 'neck') return NECK_SIDES;
+/** Sides of a bone's rings. ERRATA 23:33: the neck follows the head's count. */
+export function sidesOf(bone: Exclude<BoneName, 'root'>, spec: Pick<FigureSpec, 'id'>): number {
+  if (bone === 'head' || bone === 'neck') return headSidesFor(spec);
   return HEX_SIDES;
 }
 
@@ -194,6 +204,38 @@ function slotOfBand(id: 'caller' | 'auditor', bone: Exclude<BoneName, 'root'>, t
   return base;
 }
 
+/**
+ * ERRATA 12-04 03:36: "the mitten curls about 35° at the knuckle line" — the WRITING mitten, the
+ * Caller's right. The knuckle line is the hand's own 50 % ring: every ring past it is carried
+ * rigidly round the hand's X through that ring's centre, toward the palm (+Z), and the knuckle
+ * ring itself is mitred at half the angle so the two halves meet on one section. Geometry only
+ * (the rings are still weighted 1.0 to the hand), so no bone and no move knows about it.
+ */
+export const MITTEN_CURL = { bone: 'handR', t: 0.5, deg: 35 } as const;
+
+/** True when `spec`'s `bone` carries `MITTEN_CURL`. */
+export function curlsMitten(spec: FigureSpec, bone: Exclude<BoneName, 'root'>): boolean {
+  return spec.id === 'caller' && bone === MITTEN_CURL.bone;
+}
+
+/** Apply `MITTEN_CURL` to one bone's planned rings, in place. `x` is the hand's X in bind space. */
+function curlRings(rings: RingPlan[], bone: Exclude<BoneName, 'root'>, x: THREE.Vector3): void {
+  const knuckle = rings.find((r) => r.bone === bone && r.t === MITTEN_CURL.t);
+  if (!knuckle) return;
+  const pivot = knuckle.center.clone();
+  // About +X by a NEGATIVE angle: the hand runs along −Y, so that is what turns it toward +Z.
+  const full = new THREE.Quaternion().setFromAxisAngle(x, -MITTEN_CURL.deg * Math.PI / 180);
+  const half = new THREE.Quaternion().setFromAxisAngle(x, -MITTEN_CURL.deg * Math.PI / 360);
+  knuckle.a1.applyQuaternion(half);
+  knuckle.a2.applyQuaternion(half);
+  for (const r of rings) {
+    if (r.bone !== bone || r.t <= MITTEN_CURL.t) continue;
+    r.center.sub(pivot).applyQuaternion(full).add(pivot);
+    r.a1.applyQuaternion(full);
+    r.a2.applyQuaternion(full);
+  }
+}
+
 /** Plan every ring of a chain, in tube order. Pure; the test reads it directly. */
 export function planRings(rig: Rig, spec: FigureSpec, chain: ChainName): RingPlan[] {
   const bones = CHAINS[chain] as ReadonlyArray<Exclude<BoneName, 'root'>>;
@@ -237,7 +279,7 @@ export function planRings(rig: Rig, spec: FigureSpec, chain: ChainName): RingPla
         b1: rig.boneIndex[bone], w1: 1, b2: rig.boneIndex[bone], w2: 0,
         slot: slotOfBand(id, bone, 0),
         fillet: false,
-        sides: sidesOf(bone),
+        sides: sidesOf(bone, spec),
       });
     }
 
@@ -265,7 +307,7 @@ export function planRings(rig: Rig, spec: FigureSpec, chain: ChainName): RingPla
           b1: rig.boneIndex[bone], w1: 0.5, b2: rig.boneIndex.chest, w2: 0.5,
           slot: slotOfBand(id, 'chest', 1),
           fillet: true,
-          sides: sidesOf(bone),
+          sides: sidesOf(bone, spec),
         });
         const r0 = boneRadiusAt(bone, rr, 0);
         const dy2 = dy + (r - r0) * Math.tan(SHOULDER_SLOPE.neckDeg * Math.PI / 180);
@@ -280,7 +322,7 @@ export function planRings(rig: Rig, spec: FigureSpec, chain: ChainName): RingPla
           b1: rig.boneIndex[bone], w1: 1, b2: rig.boneIndex[bone], w2: 0,
           slot: slotOfBand(id, bone, 0),
           fillet: false,
-          sides: sidesOf(bone),
+          sides: sidesOf(bone, spec),
         });
         continue;
       }
@@ -293,7 +335,7 @@ export function planRings(rig: Rig, spec: FigureSpec, chain: ChainName): RingPla
         const pd = pseg.dir.clone().applyMatrix4(new THREE.Matrix4().extractRotation(rig.bones[prev].matrixWorld));
         const cd = seg.dir.clone().applyMatrix4(rot);
         const ang = THREE.MathUtils.radToDeg(pd.angleTo(cd));
-        const sameZ = zScaleOf(prev) === zScaleOf(bone) && sidesOf(prev) === sidesOf(bone);
+        const sameZ = zScaleOf(prev) === zScaleOf(bone) && sidesOf(prev, spec) === sidesOf(bone, spec);
         if (dr <= RING_MERGE_EPS && ang <= RING_MERGE_DEG && sameZ) continue;
       }
 
@@ -327,9 +369,10 @@ export function planRings(rig: Rig, spec: FigureSpec, chain: ChainName): RingPla
         b1, w1, b2, w2,
         slot: slotOfBand(id, bone, t),
         fillet,
-        sides: sidesOf(bone),
+        sides: sidesOf(bone, spec),
       });
     }
+    if (curlsMitten(spec, bone)) curlRings(out, bone, new THREE.Vector3(1, 0, 0).applyMatrix4(rot).normalize());
   }
   return out;
 }
