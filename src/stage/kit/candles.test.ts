@@ -1,0 +1,159 @@
+/**
+ * src/stage/kit/candles.test.ts — the candles' ONE draw. Owner `kitB`.
+ *
+ * ERRATA 2026-12-04 04:37 holds the candles to one main-pass draw. Polish 2 folds the body edges
+ * and the drop lines into the instanced fills: line instances are expanded to screen-space quads
+ * by a patch on mat's InkPaper source (`patchInkLineShaders`). These assertions pin the four
+ * strings that patch anchors on against the SHIPPED shader, so a change to `inkpaper.glsl.ts`
+ * fails here in node rather than as boxes on screen, and they pin the instance layout the
+ * shader reads.
+ *
+ * `environment: "node"`: nothing here needs a GL context. `createCandles` builds an
+ * InstancedMesh and a ShaderMaterial and never draws.
+ */
+import * as THREE from 'three';
+import { describe, expect, it } from 'vitest';
+import { INSTANCE_INK_ATTRIBUTE } from '../materials/InkPaperMaterial';
+import { OUTLINE_HEX } from '../materials/EdgeLines';
+import { INKPAPER_FRAG, INKPAPER_VERT } from '../materials/inkpaper.glsl';
+import { CANDLE_COUNT, storyFrom } from '../story';
+import type { Mats } from '../types';
+import {
+  GREEN, INK_LINES_DEFINE, INK_LINES_PATCHABLE, INK_LINE_NEEDLES, INSTANCE_LINE_ATTRIBUTE,
+  LAW_SHADE_SENTINEL, PARK_Y, PER_CANDLE, POP_DUR, POP_STAGGER, POP_T0, RED, STAND_IN,
+  createCandles, patchInkLineShaders,
+} from './candles';
+
+const count = (src: string, needle: string) => src.split(needle).length - 1;
+const story = storyFrom(142.31, Date.UTC(2026, 11, 3));
+/** Both factories ignore the cache (their material is a patched variant). */
+const NO_MATS = {} as Mats;
+
+function meshesOf(root: THREE.Object3D): THREE.InstancedMesh[] {
+  const out: THREE.InstancedMesh[] = [];
+  root.traverse((o) => { if ((o as THREE.InstancedMesh).isInstancedMesh) out.push(o as THREE.InstancedMesh); });
+  return out;
+}
+function drawables(root: THREE.Object3D): THREE.Object3D[] {
+  const out: THREE.Object3D[] = [];
+  root.traverse((o) => { if ((o as THREE.Mesh).isMesh || (o as THREE.Line).isLine || (o as THREE.Points).isPoints) out.push(o); });
+  return out;
+}
+
+describe('the ink-line patch on mat InkPaper source', () => {
+  it('finds each needle exactly once in the shipped vertex and fragment stages', () => {
+    expect(count(INKPAPER_VERT, INK_LINE_NEEDLES.vertMain)).toBe(1);
+    expect(count(INKPAPER_VERT, INK_LINE_NEEDLES.vertTail)).toBe(1);
+    expect(count(INKPAPER_FRAG, INK_LINE_NEEDLES.fragMain)).toBe(1);
+    expect(count(INKPAPER_FRAG, INK_LINE_NEEDLES.fragShade)).toBe(1);
+    expect(INK_LINES_PATCHABLE).toBe(true);
+  });
+
+  it('the positive control: a source missing a needle is refused, not half-patched', () => {
+    expect(patchInkLineShaders(INKPAPER_VERT.replace(INK_LINE_NEEDLES.vertTail, ''), INKPAPER_FRAG)).toBeNull();
+    expect(patchInkLineShaders(INKPAPER_VERT, INKPAPER_FRAG.replace(INK_LINE_NEEDLES.fragShade, ''))).toBeNull();
+    // Twice is refused too: the patch would land on the wrong copy.
+    expect(patchInkLineShaders(INKPAPER_VERT, `${INKPAPER_FRAG}\n${INK_LINE_NEEDLES.fragShade}`)).toBeNull();
+  });
+
+  it('keeps every patched line behind the define, so an unpatched program is unchanged', () => {
+    const p = patchInkLineShaders(INKPAPER_VERT, INKPAPER_FRAG)!;
+    expect(count(p.vert, `#ifdef ${INK_LINES_DEFINE}`)).toBe(2);
+    expect(count(p.frag, `#ifdef ${INK_LINES_DEFINE}`)).toBe(3);
+    expect(count(p.vert, `attribute vec2 ${INSTANCE_LINE_ATTRIBUTE};`)).toBe(1);
+    // The shade line survives verbatim in the #else branch, and the sentinel test is in the #if.
+    expect(count(p.frag, INK_LINE_NEEDLES.fragShade)).toBe(1);
+    expect(count(p.frag, 'uHasShade * step(0.0, explicitShade.r)')).toBe(1);
+    expect(LAW_SHADE_SENTINEL).toBeLessThan(0);
+  });
+});
+
+describe('createCandles: one instanced draw (ERRATA 2026-12-04 04:37)', () => {
+  const lastPop = POP_T0 + POP_STAGGER * (CANDLE_COUNT - 1) + POP_DUR;
+
+  it('is one InstancedMesh and nothing else that draws; no separate outline object', () => {
+    const c = createCandles(NO_MATS, story);
+    expect(meshesOf(c.root)).toHaveLength(1);
+    expect(drawables(c.root)).toHaveLength(1);
+    expect(c.outlines).toBeNull();
+    const mat = meshesOf(c.root)[0].material as THREE.ShaderMaterial;
+    expect(mat.defines?.[INK_LINES_DEFINE]).toBeDefined();
+    expect(mat.defines?.INSTANCE_INK).toBeDefined();
+    c.dispose();
+  });
+
+  it('draws nothing before the first pop, then exactly the popped prefix', () => {
+    const c = createCandles(NO_MATS, story);
+    const mesh = meshesOf(c.root)[0];
+    c.setPopped(POP_T0 - 0.1);
+    expect(c.state()).toMatchObject({ popped: 0, draws: 0, instances: 0 });
+    expect(mesh.visible).toBe(false);
+    // Positive control for the count: mid-run, a strict prefix.
+    c.setPopped(POP_T0 + POP_STAGGER * 10 + 0.01);
+    const mid = c.state().popped;
+    expect(mid).toBeGreaterThan(0);
+    expect(mid).toBeLessThan(CANDLE_COUNT);
+    expect(mesh.count).toBe(mid * PER_CANDLE);
+    c.setPopped(lastPop + 1);
+    expect(c.state()).toMatchObject({ popped: CANDLE_COUNT, draws: 1, instances: CANDLE_COUNT * PER_CANDLE });
+    expect(c.state().lineInstances).toBe(CANDLE_COUNT * 13);
+    expect(mesh.count).toBe(CANDLE_COUNT * PER_CANDLE);
+    c.dispose();
+  });
+
+  it('flags body and wick solid, the 12 edges as lines and the drop as the one dashed line', () => {
+    const c = createCandles(NO_MATS, story);
+    const mesh = meshesOf(c.root)[0];
+    const flag = mesh.geometry.getAttribute(INSTANCE_LINE_ATTRIBUTE) as THREE.InstancedBufferAttribute;
+    const ink = mesh.geometry.getAttribute(INSTANCE_INK_ATTRIBUTE) as THREE.InstancedBufferAttribute;
+    const outline = new THREE.Color(OUTLINE_HEX);
+    for (const n of [0, 17, CANDLE_COUNT - 1]) {
+      const b = n * PER_CANDLE;
+      for (let k = 0; k < PER_CANDLE; k += 1) {
+        const line = k >= 2;
+        expect([flag.getX(b + k), flag.getY(b + k)], `candle ${n} instance ${k}`).toEqual([line ? 1 : 0, k === 14 ? 1 : 0]);
+        if (line) expect(ink.getX(b + k)).toBeCloseTo(outline.r, 6);
+      }
+    }
+    c.dispose();
+  });
+
+  it('parks an unpopped candle: every line zero-length, below the ground', () => {
+    const c = createCandles(NO_MATS, story);
+    const mesh = meshesOf(c.root)[0];
+    c.setPopped(POP_T0 + 0.01);                     // candle 0 only
+    expect(c.state().popped).toBe(1);
+    const m = mesh.instanceMatrix.array as Float32Array;
+    const last = (CANDLE_COUNT - 1) * PER_CANDLE;
+    for (let k = 2; k < PER_CANDLE; k += 1) {
+      const o = (last + k) * 16;
+      expect(Array.from(m.subarray(o, o + 12)).every((v) => v === 0)).toBe(true);
+      expect(m[o + 13]).toBe(PARK_Y);
+    }
+    // Positive control: candle 0's first edge is a real segment (its y column is not zero).
+    const o0 = 2 * 16;
+    expect(Math.hypot(m[o0 + 4], m[o0 + 5], m[o0 + 6])).toBeGreaterThan(0);
+    c.dispose();
+  });
+
+  it('mixes body and wick from the violet stand-in to the outcome ink, linearly, on the CPU', () => {
+    const c = createCandles(NO_MATS, story);
+    const mesh = meshesOf(c.root)[0];
+    const green = c.rows()[0].green ? GREEN : RED;
+    const got = new THREE.Color();
+    for (const k of [0, 0.25, 1]) {
+      c.setOutcomeInk(k);
+      const want = new THREE.Color(STAND_IN).lerp(new THREE.Color(green.lit), k);
+      for (const i of [0, 1]) {
+        mesh.getColorAt(i, got);
+        expect(got.r).toBeCloseTo(want.r, 6);
+        expect(got.g).toBeCloseTo(want.g, 6);
+        expect(got.b).toBeCloseTo(want.b, 6);
+      }
+    }
+    // The edges never take the mix: they stay outline ink.
+    mesh.getColorAt(2, got);
+    expect(got.getHex()).toBe(new THREE.Color(OUTLINE_HEX).getHex());
+    c.dispose();
+  });
+});

@@ -23,10 +23,30 @@
  * DIRECTION is the load-bearing half — the gate must lie down the road, away from the
  * printer, or it folds into the hero frame — so the hinge turns +90° and the sign in the
  * prose is read as a typo. Stated here rather than silently fixed.
+ *
+ * ---------------------------------------------------------------------------------------
+ * TWO DRAWS IN EITHER STATE (kitB4, ERRATA 2026-12-04 04:37: gate ≤ 2). The standing gate's
+ * legs, beam, feet tabs and the split-flap plate are ONE mesh — the plate's paper and the
+ * gate's are a per-vertex colour on a white `uLit`, and the plate's digits are a decal whose
+ * every other face samples a blank texel of the same canvas — plus ONE merged ink line. The
+ * flat card is the same pair. They are never shown together.
+ *
+ * CUT PAPER, NOT A CG FRAME (kitB4, ERRATA 2026-12-04 04:41: "world props get the cards'
+ * paper fibre, cut edges and ink treatment"). The DOM cards are drawn in a die-cutter's
+ * language: a solid ink hairline where the card is CUT, a dashed rule in `--r-dot` where it is
+ * scored, a torn tooth edge where it was pulled off the roll. The gate now speaks it: each leg
+ * stands on a glue tab folded out onto the road (solid cut edges, a dashed fold line where it
+ * meets the leg), and a dashed score runs down the face of each leg and along the beam, the
+ * crease a card strip is folded on. The flat card shows the same score as its fold line at the
+ * hinge. Ink lines and score lines are one `LineSegments2` with a colour per segment
+ * (`PaperLines`), so the score costs no draw. `PaperLines` and `mergeParts` are exported for
+ * the board and the stamp, which use the same language.
  */
 import * as THREE from 'three';
-import { BITE, GRAIN } from '../materials/InkPaperMaterial';
+import { BITE, GRAIN, inkUniforms } from '../materials/InkPaperMaterial';
+import { TERMINATOR, TERMINATOR_WIDTH } from '../materials/inkpaper.glsl';
 import { OUTLINE_HEX, THRESHOLD_PROP_DEG, WIDTH, outlineMaterial } from '../materials/EdgeLines';
+import type { LineMaterial } from '../materials/lines/LineMaterial';
 import { LineSegments2 } from '../materials/lines/LineSegments2';
 import { LineSegmentsGeometry } from '../materials/lines/LineSegmentsGeometry';
 import { PRINT_INK, canvasFont, ensureCanvasFonts } from '../textures/canvasText';
@@ -46,15 +66,259 @@ export const CARD_T = 0.04;
 export const COUNTER_W = 2.4;
 export const COUNTER_H = 1.4;
 export const COUNTER_Y = 6.7;
+/** The glue tab each leg stands on: 0.5 m out onto the road, tapering from the leg's 0.7 to 0.42. */
+export const TAB_D = 0.5;
+export const TAB_TIP = 0.42;
+export const TAB_T = 0.02;
 
 /** DESIGN §1.8: `printer` `#D8D3CC` — §1.7's row "printer body, gate, stamp body, board". */
 const SOLID_LIT = '#D8D3CC';
 /** DESIGN §1.8: `stub` `#E6E1EC`, the die-cut card's albedo. */
 const CARD_LIT = '#E6E1EC';
 
+// ---------------------------------------------------------------------------------------
+// the die-cutter's language, shared with board.ts and stamp.ts
+// ---------------------------------------------------------------------------------------
+
+/**
+ * THE SCORE TAKES THE INK THAT READS ON ITS FACE (kitB4 polish, ERRATA 2026-12-04 04:41). The DOM
+ * rules a card in a dark-on-light dash; the world's paper props show two values, lit paper
+ * (`printer` L* 84.8, `stub` L* 90.2) and the violet shade (L* 28.8–35.8). `--r-dot` #BDB6CB
+ * (L* 74.6) is 10 L* under lit `printer` — a hairline at K3, measured — and 46 L* over the shade,
+ * where the gate's dashes read clearly at K2. So a score segment carries its FACE NORMAL and the
+ * line shader picks its ink per frame with InkPaper's own terminator, `smoothstep(0.105, 0.125,
+ * n·l)`: `world.ink` #3E2F8F (L* 26.8, 58 under lit printer paper) on a lit face, `--r-dot` on a
+ * shaded one. The sun drifts (T 2.4 → 34.0), so a face that is lit at one key and shaded at
+ * another changes ink with it, as its paper does. A cut (`ink`) segment carries no normal and keeps
+ * its outline ink.
+ */
+/** DESIGN §5.1 `--r-dot` `#BDB6CB`: the rule ink of the DOM cards' dashed rules — on a SHADED face. */
+export const SCORE_HEX = '#BDB6CB';
+/** DESIGN §5.2 `world.ink` `#3E2F8F`: a score on a LIT paper face (the DOM's dark rule on light paper). */
+export const SCORE_LIT_HEX = '#3E2F8F';
+/** A score's dash in metres, sized for a prop seen from 15–60 m (about 4–10 CSS px a dash). */
+export const SCORE_DASH: readonly [number, number] = [0.2, 0.14];
+
+type V3 = readonly [number, number, number];
+const NO_FACE: V3 = [0, 0, 0];
+
+let paperLineMat: LineMaterial | null = null;
+/**
+ * `EdgeLines`' prop outline, with a colour PER SEGMENT (white diffuse × `instanceColorStart/End`),
+ * so a prop's cut lines and its score lines are one draw. One shared clone for every kitB prop,
+ * so it is one program; `LineSegments2.onBeforeRender` writes its drawing-buffer resolution on
+ * every draw, which is what lets a clone skip `setLineResolution`'s registry.
+ *
+ * A score segment also carries `instanceFaceN`, its face's normal in the line's own frame; the
+ * vertex shader turns it by `modelMatrix` (the hinge's raise included) and picks the score ink
+ * from the shared `uSunDir` (see `SCORE_LIT_HEX`). A zero normal keeps the segment's own colour.
+ */
+export function paperLineMaterial(): LineMaterial {
+  if (paperLineMat) return paperLineMat;
+  const m = outlineMaterial(WIDTH.prop, OUTLINE_HEX).clone() as LineMaterial;
+  m.color = '#ffffff';
+  m.vertexColors = true;
+  m.uniforms.uSunDir = inkUniforms.uSunDir;
+  m.uniforms.uScoreLit = { value: new THREE.Color(SCORE_LIT_HEX) };
+  m.uniforms.uScoreShade = { value: new THREE.Color(SCORE_HEX) };
+  const pick = 'vColor.xyz = ( position.y < 0.5 ) ? instanceColorStart : instanceColorEnd;';
+  if (!m.vertexShader.includes(pick)) throw new Error('kitB.paperLines: the line shader no longer writes vColor where expected');
+  m.vertexShader = m.vertexShader
+    .replace('void main() {', `attribute vec3 instanceFaceN;
+uniform vec3 uSunDir;
+uniform vec3 uScoreLit;
+uniform vec3 uScoreShade;
+void main() {`)
+    .replace(pick, `${pick}
+    if ( dot( instanceFaceN, instanceFaceN ) > 0.25 ) {
+      float kbNdl = dot( normalize( mat3( modelMatrix ) * instanceFaceN ), uSunDir );
+      vColor.xyz = mix( uScoreShade, uScoreLit, smoothstep( ${TERMINATOR.toFixed(3)}, ${(TERMINATOR + TERMINATOR_WIDTH).toFixed(3)}, kbNdl ) );
+    }`);
+  m.name = 'kitB.paperLines';
+  m.needsUpdate = true;
+  paperLineMat = m;
+  return m;
+}
+
+/**
+ * A segment list with a colour per segment, built into ONE `LineSegments2`. `ink` segments are
+ * cuts (DESIGN §1.7's outline ink); `score` segments are dashed folds and rules whose ink follows
+ * the light on their face (`SCORE_LIT_HEX` lit, `SCORE_HEX` shaded).
+ */
+export class PaperLines {
+  readonly pos: number[] = [];
+  readonly col: number[] = [];
+  /** Per segment: the scored face's normal, or zero for a cut. */
+  readonly faceN: number[] = [];
+  private readonly ink = new THREE.Color(OUTLINE_HEX);
+  private readonly score = new THREE.Color(SCORE_HEX);
+
+  /** One segment. A `score` needs `face`, the normal of the face it is scored on. */
+  seg(a: V3, b: V3, kind: 'ink' | 'score' = 'ink', face: V3 = NO_FACE): this {
+    const c = kind === 'ink' ? this.ink : this.score;
+    this.pos.push(a[0], a[1], a[2], b[0], b[1], b[2]);
+    this.col.push(c.r, c.g, c.b, c.r, c.g, c.b);
+    const f = kind === 'ink' ? NO_FACE : face;
+    this.faceN.push(f[0], f[1], f[2]);
+    return this;
+  }
+
+  /** A closed polyline of cut edges. */
+  loop(pts: readonly V3[], kind: 'ink' | 'score' = 'ink'): this {
+    for (let i = 0; i < pts.length; i += 1) this.seg(pts[i], pts[(i + 1) % pts.length], kind);
+    return this;
+  }
+
+  /** The 35° feature edges of `geo`, through `m`, in ink. */
+  edges(geo: THREE.BufferGeometry, m?: THREE.Matrix4): this {
+    const e = new THREE.EdgesGeometry(geo, THRESHOLD_PROP_DEG);
+    const a = e.attributes.position;
+    const v = new THREE.Vector3();
+    const w = new THREE.Vector3();
+    for (let i = 0; i < a.count; i += 2) {
+      v.fromBufferAttribute(a, i);
+      w.fromBufferAttribute(a, i + 1);
+      if (m) { v.applyMatrix4(m); w.applyMatrix4(m); }
+      this.seg([v.x, v.y, v.z], [w.x, w.y, w.z]);
+    }
+    e.dispose();
+    return this;
+  }
+
+  /**
+   * A dashed score from `a` to `b` on the face whose normal is `face`, cut into the geometry
+   * (dash `on`, gap `off`, metres) and centred on the run so both ends land on the same partial
+   * dash, as a ruled score does.
+   */
+  dash(a: V3, b: V3, face: V3, on: number = SCORE_DASH[0], off: number = SCORE_DASH[1], kind: 'ink' | 'score' = 'score'): this {
+    const len = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+    if (len <= 1e-6) return this;
+    const period = on + off;
+    const n = Math.max(1, Math.floor((len + off) / period));
+    const used = n * period - off;
+    const start = (len - used) / 2;
+    const at = (t: number): V3 => {
+      const k = t / len;
+      return [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k];
+    };
+    for (let i = 0; i < n; i += 1) {
+      const t0 = start + i * period;
+      this.seg(at(t0), at(Math.min(t0 + on, len)), kind, face);
+    }
+    return this;
+  }
+
+  /** The segment count so far. */
+  get count(): number { return this.pos.length / 6; }
+
+  build(name: string): LineSegments2 {
+    const geo = new LineSegmentsGeometry().setPositions(this.pos);
+    geo.setColors(this.col);
+    geo.setAttribute('instanceFaceN', new THREE.InstancedBufferAttribute(new Float32Array(this.faceN), 3));
+    const lines = new LineSegments2(geo, paperLineMaterial());
+    lines.name = name;
+    lines.renderOrder = 1;
+    return lines;
+  }
+}
+
+/** One part of a merged prop mesh: its geometry, where it sits, and its paper. */
+export interface Part {
+  geo: THREE.BufferGeometry;
+  /** Placement in the merged mesh's frame. */
+  at?: THREE.Matrix4;
+  /** The part's albedo, sRGB; written as the mesh's per-vertex colour (linear). */
+  color: THREE.ColorRepresentation;
+  /** Keep the part's own uv (a decal face); every other part samples `blankUv`. */
+  keepUv?: boolean;
+}
+
+/**
+ * Merge `parts` into ONE non-indexed geometry with `position`, `normal`, `uv` and `color`, so
+ * a prop of several papers is one draw on a material with `vertexColors` and a white `uLit`.
+ * A part that does not keep its uv samples `blankUv` at every vertex: a zero uv derivative,
+ * mip 0, one transparent texel of the decal canvas, so no print can bleed onto it.
+ */
+export function mergeParts(parts: readonly Part[], blankUv: readonly [number, number] = [0, 1]): THREE.BufferGeometry {
+  const pos: number[] = [];
+  const nrm: number[] = [];
+  const uv: number[] = [];
+  const col: number[] = [];
+  const c = new THREE.Color();
+  const v = new THREE.Vector3();
+  const nm = new THREE.Matrix3();
+  for (const part of parts) {
+    const g = part.geo.index ? part.geo.toNonIndexed() : part.geo.clone();
+    if (!g.attributes.normal) g.computeVertexNormals();
+    const m = part.at ?? new THREE.Matrix4();
+    nm.getNormalMatrix(m);
+    c.set(part.color);
+    const P = g.attributes.position;
+    const N = g.attributes.normal;
+    const U = g.attributes.uv;
+    for (let i = 0; i < P.count; i += 1) {
+      v.fromBufferAttribute(P, i).applyMatrix4(m);
+      pos.push(v.x, v.y, v.z);
+      v.fromBufferAttribute(N, i).applyMatrix3(nm).normalize();
+      nrm.push(v.x, v.y, v.z);
+      if (part.keepUv && U) uv.push(U.getX(i), U.getY(i));
+      else uv.push(blankUv[0], blankUv[1]);
+      col.push(c.r, c.g, c.b);
+    }
+    g.dispose();
+  }
+  const out = new THREE.BufferGeometry();
+  out.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  out.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3));
+  out.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  out.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  out.computeBoundingSphere();
+  return out;
+}
+
+/** A matrix that places a part at `(x, y, z)`. */
+export function at(x: number, y: number, z: number): THREE.Matrix4 {
+  return new THREE.Matrix4().makeTranslation(x, y, z);
+}
+
+/**
+ * A glue tab lying flat on y 0..`t`: its base, `wBase` wide, on z 0 and its tip, `wTip` wide,
+ * at z `d`. Built as an extruded trapezoid and laid down, so it has real sides.
+ */
+export function tabGeometry(wBase: number, wTip: number, d: number, t: number): THREE.BufferGeometry {
+  const shape = new THREE.Shape();
+  shape.moveTo(-wBase / 2, 0);
+  shape.lineTo(wBase / 2, 0);
+  shape.lineTo(wTip / 2, d);
+  shape.lineTo(-wTip / 2, d);
+  shape.closePath();
+  const g = new THREE.ExtrudeGeometry(shape, { depth: t, bevelEnabled: false });
+  g.rotateX(Math.PI / 2);      // shape y → world +z, extrusion → world −y
+  g.translate(0, t, 0);        // and up onto the ground
+  return g;
+}
+
+/**
+ * A glue tab's lines, placed at `(x, z0)` and pointing along `dir` (±1 in z): the three cut
+ * edges in ink on its top face, and its fold, where it meets the leg, as a dashed score.
+ */
+export function tabLines(L: PaperLines, x: number, z0: number, dir: 1 | -1, wBase: number, wTip: number, d: number, t: number): void {
+  const y = t;
+  const b0: V3 = [x - wBase / 2, y, z0];
+  const b1: V3 = [x + wBase / 2, y, z0];
+  const t1: V3 = [x + wTip / 2, y, z0 + dir * d];
+  const t0: V3 = [x - wTip / 2, y, z0 + dir * d];
+  L.seg(b1, t1).seg(t1, t0).seg(t0, b0);
+  L.dash(b0, b1, [0, 1, 0], 0.1, 0.07);
+}
+
 export interface KitBGateProp extends GateProp {
   /** What `setRaise` last applied, for the acceptance read-out. */
-  state(): { raise: number; flat: boolean; solidVisible: boolean; cardVisible: boolean; castsShadow: boolean; hingeDeg: number };
+  state(): {
+    raise: number; flat: boolean; solidVisible: boolean; cardVisible: boolean; castsShadow: boolean; hingeDeg: number;
+    /** Visible draw objects in the current state (kitB4: ≤ 2), and the line segments of each state. */
+    draws: number; segments: { solid: number; card: number };
+  };
 }
 
 /**
@@ -72,49 +336,7 @@ export const createGate = ((m: Mats): KitBGateProp => {
   hinge.name = 'gate.hinge';
   root.add(hinge);
 
-  const solid = new THREE.Object3D();
-  solid.name = 'gate.solid';
-  hinge.add(solid);
-  const card = new THREE.Object3D();
-  card.name = 'gate.card';
-  hinge.add(card);
-
-  const solidMat = m.make({ lit: SOLID_LIT, bite: BITE.structure, grain: GRAIN.clean });
-  // RULED 2026-12-03 (ERRATA): the flat gate is `BITE.diecut` 0.74, which is the bite that
-  // reproduces §1.8's tabled `stub` shade `#544C8B` / L* 35.8.
-  const cardMat = m.make({ lit: CARD_LIT, bite: BITE.diecut, grain: GRAIN.paper });
-
-  const box = (
-    w: number, h: number, d: number, at: [number, number, number], parent: THREE.Object3D,
-    mat: THREE.Material, name: string,
-  ): THREE.Mesh => {
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
-    mesh.name = name;
-    mesh.position.set(at[0], at[1], at[2]);
-    mesh.receiveShadow = true;
-    parent.add(mesh);
-    return mesh;
-  };
-
-  // ---- the standing gate --------------------------------------------------------------
-  const solidMeshes = [
-    box(LEG_W, LEG_H, LEG_W, [-LEG_X, LEG_H / 2, 0], solid, solidMat, 'gate.legL'),
-    box(LEG_W, LEG_H, LEG_W, [LEG_X, LEG_H / 2, 0], solid, solidMat, 'gate.legR'),
-    box(BEAM_W, BEAM_H, BEAM_D, [0, LEG_H + BEAM_H / 2, 0], solid, solidMat, 'gate.beam'),
-  ];
-
-  /**
-   * The card. Under the hinge's +90° the frame's local −z is world +y, so a plate that is to
-   * be 4 cm thick in WORLD y is 4 cm thick in LOCAL z, sitting at local z −0.02 so it lies
-   * ON the road rather than 4 cm under it.
-   */
-  const cardMeshes = [
-    box(LEG_W, LEG_H, CARD_T, [-LEG_X, LEG_H / 2, -CARD_T / 2], card, cardMat, 'gate.cardLegL'),
-    box(LEG_W, LEG_H, CARD_T, [LEG_X, LEG_H / 2, -CARD_T / 2], card, cardMat, 'gate.cardLegR'),
-    box(BEAM_W, BEAM_H, CARD_T, [0, LEG_H + BEAM_H / 2, -CARD_T / 2], card, cardMat, 'gate.cardBeam'),
-  ];
-
-  // ---- P1: the split-flap slot counter ------------------------------------------------
+  // ---- P1: the split-flap slot counter's canvas ----------------------------------------
   const flap = document.createElement('canvas');
   flap.width = 256;
   flap.height = 128;
@@ -122,14 +344,104 @@ export const createGate = ((m: Mats): KitBGateProp => {
   flapTex.name = 'gate.counter';
   flapTex.colorSpace = THREE.SRGBColorSpace;
   const flapFront = { value: 1 };
-  const counterMat = m.make({
-    lit: CARD_LIT,
-    bite: BITE.paper,
-    grain: GRAIN.paper,
+  /** A texel in the canvas corner that `drawFlap` never inks: every non-plate face reads it. */
+  const BLANK_UV: [number, number] = [2.5 / flap.width, 1 - 2.5 / flap.height];
+
+  // ---- the standing gate: ONE mesh -----------------------------------------------------
+  // White `uLit` × per-vertex paper (`mergeParts`); a decal material is never cached by
+  // `m.make`, so turning `vertexColors` on here reaches this mesh and nothing else.
+  const solidMat = m.make({
+    lit: '#ffffff',
+    bite: BITE.structure,
+    grain: GRAIN.clean,
     decal: { map: flapTex, printFront: flapFront, s0: -1, s1: 0 },
   });
-  // The plate sits proud of the leg's +Z face, facing the camera coming down the road.
-  const counter = box(COUNTER_W, COUNTER_H, 0.08, [-LEG_X, COUNTER_Y, LEG_W / 2 + 0.04], solid, counterMat, 'gate.counterPlate');
+  solidMat.vertexColors = true;
+
+  const legGeo = new THREE.BoxGeometry(LEG_W, LEG_H, LEG_W);
+  const beamGeo = new THREE.BoxGeometry(BEAM_W, BEAM_H, BEAM_D);
+  const plateGeo = new THREE.BoxGeometry(COUNTER_W, COUNTER_H, 0.08);
+  // Only the plate's +Z face (BoxGeometry group 4, vertices 16..19) keeps its uv; the others
+  // are pointed at the blank texel so the digits print on the face and nowhere else.
+  {
+    const u = plateGeo.attributes.uv;
+    for (let i = 0; i < u.count; i += 1) if (i < 16 || i > 19) u.setXY(i, BLANK_UV[0], BLANK_UV[1]);
+  }
+  const tabGeo = tabGeometry(LEG_W, TAB_TIP, TAB_D, TAB_T);
+  const plateAt: [number, number, number] = [-LEG_X, COUNTER_Y, LEG_W / 2 + 0.04];
+  const solidGeo = mergeParts([
+    { geo: legGeo, at: at(-LEG_X, LEG_H / 2, 0), color: SOLID_LIT },
+    { geo: legGeo, at: at(LEG_X, LEG_H / 2, 0), color: SOLID_LIT },
+    { geo: beamGeo, at: at(0, LEG_H + BEAM_H / 2, 0), color: SOLID_LIT },
+    { geo: tabGeo, at: at(-LEG_X, 0, LEG_W / 2), color: SOLID_LIT },
+    { geo: tabGeo, at: at(LEG_X, 0, LEG_W / 2), color: SOLID_LIT },
+    { geo: plateGeo, at: at(...plateAt), color: CARD_LIT, keepUv: true },
+  ], BLANK_UV);
+  const solid = new THREE.Mesh(solidGeo, solidMat);
+  solid.name = 'gate.solid';
+  solid.receiveShadow = true;
+  hinge.add(solid);
+
+  // Its lines: the cut edges of legs, beam and plate in ink; the tabs; the scores.
+  const SL = new PaperLines();
+  SL.edges(legGeo, at(-LEG_X, LEG_H / 2, 0));
+  SL.edges(legGeo, at(LEG_X, LEG_H / 2, 0));
+  SL.edges(beamGeo, at(0, LEG_H + BEAM_H / 2, 0));
+  SL.edges(plateGeo, at(...plateAt));
+  for (const x of [-LEG_X, LEG_X]) tabLines(SL, x, LEG_W / 2, 1, LEG_W, TAB_TIP, TAB_D, TAB_T);
+  {
+    // A score down the middle of each leg's front and back face, stopping a dash short of the
+    // beam and of the foot, and broken around the counter plate on the left leg.
+    const zf = LEG_W / 2;
+    const plate0 = COUNTER_Y - COUNTER_H / 2 - 0.12;
+    const plate1 = COUNTER_Y + COUNTER_H / 2 + 0.12;
+    for (const x of [-LEG_X, LEG_X]) {
+      for (const z of [zf, -zf]) {
+        if (x < 0 && z > 0) {
+          SL.dash([x, 0.3, z], [x, plate0, z], [0, 0, Math.sign(z)]);
+          SL.dash([x, plate1, z], [x, LEG_H - 0.3, z], [0, 0, Math.sign(z)]);
+        } else {
+          SL.dash([x, 0.3, z], [x, LEG_H - 0.3, z], [0, 0, Math.sign(z)]);
+        }
+      }
+    }
+    // And along the middle of the beam's front and back face, between the legs.
+    const yb = LEG_H + BEAM_H / 2;
+    for (const z of [BEAM_D / 2, -BEAM_D / 2]) SL.dash([-LEG_X + 0.6, yb, z], [LEG_X - 0.6, yb, z], [0, 0, Math.sign(z)]);
+  }
+  const solidLines = SL.build('gate.outline.solid');
+  hinge.add(solidLines);
+
+  // ---- the flat card: ONE mesh, its own lines ------------------------------------------
+  /**
+   * Under the hinge's +90° the frame's local −z is world +y, so a plate that is to be 4 cm
+   * thick in WORLD y is 4 cm thick in LOCAL z, sitting at local z −0.02 so it lies ON the road
+   * rather than 4 cm under it.
+   */
+  const cardMat = m.make({ lit: CARD_LIT, bite: BITE.diecut, grain: GRAIN.paper });
+  const cardLegGeo = new THREE.BoxGeometry(LEG_W, LEG_H, CARD_T);
+  const cardBeamGeo = new THREE.BoxGeometry(BEAM_W, BEAM_H, CARD_T);
+  const cardParts: Array<[THREE.BufferGeometry, THREE.Matrix4]> = [
+    [cardLegGeo, at(-LEG_X, LEG_H / 2, -CARD_T / 2)],
+    [cardLegGeo, at(LEG_X, LEG_H / 2, -CARD_T / 2)],
+    [cardBeamGeo, at(0, LEG_H + BEAM_H / 2, -CARD_T / 2)],
+  ];
+  const cardGeo = mergeParts(cardParts.map(([geo, a]) => ({ geo, at: a, color: '#ffffff' })));
+  cardGeo.deleteAttribute('color');
+  const card = new THREE.Mesh(cardGeo, cardMat);
+  card.name = 'gate.card';
+  card.receiveShadow = true;
+  card.castShadow = false;
+  hinge.add(card);
+  const CL = new PaperLines();
+  for (const [geo, a] of cardParts) CL.edges(geo, a);
+  // The die-cut template's fold lines: where each leg will stand up, across its base — on the
+  // card's UP face, which under the hinge's +90° is its local −z face (kitB4 polish: they were on
+  // local +z, the face that lies on the road).
+  const zUp = -CARD_T - 0.001;
+  for (const x of [-LEG_X, LEG_X]) CL.dash([x - LEG_W / 2, 0.02, zUp], [x + LEG_W / 2, 0.02, zUp], [0, 0, -1], 0.1, 0.07);
+  const cardLines = CL.build('gate.outline.card');
+  hinge.add(cardLines);
 
   let counterDigits = '000';
   let counterK = 1;
@@ -156,35 +468,11 @@ export const createGate = ((m: Mats): KitBGateProp => {
   drawFlap();
   void ensureCanvasFonts().then(drawFlap);
 
-  // ---- outlines: one merged object per state -------------------------------------------
-  function mergedOutline(meshes: THREE.Mesh[], parent: THREE.Object3D, name: string, width: number): LineSegments2 {
-    const pts: number[] = [];
-    const v = new THREE.Vector3();
-    for (const mesh of meshes) {
-      const edges = new THREE.EdgesGeometry(mesh.geometry, THRESHOLD_PROP_DEG);
-      const a = edges.attributes.position;
-      for (let i = 0; i < a.count; i += 1) {
-        v.fromBufferAttribute(a, i).add(mesh.position);
-        pts.push(v.x, v.y, v.z);
-      }
-      edges.dispose();
-    }
-    const geo = new LineSegmentsGeometry().setPositions(pts);
-    const lines = new LineSegments2(geo, outlineMaterial(width, OUTLINE_HEX));
-    lines.name = name;
-    lines.renderOrder = 1;
-    parent.add(lines);
-    return lines;
-  }
-
-  const solidLines = mergedOutline(solidMeshes, solid, 'gate.outline.solid', WIDTH.prop);
-  const cardLines = mergedOutline(cardMeshes, card, 'gate.outline.card', WIDTH.prop);
-
   // ---- anchors -------------------------------------------------------------------------
-  const anchorAt = (name: string, parent: THREE.Object3D, at: [number, number, number]) => {
+  const anchorAt = (name: string, parent: THREE.Object3D, p: [number, number, number]) => {
     const o = new THREE.Object3D();
     o.name = `gate.${name}`;
-    o.position.set(at[0], at[1], at[2]);
+    o.position.set(p[0], p[1], p[2]);
     parent.add(o);
     return o;
   };
@@ -202,11 +490,11 @@ export const createGate = ((m: Mats): KitBGateProp => {
     hinge.rotation.x = (1 - raise) * (Math.PI / 2);
     hinge.updateMatrix();
     solid.visible = !flat;
+    solidLines.visible = !flat;
     card.visible = flat;
+    cardLines.visible = flat;
     // §1.3: no cast shadow while flat. The solid gate casts from the first frame it stands.
-    for (const mesh of solidMeshes) mesh.castShadow = !flat;
-    for (const mesh of cardMeshes) mesh.castShadow = false;
-    counter.castShadow = false;
+    solid.castShadow = !flat;
   };
   setRaise(0);
 
@@ -229,12 +517,14 @@ export const createGate = ((m: Mats): KitBGateProp => {
         flat: raise <= 0,
         solidVisible: solid.visible,
         cardVisible: card.visible,
-        castsShadow: solidMeshes[0].castShadow && solid.visible,
+        castsShadow: solid.castShadow && solid.visible,
         hingeDeg: THREE.MathUtils.radToDeg(hinge.rotation.x),
+        draws: [solid, solidLines, card, cardLines].filter((o) => o.visible).length,
+        segments: { solid: SL.count, card: CL.count },
       };
     },
     dispose() {
-      for (const mesh of [...solidMeshes, ...cardMeshes, counter]) mesh.geometry.dispose();
+      for (const g of [legGeo, beamGeo, plateGeo, tabGeo, solidGeo, cardLegGeo, cardBeamGeo, cardGeo]) g.dispose();
       solidLines.geometry.dispose();
       cardLines.geometry.dispose();
       flapTex.dispose();
