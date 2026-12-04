@@ -438,11 +438,33 @@ export const AUDITOR_REST: Pose = {
     ...AUDITOR_STANCE_BONES,
     // ERRATA 23:31 / 20:27 — see `AUDITOR_ARMS_AS_WRITTEN` below for why these are not its
     // numbers, and `AUDITOR_ARMS_FIG2` for the fig2 pose the round-2 art pass rejected as a tray.
+    // forearmR is −80, not fig3's −85: ERRATA 12-04 18:10 (see `AUDITOR_FOREARM_R_FIG3`).
     upperArmL: [-20, -65, -14], upperArmR: [-20, 55, 22],
-    forearmL: [-80, 0, 0], forearmR: [-85, 0, 0],
+    forearmL: [-80, 0, 0], forearmR: [-80, 0, 0],
     handL: [20, 25, -50], handR: [20, -25, 50],
   },
 };
+
+/**
+ * ERRATA 12-04 18:10 ("20:27 at K2"): fig3's crossed right forearm, X −85, kept as the control of
+ * the re-pose. Under cam4's K2 (pos −12.15, 2.4, 64.5 — the Auditor seen from his left, 26° round
+ * toward his front) that forearm runs nearly down the line of sight: chest-local direction
+ * (0.835, 0.110, 0.539), whose across-screen run is a tenth of its length, so its 6.3° rise
+ * (8.1° at T 19.2, the look and the startle having pitched the chest) projected 23.5° at T 19.2
+ * and 34.2° at the hold's first frame, T 17.7. No camera fixes a forearm seen end-on.
+ *
+ * The fix LEVELS it rather than turning it: X −85 → −80 (5° less elbow flexion), nothing else.
+ * Its direction is (0.844, 0.024, 0.536), 1.4° off level at T 0 and 3.1° at T 19.2, and it
+ * projects (zz probe, `figure.test.ts`) 0.8° at K0 and at most 6.1° over K2's crossed hold
+ * (T 17.7–19.25, worst at 19.1; 5.9° at 19.2). The wrist stays 0.081 m past the midline and
+ * 0.174 m from the chest axis; the upper arms, the left forearm and both hands are unchanged, so
+ * the crossing, 23:31's read and the hips move's 19.3 start are fig3's. The cost, stated: the
+ * right forearm now lies on the left one instead of 15 mm over it (axis gap 0.031 → 0.014 m,
+ * against radii summing to 0.057 — the hidden interpenetration 23:31 accepts); viewed at dpr 2
+ * from K0's, K1's and K2's sides at 2–3 m (`/dev/figure?close=`), no seam or poke-through, and
+ * at K2 the two forearms now read stacked and level instead of a right fist raised over the left.
+ */
+export const AUDITOR_FOREARM_R_FIG3: Pose['bones'] = { forearmR: [-85, 0, 0] };
 
 /**
  * ERRATA 20:27's crossed arms as written: "upperArm X −20, Y ∓35; forearm X −95; hand Y ±25",
@@ -482,7 +504,8 @@ export const AUDITOR_ARMS_AS_WRITTEN: Pose['bones'] = {
  * still exact: L Y −65 / Z −14 / forearm X −80, R Y +55 / Z +22 / forearm X −85. Measured
  * (zz probe, K0 T0 and K2 T19.2 from camera/keys.ts): wrists 0.165 / 0.173 m from the chest
  * axis (ask ≤ 0.18), 0.060 / 0.078 m past the midline; forearms 6.9° / 11.7° off horizontal
- * at K0 and 8.1° / 4.3° at K2; no hand sample in the torso. THE COST, stated: with the elbows
+ * at K0 and 8.1° / 4.3° at K2 (cam3's K2; under cam4's K2 the right one reads 23.5° and fig6
+ * levels it, `AUDITOR_FOREARM_R_FIG3`); no hand sample in the torso. THE COST, stated: with the elbows
  * where X −20 hangs them (beside the chest, chest-local z 0.01–0.04) a straight forearm can only
  * reach ≤ 0.18 m by cutting the chest's front corner — the forearm tubes run up to 29 mm (L)
  * and 58 mm (R) into the chest hull, and their axes pass 0.031 m apart against two radii of

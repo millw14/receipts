@@ -200,10 +200,11 @@ export const BAND = { tube: 0.012, proud: 0.001, rise: 0.0086 } as const;
  * and its tail, a blade `over` above the crest and `tail` wide at its root, up the crown run to
  * the apex. With both: 0 of the 345,384 at all three T, and 0 band px outside on the masks
  * (512 band px at K1 T 9.5; the sleeve alone leaves 9 samples on the crest).
- * It is on her LEFT shoulder only, on purpose: the right one faces K1, where the same lock would
- * be a hair stripe across the strap. The shell's rings, its apex and the band are untouched
- * (`bandMesh` is vertex-for-vertex what it was): 20:25's numbers are measured against
- * `shellRings`.
+ * fig5 put it on her LEFT shoulder only (the right one faces K1, where it feared a hair stripe
+ * across the strap). fig6, ERRATA 12-04 18:10 ("mirrors the crown hair lock"): the right shoulder
+ * carries the same lock mirrored x → −x, so the bob is symmetric; rendered at K1 T 9.0 / 9.5 / 11.8.
+ * The shell's rings, its apex and the band are untouched (`bandMesh` is vertex-for-vertex what it
+ * was): 20:25's numbers are measured against `shellRings`.
  */
 export const LOCK = { over: 0.0005, wide: 0.0006, up: 0.0022, down: 0.0032, root: 0.004, tail: 0.003 } as const;
 
@@ -471,44 +472,52 @@ export function hairMesh(sides = HEAD_SIDES, lock = true): THREE.Mesh {
       quad(a, c, b, d, ref);
     }
   }
-  // The lock over the band's fold at the crown's left shoulder (`LOCK`): a closed sleeve.
-  // (`lock` false builds the bob without it — the measurement's control, nothing draws it.)
+  // The locks over the band's folds at the crown's shoulders (`LOCK`): a closed sleeve each.
+  // (`lock` false builds the bob without them — the measurement's control, nothing draws it.)
+  // fig6, ERRATA 12-04 18:10 ("mirrors the crown hair lock"): her left (+X) one closes the band
+  // leak at K1; the right (−X) one is its mirror, the same sleeve and tail on the shell's top ring
+  // on −X, so the bob is symmetric again.
   if (lock) {
     const { path, rings: band, normals } = bandRings(sides);
-    const i = (path.length - 1) / 2 - 1;                    // the shell's top ring on +X
-    const n = normals[i];
+    const apexI = (path.length - 1) / 2;
     const Z = new THREE.Vector3(0, 0, 1);
-    const along = (j: number, s: number) => band[i].map((v, k) => v.clone().lerp(band[j][k], s / path[i].distanceTo(path[j])));
-    const sect = [along(i - 1, LOCK.down), band[i], along(i + 1, LOCK.up)].map((r) => [
-      r[5].clone().addScaledVector(n, -LOCK.root).addScaledVector(Z, -LOCK.wide),
-      r[5].clone().addScaledVector(n, LOCK.over).addScaledVector(Z, -LOCK.wide),
-      r[0].clone().addScaledVector(n, LOCK.over),
-      r[1].clone().addScaledVector(n, LOCK.over).addScaledVector(Z, LOCK.wide),
-      r[1].clone().addScaledVector(n, -LOCK.root).addScaledVector(Z, LOCK.wide),
-    ]);
     const mid = (r: THREE.Vector3[]) => r.reduce((a, v) => a.add(v), new THREE.Vector3()).multiplyScalar(1 / r.length);
-    for (let s = 0; s + 1 < sect.length; s += 1) {
-      const axis = mid([...sect[s], ...sect[s + 1]]);
-      for (let m = 0; m < 5; m += 1) {
-        const a = sect[s][m]; const b = sect[s][(m + 1) % 5]; const c = sect[s + 1][m]; const d = sect[s + 1][(m + 1) % 5];
-        quad(a, b, c, d, mid([a, b, c, d]).sub(axis));
-      }
-    }
-    for (const [e, o] of [[0, 1], [sect.length - 1, sect.length - 2]] as const) {
-      const out = mid(sect[e]).sub(mid(sect[o]));
-      for (let m = 1; m + 1 < 5; m += 1) triOut(pos, idx, sect[e][0], sect[e][m], sect[e][m + 1], out);
-    }
-    // Its tail: a blade up the crown run's crest, fold to apex (`LOCK.tail` wide at its root).
     const crest = bandPath(BAND.proud + LOCK.over, CUP.y, sides);
     const under = bandPath(-LOCK.root, CUP.y, sides);
     const at = (p: THREE.Vector3, z: number) => new THREE.Vector3(p.x, p.y, z);
-    const w = LOCK.tail;
-    for (const sgn of [1, -1]) {
-      quad(crest[i], crest[i + 1], at(under[i], sgn * w), at(under[i + 1], sgn * w), new THREE.Vector3(0, 0, sgn));
-    }
-    quad(at(under[i], w), at(under[i + 1], w), at(under[i], -w), at(under[i + 1], -w), under[i].clone().add(under[i + 1]).multiplyScalar(-0.5));
-    for (const [e, o] of [[i, i + 1], [i + 1, i]] as const) {
-      triOut(pos, idx, crest[e], at(under[e], w), at(under[e], -w), crest[e].clone().sub(crest[o]));
+    // `up` is +1 on +X (the apex lies at i + 1) and −1 on −X (at i − 1).
+    for (const up of [1, -1] as const) {
+      const i = apexI - up;                                 // the shell's top ring on that side
+      const n = normals[i];
+      const along = (j: number, s: number) => band[i].map((v, k) => v.clone().lerp(band[j][k], s / path[i].distanceTo(path[j])));
+      const sect = [along(i - up, LOCK.down), band[i], along(i + up, LOCK.up)].map((r) => [
+        r[5].clone().addScaledVector(n, -LOCK.root).addScaledVector(Z, -LOCK.wide),
+        r[5].clone().addScaledVector(n, LOCK.over).addScaledVector(Z, -LOCK.wide),
+        r[0].clone().addScaledVector(n, LOCK.over),
+        r[1].clone().addScaledVector(n, LOCK.over).addScaledVector(Z, LOCK.wide),
+        r[1].clone().addScaledVector(n, -LOCK.root).addScaledVector(Z, LOCK.wide),
+      ]);
+      for (let s = 0; s + 1 < sect.length; s += 1) {
+        const axis = mid([...sect[s], ...sect[s + 1]]);
+        for (let m = 0; m < 5; m += 1) {
+          const a = sect[s][m]; const b = sect[s][(m + 1) % 5]; const c = sect[s + 1][m]; const d = sect[s + 1][(m + 1) % 5];
+          quad(a, b, c, d, mid([a, b, c, d]).sub(axis));
+        }
+      }
+      for (const [e, o] of [[0, 1], [sect.length - 1, sect.length - 2]] as const) {
+        const out = mid(sect[e]).sub(mid(sect[o]));
+        for (let m = 1; m + 1 < 5; m += 1) triOut(pos, idx, sect[e][0], sect[e][m], sect[e][m + 1], out);
+      }
+      // Its tail: a blade up the crown run's crest, fold to apex (`LOCK.tail` wide at its root).
+      const w = LOCK.tail;
+      const k = i + up;
+      for (const sgn of [1, -1]) {
+        quad(crest[i], crest[k], at(under[i], sgn * w), at(under[k], sgn * w), new THREE.Vector3(0, 0, sgn));
+      }
+      quad(at(under[i], w), at(under[k], w), at(under[i], -w), at(under[k], -w), under[i].clone().add(under[k]).multiplyScalar(-0.5));
+      for (const [e, o] of [[i, k], [k, i]] as const) {
+        triOut(pos, idx, crest[e], at(under[e], w), at(under[e], -w), crest[e].clone().sub(crest[o]));
+      }
     }
   }
   const g = flatIndexed(pos, idx.map((_, i) => i));
@@ -771,8 +780,14 @@ export function pencilMesh(): THREE.Mesh {
  * fig5: the pen's roll about its own axis, degrees, so the clip's ridge faces K1. With the
  * barrel re-aimed (ERRATA 12-04 03:36) the +Z ridge of the un-rolled frame stood 67°–76° round
  * the barrel from the camera at T 9.0 / 9.5 / 11.8 (measured: 67.1, 75.5, 72.9).
+ *
+ * fig6, ERRATA 12-04 18:10 ("re-tunes PEN_ROLL_DEG so the clip faces K1"): fig5's polish turned the
+ * barrel 20° about world up (`PEN_EXIT`) and left the roll at 72, so the ridge faced the camera at
+ * only 0.930 / 0.873 / 0.887 (21.6° / 29.2° / 27.5° off). A 1° scan on the shipped axis (zz probe,
+ * the K1 pen test's own formula) peaks at 94 / 101 / 99 per frame; 97 is the minimax over the
+ * three: 0.998 / 0.997 / 0.999 (3.5° / 4.1° / 2.4° off).
  */
-export const PEN_ROLL_DEG = 72;
+export const PEN_ROLL_DEG = 97;
 
 /** The rotation that takes +Y onto `PEN_AXIS` (a Y-axis cylinder lies along the pen), rolled. */
 const penFrame = (): THREE.Quaternion => new THREE.Quaternion()
@@ -813,7 +828,7 @@ export function penClipMesh(): THREE.Mesh {
   // Centre 0.02 m + half the clip from the back end. A three hex cylinder has a VERTEX ridge
   // on ±Z, so the clip sits r + half its thickness out on one of them: the +Z ridge, which
   // `penFrame`'s roll (`PEN_ROLL_DEG`) turns to face K1 — the ridge's direction against the
-  // camera's, resolved across the barrel, is 0.996 / 0.998 / 0.9999 at T 9.0 / 9.5 / 11.8.
+  // camera's, resolved across the barrel, is 0.998 / 0.997 / 0.999 at T 9.0 / 9.5 / 11.8 (fig6).
   const fromTip = PEN.len - PEN.clipFromBack - PEN.clipLen / 2;
   g.translate(0, -fromTip, PEN.r + 0.00075);
   g.applyQuaternion(penFrame());

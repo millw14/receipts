@@ -675,7 +675,7 @@ export function flexToFloor(
   };
   const low0 = lowAt(0);
   if (low0 < floorY - 1e-6) {
-    // ERRATA 23:34's point is 3.6 mm out of reach once her 12.6–14.5 turn has carried the left
+    // ERRATA 23:34's point (z 9.02; 12-04 18:10 rules 8.96, which the turned arm reaches) was 3.6 mm out of reach once her 12.6–14.5 turn has carried the left
     // shoulder back (measured), so the arm locks, points DOWN at the desk and the mitten went
     // 28.2 mm under its top. The same least-angle law the other way: EXTEND the wrist until
     // the lowest point is back on the floor (returned negative).
