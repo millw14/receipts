@@ -15,6 +15,7 @@ import {
   CUT_CHAPTERS, EXPECTED_EXCLUDED_WINDOWS, gateTanHalfV, HORIZON_GATE_HW, lookAtAt, movePlan, quatSlerp,
   RAIL_LONG, RAIL_LONG_PEAK, remapMove, TOTAL_V, type Quat,
 } from './ladder';
+import { auditComposite, auditWaypoints, composedPoseAt, lookWaypointAt } from '../camera/rig';
 import type { CameraKey, ChapterId, Ladder, Mode } from '../types';
 
 const MODES: Mode[] = ['desktop', 'mobile', 'reduced'];
@@ -293,7 +294,11 @@ const AUDIT_TABLE: Record<'desktop' | 'mobile', Array<[ChapterId, number, number
   // [3.90, 23.6] [2.01, 73.2] [3.95, 44.1]. 3a's turn grows 52 -> 83 deg/V because K3 now stands
   // on the Auditor's far side (01:16 d: 40 px clear of the Caller and the desk); the crane FALLS
   // to 85.29 because K5 orbits to 25 deg of azimuth. Both stay under the 90 cap.
-  desktop: [['1a', 3.60, 28.3], ['2a', 3.39, 25.6], ['3a', 3.76, 83.3], ['6', 3.16, 85.3]],
+  // RE-MEASURED 2026-12-04 (cam4 polish) after K3 went back behind the Auditor (the HUD tape
+  // sat on the hero price from the far-side station) and K5 came round to 16 deg of azimuth
+  // (RECEIPTS between the two tapes): desktop 3a 2.3060 / 48.5757 and 6 3.1594 / 81.4939, by
+  // this file's own `auditLadder`. Was [3.76, 83.3] and [3.16, 85.3]. Mobile is unchanged.
+  desktop: [['1a', 3.60, 28.3], ['2a', 3.39, 25.6], ['3a', 2.31, 48.6], ['6', 3.16, 81.5]],
   mobile: [['1a', 3.97, 25.8], ['2a', 3.90, 20.3], ['3a', 2.01, 73.7], ['6', 3.95, 42.4]],
 };
 
@@ -345,6 +350,8 @@ describe('audit() — DESIGN §3.0, on BOTH artboards', () => {
   it('puts the three DESKTOP cuts in the measured 24.29–79.95 doublings/V band', () => {
     // RE-MEASURED 2026-12-04 (cam4): the K3/K4/K5 re-solves move all three desktop cuts to
     // 79.9434 / 72.4176 / 24.2967 dbl/V and 2931.9 / 2427.7 / 2451.3 deg/V. Old bands kept below.
+    // cam4 polish, same day (K3 behind the Auditor again, K5 at 16 deg): 65.8696 / 72.4240 /
+    // 24.2967 dbl/V and 2413.4 / 2248.6 / 2451.3 deg/V — inside the same band.
     // RE-MEASURED 2026-12-03 (cam2), because ERRATA 18:10's K7 re-solve moved 7c again: the
     // desktop three are now 64.5867 / 73.9969 / 26.6752 dbl/V (was 26.7539 for 7c) and
     // 2221.3 / 2298.2 / 1752.2 deg/V (7c was 2402.9; its jump is now 87.611°, not 120.144°, as
@@ -380,7 +387,9 @@ describe('audit() — DESIGN §3.0, on BOTH artboards', () => {
       // 3.997171 / 146.5954, 5c 3.620881 / 121.3850, 7c 1.214835 / 122.5673; mobile 4c 1.538707 /
       // 145.7965, 5c 3.046885 / 175.1489, 7c 3.919956 / 97.9002. Was [3.229, 111.07] [3.700, 114.9]
       // [1.334, 87.611] and [1.539, 142.1] [3.047, 179.0] [3.920, 100.8].
-      [d, '4c', 3.997, 146.60], [d, '5c', 3.621, 121.39], [d, '7c', 1.215, 122.57],
+      // cam4 polish, same day, by `cutJump` on the polish keys (K3, K5): desktop 4c 3.293479 /
+      // 120.6708, 5c 3.621198 / 112.4294; 7c and the mobile three are unchanged.
+      [d, '4c', 3.293, 120.67], [d, '5c', 3.621, 112.43], [d, '7c', 1.215, 122.57],
       [m, '4c', 1.539, 145.80], [m, '5c', 3.047, 175.15], [m, '7c', 3.920, 97.90],
     ];
     for (const [l, id, dbl, deg] of spec) {
@@ -474,7 +483,7 @@ function slerpDir(a: P3, b: P3, t: number): P3 {
 /**
  * THE POSITIVE CONTROL: cameraAt as it was until 21:15 on a move — orientation one slerp of the
  * end poses, position from a SEPARATELY slerped unit offset. cam2's art director measured this
- * at 29.04° off its lookAt at V 13.4 in move 6 (26.61° on cam4's keys).
+ * at 29.04° off its lookAt at V 13.4 in move 6 (24.08° on the cam4 polish keys; 26.61° before).
  */
 function legacyMovePose(ladder: Ladder, V: number): { q: Quat; pos: P3 } {
   const ch = chapterAt(ladder, V);
@@ -507,11 +516,15 @@ const ARTBOARDS: Record<'desktop' | 'mobile', Array<[number, number]>> = {
  * 3a [3.022449660264094, 52.245359833670236], 6 [3.292946132552404, 85.20832402055288]; mobile
  * 1a [3.968386984440421, 24.918169924893217], 2a [3.901949827316001, 23.61033782494723],
  * 3a [2.004599424132258, 73.16584621893413], 6 [3.9538169251175512, 44.1034680679177].
+ * cam4 polish (2026-12-04, K3 and K5 re-solved again): desktop 3a and 6 re-measured the same way
+ * (plain slerp on the moves, this file's `legacyMovePose`, auditLadder's windows — the instrument
+ * reproduces the other six rows to the last digit); they were [3.758174089603471,
+ * 83.27490166726265] and [3.159099903605607, 82.6722951113957].
  */
 const PRE_2115: Record<'desktop' | 'mobile', Record<string, [number, number]>> = {
   desktop: {
     '1a': [3.5998177860900746, 28.268462934984264], '2a': [3.3867370083043995, 25.62034757425926],
-    '3a': [3.758174089603471, 83.27490166726265], '6': [3.159099903605607, 82.6722951113957],
+    '3a': [2.3060464320216707, 48.55881125888983], '6': [3.159397260526993, 79.16836127794781],
   },
   mobile: {
     '1a': [3.968381293491474, 25.689984760159497], '2a': [3.9019420114933094, 20.272239981722066],
@@ -550,11 +563,11 @@ describe('cameraAt — ERRATA 2026-12-03 21:15', () => {
     expect(worst).toBeLessThan(1e-4);
   });
 
-  it('POSITIVE CONTROL: the pre-21:15 cameraAt is 26.61° off its lookAt at V 13.4 in move 6, and the instrument fails it', () => {
+  it('POSITIVE CONTROL: the pre-21:15 cameraAt is 24.08° off its lookAt at V 13.4 in move 6, and the instrument fails it', () => {
     const l = createLadder('desktop');
     const old = legacyMovePose(l, 13.4);
     const off = offLookDeg(old.q, old.pos, lookAtAt(l, 13.4));
-    expect(off).toBeCloseTo(26.61, 2); // 26.61049234199654 on cam4's K5; was 29.04
+    expect(off).toBeCloseTo(24.08, 2); // 24.07820152214942 on the cam4 polish K5; was 26.61, 29.04
     expect(off).toBeGreaterThan(1);
     // and the same instrument on the shipped cameraAt at the same V
     const c = cameraAt(l, 13.4);
@@ -583,7 +596,7 @@ describe('cameraAt — ERRATA 2026-12-03 21:15', () => {
     expect(rolled).toBeGreaterThan(100);
   });
 
-  it('POSITIVE CONTROL: the pre-21:15 slerp rolls the horizon −18° while it is in frame on the crane, and the instrument fails it', () => {
+  it('POSITIVE CONTROL: the pre-21:15 slerp rolls the horizon −15.8° while it is in frame on the crane, and the instrument fails it', () => {
     const l = createLadder('desktop');
     let worst = 0;
     let at = 0;
@@ -595,9 +608,10 @@ describe('cameraAt — ERRATA 2026-12-03 21:15', () => {
         at = V;
       }
     }
-    // −18.157948699703848° at V 12.960 on cam4's K5 (was past −20° on cam3's).
-    expect(worst).toBeGreaterThan(18);
-    expect(worst).toBeCloseTo(18.158, 2);
+    // −15.784398309135701° at V 12.935 on the cam4 polish K5 (−18.158° at V 12.960 before it;
+    // past −20° on cam3's).
+    expect(worst).toBeGreaterThan(15);
+    expect(worst).toBeCloseTo(15.784, 2);
     expect(at).toBeGreaterThan(12.9);
     expect(at).toBeLessThan(13.1);
   });
@@ -682,20 +696,90 @@ describe('cameraAt — ERRATA 2026-12-03 21:15', () => {
     }
   });
 
-  it('THE DESKTOP CRANE IS NOT INVARIANT, and cannot be: 82.67 -> 85.29 °/V (+3.17 %), inside the 90 cap', () => {
+  it('THE DESKTOP CRANE IS NOT INVARIANT, and cannot be: 79.17 -> 81.49 °/V (+2.94 %), inside the 90 cap', () => {
     // The single slerp is the unique shortest — so the unique lowest-peak — rotation from K5 to
     // K6 over the 1.65 V window, and it rolls the horizon from the move's first frame. ANY path
     // that holds roll at 0 while the horizon shows is longer, so its peak rate is higher.
     const plan = movePlan(KEYS.K5, KEYS.K6, 'desktop');
     const slerpDeg = toDeg(tq(threeQuat(KEYS.K5)).angleTo(tq(threeQuat(KEYS.K6))));
-    expect(slerpDeg).toBeCloseTo(136.4093, 3); // cam4's K5 (was 140.5937 on cam3's)
+    expect(slerpDeg).toBeCloseTo(130.6278, 3); // the cam4 polish K5 (was 136.4093; 140.5937 on cam3's)
     expect(plan.totalDeg).toBeGreaterThan(slerpDeg);
     const a = auditLadder(createLadder('desktop'));
     const crane = a.perChapter.find((r) => r.id === '6')!;
     expect(crane.degPerV).toBeCloseTo(plan.totalDeg / 1.65, 2);
-    expect(crane.degPerV).toBeCloseTo(85.2931, 3); // was 88.7332
-    expect(crane.degPerV / PRE_2115.desktop['6'][1] - 1).toBeCloseTo(0.0317, 3); // was 0.0414
+    expect(crane.degPerV).toBeCloseTo(81.4939, 3); // was 85.2931, 88.7332
+    expect(crane.degPerV / PRE_2115.desktop['6'][1] - 1).toBeCloseTo(0.0294, 3); // was 0.0317, 0.0414
     expect(crane.degPerV).toBeLessThanOrEqual(CAP_DEG_PER_V);
     expect(a.maxDegPerV).toBeLessThanOrEqual(CAP_DEG_PER_V);
+  });
+});
+
+/**
+ * cam4 polish, 2026-12-04 — what the rig DRAWS (`camera/rig.ts` `composedPoseAt`): the ladder's
+ * pose, the refinement in force and the move's look waypoint. Two things the ladder's own audit
+ * cannot see are pinned here: a hold's refinement dropped in one frame at the chapter boundary
+ * (the verifier's "scroll pops at V 0.8, 6.9 and 12.4"), and the look waypoints' own rotation.
+ */
+describe('the drawn pose — refinements carried across the boundary, waypoints look-only', () => {
+  it.each(['desktop', 'mobile'] as const)('%s: no pop — the pose steps < 0.001° and < 1e-5 doublings across every hold/move boundary', (mode) => {
+    const l = createLadder(mode);
+    const c = auditComposite(l);
+    expect(c.maxJumpDeg).toBeLessThan(1e-3);
+    expect(c.maxJumpDoublings).toBeLessThan(1e-5);
+    // POSITIVE CONTROL: start each move on the bare key, as the rig did, and three boundaries step —
+    // H → 1a by the × 0.97 dolly, 2b → 3a by the 1.0° pan, 5b → 6 by the 3 % dolly and 0.8° tilt.
+    const steps: Array<[string, number, number]> = [];
+    for (let i = 1; i < l.chapters.length; i += 1) {
+      const ch = l.chapters[i]; const p = l.chapters[i - 1];
+      if (ch.cut || p.cut || !ch.from || p.from) continue;
+      const end = composedPoseAt(l, ch.v0 - 1e-6); const bare = cameraAt(l, ch.v0 + 1e-6);
+      steps.push([`${p.id}>${ch.id}`, toDeg(tq(end.q).angleTo(tq(bare.q as Quat))), Math.abs(Math.log2(bare.d / end.d))]);
+    }
+    expect(steps.map((r) => r[0])).toEqual(['H>1a', '1b>2a', '2b>3a', '5b>6']);
+    expect(steps[0][2]).toBeCloseTo(Math.log2(1 / 0.97), 5);
+    expect(steps[1][1] + steps[1][2]).toBeLessThan(1e-6); // 1b has no refinement to drop
+    expect(steps[2][1]).toBeCloseTo(1.0, 4);
+    expect(steps[3][1]).toBeCloseTo(0.8, 4);
+    expect(steps[3][2]).toBeCloseTo(Math.log2(1 / 0.97), 5);
+  });
+
+  it('the drawn pose stays inside both caps on both artboards', () => {
+    const d = auditComposite(createLadder('desktop'));
+    const m = auditComposite(createLadder('mobile'));
+    expect(d.maxDoublingsPerV).toBeCloseTo(3.5998, 3);
+    expect(d.maxDegPerV).toBeCloseTo(82.1411, 3); // move 2a's look waypoint, at V 5.340
+    expect(d.atDeg).toBeCloseTo(5.34, 2);
+    expect(m.maxDoublingsPerV).toBeCloseTo(3.9684, 3);
+    expect(m.maxDegPerV).toBeCloseTo(73.6643, 3); // mobile has no waypoint: the ladder's own 3a
+    for (const a of [d, m]) {
+      expect(a.maxDoublingsPerV).toBeLessThanOrEqual(CAP_DOUBLINGS_PER_V);
+      expect(a.maxDegPerV).toBeLessThanOrEqual(CAP_DEG_PER_V);
+    }
+    expect(auditWaypoints(createLadder('desktop')).maxDegPerV).toBeCloseTo(82.1411, 3);
+    expect(auditWaypoints(createLadder('mobile')).maxDegPerV).toBe(0);
+  });
+
+  it('ERRATA 04:38 (a): move 2a\'s waypoint turns the view onto the rising gate at V 5.0 and moves nothing', () => {
+    const l = createLadder('desktop');
+    const ch = l.chapters.find((c) => c.id === '2a')!;
+    const tAt = (V: number) => remapMove(l.at(V).p, ch.v1 - ch.v0);
+    const [yaw, pitch] = lookWaypointAt('desktop', '2a', tAt(5.0));
+    expect(yaw).toBeLessThan(-30); // −31.6°: the left leg's eye-level stretch is 47° off the ladder's axis
+    expect(yaw).toBeGreaterThan(-33);
+    expect(pitch).toBeGreaterThan(4);
+    expect(lookWaypointAt('desktop', '2a', 0)).toEqual([0, 0]);
+    expect(lookWaypointAt('desktop', '2a', 1)).toEqual([0, 0]);
+    expect(lookWaypointAt('mobile', '2a', 0.5)).toEqual([0, 0]);
+    let turned = 0;
+    for (let V = ch.v0; V <= ch.v1 + 1e-9; V += 0.05) {
+      const a = cameraAt(l, V); const b = composedPoseAt(l, V);
+      // LOOK-ONLY: 1b has no refinement to carry, so the position is the ladder's to the last bit.
+      expect(Math.hypot(a.pos[0] - b.pos[0], a.pos[1] - b.pos[1], a.pos[2] - b.pos[2]), `V ${V.toFixed(2)}`).toBe(0);
+      expect(b.d).toBe(a.d);
+      turned = Math.max(turned, toDeg(tq(a.q as Quat).angleTo(tq(b.q))));
+    }
+    expect(turned).toBeGreaterThan(30);
+    // and both ends are the keys themselves
+    for (const V of [ch.v0, ch.v1]) expect(toDeg(tq(cameraAt(l, V).q as Quat).angleTo(tq(composedPoseAt(l, V).q)))).toBeLessThan(1e-4); // 2.4e-6°: acos at 1
   });
 });

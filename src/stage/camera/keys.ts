@@ -108,17 +108,27 @@ export const KEYS: Keys = {
   // 1920×1080 — the orbit's parallax moves ENTRY off board-centre's column; filed.
   // Previous: pos (10.06, 1.42, 43.25), look (2.3239, 3.9413, 26.4042).
   // cam4, 2026-12-04, ERRATA 01:16 (d) + 03:43 (a): the Auditor >= 40 px clear of the Caller and
-  // the desk, and head-to-shin >= 260 px CUT AT THE SHIN with his head held at (.82, .70), on
-  // the POSED figure (head 4.7441, 1.6934, 30.1642 at T 26.4). The station orbits to 47.5° of
-  // azimuth about him at 11.4 m and re-aims: head (.8200, .7000), crown-to-cut 278.6 px with the
-  // hole's edge at 0.18 m up his shin (foot .04, knee .53); Caller 257 px and desk 235 px clear
-  // (cam3: −31 / −41, overlapping); plumb ↔ desk .359 of hole width; board's left end fx .273.
-  // NOT MET, FILED: the stamp's value break (it rests BEHIND the board from here: its lowest
-  // point would have to sit at 8.50 m, 3.00 m higher, to clear the board top by 8 px — kitB),
-  // the right post ↔ Auditor gap .032 (>= .05 asked; 55° of azimuth reaches it but hides the
-  // bob behind him), 21:17's "+4° to +6°" orbit, and §3.1's board / plumb / entry anchors
-  // (worst 0.1735). Previous (cam3): pos (11.7713, 1.42, 42.3533), look (2.5167, 3.7833, 27.3233).
-  K3: { id: 'K3', pos: [13.1491, 1.42, 37.8659], look: [4.4309, 2.9381, 30.5502], f: 42, hole: 'textR', far: 240, shadowBox: [[-7, 0, 21],   [11, 10, 45]] },
+  // the desk, his head at (.82, .70) ± .02, on the POSED figure (head 4.7441, 1.6934, 30.1642 at
+  // T 26.4). cam4's first station (47.5° of azimuth about him at 11.4 m: pos (13.1491, 1.42,
+  // 37.8659), look (4.4309, 2.9381, 30.5502)) met 03:43 (a)'s 260 px shin cut and put the board
+  // panel's top ABOVE the hole top, so the HUD tape sat on the hero price. Polish round, same
+  // day: THE PRICE IS THE BEAT. The station is from behind again, 21.5° of azimuth about him at
+  // 14.6 m, eye on the 1.35 floor, look distance 18.7 m (DESIGN's, so 3b's −6° tilt lowers the
+  // board and not the figure): the panel top is >= 13.3 px under the HUD tape's bottom edge and
+  // the price ink (lock bracket included) >= 25.6 px, for T 24.0–27.0 with the tilt, on
+  // 1440×900, 1920×1080, 1366×768 and 1280×800 (worst: 1366×768 before the tilt). Head (.8120,
+  // .7195) / (.8074, .7250) at 16:9; Caller 137 px and desk 112 px clear; figure.test.ts's
+  // "K3 from behind" left-arm pin holds (min gap 9 / 9.5 / 9 px, control 5.5). §3.1's anchors
+  // read worst 0.0217 at 1440×900 (plumb.bob fy .9083) and 0.0276 at 16:9 (blocks.entry fx).
+  // NOT MET, FILED — each needs a ruling or a kit / fig move, see solve.mjs §K3: 03:43 (a)'s
+  // "head-to-shin >= 260 px, cut at the shin" (238.6 px, uncut: the shin cut needs the eye
+  // <= 12.2 m from him and the chip row needs more than 14.4 m, because he stands 1.36 m in front of
+  // the board's RIGHT end, where the price is, under the right tape); the stamp's value break
+  // (it rests behind the board: −166.9 px); the right post ↔ Auditor gap (overlapping, −.042;
+  // >= .05 needs 55° of azimuth); 21:17's "+4° to +6°" orbit (26°–38° puts the Caller and the
+  // desk behind him); plumb ↔ desk .014 of hole width (>= .03); the board's left end at fx
+  // −.018 (>= .06). Previous (cam3): pos (11.7713, 1.42, 42.3533), look (2.5167, 3.7833, 27.3233).
+  K3: { id: 'K3', pos: [10.095, 1.35, 43.7483], look: [2.6364, 3.9772, 26.8026], f: 42, hole: 'textR', far: 240, shadowBox: [[-7, 0, 21],   [11, 10, 45]] },
   // K4 RE-SOLVED by `cam3` under ERRATA 21:17: raised to y 42.2 at pitch −8.97°, 85 mm, so the
   // candles stand against the ground, the road reads 27.3 px at z 55 (1440×900; 25.7 px at
   // 1920×1080 scaled to 1440) and the horizon is off the top of the hole (fy −.235) far above
@@ -157,7 +167,23 @@ export const KEYS: Keys = {
   // passes. NOT MET, FILED: at 5b's end (3 % dolly, 0.8° tilt) RECEIPTS keeps only 22.4 / 3.7 /
   // 2.6 / 19.9 px of the 24 asked. Previous (cam3): pos (8.0, 3.0, 39.0), look (5.0128, 1.5903,
   // 30.7395).
-  K5: { id: 'K5', pos: [11.1273, 1.40, 43.7999], look: [4.8464, 1.5621, 30.2857], f: 55, hole: 'textL', far: 260, shadowBox: [[-9, 0, -20],  [13, 14, 44]] },
+  // cam4 polish, same day (verifier: at 25° RECEIPTS sat UNDER the right HUD tape and the tape
+  // covered the top of the letters from mid-hold on the 16:9 boards; first cam4 station pos
+  // (11.1273, 1.40, 43.7999), look (4.8464, 1.5621, 30.2857)). The station comes round to 16° of
+  // azimuth at 14.8 m, eye on the 1.35 floor, so the headline stands BETWEEN the two tapes, over
+  // his shoulder: >= 26.9 px clear of either tape sideways for the whole 5b hold on 1440×900,
+  // 1920×1080, 1366×768 and 1280×800, and never under one. Head (.2600, .4395) / (.2602, .4395)
+  // at 16:9; figure 303 px; apex out by 12.0 % of the hole's height; nearest spindle .51 hole
+  // widths off the head; no prop crosses it; phone (.2597, .4873); the crane audits 81.49 deg/V
+  // (85.29 from 25°). NOT MET, FILED — it cannot be from any station (solve.mjs §K5): "ink top
+  // >= 24 px below the tape's bottom for the whole hold" (−47.0 px here; −46 … −114 px across
+  // 15° … 42°: f 55, the 300 px figure and head fy .42 fix the headline's height in the hole,
+  // and 5b's 0.8° tilt raises it 25–31 px more), and "or framed out entirely" needs more than
+  // 40° of azimuth, where the crane leaves the 90 cap (93.00 deg/V measured from 42.4°). 21:18's
+  // own ">= 24 px inside the hole"
+  // holds at the key on all four boards (62.7 / 54.0 / 38.4 / 55.7 px) and at 5b's end reads
+  // 37.8 / 23.0 / 16.2 / 33.6 px.
+  K5: { id: 'K5', pos: [8.9097, 1.35, 44.5226], look: [4.8214, 1.5721, 30.1961], f: 55, hole: 'textL', far: 260, shadowBox: [[-9, 0, -20],  [13, 14, 44]] },
   K6: { id: 'K6', pos: [0, 152, 33], look: [7.18, -0.98, 41.19], f: 35, up: [1, 0, 0], hole: 'nav', far: 520, shadowBox: [[-60, 0, -30], [70, 14, 110]] },
   // K7 RE-SOLVED by `cam3` under ERRATA 21:17: the slips must show their faces — >= 12 of the
   // 25 decals at |n·v| >= 0.35 — with ERRATA 18:10's graded span kept (base fy .96, pin top
@@ -335,9 +361,11 @@ export const HOLE_K_16_9: Partial<Record<HoleName, number>> = { hero: 1.155, tex
  * same fy at 16:9 as at 1440×900 — K1 −0.0242 (Caller head fy .4100), K2 −0.0320 (stamp fall
  * mid fy .5400), K3 −0.0415 (Auditor head fy .7000), K4 −0.0243 (Auditor head fy .7188 against
  * .72), K5 −0.0259 (Auditor head fy .4380). K0, K6 and K7 are unchanged.
+ * cam4 polish, same day: K3 −0.0371 (Auditor head fy .7250 from the station behind him, where
+ * the HUD tape clears the board panel) and K5 −0.0260 (head fy .4395 from 16° of azimuth).
  */
 export const KEY_DFY_16_9: Partial<Record<KeyId, number>> = {
-  K0: 0.0115, K1: -0.0242, K2: -0.0320, K3: -0.0415, K4: -0.0243, K5: -0.0259, K6: -0.0303, K7: -0.0305,
+  K0: 0.0115, K1: -0.0242, K2: -0.0320, K3: -0.0371, K4: -0.0243, K5: -0.0260, K6: -0.0303, K7: -0.0305,
 };
 
 export interface AspectAdaptation {

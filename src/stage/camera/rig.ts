@@ -6,6 +6,11 @@
  * four authored intra-hold refinements of §3.2 (H's ×0.97 dolly, K2's 1.0° pan, K3's 6° tilt,
  * K5's 3 % dolly + 0.8° tilt).
  *
+ * A move STARTS on the outgoing hold's end refinement and eases it out (`refinementOn`, cam4
+ * polish): dropping it at the chapter boundary popped the frame by up to 28.8 px at V 0.8, 6.9
+ * and 12.4. `auditComposite` grades the drawn pose — rates and boundary steps — and `audit()`
+ * reports the larger of it and the ladder's.
+ *
  * WHAT IT DOES NOT DO, deliberately: re-derive the interpolation. `cameraAt`, `auditLadder`,
  * `railLong`, `remapMove` and `poseAngleDeg` are imported from `timeline/ladder.ts`
  * (`types.ts`'s `CameraRig` docblock and the `[cam]` REQUESTS line both require it). In
@@ -18,7 +23,8 @@
  * DESIGN §3.0's table is defined — with ONE addition (cam4, ERRATA 2026-12-04 01:16 f): the
  * move-1a look waypoint below turns the camera where `cameraAt` does not, so `maxDegPerV` is
  * the larger of the ladder's and `auditWaypoints`' composite (66.24 deg/V at V 1.805 on the
- * shipped knots, under the ladder's own 85.29). The refinements are measured separately: their own worst
+ * shipped knots; move 2a's waypoint, added by the cam4 polish, peaks at 82.14 at V 5.340, over
+ * the ladder's own 81.49). The refinements are measured separately: their own worst
  * contribution over the same sliding windows is 0.0119 doublings/V and 0.5208 deg/V (desktop),
  * two orders of magnitude under both caps, as ladder.ts:376 states. `refinementAt()` is
  * exported so that figure is reproducible without a browser.
@@ -85,6 +91,39 @@ export function refinementAt(chapter: ChapterId, p: number, T: number): Refineme
   }
 }
 
+/**
+ * cam4 polish, 2026-12-04 (verifier: "scroll pops at V 0.8, 6.9 and 12.4 where a hold's
+ * refinement is dropped in one frame"). A hold ends ON its refinement — H dollied to × 0.97,
+ * 2b panned 1.0°, 5b dollied 3 % and tilted 0.8° — and the move that follows used to start from
+ * the bare key, so the frame jumped by the whole refinement at the chapter boundary (measured
+ * through the shipped rig at 1440 × 900: 3.0 % of scale at V 0.8, 1.0° = 25.9 px at V 6.9, 3.0 %
+ * and 0.8° at V 12.4). The move now STARTS on the outgoing hold's end refinement and eases it
+ * out over the first `CARRY_T` of ITS OWN remapped progress (smootherstep, zero slope at both
+ * ends), applied about the ladder's look point exactly as a hold applies it. Progress, not
+ * scroll: the release then rides the move's own motion — it is held through the move's opening
+ * dwell and never runs against it (H's 3 % dolly-in is given back while the dive is already
+ * closing 4.3 doublings, so the distance falls monotonically). Nothing is added at a cut (the
+ * shut window hides it) or where the outgoing hold has none. `rig.audit()` grades the composite.
+ */
+export const CARRY_T = 0.25;
+type LadderArg = Parameters<typeof cameraAt>[0];
+
+/** The refinement in force at scroll `V`: a hold's own, or the outgoing hold's eased out on a move. */
+export function refinementOn(ladder: LadderArg, V: number): Refinement {
+  const s = ladder.at(V);
+  const ch = chapterAt(ladder, V);
+  if (ch.cut) return NO_REFINEMENT;
+  if (!ch.from) return refinementAt(s.chapter, s.p, s.T);
+  const prev = ladder.chapters[ladder.chapters.indexOf(ch) - 1];
+  if (!prev || prev.cut || prev.from || prev.to !== ch.from) return NO_REFINEMENT;
+  const end = refinementAt(prev.id, 1, prev.t1);
+  if (end.dolly === 1 && end.panDeg === 0 && end.tiltDeg === 0) return NO_REFINEMENT;
+  const u = clamp01(remapMove(s.p, ch.v1 - ch.v0) / CARRY_T);
+  const w = 1 - u * u * u * (u * (u * 6 - 15) + 10);
+  if (w <= 0) return NO_REFINEMENT;
+  return { dolly: 1 + (end.dolly - 1) * w, panDeg: end.panDeg * w, tiltDeg: end.tiltDeg * w };
+}
+
 // ---------------------------------------------------------------------------
 // ERRATA 2026-12-03 21:17, amended 2026-12-04 01:16 (f) — the move-1a LOOK WAYPOINT
 // ---------------------------------------------------------------------------
@@ -113,10 +152,22 @@ export function refinementAt(chapter: ChapterId, p: number, T: number): Refineme
  * `cameraAt`) cannot see. `auditWaypoints` measures the composite over the same sliding 0.05 V
  * windows and `rig.audit()` reports the larger of the two, so §3.0's 90 deg/V cap is graded on
  * what the rig really does. Mobile's 1a is not part of the ruling and has none.
+ *
+ * MOVE 2a (cam4 polish, ERRATA 2026-12-04 04:38 a: "frame the gate rising at V 5.0 (2a, raise
+ * 0.78)"). The pull-back passes through the gate's footprint while the gate stands up (T 13.6 →
+ * 15.4, V 4.53 → 5.13) and looked past it at the printer's blank face: no part of the gate was
+ * in frame before V 5.14, when its rise was over. The same mechanism turns the view toward +x,
+ * onto the rising left leg and beam, and brings it back to K2: at V 5.0 the offset is −31.6° of
+ * yaw and +5.0° of pitch, 4.9 % of the gate's sample points are in frame at 1440 × 900 (4.2 % at
+ * 1920 × 1080; 0 before), 25 % at the best V of the rise, first in frame at V 5.00. The composite
+ * peaks at 82.14 deg/V at V 5.340, on the way back (the ladder's own 2a is 25.64).
  */
 export interface LookWaypoint { readonly knots: ReadonlyArray<readonly [number, number, number]> }
 export const LOOK_WAYPOINTS: Partial<Record<Mode, Partial<Record<ChapterId, LookWaypoint>>>> = {
-  desktop: { '1a': { knots: [[0.1622, -7, -4.1], [0.2973, -13.5, -7.6], [0.4324, -20, -11], [0.5676, -26, -14.4], [0.8378, -15, -9]] } },
+  desktop: {
+    '1a': { knots: [[0.1622, -7, -4.1], [0.2973, -13.5, -7.6], [0.4324, -20, -11], [0.5676, -26, -14.4], [0.8378, -15, -9]] },
+    '2a': { knots: [[0.14, -7, 1], [0.30, -21, 3], [0.46, -32, 5], [0.52, -31, 5], [0.68, -20, 3], [0.84, -8, 1.2], [0.94, -2, 0.3]] },
+  },
 };
 
 /** The waypoint's [yawDeg, pitchDeg] offset on `chapter` at remapped progress `t` (zero off its moves). */
@@ -193,6 +244,85 @@ export function auditWaypoints(
     }
   }
   return { maxDegPerV, atV };
+}
+
+/**
+ * The pose the rig draws at `V` before parallax and the lens: the ladder's pose, then the
+ * refinement in force (a hold's own, or the outgoing hold's eased out on a move: dolly about the
+ * ladder's look point, pan about world up, tilt about the camera's right), then the move's look
+ * waypoint — LOOK-ONLY, a rotation in place, so the waypoint never moves the camera. `place()`
+ * draws exactly this, and `auditComposite` grades it.
+ */
+export function composedPoseAt(ladder: LadderArg, V: number): { pos: [number, number, number]; q: [number, number, number, number]; d: number; f: number } {
+  const pose = cameraAt(ladder, V);
+  const r = refinementOn(ladder, V);
+  const q = new THREE.Quaternion(pose.q[0], pose.q[1], pose.q[2], pose.q[3]);
+  const pos = new THREE.Vector3(pose.pos[0], pose.pos[1], pose.pos[2]);
+  let d = pose.d;
+  if (r.dolly !== 1 || r.panDeg !== 0 || r.tiltDeg !== 0) {
+    const target = new THREE.Vector3(0, 0, -1).applyQuaternion(q).multiplyScalar(pose.d).add(pos);
+    d = pose.d * r.dolly;
+    pos.sub(target).normalize().multiplyScalar(d).add(target);
+    const t = new THREE.Quaternion();
+    if (r.panDeg !== 0) {
+      t.setFromAxisAngle(UP_Y, THREE.MathUtils.degToRad(r.panDeg));
+      pos.sub(target).applyQuaternion(t).add(target); q.premultiply(t);
+    }
+    if (r.tiltDeg !== 0) {
+      t.setFromAxisAngle(new THREE.Vector3(1, 0, 0).applyQuaternion(q).normalize(), THREE.MathUtils.degToRad(r.tiltDeg));
+      pos.sub(target).applyQuaternion(t).add(target); q.premultiply(t);
+    }
+  }
+  const ch = chapterAt(ladder, V);
+  if (ch.from && !ch.cut && ch.to) {
+    const s = ladder.at(V);
+    const [yawDeg, pitchDeg] = lookWaypointAt(s.mode, s.chapter, remapMove(s.p, ch.v1 - ch.v0));
+    if (yawDeg !== 0 || pitchDeg !== 0) {
+      const aim = new THREE.Vector3(0, 0, -1).applyQuaternion(q);
+      const heading = Math.atan2(aim.x, aim.z) + THREE.MathUtils.degToRad(yawDeg);
+      const pitch = Math.asin(Math.min(Math.max(aim.y, -1), 1)) + THREE.MathUtils.degToRad(pitchDeg);
+      aim.set(Math.sin(heading) * Math.cos(pitch), Math.sin(pitch), Math.cos(heading) * Math.cos(pitch)).add(pos);
+      q.setFromRotationMatrix(new THREE.Matrix4().lookAt(pos, aim, UP_Y));
+    }
+  }
+  return { pos: [pos.x, pos.y, pos.z], q: [q.x, q.y, q.z, q.w], d, f: pose.f };
+}
+
+/**
+ * §3.0's audit of what the rig DRAWS (`composedPoseAt`), over the same sliding windows as
+ * `auditLadder` and with the same exclusion of windows that touch a feed cut. `maxJump*` is the
+ * largest step of the pose across a chapter boundary that is not a cut (± 1e-6 V): a hold's
+ * refinement dropped in one frame shows here and nowhere in the windowed rates (a 1° pop inside
+ * a 0.05 V window reads as 20 deg/V, far under the cap).
+ */
+export function auditComposite(ladder: LadderArg, windowV = 0.05, stepV = 0.005): {
+  maxDoublingsPerV: number; maxDegPerV: number; atDoublings: number; atDeg: number; maxJumpDeg: number; maxJumpDoublings: number; atJump: number;
+} {
+  const cuts = ladder.chapters.filter((c) => c.cut);
+  const eps = 1e-9;
+  const qa = new THREE.Quaternion(); const qb = new THREE.Quaternion();
+  const out = { maxDoublingsPerV: 0, maxDegPerV: 0, atDoublings: 0, atDeg: 0, maxJumpDeg: 0, maxJumpDoublings: 0, atJump: 0 };
+  const n = Math.round((ladder.totalV - windowV) / stepV);
+  for (let i = 0; i <= n; i += 1) {
+    const v = i * stepV;
+    if (cuts.some((c) => v + windowV >= c.v0 - eps && v <= c.v1 + eps)) continue;
+    const a = composedPoseAt(ladder, v); const b = composedPoseAt(ladder, v + windowV);
+    qa.set(a.q[0], a.q[1], a.q[2], a.q[3]); qb.set(b.q[0], b.q[1], b.q[2], b.q[3]);
+    const deg = THREE.MathUtils.radToDeg(qa.angleTo(qb)) / windowV;
+    const dbl = Math.abs(Math.log2(b.d / a.d)) / windowV;
+    if (deg > out.maxDegPerV) { out.maxDegPerV = deg; out.atDeg = v; }
+    if (dbl > out.maxDoublingsPerV) { out.maxDoublingsPerV = dbl; out.atDoublings = v; }
+  }
+  for (let i = 1; i < ladder.chapters.length; i += 1) {
+    const c = ladder.chapters[i]; const p = ladder.chapters[i - 1];
+    if (c.cut || p.cut) continue;
+    const a = composedPoseAt(ladder, c.v0 - 1e-6); const b = composedPoseAt(ladder, c.v0 + 1e-6);
+    qa.set(a.q[0], a.q[1], a.q[2], a.q[3]); qb.set(b.q[0], b.q[1], b.q[2], b.q[3]);
+    const deg = THREE.MathUtils.radToDeg(qa.angleTo(qb)); const dbl = Math.abs(Math.log2(b.d / a.d));
+    if (deg > out.maxJumpDeg || dbl > out.maxJumpDoublings) out.atJump = c.v0;
+    out.maxJumpDeg = Math.max(out.maxJumpDeg, deg); out.maxJumpDoublings = Math.max(out.maxJumpDoublings, dbl);
+  }
+  return out;
 }
 
 // ---------------------------------------------------------------------------
@@ -292,23 +422,15 @@ export const createCameraRig: CreateCameraRig = (ladder) => {
   const restQuat = new THREE.Quaternion();
   const probe = new THREE.Vector3();
 
-  function applyPose(p: Placed, far: number, refine: Refinement, lens: AspectLens): void {
+  function applyPose(p: Placed, far: number, lens: AspectLens): void {
     basePos.set(p.pos[0], p.pos[1], p.pos[2]);
     baseQuat.set(p.q[0], p.q[1], p.q[2], p.q[3]);
     baseDist = p.d;
 
-    // The lookAt the pose implies, which is the parallax pivot and the refinements' hinge.
+    // The lookAt the pose implies, which is the parallax pivot. (The refinements are already
+    // in the pose: `composedPoseAt` applies them, so the audit grades what is drawn.)
     tmpV.set(0, 0, -1).applyQuaternion(baseQuat);
     baseTarget.copy(basePos).add(tmpV.multiplyScalar(p.d));
-
-    if (refine !== NO_REFINEMENT && (refine.dolly !== 1 || refine.panDeg !== 0 || refine.tiltDeg !== 0)) {
-      // Dolly along the view direction, about the lookAt: distance × dolly.
-      baseDist = p.d * refine.dolly;
-      tmpV.copy(basePos).sub(baseTarget).normalize().multiplyScalar(baseDist);
-      basePos.copy(baseTarget).add(tmpV);
-      if (refine.panDeg !== 0) orbit(THREE.MathUtils.degToRad(refine.panDeg), 0);
-      if (refine.tiltDeg !== 0) orbit(0, THREE.MathUtils.degToRad(refine.tiltDeg));
-    }
 
     camera.position.copy(basePos);
     camera.quaternion.copy(baseQuat);
@@ -379,14 +501,13 @@ export const createCameraRig: CreateCameraRig = (ladder) => {
   }
 
   function place(V: number): void {
-    const s = ladder.at(V);
     const ch = chapterAt(ladder, V);
-    // The ladder's pose, re-aimed LOOK-ONLY by the move's look waypoint (ERRATA 01:16 f).
-    const pose = waypointPoseAt(ladder, V);
+    // The ladder's pose, refined (a hold's own refinement, or the outgoing hold's eased out over
+    // the start of a move) and re-aimed LOOK-ONLY by the move's look waypoint (ERRATA 01:16 f).
+    const pose = composedPoseAt(ladder, V);
     baseKey = keyAt(ladder, V);
     inCut = Boolean(ch.cut);
-    const refine = ch.cut || ch.from ? NO_REFINEMENT : refinementAt(s.chapter, s.p, s.T);
-    applyPose(pose, KEYS[baseKey].far, refine, lensAt(V));
+    applyPose(pose, KEYS[baseKey].far, lensAt(V));
   }
 
   const rig: CameraRig = {
@@ -401,7 +522,7 @@ export const createCameraRig: CreateCameraRig = (ladder) => {
     setKey(id: KeyId) {
       baseKey = id;
       inCut = false;
-      applyPose(poseOfKey(id), KEYS[id].far, NO_REFINEMENT, aspectLensFor(id, camera.aspect));
+      applyPose(poseOfKey(id), KEYS[id].far, aspectLensFor(id, camera.aspect));
     },
 
     setPath(from: KeyId, to: KeyId, t: number) {
@@ -466,9 +587,15 @@ export const createCameraRig: CreateCameraRig = (ladder) => {
     /** The audit of DESIGN §3.0, from the module that owns the algorithm. Never zeros. */
     audit() {
       const a = auditLadder(ladder);
-      // A look-only waypoint turns the camera where `cameraAt` does not: grade the composite too.
+      // A look-only waypoint turns the camera where `cameraAt` does not, and a move starts on
+      // the outgoing hold's refinement: grade what the rig draws too, and report the larger.
       const w = auditWaypoints(ladder);
-      return { maxDoublingsPerV: a.maxDoublingsPerV, maxDegPerV: Math.max(a.maxDegPerV, w.maxDegPerV), excludedWindows: a.excludedWindows };
+      const c = auditComposite(ladder);
+      return {
+        maxDoublingsPerV: Math.max(a.maxDoublingsPerV, c.maxDoublingsPerV),
+        maxDegPerV: Math.max(a.maxDegPerV, w.maxDegPerV, c.maxDegPerV),
+        excludedWindows: a.excludedWindows,
+      };
     },
   };
 
