@@ -126,6 +126,20 @@ export function patchCounterDots(frag: string): string | null {
     .replace('void main() {', 'uniform vec3 uCounterDot;\nvoid main() {')
     .replace(COUNTER_DOT_NEEDLE, `color = mix(color, uCounterDot, inkCov);\n  ${COUNTER_DOT_NEEDLE}`);
 }
+/**
+ * THE COUNTER STANDS DOWN WHILE THE BOARD RISES (kitB6 verifier visual note, K3). At K3 the board
+ * stands in front of the left leg and covers all but the counter's first digit, which then read
+ * as part of the board's own line in the board's own dot face ('9SOL-PERP'). ERRATA 22:20 lets
+ * the counter be dropped, never a blank violet box: so over the board's rise its dots fade and its
+ * display window turns to the plate's paper (`setCounterFade`: the dots are redrawn at that
+ * opacity, so the decal's coverage — the paper dots AND the print ink under them — goes with
+ * them), and from K3 on the plate is a blank paper plaque on the leg. The world drives it over
+ * the board's rise (T 21.0–22.2).
+ */
+export function counterFadeAt(T: number): number {
+  const p = THREE.MathUtils.clamp((T - 21.0) / (22.2 - 21.0), 0, 1);
+  return 1 - p * p * (3 - 2 * p);
+}
 /** The glue tab each leg stands on: 0.5 m out onto the road, tapering from the leg's 0.7 to 0.42. */
 export const TAB_D = 0.5;
 export const TAB_TIP = 0.42;
@@ -411,8 +425,10 @@ export interface KitBGateProp extends GateProp {
   readonly fade: number;
   /** The digits the counter holds (the slot's last three, `---` when absent); no flip. */
   setSlot(slot: number): void;
+  /** The counter's presence (`counterFadeAt`): 1 printed, 0 a blank paper plate; no flip. */
+  setCounterFade(k: number): void;
   /** What the counter prints, for the acceptance read-out. */
-  counter(): { digits: string; k: number; dotsPatched: boolean | null };
+  counter(): { digits: string; k: number; dotsPatched: boolean | null; fade: number };
   /** What `setRaise` last applied, for the acceptance read-out. */
   state(): {
     raise: number; flat: boolean; solidVisible: boolean; cardVisible: boolean; castsShadow: boolean; hingeDeg: number;
@@ -493,6 +509,13 @@ export const createGate = ((m: Mats): KitBGateProp => {
     { geo: plateGeo, at: at(...plateAt), color: CARD_LIT },
     { geo: windowGeo, at: at(plateAt[0], plateAt[1], plateAt[2] + 0.04 + 0.004), color: PRINT_INK, keepUv: true },
   ], BLANK_UV);
+  // The window is the merge's last part (a non-indexed quad, 6 vertices): `setCounterFade` turns
+  // its paper from `printInk` to the plate's.
+  const WINDOW_VERTS = 6;
+  const window0 = solidGeo.attributes.position.count - WINDOW_VERTS;
+  const windowInk = new THREE.Color(PRINT_INK);
+  const windowBlank = new THREE.Color(CARD_LIT);
+  const windowNow = new THREE.Color();
   const solid = new THREE.Mesh(solidGeo, solidMat);
   solid.name = 'gate.solid';
   solid.receiveShadow = true;
@@ -565,6 +588,7 @@ export const createGate = ((m: Mats): KitBGateProp => {
 
   let digits = '---';
   let counterK = 1;
+  let counterFade = 1;
 
   /**
    * Three 5 × 7 digits in paper dots, centred in the window. THE FLIP RESTS AT BOTH ENDS: k 0 and
@@ -587,6 +611,8 @@ export const createGate = ((m: Mats): KitBGateProp => {
     const x0 = (W - units * pitch) / 2 + pitch / 2;
     const y0 = (H - 7 * pitch) / 2 + pitch / 2;
     const slide = counterSlideRows(counterK) * pitch;
+    if (counterFade <= 0) { flapTex.needsUpdate = true; return; }
+    ctx.globalAlpha = counterFade;
     ctx.fillStyle = '#ffffff';
     for (let g = 0; g < n; g += 1) {
       const rows = DOT_DIGITS[digits[g]];
@@ -602,6 +628,7 @@ export const createGate = ((m: Mats): KitBGateProp => {
         }
       }
     }
+    ctx.globalAlpha = 1;
     flapTex.needsUpdate = true;
   }
   drawFlap();
@@ -669,8 +696,18 @@ export const createGate = ((m: Mats): KitBGateProp => {
       digits = next;
       drawFlap();
     },
+    setCounterFade(k: number) {
+      const next = THREE.MathUtils.clamp(Number.isFinite(k) ? k : 1, 0, 1);
+      if (next === counterFade) return;
+      counterFade = next;
+      windowNow.copy(windowBlank).lerp(windowInk, next);
+      const C = solidGeo.attributes.color as THREE.BufferAttribute;
+      for (let i = 0; i < WINDOW_VERTS; i += 1) C.setXYZ(window0 + i, windowNow.r, windowNow.g, windowNow.b);
+      C.needsUpdate = true;
+      drawFlap();
+    },
     counter() {
-      return { digits, k: counterK, dotsPatched };
+      return { digits, k: counterK, dotsPatched, fade: counterFade };
     },
     state() {
       return {

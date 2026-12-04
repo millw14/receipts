@@ -25,7 +25,7 @@ import {
   BASE_H, BASE_R, SLIPS_CAST_SHADOW, SLIP_COUNT, SLIP_CZ, SLIP_D, SLIP_LOCAL, SLIP_REST_YAW, SLIP_T, SLIP_TOP_ARM,
   SLIP_TOP_INDEX, SLIP_TOP_LOCAL, SLIP_TOP_OFFSET, SLIP_TOP_REST, SLIP_W, SLIP_YAW_DEG,
   SLIP_YAW_JITTER_DEG, SPIKE_AT, TEAR_DEPTH, slipCz, slipLeanDeg, slipPitch, slipY,
-  UNDERSIDE_NORMAL_Y, splitName, SLIP_FAMILY_SEP, SLIP_LINE_CHARS, SPIKE_SLIP_NAMES, slipLines,
+  UNDERSIDE_NORMAL_Y, splitName, SLIP_DROPPED_WORD, SLIP_FAMILY_SEP, SLIP_LINE_CHARS, SPIKE_SLIP_NAMES, slipLines,
 } from './spike';
 
 const TOP = SLIP_COUNT - 1;
@@ -334,20 +334,37 @@ describe('no two visible slip lines read the same (ERRATA 2026-12-04 22:20, K7 s
       seen.set(bottom, n);
       expect(bottom.startsWith(`${n.split('_')[0]}${SLIP_FAMILY_SEP}`), n).toBe(true);
       expect(bottom.length, n).toBeLessThanOrEqual(SLIP_LINE_CHARS);
-      // nothing dropped: the two lines are the name's words, in order
-      const words = n.split('_');
-      expect([words[0], ...(top ? top.split('_') : []), ...bottom.slice(words[0].length + 1).split('_')]).toEqual(words);
+      // ONE line (kitB6 polish): nothing peeks out from under the slip above
+      expect(top, n).toBe('');
+      // nothing dropped but the shared verb: the line is the name's words, in order
+      const words = n.split('_').filter((w) => w !== SLIP_DROPPED_WORD);
+      expect([words[0], ...bottom.slice(words[0].length + 1).split('_')]).toEqual(words);
     }
-    // the top slip shows both lines; both pairs are unique too
-    expect(new Set(SPIKE_SLIP_NAMES.map((n) => slipLines(n).join('/'))).size).toBe(SLIP_COUNT);
   });
 
-  it('the pairs that collided now differ on the line that shows', () => {
-    expect(slipLines('init_rejects_wrong_owner')).toEqual(['rejects', 'init\u00b7wrong_owner']);
-    expect(slipLines('post_rejects_wrong_owner')).toEqual(['rejects', 'post\u00b7wrong_owner']);
+  it('the pairs that collided differ on the line that shows, and every rejection drops its verb alike', () => {
+    expect(slipLines('init_rejects_wrong_owner')).toEqual(['', 'init\u00b7wrong_owner']);
+    expect(slipLines('post_rejects_wrong_owner')).toEqual(['', 'post\u00b7wrong_owner']);
     expect(slipLines('post_stamps_clock')).toEqual(['', 'post\u00b7stamps_clock']);
-    expect(slipLines('post_rejects_uninitialized')).toEqual(['rejects', 'post\u00b7uninitialized']);
+    expect(slipLines('post_rejects_uninitialized')).toEqual(['', 'post\u00b7uninitialized']);
+    // the one rejection that fit with its verb (`post·rejects_full`) now reads like its siblings
+    expect(slipLines('post_rejects_full')).toEqual(['', 'post\u00b7full']);
+    expect(SPIKE_SLIP_NAMES.filter((n) => slipLines(n)[1].includes(SLIP_DROPPED_WORD))).toEqual([]);
     expect(slipLines('read_write_far')[1]).not.toBe(slipLines('mem_write_far')[1]);
+    // a name over budget still moves its leading words up rather than overflowing
+    expect(slipLines('post_some_very_long_theorem_name')).toEqual(['some_very_long', 'post\u00b7theorem_name']);
+  });
+
+  it('positive control: the first build\'s two-line split put a first line on ten slips', () => {
+    // (the verifier saw nine of them half-clipped at 1440 V 17.0; post_rejects_uninitialized's sat under its neighbour)
+    // its rule: keep `rejects`, and move leading words up while the line is over 18
+    const twoLine = (n: string): string => {
+      const w = n.split('_');
+      let k = 1;
+      while (k < w.length - 1 && w[0].length + 1 + w.slice(k).join('_').length > SLIP_LINE_CHARS) k += 1;
+      return w.slice(1, k).join('_');
+    };
+    expect(SPIKE_SLIP_NAMES.filter((n) => twoLine(n) !== '')).toHaveLength(10);
   });
 
   it('positive control: the balanced split it replaced DID repeat visible lines', () => {

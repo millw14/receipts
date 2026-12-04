@@ -15,8 +15,9 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createMats } from '../materials/InkPaperMaterial';
 import { INKPAPER_FRAG } from '../materials/inkpaper.glsl';
 import { INTRO_SHOT } from '../types';
+import { PRINT_INK } from '../textures/canvasText';
 import {
-  COUNTER_DOT_HEX, COUNTER_DOT_NEEDLE, DOT_DIGITS, counterDigits, counterSlideRows, createGate, patchCounterDots,
+  COUNTER_DOT_HEX, COUNTER_DOT_NEEDLE, DOT_DIGITS, counterDigits, counterFadeAt, counterSlideRows, createGate, patchCounterDots,
 } from './gate';
 
 const arcs: Array<{ x: number; y: number }> = [];
@@ -129,6 +130,50 @@ describe('createGate: the counter is never a blank box', () => {
     // still two draws standing (kitB4, ERRATA 04:37: gate ≤ 2)
     gate.setRaise(1);
     expect(gate.state().draws).toBe(2);
+    gate.dispose();
+  });
+});
+
+describe('the counter stands down while the board rises (kitB6 polish, K3 \'9SOL-PERP\')', () => {
+  it('is printed through K2, gone by the board\'s standing, smooth between', () => {
+    expect(counterFadeAt(19.2)).toBe(1);                 // K2, V 6.4
+    expect(counterFadeAt(21.0)).toBe(1);
+    expect(counterFadeAt(21.6)).toBeCloseTo(0.5, 12);
+    expect(counterFadeAt(22.2)).toBe(0);
+    for (const T of [24.0, 25.5, 26.9]) expect(counterFadeAt(T)).toBe(0);   // the K3 hold, V 8.5 = T 25.5
+    for (let T = 20.9; T < 22.3; T += 0.01) expect(Math.abs(counterFadeAt(T + 0.05) - counterFadeAt(T))).toBeLessThan(0.1);
+  });
+
+  it('at 0 the window is the plate\'s paper and no dot is drawn — a blank plaque, never a violet box', () => {
+    const gate = createGate(createMats());
+    gate.setSlot(INTRO_SHOT.slot);
+    let solid: THREE.Mesh | null = null;
+    gate.root.traverse((o) => { if (o.name === 'gate.solid') solid = o as THREE.Mesh; });
+    const geo = (solid as unknown as THREE.Mesh).geometry;
+    const C = geo.attributes.color as THREE.BufferAttribute;
+    const n = C.count;
+    const windowHex = (): string => new THREE.Color(C.getX(n - 1), C.getY(n - 1), C.getZ(n - 1)).getHexString();
+    // the window is the merge's last part, printed in printInk
+    expect(windowHex()).toBe(new THREE.Color(PRINT_INK).getHexString());
+    // its neighbour, the plate, is the card paper the window turns to
+    const plateHex = new THREE.Color(C.getX(n - 7), C.getY(n - 7), C.getZ(n - 7)).getHexString();
+    expect(plateHex).not.toBe(windowHex());
+    arcs.length = 0;
+    gate.setCounterFade(0);
+    expect(arcs).toHaveLength(0);
+    expect(windowHex()).toBe(plateHex);
+    for (let i = n - 6; i < n; i += 1) expect(new THREE.Color(C.getX(i), C.getY(i), C.getZ(i)).getHexString()).toBe(plateHex);
+    expect(gate.counter().fade).toBe(0);
+    // cam's T 24.6 re-flip lands on a blank plaque: still nothing drawn
+    arcs.length = 0;
+    gate.setCounter(0, 0.7);
+    gate.setCounter(0, 1);
+    expect(arcs).toHaveLength(0);
+    // Positive control: back at 1 every dot prints and the window is printInk again.
+    arcs.length = 0;
+    gate.setCounterFade(1);
+    expect(arcs).toHaveLength(dotsIn('901'));
+    expect(windowHex()).toBe(new THREE.Color(PRINT_INK).getHexString());
     gate.dispose();
   });
 });

@@ -514,24 +514,33 @@ export function splitName(n: string): [string, string] {
 /**
  * THE VISIBLE LINE TELLS THE SLIPS APART (ERRATA 2026-12-04 22:20, K7 slips: "no two visible
  * slip lines read the same at 1440 and 1920 V 17.0"). In the stack each slip covers the one below
- * it down to its front strip, so a slip shows its SECOND line only — and `splitName`'s balanced
- * split put `wrong_owner`, `wrong_size`, `unsigned`, `frame`, `header`, `ok` and `write_far` on
- * two slips each (init_* / post_*, read_* / mem_*): the closing image read as a copy-paste bug.
+ * it down to its front strip, so a slip shows ONE line — and `splitName`'s balanced split put
+ * `wrong_owner`, `wrong_size`, `unsigned`, `frame`, `header`, `ok` and `write_far` on two slips
+ * each (init_* / post_*, read_* / mem_*): the closing image read as a copy-paste bug.
  *
- * So the second line always carries the theorem's FAMILY — its first word — then `·`, then as
- * much of the rest as fits `SLIP_LINE_CHARS`; leading words that do not fit move up to line 1.
- * `init_rejects_wrong_owner` is `rejects` over `init·wrong_owner`; `post_rejects_wrong_owner`
- * is `rejects` over `post·wrong_owner`; `post_stamps_clock` is one line, `post·stamps_clock`.
+ * ONE LINE PER SLIP (kitB6 polish, verifier visual note): the line is the theorem's FAMILY — its
+ * first word — then `·`, then the rest. A second line above it does not fit the strip a slip
+ * shows: the first build set `rejects` there for the nine longest names, and at K7 it peeked
+ * half-clipped out from under the slip above, crowding the line that reads. So the slip prints
+ * the rejection's SUBJECT and drops the verb `rejects` — on every rejection theorem, so the stack
+ * is consistent (`post·full` beside `post·wrong_owner`): `init_rejects_wrong_owner` prints
+ * `init·wrong_owner`, `post_rejects_wrong_owner` prints `post·wrong_owner`. The full names are
+ * real text on the PROOFS ply (§4.11); the slip has to READ as a receipt, and tell itself apart.
+ * Every line then fits `SLIP_LINE_CHARS`; a name that still does not (none of the 25) moves its
+ * leading words up to a first line rather than overflowing.
  *
- * 18 is the narrowest budget every name fits: `post·uninitialized` and `post·not_authority` are
- * 18. The mono face is monospaced, so characters are width.
+ * 18 is the narrowest budget every name fits: `post·uninitialized`, `post·not_authority` and
+ * `init·writes_header` are 18. The mono face is monospaced, so characters are width.
  */
 export const SLIP_LINE_CHARS = 18;
 export const SLIP_FAMILY_SEP = '\u00b7';
+/** The verb every rejection theorem shares, which the slip leaves to the PROOFS ply. */
+export const SLIP_DROPPED_WORD = 'rejects';
 export function slipLines(n: string): [string, string] {
-  const words = n.split('_').filter((w) => w !== '');
-  if (words.length < 2) return ['', n];
-  const family = words[0];
+  const all = n.split('_').filter((w) => w !== '');
+  if (all.length < 2) return ['', n];
+  const family = all[0];
+  const words = [family, ...all.slice(1).filter((w, i, rest) => w !== SLIP_DROPPED_WORD || rest.length === 1)];
   let k = 1;
   // move words to line 1 while the visible line is over budget and one word would remain
   while (k < words.length - 1 && family.length + 1 + words.slice(k).join('_').length > SLIP_LINE_CHARS) k += 1;
@@ -568,9 +577,8 @@ function createAtlas(): Atlas {
        * A SMALL RECEIPT, drawn in slip metres at `PX_PER_M_X` and stretched to the cell's
        * `PX_PER_M_Z` down, so the print is square on the slip. Top (the raised back edge) to
        * bottom (the low front): three rows of small print as ink bars, a dashed rule, the
-       * theorem's name in one or two lines of mono (`slipLines`: the lower, visible line is
-       * `family·rest` and is unique per slip), a solid foot rule — and below it the torn
-       * edge, which is geometry.
+       * theorem's name in one line of mono (`slipLines`: `family·rest`, unique per slip), a
+       * solid foot rule — and below it the torn edge, which is geometry.
        *
        * NO WORDS BUT THE NAME. The rows are drawn bars, not text: DESIGN §4.11 gives the slip
        * its name and §9.1 (ERRATA 19:03) forbids copy outside §4, so the small print is

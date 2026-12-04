@@ -39,7 +39,7 @@ import * as THREE from 'three';
 import { BITE, GRAIN } from '../materials/InkPaperMaterial';
 import { PRINT_INK, canvasFont, ensureCanvasFonts } from '../textures/canvasText';
 import type { CreateStamp, Mats, Prop, StampProp } from '../types';
-import { PaperLines, at, mergeParts } from './gate';
+import { PaperLines, at, fadingPaperLineMaterial, mergeParts } from './gate';
 import { INK_HEX, INK_SELECT, applyInkSelectors, liveDecal } from './printBlocks';
 
 const clamp01 = (x: number): number => (x < 0 ? 0 : x > 1 ? 1 : x);
@@ -117,18 +117,49 @@ export const KNOB_PROFILE: ReadonlyArray<readonly [number, number]> = (() => {
  * RETRACTS this far above its rest, so its die bottom parks at REST_Y + RETRACT_RISE = 8.9 m —
  * over the ~7.68 m cam5 measured as the height that clears the K3 board by 8 px (7.66–7.69 at
  * 1440 / 1920 / 1366) — and its crown at 8.9 + 5.97 = 14.87, under the beam's 15.0.
+ *
+ * THE BEAM CAPS OPTION A AT 8.9 m. 7.68 m clears the BOARD; it does not clear the FRAME. With the
+ * die parked at 8.9 the K3 hold still shows its violet underside hanging from the window's top
+ * edge (kitB6 verifier, `k3pix.js`: 5824 CSS px² and 38 px deep at 1440 T 24.0, 727 px² at 1920,
+ * 440 px² at 1366, 5832 px² and 57 px deep at 390 V 7.3); leaving the frame needs the die at
+ * ~9.43 m at 1440 and more on mobile, which puts the crown 0.4 m and more INTO the 0.9 m beam —
+ * and the knob (2.2 m across) and body (1.8 m deep) cannot telescope into a 0.9 m-deep beam
+ * without breaking through its faces in 3a, where the beam is in frame. So option A runs to the
+ * cap, and ERRATA 22:20's fallback B takes the remainder: the stamp dissolves (`STAMP_FADE_T`),
+ * never an instant hide.
  */
 export const RETRACT_RISE = 3.4;
 export const RETRACT_T: readonly [number, number] = [21.0, 22.2];
 /** The crown above the die's bottom: the head, the neck less the seat, and the knob. */
 export const CROWN_ABOVE_DIE = DIE_H + BODY_H + NECK_H - KNOB_SEAT + KNOB_STEM_H + KNOB_GRIP_H + KNOB_DOME_H;
 /**
- * The retract's k at path-time T: 0 before the board's rise, 1 after it, smoothstepped so it
- * leaves rest and parks with zero velocity. Pure in T; the world drives it after `tl.time(T)`.
+ * The retract's k, DRIVEN BY THE BOARD (ERRATA 22:20: "driven inside the kit/world from the
+ * board-rise progress"). `boardRaise` is the hinge k the board last applied — `cam`'s
+ * chapters.ts rises it over T 21.0–22.2 with a 12 % overshoot, so it is 0.97 by T 21.4 — and the
+ * stamp rides it: `r(2 − r)` on the clamped raise, so the stamp leaves with the board and eases
+ * into its park (zero velocity) as the board reaches upright, instead of being clocked from T
+ * and still climbing after the board has stood (verifier visual note, 3a). 0 before the rise;
+ * 1 from its end (the fold at 27.0 lowers the board again, not the stamp). Pure in T, because
+ * the board's raise is: the world reads it after `tl.time(T)`.
  */
-export function retractAt(T: number): number {
-  const p = ramp(T, RETRACT_T[0], RETRACT_T[1]);
-  return p * p * (3 - 2 * p);
+export function retractFromBoard(T: number, boardRaise: number): number {
+  if (!(T >= RETRACT_T[0])) return 0;
+  if (T >= RETRACT_T[1]) return 1;
+  const r = clamp01(Number.isFinite(boardRaise) ? boardRaise : 0);
+  return r * (2 - r);
+}
+/**
+ * FALLBACK B FOR THE REMAINDER: the stamp's mesh and its outline dissolve on InkPaper's ordered
+ * threshold (`uDither`, the flat gate's and board's fade-in pattern) over the second half of the
+ * board's rise, T 21.6 → 22.2, when the board has stood (raise ≥ 1 from T 21.42) and the die has
+ * parked above it — so what dissolves is a stamp that has already retracted, not one that blinks
+ * out where it struck. At 0 it is not drawn (no draw call, no shadow); scrubbed back it returns.
+ */
+export const STAMP_FADE_T: readonly [number, number] = [21.6, 22.2];
+/** The stamp's presence 1 → 0 at path-time T, smoothstepped at both ends. */
+export function stampFadeAt(T: number): number {
+  const p = ramp(T, STAMP_FADE_T[0], STAMP_FADE_T[1]);
+  return 1 - p * p * (3 - 2 * p);
 }
 /** The head's top, above the die's bottom: where the rod meets it. */
 export const HEAD_TOP = DIE_H + BODY_H;
@@ -206,9 +237,14 @@ export interface KitBStampProp extends StampProp {
    * 21.0), so neither setter has to know the other's schedule.
    */
   setRetract(k: number): void;
+  /**
+   * ERRATA 2026-12-04 22:20 fallback B (`STAMP_FADE_T`): 1 drawn, 0 → not drawn; between, the mesh
+   * and its outline dissolve on one ordered threshold. Opaque throughout: a discard, no blend.
+   */
+  setFade(k: number): void;
   /** The measured state BUILD-PLAN §5's "stamp die at y 0.06, squash .94" reads. */
   state(): {
-    drop: number; retract: number; dieBottomY: number; crownY: number; squash: number; rodLength: number;
+    drop: number; retract: number; fade: number; dieBottomY: number; crownY: number; squash: number; rodLength: number;
     draws: number; segments: number;
   };
 }
@@ -354,7 +390,10 @@ export const createStamp = ((m: Mats): KitBStampProp => {
     }
     L.loop(ring);
   }
-  const lines = L.build('stamp.outline');
+  // Its own line material (the shared program with a private `uFade`), so the stamp's outline
+  // dissolves with its mesh under fallback B and no other prop's does.
+  const lineMat = fadingPaperLineMaterial();
+  const lines = L.build('stamp.outline', lineMat);
   head.add(lines);
 
   // ---- anchors --------------------------------------------------------------------------
@@ -374,6 +413,7 @@ export const createStamp = ((m: Mats): KitBStampProp => {
   let drop = 0;
   let squash = 1;
   let retract = 0;
+  let fade = 1;
 
   let rodLength = 0;
 
@@ -419,10 +459,19 @@ export const createStamp = ((m: Mats): KitBStampProp => {
       retract = next;
       apply();
     },
+    setFade(k: number) {
+      fade = clamp01(Number.isFinite(k) ? k : 1);
+      const u = mat.uniforms.uDither as { value: number } | undefined;
+      if (u) u.value = fade;
+      lineMat.uniforms.uFade.value = fade;
+      mesh.visible = fade > 0;
+      lines.visible = fade > 0;
+    },
     state() {
       return {
         drop,
         retract,
+        fade,
         dieBottomY: head.position.y,
         crownY: head.position.y + CROWN_ABOVE_DIE * squash,
         squash,
@@ -434,6 +483,7 @@ export const createStamp = ((m: Mats): KitBStampProp => {
     dispose() {
       for (const g of [dieGeo, cushionGeo, bodyGeo, neckGeo, ...knobGeos, faceGeo, rodGeo, geo]) g.dispose();
       lines.geometry.dispose();
+      lineMat.dispose();
       faceTex.dispose();
       root.clear();
     },
@@ -454,9 +504,9 @@ export const createStamp = ((m: Mats): KitBStampProp => {
 // strip. An 18 px cap needs ~8 m of tape depth. So the imprint is laid out the way a ROAD
 // MARKING is: drawn in K2's screen space and projected down onto the tape, so from the eye it
 // stands upright at full size, and on the tape it is a long, stretched mark (like SLOW painted
-// for a driver). It is centred a little in FRONT of the die (`IMPRINT_AIM.at`) so that, at K2,
-// its top sits on the die's foot and the rest of it stands clear of the lifting stamp, and its
-// far end stops short of kitA's barcode (z 21.6–24.45).
+// for a driver). It is centred in FRONT of the die (`IMPRINT_AIM.at`) so that, at K2, it
+// stands clear of the lifting stamp, of kitA's barcode (z 21.6–24.45), and of the left leg's
+// shadow across the tape.
 //
 // THE TEXTURE IS ITS OWN (ERRATA 22:20, "kitB6 does the K2 imprint's own texture"): one canvas,
 // mipmapped (CanvasTexture's default trilinear filter), and the renderer's max anisotropy, which
@@ -485,11 +535,17 @@ export const IMPRINT_GRID = { nu: 8, nv: 24 } as const;
 export const IMPRINT_REVEAL: readonly [number, number] = [19.5, 19.7];
 /**
  * ...and the same dissolve run backwards as the 3a move leaves K2's eye. The mark is drawn for
- * that one eye: by V 7.13 it shears, and from V 7.2 it lies on the tape as thin stretched strokes
- * that read as the hatching the art pass called damage (kitB6 `r3a` frames). It goes in specks
- * while the stamp retracts, V 7.0 → 7.27, and the K3 hold never sees it.
+ * that one eye, and the move swings the camera fast once it starts: measured at 1440 (kitB6p
+ * `imp3a`), the letters lean 0° at T 21.0, 18° at 21.2, 60° at 21.4 and 73° at 21.6 — from 21.4
+ * they lie on the tape as hatched italic strokes, the damage the art pass named (kitB6 verifier
+ * visual note, 3a T 21.2–21.6, when this ran 21.0 → 21.8). And from T 20.7 the board's flat card
+ * dithers in across the tape over the mark (RoadWorld `flatFade`, 20.7 → 21.0). So the mark goes
+ * as the card comes: T 20.7 → 21.1, from the last frame of the K2 hold (V 6.9) — it was legible
+ * from V 6.567, 0.33 V before the move — to V 7.03, before the shear passes ~10°. kitA's flat
+ * stamp frame dissolves in over the same span (RoadWorld `kitAImprintAt`), and the K3 hold never
+ * sees this mark.
  */
-export const IMPRINT_FADE: readonly [number, number] = [21.0, 21.8];
+export const IMPRINT_FADE: readonly [number, number] = [20.7, 21.1];
 /** The imprint's dissolve k at path-time T: in as the die lifts, out as the camera leaves K2. */
 export function imprintAt(T: number): number {
   return ramp(T, IMPRINT_REVEAL[0], IMPRINT_REVEAL[1]) * (1 - ramp(T, IMPRINT_FADE[0], IMPRINT_FADE[1]));
@@ -498,13 +554,18 @@ export function imprintAt(T: number): number {
 const IMPRINT_PAPER = '#F3F0E8';
 
 /**
- * The path-time whose camera eye the imprint is aimed from: the middle of its legible window in
- * 2b (T 19.7 → 20.7, V 6.57 → 6.9 desktop). THE EYE IS THE RIG'S, NOT THE KEY'S: 2b trucks the
- * camera 0.35 m in x over the hold (−11.80 at V 6.4, −11.46 at V 6.9; the key says −12.15), and
- * a projected mark 8 m deep shears ~10° for every 0.45 m the eye is off (measured: aimed from
- * K2's key, the letters leaned like italics). The world samples `rig.setTime(IMPRINT_EYE_T)`.
+ * THE EYE IS THE RIG'S, NOT THE KEY'S: 2b trucks the camera 0.35 m in x over the hold (−11.80 at
+ * V 6.4, −11.46 at V 6.9; the key says −12.15), and a projected mark 8 m deep shears ~10° for
+ * every 0.45 m the eye is off (measured: aimed from K2's key, the letters leaned like italics).
+ *
+ * So through the K2 hold the world re-aims the mark from the camera it draws with (`reaim`, the
+ * rig's eye plus §3.3's pointer parallax): it stands upright at every V of the hold and under any
+ * pointer (kitB6 verifier must-fix: aimed from one eye, ON RECORD leaned ±31° under the pointer).
+ * From `IMPRINT_FREEZE_T` — 2b's end, where 3a leaves K2 — the eye is frozen at the rig's eye
+ * there (plus the parallax's own offset), so the mark stays on the tape where it was printed and
+ * shears and dissolves as the camera leaves, instead of swimming with it.
  */
-export const IMPRINT_EYE_T = 20.25;
+export const IMPRINT_FREEZE_T = 20.7;
 
 /**
  * Where each mode's imprint is aimed. `at` is the ground point (x, z) the canvas is centred on;
@@ -512,10 +573,20 @@ export const IMPRINT_EYE_T = 20.25;
  *
  * Desktop: 0.02 × 1563 px (f 38 on a 1440 frame, 35 mm gauge) = 31 px of canvas height, so a
  * cap of ~0.75 of it is ~24 px: 18 px at 1440 with a third in hand, and more at 1920.
+ *
+ * CLEAR OF THE LEFT LEG'S SHADOW (kitB6 verifier visual note, K2: "a thin violet rule crosses the
+ * top fifth of every ON RECORD letter, so the payoff word reads struck through"). The rule is the
+ * gate's LEFT LEG's shadow — the dawn sun (§1.6, dir ≈ (0.90, −0.39, 0.21) at T 19.8) throws the
+ * 15 m leg across the tape at z ≈ 27.1–28.0, and at K2's grazing angle that band is a hairline
+ * (measured: removing `gate.solid`'s shadow clears it; the beam's shadow lands 27–42 m off to the
+ * side). Each mode's `at` is the nearest whole-half metre at which the cap's top edge clears that
+ * band's near side over the whole K2 window (T 19.5–20.7) and the whole word (kitB6p
+ * `t/rulescan.js`): desktop by ≥ 1.45 m (≈ 4 px) with the band beyond the canvas's own top edge,
+ * mobile by ≥ 1.16 m. The canvas's far edge still lands ~1.5 m in front of the die's foot.
  */
 export const IMPRINT_AIM = {
-  desktop: { at: [0, 30] as const, hTan: 0.02 },
-  mobile: { at: [0, 28.6] as const, hTan: 0.03 },
+  desktop: { at: [0, 34] as const, hTan: 0.02 },
+  mobile: { at: [0, 30.6] as const, hTan: 0.03 },
 } as const;
 
 export interface ImprintAim {
@@ -588,7 +659,18 @@ export interface StampImprint extends Prop<'center'> {
   setReveal(k: number): void;
   /** The renderer's `capabilities.getMaxAnisotropy()`; re-uploads once if it changed. */
   setAnisotropy(n: number): void;
-  state(): { reveal: number; drawn: boolean; anisotropy: number; mipmaps: boolean; capFrac: number; alphaPatched: boolean | null };
+  /**
+   * Re-project the grid from `eye`, the same `at` and `hTan` (kitB6 verifier must-fix, desktop
+   * parallax): §3.3's pointer orbit moves K2's eye by up to 0.035 rad × ~40 m ≈ 1.4 m, and a mark
+   * aimed from one eye leaned ±31° under it. The world passes the aim eye plus the parallax's own
+   * offset, so the mark stands upright under the pointer and still stays put under the scroll.
+   * 225 vertices; a no-op if `eye` is where it was. False if the box would reach the horizon.
+   */
+  reaim(eye: readonly [number, number, number]): boolean;
+  state(): {
+    reveal: number; drawn: boolean; anisotropy: number; mipmaps: boolean; capFrac: number; alphaPatched: boolean | null;
+    eye: [number, number, number];
+  };
 }
 
 /** A small deterministic PRNG (mulberry32) for the ink's speckle. */
@@ -711,12 +793,24 @@ export function createImprint(m: Mats, aim: ImprintAim): StampImprint {
   root.add(center);
 
   let reveal = 0;
+  const eyeNow: [number, number, number] = [aim.eye[0], aim.eye[1], aim.eye[2]];
   return {
     root,
     anchors: { center },
     outlines: null,
     mesh,
     texture,
+    reaim(eye) {
+      if (eye[0] === eyeNow[0] && eye[1] === eyeNow[1] && eye[2] === eyeNow[2]) return grid !== null;
+      const next = anamorphicGrid({ eye, at: aim.at, hTan: aim.hTan }, IMPRINT_CANVAS.w / IMPRINT_CANVAS.h, IMPRINT_GRID.nu, IMPRINT_GRID.nv, IMPRINT_Y);
+      const P = geo.getAttribute('position') as THREE.BufferAttribute | undefined;
+      if (!next || !P || P.array.length !== next.position.length) return false;
+      (P.array as Float32Array).set(next.position);
+      P.needsUpdate = true;
+      geo.computeBoundingSphere();
+      eyeNow[0] = eye[0]; eyeNow[1] = eye[1]; eyeNow[2] = eye[2];
+      return true;
+    },
     setReveal(k: number) {
       reveal = clamp01(k);
       ink.uDisAk.value = reveal;
@@ -732,7 +826,7 @@ export function createImprint(m: Mats, aim: ImprintAim): StampImprint {
       return {
         reveal, drawn: mesh.visible, anisotropy: texture.anisotropy,
         mipmaps: texture.generateMipmaps && texture.minFilter === THREE.LinearMipmapLinearFilter,
-        capFrac, alphaPatched,
+        capFrac, alphaPatched, eye: [eyeNow[0], eyeNow[1], eyeNow[2]],
       };
     },
     dispose() {

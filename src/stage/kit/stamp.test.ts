@@ -22,10 +22,10 @@ import { createMats } from '../materials/InkPaperMaterial';
 import { INKPAPER_FRAG } from '../materials/inkpaper.glsl';
 import {
   BEAM_Y, BODY_D, BODY_W, CONTACT_Y, CROWN_ABOVE_DIE, CUSHION_PROUD, DIE_CUSHION_H, DIE_D, DIE_H, DIE_RUBBER_H, DIE_W,
-  IMPRINT_AIM, IMPRINT_ALPHA_NEEDLE, IMPRINT_CANVAS, IMPRINT_EYE_T, IMPRINT_FADE, IMPRINT_GRID, IMPRINT_REVEAL, IMPRINT_Y,
+  IMPRINT_AIM, IMPRINT_ALPHA_NEEDLE, IMPRINT_CANVAS, IMPRINT_FADE, IMPRINT_FREEZE_T, IMPRINT_GRID, IMPRINT_REVEAL, IMPRINT_Y,
   KNOB_DOME_H, KNOB_DOME_R, KNOB_DOME_THETA, KNOB_GRIP_H, KNOB_LIFT, KNOB_PROFILE, KNOB_R, KNOB_SEAT, KNOB_STEM_H,
-  NECK_H, REST_Y, RETRACT_RISE, RETRACT_T, SLAM, SQUASH, anamorphicGrid, createImprint, createStamp, imprintAt,
-  knobCrease, patchImprintAlpha, retractAt, slamDrop, slamSquash,
+  NECK_H, REST_Y, RETRACT_RISE, RETRACT_T, SLAM, SQUASH, STAMP_FADE_T, anamorphicGrid, createImprint, createStamp, imprintAt,
+  knobCrease, patchImprintAlpha, retractFromBoard, slamDrop, slamSquash, stampFadeAt,
 } from './stamp';
 
 describe('the slam schedule (DESIGN:1289, RULED 2026-12-03)', () => {
@@ -112,23 +112,45 @@ describe('the stamp reads as a stamp (kitB4 polish 1)', () => {
 // kitB6: ERRATA 2026-12-04 22:20 — K3 stamp (option A), K2 imprint, K2 knob
 // =========================================================================================
 
-describe('the K3 retract (ERRATA 22:20, K3 stamp option A)', () => {
-  it('is 0 before the board rises, 1 after, and leaves and parks with zero velocity', () => {
+describe('the K3 retract (ERRATA 22:20, K3 stamp option A, driven by the board)', () => {
+  it('rides the board\'s applied raise: 0 before the rise, eased into its park as the board stands, 1 after', () => {
     expect(RETRACT_T).toEqual([21.0, 22.2]);
-    expect(retractAt(20.99)).toBe(0);
-    expect(retractAt(RETRACT_T[0])).toBe(0);
-    expect(retractAt(21.6)).toBeCloseTo(0.5, 12);
-    expect(retractAt(RETRACT_T[1])).toBe(1);
-    expect(retractAt(26.9)).toBe(1);
-    // smoothstep: the first step off each end is second-order small
-    expect(retractAt(21.0 + 0.012)).toBeLessThan(0.001);
-    expect(1 - retractAt(22.2 - 0.012)).toBeLessThan(0.001);
+    expect(retractFromBoard(20.99, 0)).toBe(0);
+    expect(retractFromBoard(20.99, 0.5)).toBe(0);          // a stale raise before 21.0 moves nothing
+    expect(retractFromBoard(RETRACT_T[0], 0)).toBe(0);
+    expect(retractFromBoard(21.2, 0.5)).toBeCloseTo(0.75, 12);
+    // the board stands (raise 1) — the stamp has parked, with zero velocity: d/dr r(2 − r) = 0 at 1
+    expect(retractFromBoard(21.42, 1)).toBe(1);
+    expect(1 - retractFromBoard(21.4, 0.99)).toBeCloseTo(0.0001, 10);
+    // the 12 % overshoot holds it parked rather than lifting it through the beam
+    expect(retractFromBoard(21.66, 1.12)).toBe(1);
+    expect(retractFromBoard(RETRACT_T[1], 1)).toBe(1);
+    // after the rise it stays up, even as the board folds at 27.0
+    expect(retractFromBoard(27.3, 0.5)).toBe(1);
+    expect(retractFromBoard(21.2, Number.NaN)).toBe(0);
+    // monotone in the raise
+    for (let r = 0; r < 1; r += 0.05) expect(retractFromBoard(21.5, r + 0.05)).toBeGreaterThan(retractFromBoard(21.5, r));
     // the slam's lift is over before the retract starts, so the two never sum mid-move
     expect(SLAM.liftT1).toBeLessThan(RETRACT_T[0]);
   });
 
+  it('fallback B: dissolves over the second half of the rise, after the board has stood, and is gone for the K3 hold', () => {
+    expect(STAMP_FADE_T).toEqual([21.6, 22.2]);
+    expect(STAMP_FADE_T[0]).toBeGreaterThanOrEqual(RETRACT_T[0]);
+    expect(STAMP_FADE_T[1]).toBeLessThanOrEqual(RETRACT_T[1]);
+    expect(stampFadeAt(21.59)).toBe(1);
+    expect(stampFadeAt(21.9)).toBeCloseTo(0.5, 12);
+    expect(stampFadeAt(STAMP_FADE_T[1])).toBe(0);
+    // the K3 hold (3b, T 24.0–27.0) never sees it
+    for (const T of [24.0, 25.2, 26.4, 26.9]) expect(stampFadeAt(T)).toBe(0);
+    // never an instant hide: no step over 0.2 between samples 0.05 T (1/60 V) apart (smoothstep's peak is 0.125)
+    for (let T = 21.5; T < 22.3; T += 0.01) expect(Math.abs(stampFadeAt(T + 0.05) - stampFadeAt(T))).toBeLessThan(0.2);
+    // positive control: a hide at 22.2 would be a full step
+    expect(Number(22.2 >= 22.2) - Number(22.19 >= 22.2)).toBe(1);
+  });
+
   it('parks the die bottom over the 7.68 m that clears the K3 board, and the crown under the beam', () => {
-    const parked = REST_Y + RETRACT_RISE * retractAt(24.0);
+    const parked = REST_Y + RETRACT_RISE * retractFromBoard(24.0, 1);
     expect(parked).toBeCloseTo(8.9, 12);
     expect(parked).toBeGreaterThanOrEqual(7.68);
     expect(CROWN_ABOVE_DIE).toBeCloseTo(5.97, 12);
@@ -153,7 +175,8 @@ describe('the knob reads as a cylinder and a dome (ERRATA 22:20, K2)', () => {
 });
 
 describe('the ON RECORD imprint (ERRATA 22:20, K2)', () => {
-  // the rig eye at IMPRINT_EYE_T, measured on the running world (1440, 1920 and 1366 agree)
+  // a rig eye in 2b's hold (T 20.25), measured on the running world (1440, 1920 and 1366 agree);
+  // the world now re-aims from the drawing camera up to IMPRINT_FREEZE_T, so any 2b eye serves
   const RIG_EYE = [-11.5617, 2.4, 64.6236] as const;
   // K2's key, which 2b trucks away from
   const KEY_EYE = [-12.15, 2.4, 64.5] as const;
@@ -228,8 +251,13 @@ describe('the ON RECORD imprint (ERRATA 22:20, K2)', () => {
     expect(imprintAt(24.0)).toBe(0);          // never in the K3 hold
     // legible 1.0 path-s (0.33 V) before 3a
     expect(20.7 - IMPRINT_REVEAL[1]).toBeGreaterThanOrEqual(0.9);
-    expect(IMPRINT_EYE_T).toBeGreaterThan(IMPRINT_REVEAL[1]);
-    expect(IMPRINT_EYE_T).toBeLessThan(20.7);
+    // re-aimed through the K2 hold, frozen from 2b's end (T 20.7) as 3a leaves K2
+    expect(IMPRINT_FREEZE_T).toBe(20.7);
+    expect(IMPRINT_FREEZE_T).toBeLessThanOrEqual(IMPRINT_FADE[0]);
+    // it goes as the board's flat card comes (T 20.7 → 21.0), and is gone before the 3a move's
+    // shear lays the letters flat (18° at T 21.2, 60° at 21.4)
+    expect(IMPRINT_FADE).toEqual([20.7, 21.1]);
+    expect(IMPRINT_FADE[1]).toBeLessThan(21.2);
   });
 
   it('its alpha is the ink coverage: one line of the shader, patched exactly once', () => {
@@ -301,6 +329,52 @@ describe('the props, built on a recording canvas (node has no DOM)', () => {
     im.setReveal(0);
     expect(im.state().drawn).toBe(false);
     im.dispose();
+  });
+
+  it('createImprint: reaim re-projects the grid from a new eye, upright from it, same vertex count', () => {
+    const eye0 = [-11.5617, 2.4, 64.6236] as const;
+    const im = createImprint(createMats(), { eye: eye0, ...IMPRINT_AIM.desktop });
+    const P = im.mesh.geometry.getAttribute('position') as THREE.BufferAttribute;
+    const n = P.count;
+    const before = (P.array as Float32Array).slice();
+    expect(im.reaim(eye0)).toBe(true);                       // same eye: a no-op
+    expect(Array.from(P.array as Float32Array)).toEqual(Array.from(before));
+    // §3.3's yaw orbit at K2: 0.035 rad about the lookAt ≈ 1.4 m sideways
+    const eye1 = [eye0[0] + 1.4, eye0[1], eye0[2] - 0.05] as const;
+    expect(im.reaim(eye1)).toBe(true);
+    expect(P.count).toBe(n);
+    expect(im.state().eye).toEqual([eye1[0], eye1[1], eye1[2]]);
+    const want = anamorphicGrid({ eye: eye1, ...IMPRINT_AIM.desktop }, IMPRINT_CANVAS.w / IMPRINT_CANVAS.h, IMPRINT_GRID.nu, IMPRINT_GRID.nv, IMPRINT_Y)!;
+    const got = P.array as Float32Array;
+    for (let i = 0; i < want.position.length; i += 1) expect(got[i]).toBeCloseTo(want.position[i], 4);
+    // positive control: the grid did move
+    let moved = 0;
+    for (let i = 0; i < before.length; i += 1) moved = Math.max(moved, Math.abs(before[i] - got[i]));
+    expect(moved).toBeGreaterThan(0.1);
+    im.dispose();
+  });
+
+  it('createStamp: setFade dissolves the mesh and its outline on one threshold, and draws nothing at 0', () => {
+    const st = createStamp(createMats());
+    const mesh = st.root.getObjectByName('stamp.mesh') as THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
+    const lines = st.root.getObjectByName('stamp.outline') as THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
+    expect(mesh.material.uniforms.uDither.value).toBe(1);
+    st.setFade(0.4);
+    expect(mesh.material.uniforms.uDither.value).toBeCloseTo(0.4, 12);
+    expect(lines.material.uniforms.uFade.value).toBeCloseTo(0.4, 12);
+    expect(st.state()).toMatchObject({ fade: 0.4, draws: 2 });
+    st.setFade(0);
+    expect(st.state()).toMatchObject({ fade: 0, draws: 0 });
+    expect(mesh.visible || lines.visible).toBe(false);
+    st.setFade(1);
+    expect(st.state().draws).toBe(2);
+    // the outline's fade is its own: the shared kitB line material keeps 1
+    st.setFade(0.2);
+    const gateLike = createStamp(createMats());
+    const other = gateLike.root.getObjectByName('stamp.outline') as THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
+    expect(other.material.uniforms.uFade.value).toBe(1);
+    gateLike.dispose();
+    st.dispose();
   });
 
   it('createStamp: the retract composes with the drop and moves the crown with the die', () => {
