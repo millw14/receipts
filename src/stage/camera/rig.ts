@@ -430,11 +430,50 @@ export function navLift2aDfy(ladder: Parameters<typeof chapterAt>[0], V: number,
 }
 
 /**
+ * MOVE 1a's BAND LIFT, PORTRAIT ONLY (cam6; ERRATA 2026-12-04 22:20 "M0→M1: the printer centre
+ * stays at hole fy ≥ .55 through V 1.25 (390x844, 360x640)"). The first MobileBand opens on 1a's
+ * ENTER (V 0.60, a 1.4 s feed) and covers the frame below .603 (390 × 844) / .6125 (360 × 640),
+ * while the window's top only eases up from 42 % of the viewport. The camera holds M0's framing
+ * through 1a's hold-in, so the printer (centre at frame fy .684, base .796) sank under the band:
+ * the art pass's MAJOR at 390 V 0.75–1.25 (centre at visible-hole fy 1.28 / 1.14 / 1.11, measured
+ * on c293fb9 with the hole from the DOM: the window top to the band's top).
+ *
+ * So the lens gets a principal-point lift of `L` FRAME heights (content UP) on the move's own
+ * span: smoothstep up over 1a's hold-in (V 0.60 → 0.75: the pose is still, so only the frame
+ * slides, at most 1.95 frame heights per V, 1.95 × the page's scroll), a slow linear creep `base → peak` across the dive's
+ * first half (V 0.75 → 1.50, matching the visible hole's growth so the centre keeps its fy), then
+ * smoothstep back to 0 by V 2.35, before M1's hold (V 2.45). The printer's frame fy falls
+ * monotonically across the whole move (the lift's unwinding is slower than the dive's own rise):
+ * .667 / .472 / .435 / .413 / .361 / .169 / −.139 at V 0.60 / 0.75 / 1.0 / 1.25 / 1.5 / 2.0 / 2.5,
+ * one 0.01 V step in 190 reversing by 0.0001 ($SCR/out/cam6/lab/m01mono.mjs), so it never bobs.
+ * Vertical FOV is fixed on portrait, so one profile in frame heights serves
+ * every phone; the DOM's hole fractions differ by < .02, which the margins absorb.
+ *
+ * Like `NAV_LIFT_2A` it rotates nothing and moves no `pos`: the §3.0 audit, the eye-line floor
+ * and the M0 / M1 holds cannot see it. Desktop (h ≤ w) and the reduced ladder (no
+ * `mobileHero → mobile` span) are untouched.
+ */
+export interface BandLift { readonly chapter: ChapterId; readonly v: readonly [number, number, number, number]; readonly base: number; readonly peak: number }
+export const BAND_LIFT_1A: BandLift = { chapter: '1a', v: [0.60, 0.75, 1.50, 2.35], base: 0.195, peak: 0.232 };
+
+/** `BAND_LIFT_1A`'s lift at V on a w × h viewport, in FRAME heights (+ = content up). */
+export function bandLift1a(ladder: Parameters<typeof chapterAt>[0], V: number, w: number, h: number, lift: BandLift = BAND_LIFT_1A): number {
+  if (!(w > 0 && h > 0) || h <= w || lift.peak === 0) return 0;
+  const ch = chapterAt(ladder, V);
+  if (ch.id !== lift.chapter || ch.cut) return 0;
+  if (!ch.window.some((s) => s.from === 'mobileHero' && s.to === 'mobile')) return 0;
+  const [a, b, c, d] = lift.v;
+  if (!(V > a && V < d)) return 0;
+  const level = lift.base + (lift.peak - lift.base) * clamp01((V - b) / (c - b));
+  return level * smooth01((V - a) / (b - a)) * smooth01((d - V) / (d - c));
+}
+
+/**
  * The lens the rig writes at V on a w × h viewport — pure, so the tests and `tools/solve.mjs`
  * grade what is drawn: on a hold (or a cut) the key's own `aspectLens`; across a move each end
  * key's lens lerped on the SAME remapped t `shadowBoxAt` uses, so a 16:9 viewport never sees the
  * aim offset jump at a chapter boundary; plus `NAV_LIFT_2A` on 2a's nav span (frame-height shift
- * `−dfy × holeH / h`, the conversion `aspectLens` uses).
+ * `−dfy × holeH / h`, the conversion `aspectLens` uses); plus `BAND_LIFT_1A` on portrait 1a.
  */
 export function lensOnLadder(ladder: Parameters<typeof chapterAt>[0], V: number, w: number, h: number): AspectLens {
   const ch = chapterAt(ladder, V);
@@ -449,6 +488,7 @@ export function lensOnLadder(ladder: Parameters<typeof chapterAt>[0], V: number,
     const nav = holeFracY('nav', w, h);
     if (nav && nav.height > 0) lens.shiftY -= lift * nav.height;
   }
+  lens.shiftY += bandLift1a(ladder, V, w, h);
   return lens;
 }
 
