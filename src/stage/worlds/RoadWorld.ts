@@ -34,9 +34,10 @@ import {
   type OrthoFit,
 } from '@/stage/camera/light';
 import {
-  BITE, GRAIN, attachInkTextures, createInkPaperMaterial, createMats, setStippleEnabled, syncSun,
+  BITE, GRAIN, attachInkTextures, createMats, setStippleEnabled, syncSun,
 } from '@/stage/materials/InkPaperMaterial';
 import { setLineResolution } from '@/stage/materials/EdgeLines';
+import { createGroundMaterial } from '@/stage/materials/GroundMaterial';
 import { CANVAS_FONT_TUPLES, ensureCanvasFonts } from '@/stage/textures/canvasText';
 import { createPrinterKit } from '@/stage/kit/printer';
 import { createTapeKit, printFrontAt } from '@/stage/kit/tape';
@@ -111,60 +112,9 @@ export function lodFor(distance: number): 0 | 1 | 2 {
 export const DOLLY = { back: 1.25, minY: 1.4, az0: 6 } as const;
 
 // ---------------------------------------------------------------------------
-// the ground: InkPaper plus a dot grid and a far fade
+// the ground: `mat`'s ground variant of InkPaper (GroundMaterial.ts, ERRATA 04:38 (c)) — the dot
+// grid and the fade to `groundFar`, built from the constants above.
 // ---------------------------------------------------------------------------
-
-/**
- * A ground variant of InkPaper. `mat` owns the material; until a ground variant exists there
- * (REQUESTS, `[mat]`), road patches its own unique instance: the grid darkens `lit_lin` before
- * the lighting law runs (so the dots are shaded as ground, terminator and shadow included), and
- * the fade mixes the final linear colour toward `groundFar` by eye distance.
- */
-function createGroundMaterial(): THREE.ShaderMaterial & { setFar(far: number): void } {
-  const m = createInkPaperMaterial({ lit: GROUND_LIT, bite: BITE.ground, grain: GRAIN.paper });
-  const u = {
-    uGridTint: { value: new THREE.Color(GRID.tint) },
-    uGridPitch: { value: GRID.pitch },
-    uGridR: { value: GRID.r },
-    uRdFar: { value: new THREE.Color(GROUND_FAR) },
-    uFade: { value: new THREE.Vector2(FADE.start, FADE.end) },
-  };
-  Object.assign(m.uniforms, u);
-  m.customProgramCacheKey = () => 'rcpt-ground';
-  m.onBeforeCompile = (shader) => {
-    Object.assign(shader.uniforms, u);
-    const decl = 'uniform vec3 uGridTint;\nuniform float uGridPitch;\nuniform float uGridR;\nuniform vec3 uRdFar;\nuniform vec2 uFade;\n';
-    let fs = shader.fragmentShader;
-    const v = fs.indexOf('varying vec3 vWorld;');
-    fs = v >= 0 ? `${fs.slice(0, v)}${decl}${fs.slice(v)}` : `${decl}${fs}`;
-    fs = fs.replace(
-      'vec3 lit_lin = uLit;',
-      `vec3 lit_lin = uLit;
-  {
-    vec2 gq = vWorld.xz / uGridPitch;
-    vec2 gf = (fract(gq + 0.5) - 0.5) * uGridPitch;
-    float gd = length(gf);
-    float gw = max(fwidth(gd), 1e-5);
-    float gdot = 1.0 - smoothstep(uGridR - gw, uGridR + gw, gd);
-    // A dot narrower than about one pixel would shimmer: fade it out instead.
-    gdot *= clamp(uGridR / gw - 0.75, 0.0, 1.0);
-    lit_lin = mix(lit_lin, uGridTint, gdot);
-  }`,
-    );
-    fs = fs.replace(
-      'gl_FragColor = vec4(max(color, 0.0), 1.0);',
-      `color = mix(color, uRdFar, smoothstep(uFade.x, uFade.y, length(vWorld - cameraPosition)));
-  gl_FragColor = vec4(max(color, 0.0), 1.0);`,
-    );
-    shader.fragmentShader = fs;
-  };
-  return Object.assign(m, {
-    setFar(far: number) {
-      const f = groundFade(far);
-      u.uFade.value.set(f.start, f.end);
-    },
-  });
-}
 
 // ---------------------------------------------------------------------------
 // the world
@@ -216,7 +166,7 @@ export function createRoadWorld(opts: RoadWorldOpts = {}): RoadWorld {
   }
 
   // ---- the ground ----------------------------------------------------------------------------
-  const groundMat = createGroundMaterial();
+  const groundMat = createGroundMaterial({ lit: GROUND_LIT, far: GROUND_FAR, grid: GRID });
   made.add(groundMat);
   const ground = new THREE.Mesh(new THREE.PlaneGeometry(GROUND_SIZE, GROUND_SIZE), groundMat);
   ground.name = 'ground';
