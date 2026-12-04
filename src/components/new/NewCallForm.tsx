@@ -3,45 +3,67 @@
 import { useWallet } from "@solana/wallet-adapter-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useMemo, useState, type ReactNode } from "react";
+import { memo, useEffect, useRef, useState, type ReactNode } from "react";
+import { ClientPrinter } from "@/components/call/ClientPrinter";
+import { NumText } from "@/components/call/NumText";
 import type { ReceiptData } from "@/components/receipt/model";
 import { Receipt } from "@/components/receipt/Receipt";
+import { ErrorVoid } from "@/components/ui/ErrorVoid";
 import { useToast } from "@/components/ui/Toast";
 import { useWalletModal } from "@/components/wallet/WalletModal";
+import { DotoNum } from "@/design/DotoNum";
+import { Glyph } from "@/design/glyphs/Glyph";
+import { Hand } from "@/design/Hand";
+import { PaperButton } from "@/design/PaperButton";
+import { StampMark } from "@/design/StampMark";
 import { ApiErr, buildCall, confirmCall, fetchMarkets, type BuildCallResponse } from "@/lib/client/api";
 import { fmtPct, fmtUtcShort, priceDecimals, rewardRisk } from "@/lib/client/format";
 import { humanError, useSignAndSend, type SendStage } from "@/lib/client/tx";
 import { primeApi, useApi, useNow } from "@/lib/client/useApi";
+import { LEDGER_RENT_LAMPORTS } from "@/lib/ledger";
 import { HORIZONS, type Dir, type HorizonKey } from "@/lib/types";
-import { MarketLogo, MarketPicker, POPULAR } from "./MarketPicker";
+import { LogoSquare, MarketPicker, MarketLogo, POPULAR } from "./MarketPicker";
+import { s } from "./styles";
 
 const TP_STEPS = [2, 5, 10, 20];
 const SL_STEPS = [1, 2, 5, 10];
 const NOTE_MAX = 140;
+/** The R:R ruler runs 0 → 4 R; past that the fill just stays full. */
+const RR_MAX = 4;
 
-function Section({ idx, title, hint, children }: { idx: string; title: string; hint?: ReactNode; children: ReactNode }) {
+/** One line of the order pad: a ballpoint numeral ①–⑤, its label and hint, then the field. */
+function Step({ n, title, hint, children }: { n: 1 | 2 | 3 | 4 | 5; title: string; hint?: ReactNode; children: ReactNode }) {
   return (
-    <div className="grid gap-4 border-b border-hair py-7 xl:grid-cols-[180px_1fr] xl:gap-8">
-      <div>
-        <p className="label">
-          <span className="label-idx">{`{${idx}}`}</span>&nbsp;&nbsp;{title}
-        </p>
-        {hint && <p className="mt-2 max-w-[26ch] text-[12.5px] leading-relaxed text-bone-4">{hint}</p>}
+    <section className={s.step} aria-label={title}>
+      <Glyph name={`num-${n}`} size={34} draw drawMs={520} className={s.num} />
+      <div className={s.stepHead}>
+        <p className="label">{title}</p>
+        {hint && <p className={s.hint}>{hint}</p>}
       </div>
-      <div className="min-w-0">{children}</div>
-    </div>
+      <div className={s.stepBody}>{children}</div>
+    </section>
   );
 }
 
-function num(s: string): number | null {
-  const t = s.replace(/,/g, "").trim();
+/** A validation message: the same words as before, in violet ink with a ballpoint cross. */
+function Msg({ children }: { children: ReactNode }) {
+  return (
+    <p className={s.msg} role="alert">
+      <Glyph name="cross" size={13} className={s.msgIco} />
+      <span>{children}</span>
+    </p>
+  );
+}
+
+function num(v: string): number | null {
+  const t = v.replace(/,/g, "").trim();
   if (!t) return null;
   const n = Number(t);
   return Number.isFinite(n) && n > 0 ? n : null;
 }
 
 const STAGE_LABEL: Record<SendStage, string> = {
-  idle: "Stamp it on Solana",
+  idle: "Sign & stamp",
   building: "Building transaction…",
   signing: "Approve in your wallet…",
   sending: "Landing on Solana…",
@@ -52,6 +74,8 @@ const STAGE_LABEL: Record<SendStage, string> = {
 
 /** Calls are also written to the caller's on-chain ledger when the Lean program is configured. */
 const LEDGER_ON = !!process.env.NEXT_PUBLIC_RECEIPTS_PROGRAM_ID;
+/** The ledger's rent, the figure the aside prints: 29,626,560 lamports ≈ 0.0296 SOL. */
+const LEDGER_RENT_SOL = Number(LEDGER_RENT_LAMPORTS) / 1e9;
 
 async function confirmWithRetry(sig: string) {
   let last: unknown;
@@ -66,6 +90,56 @@ async function confirmWithRetry(sig: string) {
   }
   throw last;
 }
+
+/**
+ * The live draft on the right. Its props are primitives, so `memo` re-prints the
+ * receipt only when one of them changes — what the inline `useMemo` did, minus
+ * the React Compiler bail-out it caused (`mark` is read through `.toFixed` later).
+ */
+const DraftReceipt = memo(function DraftReceipt({
+  caller,
+  symbol,
+  dir,
+  mark,
+  tp,
+  sl,
+  horizon,
+  note,
+}: {
+  caller: string | null;
+  symbol: string;
+  dir: Dir;
+  mark: number | null;
+  tp: number | null;
+  sl: number | null;
+  horizon: HorizonKey;
+  note: string;
+}) {
+  const draft: ReceiptData = {
+    id: null,
+    sig: null,
+    caller,
+    market: symbol,
+    dir,
+    entry: mark,
+    entryIsLive: true,
+    tp,
+    sl,
+    horizonSecs: HORIZONS[horizon],
+    note: note.trim() || null,
+    createdAt: null,
+    slot: null,
+    expiresAt: null,
+    status: "draft",
+    exitPrice: null,
+    exitAt: null,
+    returnPct: null,
+    markPrice: mark,
+    takes: 0,
+    takersVolumeUsd: 0,
+  };
+  return <Receipt data={draft} />;
+});
 
 export function NewCallForm() {
   const params = useSearchParams();
@@ -86,6 +160,8 @@ export function NewCallForm() {
   const [stage, setStage] = useState<SendStage>("idle");
   const [pending, setPending] = useState<BuildCallResponse | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  // display only: the slot the call landed in, for the ON RECORD stamp
+  const [landedSlot, setLandedSlot] = useState<number | null>(null);
 
   const market = markets.data?.find((m) => m.symbol.toUpperCase() === symbol);
   const mark = market?.markPrice ?? null;
@@ -93,6 +169,7 @@ export function NewCallForm() {
   const tpN = num(tp);
   const slN = num(sl);
   const up = dir === "long" ? 1 : -1;
+  const callerKey = publicKey?.toBase58() ?? null;
 
   const tpErr =
     tp && tpN == null
@@ -129,38 +206,12 @@ export function NewCallForm() {
   const pctOf = (v: number | null) => (v != null && mark ? ((v - mark) / mark) * 100 : null);
   const rr = rewardRisk(mark, tpN, slN);
 
-  const draft: ReceiptData = useMemo(
-    () => ({
-      id: null,
-      sig: null,
-      caller: publicKey?.toBase58() ?? null,
-      market: symbol,
-      dir,
-      entry: mark,
-      entryIsLive: true,
-      tp: tpN,
-      sl: slN,
-      horizonSecs: HORIZONS[horizon],
-      note: note.trim() || null,
-      createdAt: null,
-      slot: null,
-      expiresAt: null,
-      status: "draft",
-      exitPrice: null,
-      exitAt: null,
-      returnPct: null,
-      markPrice: mark,
-      takes: 0,
-      takersVolumeUsd: 0,
-    }),
-    [publicKey, symbol, dir, mark, tpN, slN, horizon, note],
-  );
-
   async function send(built: BuildCallResponse) {
     try {
       const sigs = await signAndSend(built.txs, setStage);
       setStage("confirming");
       const call = await confirmWithRetry(sigs[sigs.length - 1]);
+      setLandedSlot(call.slot);
       setStage("done");
       primeApi(`call:${call.id}`, { call, caller: null, takes: [], bars: [] });
       router.push(`/c/${call.id}?fresh=1`);
@@ -206,221 +257,295 @@ export function NewCallForm() {
     await send(built);
   }
 
-  return (
-    <div className="grid grid-cols-1 gap-12 lg:grid-cols-12 lg:gap-10">
-      <div className="lg:col-span-7">
-        <div className="border-t border-hair">
-          <Section idx="01" title="Market" hint="Any of Phoenix's perpetual markets: crypto, stocks, commodities, FX.">
-            <MarketPicker
-              markets={markets.data}
-              value={symbol}
-              onChange={(s) => {
-                setSymbol(s.toUpperCase());
-                setTp("");
-                setSl("");
-              }}
-            />
-            <div className="mt-3 flex flex-wrap gap-1.5">
-              {POPULAR.map((s) => {
-                const m = markets.data?.find((x) => x.symbol.toUpperCase() === s);
-                if (markets.data && !m) return null;
-                return (
-                  <button
-                    key={s}
-                    type="button"
-                    className="chip"
-                    aria-pressed={symbol === s}
-                    onClick={() => {
-                      if (symbol !== s) {
-                        setSymbol(s);
-                        setTp("");
-                        setSl("");
-                      }
-                    }}
-                  >
-                    {m && <MarketLogo m={m} size={13} />}
-                    {s}
-                  </button>
-                );
-              })}
-            </div>
-            {closed && (
-              <p className="mt-3 text-[13px] text-short">
-                This market is closed right now (outside trading hours). Pick another, or come back when it opens.
-              </p>
-            )}
-          </Section>
+  // The tear-off bar is sticky at the bottom; its live height goes on <html> as
+  // --rn-tear-h, which new.css turns into scroll padding so keyboard focus is
+  // never left under the bar (WCAG 2.4.11).
+  const tearRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = tearRef.current;
+    if (!el) return;
+    const root = document.documentElement;
+    const ro = new ResizeObserver(() =>
+      root.style.setProperty("--rn-tear-h", `${Math.ceil(el.getBoundingClientRect().height)}px`),
+    );
+    ro.observe(el);
+    return () => {
+      ro.disconnect();
+      root.style.removeProperty("--rn-tear-h");
+    };
+  }, []);
 
-          <Section idx="02" title="Side">
-            <div className="grid grid-cols-2 gap-2">
+  const marketsDown = !!markets.error && !markets.data;
+
+  return (
+    <div className={s.grid}>
+      <div className="min-w-0">
+        <div className={s.pad}>
+          <div className={s.padBind} aria-hidden="true" />
+          <div className={s.padPerf} aria-hidden="true" />
+          <div className={s.padHead}>
+            <span className="label">Order pad · new call</span>
+            <span className="label">Unsigned draft</span>
+          </div>
+
+          <Step n={1} title="Market" hint="Any of Phoenix's perpetual markets: crypto, stocks, commodities, FX.">
+            {marketsDown ? (
+              <ErrorVoid message={`Couldn’t load Phoenix’s markets. ${markets.error!.message}`} onRetry={markets.refresh} />
+            ) : (
+              <>
+                <MarketPicker
+                  markets={markets.data}
+                  value={symbol}
+                  onChange={(sym) => {
+                    setSymbol(sym.toUpperCase());
+                    setTp("");
+                    setSl("");
+                  }}
+                />
+                <div className={s.popular}>
+                  <span className={`label ${s.popularKey}`}>Popular</span>
+                  {POPULAR.map((p) => {
+                    const m = markets.data?.find((x) => x.symbol.toUpperCase() === p);
+                    if (markets.data && !m) return null;
+                    return (
+                      <button
+                        key={p}
+                        type="button"
+                        className="chip"
+                        aria-pressed={symbol === p}
+                        onClick={() => {
+                          if (symbol !== p) {
+                            setSymbol(p);
+                            setTp("");
+                            setSl("");
+                          }
+                        }}
+                      >
+                        {m && <MarketLogo m={m} size={13} />}
+                        {p}
+                      </button>
+                    );
+                  })}
+                </div>
+                {closed && (
+                  <p className={s.msg}>
+                    <Glyph name="clock" size={13} className={s.msgIco} />
+                    <span>
+                      This market is closed right now (outside trading hours). Pick another, or come back when it opens.
+                    </span>
+                  </p>
+                )}
+              </>
+            )}
+          </Step>
+
+          <Step n={2} title="Side">
+            <div className={s.sides}>
               {(["long", "short"] as const).map((d) => {
                 const on = dir === d;
-                const col = d === "long" ? "long" : "short";
                 return (
                   <button
                     key={d}
                     type="button"
                     onClick={() => switchDir(d)}
                     aria-pressed={on}
-                    className={`group relative flex h-[76px] items-center justify-between border px-5 text-left transition-all ${
-                      on
-                        ? col === "long"
-                          ? "border-long bg-long/[0.07]"
-                          : "border-short bg-short/[0.07]"
-                        : "border-hair-2 hover:border-bone-4 hover:bg-ink-2"
-                    }`}
+                    data-dir={d}
+                    className={s.side}
                   >
-                    <span>
-                      <span
-                        className={`block text-[26px] font-light leading-none tracking-[-0.03em] ${
-                          on ? (col === "long" ? "text-long" : "text-short") : "text-bone-2"
-                        }`}
-                      >
-                        {d === "long" ? "Long" : "Short"}
+                    <StampMark
+                      label={d === "long" ? "Long" : "Short"}
+                      tone={on ? d : "void"}
+                      className={s.sideStamp}
+                    />
+                    <span className={s.sideSub}>
+                      <span className={s.sideTri} aria-hidden="true">
+                        {d === "long" ? "▲" : "▼"}
                       </span>
-                      <span className="label mt-1.5 block">{d === "long" ? "Price goes up" : "Price goes down"}</span>
-                    </span>
-                    <span
-                      className={`text-[22px] ${on ? (col === "long" ? "text-long" : "text-short") : "text-bone-4"}`}
-                      aria-hidden="true"
-                    >
-                      {d === "long" ? "▲" : "▼"}
+                      {d === "long" ? "Price goes up" : "Price goes down"}
                     </span>
                   </button>
                 );
               })}
             </div>
-          </Section>
+          </Step>
 
-          <Section
-            idx="03"
+          <Step
+            n={3}
             title="Exits"
             hint="Scored on Phoenix 1-minute mark candles. First touch wins; if both hit in one minute, the stop counts."
           >
-            <div className="grid gap-5 sm:grid-cols-2">
+            <div className={s.exits}>
               {(
                 [
-                  ["tp", "Target", tp, setTp, tpErr, TP_STEPS, "text-long"],
-                  ["sl", "Stop", sl, setSl, slErr, SL_STEPS, "text-short"],
+                  ["tp", "Target", tp, setTp, tpErr, TP_STEPS, "long"],
+                  ["sl", "Stop", sl, setSl, slErr, SL_STEPS, "short"],
                 ] as const
               ).map(([key, label, val, set, error, steps, tone]) => {
                 const p = pctOf(num(val));
                 return (
                   <div key={key}>
-                    <div className="mb-2 flex items-baseline justify-between">
+                    <div className={s.exitHead}>
                       <label htmlFor={`f-${key}`} className="label">
                         {label}
                       </label>
-                      <span className={`font-mono text-[11px] tnum ${p == null ? "text-bone-4" : tone}`}>
-                        {p == null ? "optional" : fmtPct(p)}
-                      </span>
+                      {p == null ? (
+                        <span className={s.optWord}>optional</span>
+                      ) : (
+                        <DotoNum
+                          value={p}
+                          frac={2}
+                          sign="always"
+                          unit="%"
+                          size={11}
+                          burn={false}
+                          tone={error ? "violet" : tone}
+                          label={fmtPct(p)}
+                        />
+                      )}
                     </div>
                     <input
                       id={`f-${key}`}
                       inputMode="decimal"
                       autoComplete="off"
-                      className="field"
+                      className={`field ${s.exitField}`}
                       placeholder={mark ? (mark * (1 + ((key === "tp" ? up : -up) * steps[1]) / 100)).toFixed(dp) : "0.00"}
                       value={val}
                       aria-invalid={!!error}
                       onChange={(e) => set(e.target.value.replace(/[^0-9.,]/g, ""))}
                     />
-                    <div className="mt-2 flex flex-wrap gap-1.5">
-                      {steps.map((s) => (
-                        <button key={s} type="button" className="chip h-6 px-2 text-[9.5px]" onClick={() => setFromPct(key, s)}>
-                          {key === "tp" ? (up > 0 ? "+" : "−") : up > 0 ? "−" : "+"}
-                          {s}%
+                    <div className={s.steps}>
+                      {steps.map((st) => (
+                        <button key={st} type="button" className="chip" onClick={() => setFromPct(key, st)}>
+                          <NumText
+                            text={`${key === "tp" ? (up > 0 ? "+" : "−") : up > 0 ? "−" : "+"}${st}%`}
+                            size={11}
+                          />
                         </button>
                       ))}
                       {val && (
-                        <button type="button" className="chip h-6 px-2 text-[9.5px]" onClick={() => set("")}>
+                        <button type="button" className="chip" onClick={() => set("")}>
                           Clear
                         </button>
                       )}
                     </div>
-                    {error && <p className="mt-2 text-[12.5px] text-short">{error}</p>}
+                    {error && (
+                      <Msg>
+                        <NumText text={error} size={12.5} />
+                      </Msg>
+                    )}
                   </div>
                 );
               })}
             </div>
-            <div className="mt-5 flex items-center gap-4 border-t border-hair pt-4">
+            <div className={s.rr}>
               <span className="label">Reward : risk</span>
-              <span className="font-mono text-[14px] text-bone tnum">{rr != null ? `${rr.toFixed(2)} R` : "—"}</span>
-              {rr != null && (
-                <span className="relative h-[5px] flex-1 bg-ink-4">
-                  <span
-                    className="absolute inset-y-0 left-0 bg-bone-2"
-                    style={{ width: `${Math.min(100, (rr / 4) * 100)}%` }}
-                  />
-                </span>
-              )}
+              <span className={s.rrVal}>
+                <DotoNum value={rr} frac={2} absentWhole={1} size={28} burn={false} label={rr != null ? `${rr.toFixed(2)} R` : undefined} />
+                <span className={s.rrUnit}>R</span>
+              </span>
+              <span className={s.rrScale} aria-hidden="true">
+                <span className={s.rrTrack} />
+                {rr != null && <span className={s.rrFill} style={{ width: `${Math.min(100, (rr / RR_MAX) * 100)}%` }} />}
+                {Array.from({ length: RR_MAX + 1 }, (_, i) => (
+                  <span key={i}>
+                    <span className={s.rrTick} style={{ left: `calc(${(i / RR_MAX) * 100}% - ${i === RR_MAX ? 1 : 0}px)` }} />
+                    <span
+                      className={s.rrLab}
+                      style={{ left: `${(i / RR_MAX) * 100}%`, translate: i === 0 ? "0 0" : i === RR_MAX ? "-100% 0" : undefined }}
+                    >
+                      <NumText text={`${i}R`} size={10} />
+                    </span>
+                  </span>
+                ))}
+              </span>
             </div>
-          </Section>
+          </Step>
 
-          <Section idx="04" title="Horizon" hint="If neither exit is touched, the call closes at the mark when time runs out.">
-            <div className="grid grid-cols-4 gap-2">
+          <Step n={4} title="Horizon" hint="If neither exit is touched, the call closes at the mark when time runs out.">
+            <div className={s.horizons}>
               {(Object.keys(HORIZONS) as HorizonKey[]).map((h) => (
                 <button
                   key={h}
                   type="button"
-                  className={`btn h-12 ${horizon === h ? "!border-bone !bg-bone !text-ink" : ""}`}
+                  className={`chip ${s.inherit}`}
                   aria-pressed={horizon === h}
                   onClick={() => setHorizon(h)}
                 >
-                  {h.toUpperCase()}
+                  <NumText text={h.toUpperCase()} size={20} />
                 </button>
               ))}
             </div>
-            <p className="mt-3 font-mono text-[11px] text-bone-3">
-              Expires ≈ {now ? fmtUtcShort(new Date(now + HORIZONS[horizon] * 1000).toISOString()) : "—"}
+            <p className={s.expires}>
+              {now ? <NumText text={`Expires ≈ ${fmtUtcShort(new Date(now + HORIZONS[horizon] * 1000).toISOString())}`} size={11} /> : "Expires ≈ —"}
             </p>
-          </Section>
+          </Step>
 
-          <Section idx="05" title="Note" hint="Optional. Your thesis, printed on the receipt.">
+          <Step n={5} title="Note" hint="Optional. Your thesis, printed on the receipt.">
             <textarea
               value={note}
               onChange={(e) => setNote(e.target.value)}
+              // Chrome scrolls a focused textarea only as far as its caret line;
+              // bring the whole field clear of the sticky tear-off bar
+              onFocus={(e) => e.currentTarget.scrollIntoView({ block: "nearest" })}
               rows={3}
               maxLength={NOTE_MAX + 20}
               placeholder="Why this trade, in one breath."
-              className="field h-auto resize-none py-3 font-sans text-[15px] leading-relaxed [font-variant-numeric:normal]"
+              className={s.note}
               aria-invalid={!!noteErr}
+              aria-label="Note"
             />
-            <div className="mt-2 flex justify-between font-mono text-[11px]">
-              <span className="text-short">{noteErr}</span>
-              <span className={note.length > NOTE_MAX ? "text-short" : "text-bone-4"}>
-                {note.length}/{NOTE_MAX}
+            <div className={s.noteFoot} data-over={note.length > NOTE_MAX ? "1" : undefined}>
+              <span className={`${s.count} ${s.inherit}`}>
+                <DotoNum value={note.length} frac={0} size={11} burn={false} tone="ink-3" />/
+                <DotoNum value={NOTE_MAX} frac={0} size={11} burn={false} tone="ink-3" />
               </span>
             </div>
-          </Section>
+            {noteErr && (
+              <Msg>
+                <NumText text={noteErr} size={12.5} />
+              </Msg>
+            )}
+          </Step>
         </div>
 
-        <div className="sticky bottom-0 z-20 -mx-4 mt-8 border-t border-hair bg-ink/90 px-4 py-4 backdrop-blur-xl sm:mx-0 sm:border sm:px-5">
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <div className="flex items-center gap-3">
-              {market && <MarketLogo m={market} size={26} />}
-              <div className="leading-tight">
-                <p className="font-mono text-[13px] text-bone">
-                  <span className={dir === "long" ? "text-long" : "text-short"}>{dir === "long" ? "LONG" : "SHORT"}</span>{" "}
-                  {symbol}-PERP · {horizon.toUpperCase()}
+        <div ref={tearRef} className={s.tear}>
+          <div className={s.tearRow}>
+            <div className={s.sum}>
+              {market ? <LogoSquare m={market} /> : null}
+              <div className="min-w-0">
+                <p className={s.sumLine}>
+                  <b data-dir={dir}>{dir === "long" ? "LONG ▲" : "SHORT ▼"}</b> {symbol}-PERP ·{" "}
+                  <NumText text={horizon.toUpperCase()} size={13} />
                 </p>
-                <p className="mt-1 text-[12px] text-bone-4">
-                  {LEDGER_ON
-                    ? "One signature · fee under $0.01 · first call opens your on-chain ledger"
-                    : "One signature · network fee under $0.01 · no funds move"}
+                <p className={s.sumSub}>
+                  <NumText
+                    text={
+                      LEDGER_ON
+                        ? "One signature · fee under $0.01 · first call opens your on-chain ledger"
+                        : "One signature · network fee under $0.01 · no funds move"
+                    }
+                    size={12}
+                  />
                 </p>
               </div>
             </div>
-            <button
-              type="button"
-              onClick={stamp}
-              disabled={!!publicKey && !canSubmit}
-              className="btn btn-lg btn-hi min-w-[270px]"
-            >
-              {publicKey ? STAGE_LABEL[stage] : "Connect wallet to stamp"}
-              {!busy && <span aria-hidden>→</span>}
-              {busy && <span className="animate-blink">▍</span>}
-            </button>
+            {stage === "done" ? (
+              <StampMark
+                label="On record"
+                tone="violet"
+                size="sm"
+                className={s.onRecord}
+                sub={landedSlot != null ? <NumText text={`Slot ${landedSlot}`} size={9} /> : undefined}
+              />
+            ) : (
+              <PaperButton
+                label={publicKey ? STAGE_LABEL[stage] : "Connect wallet to stamp"}
+                icon={busy ? "clock" : publicKey ? "stamp" : "wallet"}
+                scale="app"
+                onClick={stamp}
+                disabled={!!publicKey && !canSubmit}
+              />
+            )}
           </div>
           <AnimatePresence>
             {pending && (
@@ -430,28 +555,32 @@ export function NewCallForm() {
                 exit={{ opacity: 0, height: 0 }}
                 className="overflow-hidden"
               >
-                <div className="mt-4 grid gap-4 border-t border-hair pt-4 sm:grid-cols-[1fr_auto] sm:items-center">
-                  <p className="text-[13px] leading-relaxed text-bone-2">
-                    Your first call also opens your on-chain ledger, the account every call you make is appended to.
-                    It holds <span className="font-mono text-bone">{pending.rentSol.toFixed(4)} SOL</span> of rent,
-                    locked for good: the program has no instruction to close it, which is what keeps your record from
-                    being wiped. Network fee ≈ <span className="font-mono text-bone">{pending.feeSol.toFixed(6)} SOL</span>.
+                <div className={s.rentPanel}>
+                  <p className={s.rentText}>
+                    Your first call also opens your on-chain ledger, the account every call you make is appended to. It
+                    holds{" "}
+                    <b>
+                      <DotoNum value={pending.rentSol} frac={4} size={13} burn={false} label={`${pending.rentSol.toFixed(4)} SOL`} /> SOL
+                    </b>{" "}
+                    of rent, locked for good: the program has no instruction to close it, which is what keeps your record
+                    from being wiped. Network fee ≈{" "}
+                    <b>
+                      <DotoNum value={pending.feeSol} frac={6} size={13} burn={false} label={`${pending.feeSol.toFixed(6)} SOL`} /> SOL
+                    </b>
+                    .
                   </p>
-                  <div className="flex gap-2">
-                    <button type="button" className="btn" onClick={() => setPending(null)}>
-                      Cancel
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-hi whitespace-nowrap"
+                  <div className={s.rentBtns}>
+                    <PaperButton label="Cancel" variant="ghost" icon="close" scale="app" onClick={() => setPending(null)} />
+                    <PaperButton
+                      label="Open ledger & stamp"
+                      icon="stamp"
+                      scale="app"
                       onClick={() => {
                         const b = pending;
                         setPending(null);
                         void send(b);
                       }}
-                    >
-                      Open ledger &amp; stamp →
-                    </button>
+                    />
                   </div>
                 </div>
               </motion.div>
@@ -461,29 +590,50 @@ export function NewCallForm() {
                 initial={{ opacity: 0, height: 0 }}
                 animate={{ opacity: 1, height: "auto" }}
                 exit={{ opacity: 0, height: 0 }}
-                className="mt-3 text-[13px] text-short"
+                className={s.err}
                 role="alert"
               >
-                {err}
+                <Glyph name="cross" size={14} className={s.msgIco} />
+                <span>{err}</span>
               </motion.p>
             )}
           </AnimatePresence>
         </div>
       </div>
 
-      <aside className="lg:col-span-5">
-        <div className="lg:sticky lg:top-[84px]">
-          <div className="mb-4 flex items-center justify-between">
+      <aside className="min-w-0">
+        <div className={s.asideCol}>
+          <div className={s.asideHead}>
             <span className="label">
               <span className="label-idx">{"{ }"}</span>&nbsp;&nbsp;Live preview
             </span>
             <span className="label">Entry locks on confirm</span>
           </div>
-          <div className="flex justify-center rounded-none border border-hair bg-ink-2/60 px-4 py-10 [background-image:radial-gradient(var(--color-hair)_1px,transparent_1px)] [background-size:18px_18px]">
-            <div className="paper-shadow">
-              <Receipt data={draft} />
+          {LEDGER_ON && (
+            <div className={s.rent}>
+              <Glyph name="asterisk" size={16} className={s.rentIco} />
+              <Hand voice="caller">first call opens your ledger:</Hand>
+              <p className={s.rentFig}>
+                <span className="whitespace-nowrap">
+                  ≈ <DotoNum value={LEDGER_RENT_SOL} frac={4} size={18} burn={false} tone="violet" label={`${LEDGER_RENT_SOL.toFixed(4)} SOL`} />{" "}
+                  SOL rent,
+                </span>{" "}
+                <span className="whitespace-nowrap">locked for good</span>
+              </p>
             </div>
-          </div>
+          )}
+          <ClientPrinter printKey="draft" duration={1.6}>
+            <DraftReceipt
+              caller={callerKey}
+              symbol={symbol}
+              dir={dir}
+              mark={mark}
+              tp={tpN}
+              sl={slN}
+              horizon={horizon}
+              note={note}
+            />
+          </ClientPrinter>
         </div>
       </aside>
     </div>

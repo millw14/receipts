@@ -3,12 +3,20 @@
 import { useWallet } from "@solana/wallet-adapter-react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useToast } from "@/components/ui/Toast";
+import { useNavClick } from "@/components/ui/useNavClick";
 import { useWalletModal } from "@/components/wallet/WalletModal";
+import { DotoNum } from "@/design/DotoNum";
+import { Glyph } from "@/design/glyphs/Glyph";
+import { PaperButton } from "@/design/PaperButton";
+import { PaperLink } from "@/design/PaperLink";
+import { StampMark } from "@/design/StampMark";
 import { buildTake, confirmTake, quoteTake } from "@/lib/client/api";
-import { fmtPct, fmtPrice, fmtUsd, marketLabel, shortAddr } from "@/lib/client/format";
+import { fmtUsd, marketLabel, shortAddr } from "@/lib/client/format";
 import { phoenixMarket, solscanTx } from "@/lib/client/links";
 import { humanError, useSignAndSend, type SendStage } from "@/lib/client/tx";
 import type { BuildTakeRequest, BuildTakeResponse, CallView, MarketView, TakeQuote } from "@/lib/types";
+import { NumText, Price, Usd } from "./NumText";
+import { s } from "./styles";
 
 const PRESETS = [10, 25, 50, 100];
 
@@ -92,16 +100,32 @@ async function rebuildPast(args: BuildTakeRequest, done: Set<Step>): Promise<Bui
   );
 }
 
-function Line({ k, v, sub }: { k: string; v: ReactNode; sub?: ReactNode }) {
+/** One line of the dashed summary: key, dotted leader, value. */
+function Line({ k, v, sub, mark }: { k: string; v: ReactNode; sub?: ReactNode; mark?: "builder" }) {
   return (
-    <div className="flex items-baseline justify-between gap-4 py-2">
-      <span className="text-[13px] text-bone-3">{k}</span>
-      <span className="text-right font-mono text-[12.5px] text-bone tnum">
-        {v}
-        {sub && <span className="ml-2 text-bone-4">{sub}</span>}
-      </span>
+    <div className={s.sumRow}>
+      <dt className={s.sumKey} data-key={mark}>
+        {k}
+      </dt>
+      <span className="r-lead" aria-hidden="true" />
+      <dd className={s.sumVal}>
+        <span className={s.sumMain}>{v}</span>
+        {sub && <span className={s.sumSub}>{sub}</span>}
+      </dd>
     </div>
   );
+}
+
+/** The leverage ruler's labelled ticks, derived from the market's max leverage. */
+function majorTicks(maxLev: number): number[] {
+  if (maxLev <= 1) return [1];
+  const step = maxLev <= 6 ? 1 : maxLev <= 12 ? 2 : maxLev <= 30 ? 5 : 10;
+  const out = [1];
+  for (let v = step; v < maxLev; v += step) {
+    if (v > 1 && maxLev - v >= step * 0.5) out.push(v);
+  }
+  out.push(maxLev);
+  return out;
 }
 
 export function TakePanel({
@@ -117,6 +141,7 @@ export function TakePanel({
   const { open: openWallet } = useWalletModal();
   const toast = useToast();
   const signAndSend = useSignAndSend();
+  const toCaller = useNavClick(`/u/${call.caller}`);
   const maxLev = Math.max(1, Math.min(market?.maxLeverage ?? 10, 25));
   const [margin, setMargin] = useState("25");
   const [lev, setLev] = useState(Math.min(3, maxLev));
@@ -214,177 +239,287 @@ export function TakePanel({
     }
   }
 
+  const ticketNo = call.id.slice(0, 4).toUpperCase();
+
   if (settled) {
     return (
-      <div className="border border-hair p-5">
-        <p className="label">
-          <span className="label-idx">{"{ }"}</span>&nbsp;&nbsp;Copy this call
-        </p>
-        <p className="mt-3 text-[15px] text-bone-3">
-          This call is settled, so it can&apos;t be copied any more. Follow{" "}
-          <a href={`/u/${call.caller}`} className="text-bone underline-offset-4 hover:underline">
-            {shortAddr(call.caller)}
-          </a>{" "}
-          for the next one.
-        </p>
+      <div className={s.ticketWrap}>
+        <div className={s.ticket} data-closed="1">
+          <div className={s.ticketHead}>
+            <span className={s.ticketTitle}>Copy order · ticket {ticketNo}</span>
+            <span className="label">Closed</span>
+          </div>
+          <div className="perf" />
+          <p className="px-5 pb-5 pt-4 text-[15px] leading-[22px] text-r-ink-2">
+            This call is settled, so it can&apos;t be copied any more. Follow{" "}
+            <PaperLink href={`/u/${call.caller}`} onClick={toCaller}>
+              {shortAddr(call.caller)}
+            </PaperLink>{" "}
+            for the next one.
+          </p>
+        </div>
       </div>
     );
   }
 
   const liqPct = shown.estLiquidation != null && shown.estEntry ? ((shown.estLiquidation - shown.estEntry) / shown.estEntry) * 100 : null;
+  const pos = (v: number) => (maxLev > 1 ? ((v - 1) / (maxLev - 1)) * 100 : 0);
+  const majors = majorTicks(maxLev);
+  const long = call.dir === "long";
+
+  // The wallet prompts this copy will take, from the quote: setup first (when needed), then the order.
+  const steps: { key: Step; label: string }[] = [];
+  if (q?.needsOnboarding) steps.push({ key: "onboard", label: "Approve account setup" });
+  else if (q?.needsDeposit) steps.push({ key: "deposit", label: "Approve USDC deposit" });
+  steps.push({ key: "trade", label: "Approve the order" });
+
+  const bps = q?.builderFeeBps ?? 0;
+  const stubText = !q
+    ? "Quoting the builder fee…"
+    : q.builderIsCaller
+      ? `Caller earns ${bps} bps on this copy`
+      : q.builder
+        ? `Builder fee ${bps} bps on this copy`
+        : "No builder fee on this copy";
 
   return (
-    <div className="xframe border border-hair-2 bg-ink-2/60">
-      <span className="xm xm-tl" />
-      <span className="xm xm-tr" />
-      <span className="xm xm-bl" />
-      <span className="xm xm-br" />
-      <div className="flex items-center justify-between border-b border-hair px-5 py-3.5">
-        <p className="label">
-          <span className="label-idx">{"{ }"}</span>&nbsp;&nbsp;Copy this call
-        </p>
-        <a href={phoenixMarket(call.market)} target="_blank" rel="noreferrer" className="label hover:text-bone">
-          On Phoenix ↗
-        </a>
-      </div>
+    <div className={s.ticketWrap}>
+      <div className={s.underply} aria-hidden="true" />
+      <div className={s.ticket}>
+        <div className={s.ticketHead}>
+          <span className={s.ticketTitle}>Copy order · ticket {ticketNo}</span>
+          <PaperLink href={phoenixMarket(call.market)} external>
+            On Phoenix
+          </PaperLink>
+        </div>
+        <div className="perf" />
 
-      <div className="space-y-6 p-5">
-        <div>
-          <div className="mb-2 flex items-baseline justify-between">
-            <label htmlFor="take-margin" className="label">
-              Margin · USDC
-            </label>
-            <span className="font-mono text-[11px] text-bone-4">isolated</span>
+        <div className={s.ticketBody}>
+          <div className={s.ticketGrid}>
+            {/* the order: margin and leverage */}
+            <div className="grid content-start gap-7">
+              <div>
+                <div className="mb-2 flex items-baseline justify-between">
+                  <label htmlFor="take-margin" className="label">
+                    Margin · USDC
+                  </label>
+                  <span className="label">isolated</span>
+                </div>
+                <div className={s.moneyField}>
+                  <span className={s.dollar}>$</span>
+                  <input
+                    id="take-margin"
+                    inputMode="decimal"
+                    className="field"
+                    value={margin}
+                    aria-invalid={!valid}
+                    onChange={(e) => setMargin(e.target.value.replace(/[^0-9.]/g, ""))}
+                  />
+                </div>
+                <div className={s.stubs}>
+                  {PRESETS.map((p) => (
+                    <button
+                      key={p}
+                      type="button"
+                      className="chip"
+                      aria-pressed={marginN === p}
+                      onClick={() => setMargin(String(p))}
+                    >
+                      <NumText text={`$${p}`} size={11} />
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <div className="flex items-end justify-between">
+                  <label htmlFor="take-lev" className="label">
+                    Leverage
+                  </label>
+                  <span className="flex items-baseline gap-3">
+                    <span className="label">
+                      <NumText text={`${maxLev}× max`} size={11} />
+                    </span>
+                    <DotoNum value={lev} frac={0} unit="×" size={40} tone="violet" className={s.levBig} />
+                  </span>
+                </div>
+                <div className={s.ruler} style={{ ["--tick" as string]: `${maxLev > 1 ? 100 / (maxLev - 1) : 100}%` }}>
+                  <div className={s.rulerTrack} aria-hidden="true" />
+                  <div className={s.rulerFill} style={{ width: `${pos(lev)}%` }} aria-hidden="true" />
+                  {majors.map((m) => (
+                    <span key={`t${m}`} className={s.rulerMajor} style={{ left: `${pos(m)}%` }} aria-hidden="true" />
+                  ))}
+                  {majors.map((m, i) => (
+                    <span
+                      key={`l${m}`}
+                      className={s.rulerLab}
+                      data-edge={i === 0 ? "start" : i === majors.length - 1 ? "end" : undefined}
+                      style={{ left: `${pos(m)}%` }}
+                      aria-hidden="true"
+                    >
+                      <DotoNum value={m} frac={0} unit="×" size={18} tone={m === lev ? "violet" : "ink-3"} burn={false} />
+                    </span>
+                  ))}
+                  <span className={s.rulerThumb} style={{ left: `${pos(lev)}%` }} aria-hidden="true" />
+                  <input
+                    id="take-lev"
+                    type="range"
+                    min={1}
+                    max={maxLev}
+                    step={1}
+                    value={lev}
+                    onChange={(e) => setLev(Number(e.target.value))}
+                    className={s.rulerInput}
+                  />
+                  <span className={s.rulerFocus} aria-hidden="true" />
+                </div>
+              </div>
+            </div>
+
+            {/* the dashed summary */}
+            <dl className={s.summary}>
+              <Line
+                k="Position"
+                v={
+                  <>
+                    <span className={long ? "text-r-long" : "text-r-short"}>{long ? "LONG ▲" : "SHORT ▼"}</span>{" "}
+                    <Usd v={shown.notionalUsd} size={13} />
+                  </>
+                }
+                sub={
+                  q?.quantity != null ? (
+                    <NumText text={`${q.quantity.toLocaleString("en-US", { maximumFractionDigits: 6 })} ${call.market}`} size={11} />
+                  ) : shown.estEntry ? (
+                    <NumText
+                      text={`≈ ${(shown.notionalUsd / shown.estEntry).toLocaleString("en-US", { maximumFractionDigits: 4 })} ${call.market}`}
+                      size={11}
+                    />
+                  ) : undefined
+                }
+              />
+              <Line k="Est. entry" v={<Price v={shown.estEntry} size={13} burn={false} />} sub={q ? "quoted" : "≈ mark"} />
+              <Line
+                k="Liquidation"
+                v={shown.estLiquidation != null ? <>≈ <Price v={shown.estLiquidation} size={13} burn={false} /></> : "—"}
+                sub={
+                  liqPct != null ? (
+                    <DotoNum value={liqPct} frac={1} sign="always" unit="%" size={11} tone="ink-3" burn={false} />
+                  ) : undefined
+                }
+              />
+              <Line
+                k="Target / stop"
+                v={
+                  <>
+                    <Price v={call.tp} size={13} burn={false} /> / <Price v={call.sl} size={13} burn={false} />
+                  </>
+                }
+                sub="attached"
+              />
+              {q && q.phoenixFeeUsd != null && q.builderFeeUsd != null ? (
+                <>
+                  <Line k="Phoenix fee" v={<Usd v={q.phoenixFeeUsd} size={13} />} sub="taker" />
+                  <Line
+                    k="Builder fee"
+                    mark="builder"
+                    v={<Usd v={q.builderFeeUsd} size={13} />}
+                    sub={<NumText text={`${q.builderFeeBps ?? 0} bps${q.builderIsCaller ? " · to the caller" : ""}`} size={11} />}
+                  />
+                </>
+              ) : (
+                <>
+                  <Line k="Fees" v={<Usd v={shown.feesUsd} size={13} />} sub={q ? "taker" : "≈ estimate"} />
+                  <Line k="Builder fee" mark="builder" v="—" sub="on the quote" />
+                </>
+              )}
+            </dl>
           </div>
-          <div className="flex gap-2">
-            <div className="relative flex-1">
-              <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 font-mono text-[14px] text-bone-4">$</span>
-              <input
-                id="take-margin"
-                inputMode="decimal"
-                className="field pl-7"
-                value={margin}
-                aria-invalid={!valid}
-                onChange={(e) => setMargin(e.target.value.replace(/[^0-9.]/g, ""))}
+
+          {q?.needsOnboarding ? (
+            <p className={s.notice}>
+              <Glyph name="asterisk" size={14} className={s.noticeIco} />
+              <span>
+                <NumText
+                  text={`First time on Phoenix: one approval creates your trader account${
+                    q.setupSol ? ` (≈ ${q.setupSol.toFixed(4)} SOL one-time)` : ""
+                  }${q.needsDeposit ? ` and moves ${fmtUsd(q.depositUsd ?? marginN)} USDC into it as margin` : ""}, then you approve the order.`}
+                  size={13}
+                />
+              </span>
+            </p>
+          ) : q?.needsDeposit ? (
+            <p className={s.notice}>
+              <Glyph name="asterisk" size={14} className={s.noticeIco} />
+              <span>
+                <NumText
+                  text={`Your Phoenix account is short on collateral: one approval moves ${fmtUsd(
+                    q.depositUsd ?? marginN,
+                  )} USDC into it from your wallet, then you approve the order.`}
+                  size={13}
+                />
+              </span>
+            </p>
+          ) : null}
+
+          {publicKey && steps.length > 1 && (
+            <ol className={s.setup} aria-label="Wallet approvals">
+              {steps.map((st, i) => {
+                const ticked = stage === "done" || (busy && prompt.n > i + 1);
+                return (
+                  <li key={st.key} className={s.setupBox}>
+                    <Glyph name={`num-${i + 1}` as "num-1"} size={20} className={s.setupIco} />
+                    <span>{st.label}</span>
+                    {ticked ? <Glyph name="tick" size={18} draw drawMs={420} className={s.setupIco} /> : <span />}
+                  </li>
+                );
+              })}
+            </ol>
+          )}
+
+          {quoteErr && (
+            <p className={s.notice} data-tone="warn" role="alert">
+              <Glyph name="cross" size={14} className={s.noticeIco} />
+              <span>{quoteErr}</span>
+            </p>
+          )}
+          {closed && (
+            <p className={s.notice} data-tone="warn">
+              <Glyph name="clock" size={14} className={s.noticeIco} />
+              <span>This market is closed right now, so orders can&apos;t be placed.</span>
+            </p>
+          )}
+
+          {done ? (
+            <div className={s.cta}>
+              <StampMark label="Copied" tone="violet" size="sm" seed={done} className={s.ctaStamp} />
+              <PaperButton label="View transaction" variant="secondary" scale="app" href={solscanTx(done)} external />
+              <PaperButton label="Manage on Phoenix" scale="app" href={phoenixMarket(call.market)} external />
+            </div>
+          ) : (
+            <div className={s.cta}>
+              <PaperButton
+                label={publicKey ? stageLabel(stage, step, prompt) : "Connect wallet to copy"}
+                icon={!publicKey ? "wallet" : busy ? "clock" : "copy"}
+                scale="app"
+                onClick={copy}
+                disabled={!!publicKey && (!valid || busy || closed)}
               />
             </div>
-            {PRESETS.map((p) => (
-              <button
-                key={p}
-                type="button"
-                className={`btn hidden h-12 px-3 sm:inline-flex ${marginN === p ? "!border-bone !bg-bone !text-ink" : ""}`}
-                onClick={() => setMargin(String(p))}
-              >
-                ${p}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        <div>
-          <div className="mb-3 flex items-baseline justify-between">
-            <label htmlFor="take-lev" className="label">
-              Leverage
-            </label>
-            <span className="font-mono text-[20px] font-light leading-none text-bone tnum">{lev}×</span>
-          </div>
-          <input
-            id="take-lev"
-            type="range"
-            min={1}
-            max={maxLev}
-            step={1}
-            value={lev}
-            onChange={(e) => setLev(Number(e.target.value))}
-            className="w-full accent-[var(--color-hi)]"
-            style={{ accentColor: "var(--color-hi)" }}
-          />
-          <div className="mt-1 flex justify-between font-mono text-[10px] text-bone-4">
-            <span>1×</span>
-            <span>{maxLev}× max</span>
-          </div>
-        </div>
-
-        <div className="divide-y divide-hair border-y border-hair">
-          <Line
-            k="Position"
-            v={
-              <>
-                <span className={call.dir === "long" ? "text-long" : "text-short"}>{call.dir === "long" ? "LONG ▲" : "SHORT ▼"}</span>{" "}
-                {fmtUsd(shown.notionalUsd)}
-              </>
-            }
-            sub={
-              q?.quantity != null
-                ? `${q.quantity.toLocaleString("en-US", { maximumFractionDigits: 6 })} ${call.market}`
-                : shown.estEntry
-                  ? `≈ ${(shown.notionalUsd / shown.estEntry).toLocaleString("en-US", { maximumFractionDigits: 4 })} ${call.market}`
-                  : undefined
-            }
-          />
-          <Line k="Est. entry" v={fmtPrice(shown.estEntry)} sub={q ? "quoted" : "≈ mark"} />
-          <Line
-            k="Liquidation"
-            v={shown.estLiquidation != null ? `≈ ${fmtPrice(shown.estLiquidation)}` : "—"}
-            sub={liqPct != null ? fmtPct(liqPct, 1) : undefined}
-          />
-          <Line k="Target / stop" v={`${fmtPrice(call.tp)} / ${fmtPrice(call.sl)}`} sub="attached" />
-          {q && q.phoenixFeeUsd != null && q.builderFeeUsd != null ? (
-            <>
-              <Line k="Phoenix fee" v={fmtUsd(q.phoenixFeeUsd)} sub="taker" />
-              <Line
-                k="Builder fee"
-                v={fmtUsd(q.builderFeeUsd)}
-                sub={`${q.builderFeeBps ?? 0} bps${q.builderIsCaller ? " · to the caller" : ""}`}
-              />
-            </>
-          ) : (
-            <Line k="Fees" v={fmtUsd(shown.feesUsd)} sub={q ? "taker" : "≈ estimate"} />
           )}
+
+          <p className={s.small}>
+            Leverage multiplies losses as well as gains. Orders go straight from your wallet to Phoenix; Receipts never
+            holds funds. Phoenix isn&apos;t available to persons in the US or other restricted regions.
+          </p>
         </div>
 
-        {q?.needsOnboarding ? (
-          <p className="border-l-2 border-hi pl-3 text-[12.5px] leading-relaxed text-bone-2">
-            First time on Phoenix: one approval creates your trader account
-            {q.setupSol ? ` (≈ ${q.setupSol.toFixed(4)} SOL one-time)` : ""}
-            {q.needsDeposit ? ` and moves ${fmtUsd(q.depositUsd ?? marginN)} USDC into it as margin` : ""}, then you
-            approve the order.
-          </p>
-        ) : q?.needsDeposit ? (
-          <p className="border-l-2 border-hi pl-3 text-[12.5px] leading-relaxed text-bone-2">
-            Your Phoenix account is short on collateral: one approval moves {fmtUsd(q.depositUsd ?? marginN)} USDC into it
-            from your wallet, then you approve the order.
-          </p>
-        ) : null}
-        {quoteErr && <p className="text-[12.5px] text-short">{quoteErr}</p>}
-        {closed && <p className="text-[12.5px] text-short">This market is closed right now, so orders can&apos;t be placed.</p>}
-
-        {done ? (
-          <div className="flex flex-col gap-2 sm:flex-row">
-            <a className="btn btn-lg flex-1" href={solscanTx(done)} target="_blank" rel="noreferrer">
-              View transaction ↗
-            </a>
-            <a className="btn btn-lg btn-hi flex-1" href={phoenixMarket(call.market)} target="_blank" rel="noreferrer">
-              Manage on Phoenix ↗
-            </a>
-          </div>
-        ) : (
-          <button
-            type="button"
-            className="btn btn-lg btn-hi w-full"
-            onClick={copy}
-            disabled={!!publicKey && (!valid || busy || closed)}
-          >
-            {publicKey ? stageLabel(stage, step, prompt) : "Connect wallet to copy"}
-            {!busy && <span aria-hidden>→</span>}
-            {busy && <span className="animate-blink">▍</span>}
-          </button>
-        )}
-
-        <p className="text-[11.5px] leading-relaxed text-bone-4">
-          Leverage multiplies losses as well as gains. Orders go straight from your wallet to Phoenix; Receipts never
-          holds funds. Phoenix isn&apos;t available to persons in the US or other restricted regions.
-        </p>
+        <div className="perf" />
+        <div className={s.stub}>
+          <span className={s.stubText}>
+            <Glyph name="stamp" size={14} className={s.stubIco} />
+            <NumText text={stubText} size={11} />
+          </span>
+        </div>
       </div>
     </div>
   );

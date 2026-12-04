@@ -2,26 +2,54 @@
 
 import { useWallet } from "@solana/wallet-adapter-react";
 import Link from "next/link";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
+import { NumText } from "@/components/call/NumText";
 import { CallCard } from "@/components/feed/CallCard";
+import { ClientPrinter } from "@/components/call/ClientPrinter";
+import { EmptyReceipt } from "@/components/ui/EmptyReceipt";
+import { ErrorVoid } from "@/components/ui/ErrorVoid";
 import { Glyph } from "@/components/ui/Glyph";
+import { LoadingSlot } from "@/components/ui/LoadingSlot";
 import { SectionHead } from "@/components/ui/SectionHead";
+import { DotoNum } from "@/design/DotoNum";
+import { PaperButton } from "@/design/PaperButton";
+import { PaperLink } from "@/design/PaperLink";
+import { StampMark } from "@/design/StampMark";
 import { fetchCaller, repairWallet, verifyWallet, type CallerDetail } from "@/lib/client/api";
-import { fmtInt, fmtPct, fmtUsd, shortAddr, signClass } from "@/lib/client/format";
+import { fmtInt, fmtPct, fmtUsd, shortAddr } from "@/lib/client/format";
 import { solscanAccount } from "@/lib/client/links";
 import { useApi, useNow } from "@/lib/client/useApi";
 import type { VerifyResponse } from "@/lib/types";
 import { EarnCard } from "./EarnCard";
 import { ReturnsChart } from "./ReturnsChart";
 import { Statement } from "./Statement";
+import { s } from "./styles";
 
-function Big({ k, v, sub, tone = "" }: { k: string; v: string; sub?: string; tone?: string }) {
+const STAT_PX = 44;
+const pctTone = (v: number | null | undefined) => (v == null || v === 0 ? "ink" : v > 0 ? "long" : "short");
+
+/** One cell of the 3 × 2 grid: a Martian 11 label over a DotoNum 44 (36 below 1240 px). */
+function Stat({ k, sub, children }: { k: string; sub?: ReactNode; children: ReactNode }) {
   return (
-    <div className="border-b border-l border-hair p-5">
-      <p className="label">{k}</p>
-      <p className={`mt-3 text-[40px] font-light leading-none tracking-[-0.04em] ${tone || "text-bone"}`}>{v}</p>
-      {sub && <p className="mt-2 font-mono text-[11px] text-bone-4">{sub}</p>}
+    <div className={s.stat}>
+      <dt className="label">{k}</dt>
+      <dd className={s.statVal}>{children}</dd>
+      <dd className={s.statSub}>{sub ?? " "}</dd>
     </div>
+  );
+}
+
+/** `fmtUsd(v, true)` (`$700.00`, `$1.2K`) with its numeral through DotoNum. */
+function Money({ v }: { v: number | null }) {
+  if (v == null) return <DotoNum value={null} frac={2} size={STAT_PX} />;
+  const m = /^\$([\d,]+(?:\.\d+)?)([A-Z]?)$/.exec(fmtUsd(v, true));
+  if (!m) return <NumText text={fmtUsd(v, true)} size={STAT_PX} />;
+  return (
+    <>
+      <span className={s.affix}>$</span>
+      <DotoNum value={m[1]} size={STAT_PX} />
+      {m[2] && <span className={s.affix}>{m[2]}</span>}
+    </>
   );
 }
 
@@ -50,35 +78,76 @@ function VerifyBadge({ wallet, onRepaired }: { wallet: string; onRepaired?: () =
     }
   };
   const r = state.res;
-  const off = r ? r.missing.length + r.extra.length + r.mismatched.length : 0;
+  // before the first scan the tally is not checked yet, not unavailable
+  const n = (v: number | undefined) => (
+    <DotoNum value={v ?? null} absentWhole={2} size={12} label={v == null ? "not verified yet" : undefined} />
+  );
   return (
-    <div className="space-y-2">
-      <div className="flex flex-wrap items-center gap-3">
-        <button className="btn btn-sm" onClick={run} disabled={!!state.busy}>
-          {state.busy === "verify" ? "Scanning the chain…" : r ? "Re-verify" : "Verify from chain"}
-        </button>
-        {r && (
-          <span className={`font-mono text-[12px] ${r.match ? "text-long" : "text-short"}`}>
-            {r.match ? "✓" : "✕"} {fmtInt(r.onChain)} receipts on-chain · {fmtInt(r.indexed)} indexed
-            {r.match ? " · nothing hidden" : ` · ${fmtInt(off)} don’t line up`}
-          </span>
-        )}
+    <div className={s.verify}>
+      <div className={s.verifyRow}>
+        <PaperButton
+          label={state.busy === "verify" ? "Scanning the chain…" : r ? "Re-verify" : "Verify from chain"}
+          icon={state.busy === "verify" ? "clock" : "search"}
+          scale="app"
+          onClick={run}
+          disabled={!!state.busy}
+        />
         {r && r.missing.length > 0 && (
-          <button className="btn btn-sm" onClick={repair} disabled={!!state.busy}>
-            {state.busy === "repair" ? "Indexing…" : `Index ${fmtInt(r.missing.length)} missing`}
-          </button>
+          <PaperButton
+            label={state.busy === "repair" ? "Indexing…" : `Index ${fmtInt(r.missing.length)} missing`}
+            icon="download"
+            variant="secondary"
+            scale="app"
+            onClick={repair}
+            disabled={!!state.busy}
+          />
+        )}
+      </div>
+      <div className={s.verifyRow}>
+        <p className={s.printed} aria-live="polite">
+          <span>
+            On chain <b>{n(r?.onChain)}</b>
+          </span>
+          <span>
+            Indexed <b>{n(r?.indexed)}</b>
+          </span>
+          <span>
+            Missing <b>{n(r?.missing.length)}</b>
+          </span>
+          <span>
+            Extra <b>{n(r?.extra.length)}</b>
+          </span>
+          <span>
+            Mismatch <b>{n(r?.mismatched.length)}</b>
+          </span>
+        </p>
+        {r && (
+          <StampMark
+            label={r.match ? "Complete" : "Incomplete"}
+            tone={r.match ? "long" : "short"}
+            size="sm"
+            seed={wallet}
+            className={s.verifyStamp}
+          />
         )}
       </div>
       {r && (
-        <p className="font-mono text-[11px] leading-relaxed text-bone-4">
-          Rebuilt from {fmtInt(r.scanned)} signatures on Solana
-          {r.complete ? ", the wallet’s full history" : ", the most recent ones (older history not scanned)"}.
-          {r.missing.length > 0 && ` ${fmtInt(r.missing.length)} on-chain call(s) aren’t in our index yet.`}
-          {r.extra.length > 0 && ` ${fmtInt(r.extra.length)} indexed call(s) weren’t found in the scan.`}
-          {r.mismatched.length > 0 && ` ${fmtInt(r.mismatched.length)} differ from their on-chain memo.`}
+        <p className={s.scan}>
+          <NumText
+            text={`Rebuilt from ${fmtInt(r.scanned)} signatures on Solana${
+              r.complete ? ", the wallet’s full history" : ", the most recent ones (older history not scanned)"
+            }.${r.missing.length > 0 ? ` ${fmtInt(r.missing.length)} on-chain call(s) aren’t in our index yet.` : ""}${
+              r.extra.length > 0 ? ` ${fmtInt(r.extra.length)} indexed call(s) weren’t found in the scan.` : ""
+            }${r.mismatched.length > 0 ? ` ${fmtInt(r.mismatched.length)} differ from their on-chain memo.` : ""}`}
+            size={11}
+          />
         </p>
       )}
-      {state.err && <p className="font-mono text-[12px] text-short">{state.err}</p>}
+      {state.err && (
+        <p className={s.err} role="alert">
+          {state.err}
+        </p>
+      )}
     </div>
   );
 }
@@ -90,125 +159,186 @@ export function CallerScreen({ wallet }: { wallet: string }) {
   const now = useNow(30_000);
   const [copied, setCopied] = useState(false);
 
-  const s = detail.data?.stats ?? null;
+  const st = detail.data?.stats ?? null;
   const calls = detail.data?.calls ?? [];
+  // The empty statement prints every stat as `—` (DESIGN §8.4); so does the statement still loading.
+  const blank = !st || st.calls === 0;
+
+  const top = (
+    <div className="mb-10 flex items-center justify-between gap-4">
+      <p className="label">
+        <span className="label-idx">{"{U}"}</span>&nbsp;&nbsp;{mine ? "Your scorecard" : "Caller scorecard"}
+      </p>
+      <Link href="/leaderboard" className="label hover:text-bone">
+        Leaderboard →
+      </Link>
+    </div>
+  );
+
+  if (detail.error && !detail.data) {
+    const notFound = /base58|address/i.test(detail.error.message);
+    return (
+      <div className="shell pb-16 pt-8 lg:pt-12">
+        {top}
+        {notFound ? (
+          <ErrorVoid
+            notFound
+            words="No such scorecard"
+            message="That isn’t a Solana wallet address, so there’s no record to print. Check the link, or find a caller on the leaderboard."
+          />
+        ) : (
+          <ErrorVoid message={`Couldn't load this caller: ${detail.error.message}`} onRetry={detail.refresh} />
+        )}
+      </div>
+    );
+  }
 
   return (
-    <div className="shell pb-10 pt-8 lg:pt-12">
-      <div className="mb-10 flex items-center justify-between gap-4">
-        <p className="label">
-          <span className="label-idx">{"{U}"}</span>&nbsp;&nbsp;{mine ? "Your scorecard" : "Caller scorecard"}
-        </p>
-        <Link href="/leaderboard" className="label hover:text-bone">
-          Leaderboard →
-        </Link>
-      </div>
+    <div className="shell pb-16 pt-8 lg:pt-12">
+      {top}
 
       <div className="grid grid-cols-1 gap-12 lg:grid-cols-12 lg:gap-10">
-        <div className="order-2 lg:order-1 lg:col-span-5">
+        <div className="order-2 min-w-0 lg:order-1 lg:col-span-5">
           <div className="lg:sticky lg:top-[84px]">
-            <div className="flex justify-center px-4 pb-12">
-              <div className="paper-shadow">
-                <Statement wallet={wallet} stats={s} calls={calls} />
-              </div>
-            </div>
+            <ClientPrinter printKey={wallet} duration={1.6} delay={0.1}>
+              <Statement wallet={wallet} stats={st} calls={calls} />
+            </ClientPrinter>
           </div>
         </div>
 
         <div className="order-1 min-w-0 space-y-14 lg:order-2 lg:col-span-7">
-          <header>
-            <div className="flex items-center gap-5">
-              <Glyph seed={wallet} size={64} />
-              <div className="min-w-0">
-                <h1 className="truncate font-mono text-[clamp(22px,3vw,34px)] tracking-[-0.02em] text-bone">
-                  {shortAddr(wallet, 6)}
-                </h1>
-                <div className="mt-2 flex flex-wrap items-center gap-2">
-                  {s?.demo && (
-                    <span
-                      className="border border-short/60 px-1.5 pb-px pt-0.5 font-stencil text-[12px] leading-none tracking-[0.08em] text-short"
-                      title="Seeded demo wallet. Not a real caller."
+          <section className={s.folder} aria-label="Statement">
+            <span className={s.tab} aria-hidden="true">
+              Statement of calls
+            </span>
+            <header className={s.head}>
+              <div className={s.who}>
+                <Glyph seed={wallet} size={64} />
+                <div className="min-w-0">
+                  <h1 className={s.addr}>{shortAddr(wallet, 6)}</h1>
+                  <div className={s.meta}>
+                    {st?.demo && (
+                      <span className={s.demo} title="Seeded demo wallet. Not a real caller.">
+                        DEMO
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      className={`label ${s.metaBtn}`}
+                      onClick={async () => {
+                        await navigator.clipboard.writeText(wallet);
+                        setCopied(true);
+                        setTimeout(() => setCopied(false), 1200);
+                      }}
                     >
-                      DEMO
+                      {copied ? "Copied ✓" : "Copy address"}
+                    </button>
+                    <span className="label">
+                      <PaperLink href={solscanAccount(wallet)} external>
+                        Solscan
+                      </PaperLink>
                     </span>
-                  )}
-                  <button
-                    className="label hover:text-bone"
-                    onClick={async () => {
-                      await navigator.clipboard.writeText(wallet);
-                      setCopied(true);
-                      setTimeout(() => setCopied(false), 1200);
-                    }}
-                  >
-                    {copied ? "Copied ✓" : "Copy address"}
-                  </button>
-                  <span className="label">·</span>
-                  <a className="label hover:text-bone" href={solscanAccount(wallet)} target="_blank" rel="noreferrer">
-                    Solscan ↗
-                  </a>
-                  {s?.builderRegistered && (
-                    <>
-                      <span className="label">·</span>
-                      <span className="label text-bone-2">Earns builder fees on copies</span>
-                    </>
-                  )}
+                    {st?.builderRegistered && <span className="label text-r-ink-2">Earns builder fees on copies</span>}
+                  </div>
                 </div>
               </div>
-            </div>
+              {(st?.builderRegistered || mine) && (
+                <div className={s.slot}>
+                  {st?.builderRegistered && (
+                    <StampMark label="Builder" tone="violet" size="sm" seed={wallet} className={s.builderStamp} />
+                  )}
+                  {mine && <EarnCard wallet={wallet} onChange={detail.refresh} />}
+                </div>
+              )}
+            </header>
+            <div className={s.rule} />
+            <VerifyBadge wallet={wallet} onRepaired={detail.refresh} />
+            <div className={s.rule} />
+            <dl className={s.stats}>
+              <Stat
+                k="Win rate"
+                sub={st && !blank ? <NumText text={`${fmtInt(st.wins)} of ${fmtInt(st.settled)} settled`} size={11} /> : undefined}
+              >
+                <DotoNum value={blank ? null : (st?.winRate ?? null)} pct frac={0} absentWhole={2} unit="%" size={STAT_PX} />
+              </Stat>
+              <Stat k="Avg / call" sub="unlevered">
+                <DotoNum
+                  value={blank ? null : (st?.avgReturnPct ?? null)}
+                  frac={2}
+                  absentWhole={1}
+                  sign="always"
+                  unit="%"
+                  size={STAT_PX}
+                  tone={pctTone(st?.avgReturnPct)}
+                />
+              </Stat>
+              <Stat k="Total" sub="sum of settled">
+                <DotoNum
+                  value={blank ? null : (st?.totalReturnPct ?? null)}
+                  frac={2}
+                  absentWhole={1}
+                  sign="always"
+                  unit="%"
+                  size={STAT_PX}
+                  tone={pctTone(st?.totalReturnPct)}
+                />
+              </Stat>
+              <Stat k="Streak" sub="most recent first">
+                {!blank && st?.streak ? (
+                  <>
+                    <span className={s.affix}>{st.streak > 0 ? "W" : "L"}</span>
+                    <DotoNum value={Math.abs(st.streak)} size={STAT_PX} tone={st.streak > 0 ? "long" : "short"} />
+                  </>
+                ) : (
+                  <DotoNum value={null} absentWhole={2} size={STAT_PX} />
+                )}
+              </Stat>
+              <Stat
+                k="Best / worst"
+                sub={
+                  !blank && st ? (
+                    <NumText text={`worst ${fmtPct(st.worstReturnPct, 1)}`} size={11} />
+                  ) : (
+                    "worst —"
+                  )
+                }
+              >
+                <DotoNum
+                  value={blank ? null : (st?.bestReturnPct ?? null)}
+                  frac={1}
+                  absentWhole={1}
+                  sign="always"
+                  unit="%"
+                  size={STAT_PX}
+                  tone={pctTone(st?.bestReturnPct)}
+                />
+              </Stat>
+              <Stat k="Copied volume" sub={st && !blank ? <NumText text={`${fmtInt(st.takes)} copies`} size={11} /> : undefined}>
+                <Money v={blank ? null : (st?.followersVolumeUsd ?? null)} />
+              </Stat>
+            </dl>
+          </section>
+
+          <section>
+            <SectionHead idx="R" title="Every settled call" right={<span>wins up · losses down</span>} />
             <div className="mt-6">
-              <VerifyBadge wallet={wallet} onRepaired={detail.refresh} />
+              <ReturnsChart calls={calls} loading={!detail.data} />
             </div>
-            {mine && (
-              <div className="mt-8">
-                <EarnCard wallet={wallet} onChange={detail.refresh} />
-              </div>
-            )}
-          </header>
-
-          {detail.error && !detail.data ? (
-            <p className="text-bone-3">Couldn&apos;t load this caller: {detail.error.message}</p>
-          ) : (
-            <>
-              <section className="grid grid-cols-2 border-r border-t border-hair sm:grid-cols-3">
-                <Big
-                  k="Win rate"
-                  v={s?.winRate != null ? `${Math.round(s.winRate * 100)}%` : "—"}
-                  sub={s ? `${fmtInt(s.wins)} of ${fmtInt(s.settled)} settled` : undefined}
-                />
-                <Big k="Avg / call" v={fmtPct(s?.avgReturnPct)} tone={signClass(s?.avgReturnPct)} sub="unlevered" />
-                <Big k="Total" v={fmtPct(s?.totalReturnPct)} tone={signClass(s?.totalReturnPct)} sub="sum of settled" />
-                <Big
-                  k="Streak"
-                  v={s?.streak ? `${s.streak > 0 ? "W" : "L"}${Math.abs(s.streak)}` : "—"}
-                  tone={s?.streak ? (s.streak > 0 ? "text-long" : "text-short") : ""}
-                  sub="most recent first"
-                />
-                <Big k="Best / worst" v={fmtPct(s?.bestReturnPct, 1)} sub={`worst ${fmtPct(s?.worstReturnPct, 1)}`} />
-                <Big k="Copied volume" v={fmtUsd(s?.followersVolumeUsd, true)} sub={s ? `${fmtInt(s.takes)} copies` : undefined} />
-              </section>
-
-              <section>
-                <SectionHead idx="R" title="Every settled call" right={<span>wins up · losses down</span>} />
-                <div className="mt-6">
-                  <ReturnsChart calls={calls} />
-                </div>
-              </section>
-            </>
-          )}
+          </section>
         </div>
       </div>
 
       <section className="pt-16">
-        <SectionHead idx="C" title={`Receipts · ${fmtInt(calls.length)}`} />
-        {calls.length === 0 && !detail.loading ? (
-          <div className="mt-8 flex flex-col items-start gap-4 border border-dashed border-hair-2 p-8">
-            <p className="text-[20px] font-light text-bone">No calls on record{mine ? " yet" : ""}.</p>
-            {mine && (
-              <Link href="/new" className="btn btn-hi">
-                Post your first call →
-              </Link>
-            )}
-          </div>
+        <SectionHead idx="C" title={detail.data ? `Receipts · ${fmtInt(calls.length)}` : "Receipts"} />
+        {!detail.data ? (
+          <LoadingSlot variant="cards" count={4} label="Loading this caller's receipts" className="mt-8" />
+        ) : calls.length === 0 ? (
+          <EmptyReceipt
+            className="mt-8"
+            line="This wallet hasn't called anything yet."
+            head="Statement · no entries"
+            cta={mine ? { label: "Post your first call", href: "/new", icon: "stamp" } : undefined}
+          />
         ) : (
           <div className="mt-8 grid grid-cols-1 gap-x-6 gap-y-10 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
             {calls.map((c) => (

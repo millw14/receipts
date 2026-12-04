@@ -1,17 +1,23 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
+import { useCallback, useEffect, useMemo, useState, type KeyboardEvent, type PointerEvent } from "react";
+import { DotoNum } from "@/design/DotoNum";
 import { directionalPct, fmtPct, fmtPrice, priceDecimals } from "@/lib/client/format";
 import type { Bar, CallView } from "@/lib/types";
+import { NumText, Price } from "./NumText";
+import { s } from "./styles";
 
-// Mark price since the call was stamped. One series (the mark), drawn as a
-// 2px close line over a 10% high–low wash (first-touch scoring uses wicks, so
-// wicks are shown). Entry / target / stop are reference rails labelled in text
-// tokens with a coloured key. Crosshair + tooltip on hover and arrow keys.
+// Mark price since the call was stamped, on paper (DESIGN §8.2 `call/CallChart`):
+// one-minute candles bucketed to the width, filled in the stamp inks (first-touch
+// scoring uses wicks, so wicks are shown), a dotted grid, post-exit candles at
+// 35 %. ENTRY is a dashed violet rail labelled in place; TARGET and STOP are
+// dashed in long / short with right-edge labels; EXPIRY is a dashed ink-3 rule.
+// At settlement a ballpoint ring circles the settling candle and the return is
+// written beside it. Crosshair + tooltip on hover and arrow keys. Every label is
+// an HTML overlay so its numerals go through DotoNum.
 
 const PLOT_H = 300;
-const AXIS_H = 26;
-const M = { l: 60, r: 104, t: 14 };
+const AXIS_H = 28;
 
 type Bucket = { t: number; o: number; h: number; l: number; c: number };
 
@@ -47,25 +53,45 @@ function timeLabel(ms: number, spanMs: number) {
   return hm;
 }
 
+/** A ballpoint ring: two slightly offset elliptical passes, like a pen circling a figure twice. */
+function ringPath(cx: number, cy: number, rx: number, ry: number) {
+  const pts: string[] = [];
+  const turns = 1.18;
+  const n = 48;
+  for (let i = 0; i <= n; i++) {
+    const a = -Math.PI * 0.62 + (i / n) * turns * Math.PI * 2;
+    const k = 1 + 0.07 * (i / n);
+    pts.push(`${i ? "L" : "M"}${(cx + Math.cos(a) * rx * k).toFixed(1)} ${(cy + Math.sin(a) * ry * k).toFixed(1)}`);
+  }
+  return pts.join(" ");
+}
+
 export function CallChart({ call, bars, now }: { call: CallView; bars: Bar[]; now: number | null }) {
-  const wrapRef = useRef<HTMLDivElement>(null);
+  const [wrap, setWrap] = useState<HTMLDivElement | null>(null);
   const [w, setW] = useState(720);
   const [hover, setHover] = useState<number | null>(null);
 
-  useEffect(() => {
-    const el = wrapRef.current;
-    if (!el) return;
-    const ro = new ResizeObserver(([e]) => setW(Math.max(320, Math.round(e.contentRect.width))));
-    ro.observe(el);
-    return () => ro.disconnect();
+  // measured as the wrapper attaches (in the commit), so the first paint is
+  // already at the column's width and never a 720 px chart overflowing a phone
+  const wrapRef = useCallback((el: HTMLDivElement | null) => {
+    setWrap(el);
+    if (el) setW(Math.max(300, Math.round(el.getBoundingClientRect().width)));
   }, []);
+  useEffect(() => {
+    if (!wrap) return;
+    const ro = new ResizeObserver(([e]) => setW(Math.max(300, Math.round(e.contentRect.width))));
+    ro.observe(wrap);
+    return () => ro.disconnect();
+  }, [wrap]);
 
+  const narrow = w < 560;
+  const M = narrow ? { l: 54, r: 82, t: 16 } : { l: 64, r: 110, t: 16 };
   const settled = call.status === "target" || call.status === "stopped" || call.status === "closed";
   const t0 = new Date(call.createdAt).getTime();
   const tExp = new Date(call.expiresAt).getTime();
   const sorted = useMemo(() => [...bars].filter((b) => b.t >= t0 - 60_000).sort((a, b) => a.t - b.t), [bars, t0]);
   const plotW = w - M.l - M.r;
-  const data = useMemo(() => bucketize(sorted, Math.max(40, Math.floor(plotW / 2))), [sorted, plotW]);
+  const data = useMemo(() => bucketize(sorted, Math.max(24, Math.floor(plotW / 7))), [sorted, plotW]);
 
   const lastT = data.length ? data[data.length - 1].t + 60_000 : now ?? t0;
   const tExit = call.exitAt ? new Date(call.exitAt).getTime() : null;
@@ -90,34 +116,45 @@ export function CallChart({ call, bars, now }: { call: CallView; bars: Bar[]; no
   const dp = Math.min(priceDecimals(call.entry ?? hi), Math.max(0, -Math.floor(Math.log10(step)) + 1));
 
   const span = t1 - t0;
-  const xTicks = Array.from({ length: 5 }, (_, i) => t0 + (span * i) / 4);
+  const nX = narrow ? 3 : 5;
+  const xTicks: number[] = Array.from({ length: nX }, (_, i) => t0 + (span * i) / (nX - 1));
 
-  const line = data.map((d, i) => `${i ? "L" : "M"}${x(d.t + 30_000).toFixed(1)} ${y(d.c).toFixed(1)}`).join(" ");
-  const band =
-    data.length > 1
-      ? data.map((d, i) => `${i ? "L" : "M"}${x(d.t + 30_000).toFixed(1)} ${y(d.h).toFixed(1)}`).join(" ") +
-        " " +
-        [...data]
-          .reverse()
-          .map((d) => `L${x(d.t + 30_000).toFixed(1)} ${y(d.l).toFixed(1)}`)
-          .join(" ") +
-        " Z"
-      : "";
+  // candle geometry: one bucket's width on the time axis
+  const bucketMs = data.length > 1 ? data[1].t - data[0].t : 60_000;
+  const pitch = Math.max(1, (bucketMs / Math.max(1, t1 - t0)) * plotW);
+  const bodyW = Math.max(1.5, Math.min(9, pitch * 0.62));
 
   const last = data[data.length - 1];
   const endPrice = settled ? call.exitPrice : call.markPrice ?? last?.c ?? null;
   const endT = settled ? tExit ?? lastT : lastT;
 
-  // rails: [value, label, key colour, dashed]
-  const rails: [number, string, string, boolean][] = [];
-  if (call.tp != null) rails.push([call.tp, "TARGET", "var(--color-long)", true]);
-  if (call.entry != null) rails.push([call.entry, "ENTRY", "var(--color-bone-3)", false]);
-  if (call.sl != null) rails.push([call.sl, "STOP", "var(--color-short)", true]);
-  // de-collide right-edge labels (min 26px apart), keep their order
+  // the settling candle: the bucket that holds the exit minute
+  const settleIdx =
+    settled && tExit != null && data.length
+      ? data.reduce((best, d, i) => (d.t <= tExit ? i : best), 0)
+      : null;
+  const settle = settleIdx != null ? data[settleIdx] : null;
+  // the ballpoint ring's geometry, shared by the ring and the return printed beside it
+  const ring = settle
+    ? {
+        x: x(settle.t) + pitch / 2,
+        y: (y(settle.h) + y(settle.l)) / 2,
+        rx: Math.max(10, bodyW * 1.6),
+        ry: Math.max(16, (y(settle.l) - y(settle.h)) / 2 + 12),
+      }
+    : null;
+  // near the right edge the return would run into the TARGET/STOP labels: print it left of the ring
+  const retLeft = ring != null && ring.x > M.l + plotW - 80;
+
+  // right-edge rails: [value, label, ink]; ENTRY is labelled in place, on its rail
+  const rails: [number, string, string][] = [];
+  if (call.tp != null) rails.push([call.tp, "Target", "var(--r-long)"]);
+  if (call.sl != null) rails.push([call.sl, "Stop", "var(--r-short)"]);
+  rails.sort((a, b) => b[0] - a[0]);
   const labelY = rails.map((r) => y(r[0]));
   for (let pass = 0; pass < 3; pass++) {
     for (let i = 1; i < labelY.length; i++) {
-      if (labelY[i] - labelY[i - 1] < 26) labelY[i] = labelY[i - 1] + 26;
+      if (labelY[i] - labelY[i - 1] < 34) labelY[i] = labelY[i - 1] + 34;
     }
   }
 
@@ -148,10 +185,15 @@ export function CallChart({ call, bars, now }: { call: CallView; bars: Bar[]; no
 
   const hv = hover != null ? data[hover] : null;
   const hvRet = hv ? directionalPct(call.entry, hv.c, call.dir) : null;
-  const tipLeft = hv ? Math.min(Math.max(x(hv.t + 30_000) + 12, M.l), w - M.r - 168) : 0;
+  const tipLeft = hv ? Math.min(Math.max(x(hv.t + 30_000) + 14, M.l), w - M.r - 172) : 0;
+  const cx = (d: Bucket) => x(d.t) + pitch / 2;
+  const futureX = x(lastT);
+  const entryY = call.entry != null ? y(call.entry) : null;
+  // keep the ENTRY tag inside the plot: above its rail, or below it near the top
+  const entryTagBelow = entryY != null && entryY - M.t < 30;
 
   return (
-    <div ref={wrapRef} className="relative w-full select-none">
+    <div ref={wrapRef} className={s.chartWrap}>
       <svg
         width={w}
         height={PLOT_H + M.t + AXIS_H}
@@ -162,111 +204,95 @@ export function CallChart({ call, bars, now }: { call: CallView; bars: Bar[]; no
         tabIndex={0}
         onKeyDown={onKey}
         onBlur={() => setHover(null)}
-        className="block outline-none focus-visible:outline-1 focus-visible:outline-hi"
+        className="block outline-none focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-r-ink"
       >
+        <defs>
+          <pattern id={`hatch-${call.id}`} width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+            <line x1="0" y1="0" x2="0" y2="6" stroke="var(--r-rule)" strokeWidth="1" />
+          </pattern>
+        </defs>
+
         {/* future (not yet printed) region */}
-        {!settled && x(lastT) < M.l + plotW && (
-          <rect x={x(lastT)} y={M.t} width={M.l + plotW - x(lastT)} height={PLOT_H} fill="var(--color-ink-3)" opacity={0.55} />
+        {!settled && futureX < M.l + plotW && (
+          <rect x={futureX} y={M.t} width={M.l + plotW - futureX} height={PLOT_H} fill={`url(#hatch-${call.id})`} opacity={0.8} />
         )}
 
-        {/* grid + y ticks */}
+        {/* dotted grid */}
         {ticks.map((v) => (
-          <g key={v}>
-            <line x1={M.l} x2={M.l + plotW} y1={y(v)} y2={y(v)} stroke="var(--color-hair)" strokeWidth={1} />
-            <text x={M.l - 10} y={y(v) + 3.5} textAnchor="end" className="fill-bone-4 font-mono text-[10px] tnum">
-              {v.toFixed(dp)}
-            </text>
-          </g>
-        ))}
-        <line x1={M.l} x2={M.l} y1={M.t} y2={M.t + PLOT_H} stroke="var(--color-hair-2)" />
-
-        {/* x ticks */}
-        {xTicks.map((t, i) => (
-          <text
-            key={t}
-            x={x(t)}
-            y={M.t + PLOT_H + 18}
-            textAnchor={i === 0 ? "start" : i === 4 ? "end" : "middle"}
-            className="fill-bone-4 font-mono text-[10px] tnum"
-          >
-            {timeLabel(t, span)}
-          </text>
-        ))}
-
-        {/* rails */}
-        {rails.map(([v, , col, dashed]) => (
           <line
-            key={`r${v}`}
+            key={v}
             x1={M.l}
             x2={M.l + plotW}
             y1={y(v)}
             y2={y(v)}
-            stroke={col}
+            stroke="var(--r-dot)"
             strokeWidth={1}
-            strokeDasharray={dashed ? "4 5" : undefined}
-            opacity={dashed ? 0.9 : 0.7}
+            strokeDasharray="1 4"
           />
         ))}
-        {showExpiry && (
-          <g>
-            <line x1={x(tExp)} x2={x(tExp)} y1={M.t} y2={M.t + PLOT_H} stroke="var(--color-bone-4)" strokeDasharray="2 4" />
-            <text x={x(tExp) - 6} y={M.t + 12} textAnchor="end" className="fill-bone-3 font-mono text-[9.5px]">
-              EXPIRY
-            </text>
-          </g>
-        )}
-
-        {/* data */}
-        {band && <path d={band} fill="var(--color-bone)" opacity={0.08} />}
-        {data.length > 1 && (
-          <path d={line} fill="none" stroke="var(--color-bone)" strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" />
-        )}
-
-        {/* end marker */}
-        {endPrice != null && data.length > 0 && (
-          <g>
-            {!settled && (
-              <circle cx={x(endT)} cy={y(endPrice)} r={9} fill="var(--color-hi)" opacity={0.18}>
-                <animate attributeName="r" values="5;12;5" dur="2s" repeatCount="indefinite" />
-                <animate attributeName="opacity" values="0.35;0;0.35" dur="2s" repeatCount="indefinite" />
-              </circle>
-            )}
-            <circle
-              cx={x(endT)}
-              cy={y(endPrice)}
-              r={4.5}
-              fill={settled ? (call.status === "target" ? "var(--color-long)" : call.status === "stopped" ? "var(--color-short)" : "var(--color-bone)") : "var(--color-hi)"}
-              stroke="var(--color-ink-2)"
-              strokeWidth={2}
-            />
-          </g>
-        )}
-
-        {/* right-edge labels: text tokens + coloured keys */}
-        {rails.map(([v, label, col], i) => (
-          <g key={`l${label}`} transform={`translate(${M.l + plotW + 10}, ${labelY[i]})`}>
-            <line x1={0} x2={10} y1={-4} y2={-4} stroke={col} strokeWidth={2} />
-            <text x={15} y={-1} className="fill-bone-3 font-mono text-[9px] tracking-[0.06em]">
-              {label}
-            </text>
-            <text x={15} y={10} className="fill-bone font-mono text-[10.5px] tnum">
-              {fmtPrice(v)}
-            </text>
-          </g>
+        {xTicks.map((t) => (
+          <line key={`gx${t}`} x1={x(t)} x2={x(t)} y1={M.t} y2={M.t + PLOT_H} stroke="var(--r-dot)" strokeDasharray="1 4" />
         ))}
+        <line x1={M.l} x2={M.l} y1={M.t} y2={M.t + PLOT_H} stroke="var(--r-ink)" strokeWidth={1} />
+        <line x1={M.l} x2={M.l + plotW} y1={M.t + PLOT_H} y2={M.t + PLOT_H} stroke="var(--r-ink)" strokeWidth={1} />
+
+        {/* rails */}
+        {call.tp != null && (
+          <line x1={M.l} x2={M.l + plotW} y1={y(call.tp)} y2={y(call.tp)} stroke="var(--r-long)" strokeWidth={1.25} strokeDasharray="5 4" />
+        )}
+        {call.sl != null && (
+          <line x1={M.l} x2={M.l + plotW} y1={y(call.sl)} y2={y(call.sl)} stroke="var(--r-short)" strokeWidth={1.25} strokeDasharray="5 4" />
+        )}
+        {entryY != null && (
+          <line x1={M.l} x2={M.l + plotW} y1={entryY} y2={entryY} stroke="var(--r-violet)" strokeWidth={1.5} strokeDasharray="7 4" />
+        )}
+        {showExpiry && (
+          <line x1={x(tExp)} x2={x(tExp)} y1={M.t} y2={M.t + PLOT_H} stroke="var(--r-ink-3)" strokeWidth={1.25} strokeDasharray="3 4" />
+        )}
+
+        {/* candles, in the stamp inks; after the exit they print at 35 % */}
+        {data.map((d) => {
+          const up = d.c >= d.o;
+          const ink = up ? "var(--r-long)" : "var(--r-short)";
+          const top = y(Math.max(d.o, d.c));
+          const bot = y(Math.min(d.o, d.c));
+          const after = tExit != null && d.t > tExit;
+          return (
+            <g key={d.t} opacity={after ? 0.35 : 1}>
+              <line x1={cx(d)} x2={cx(d)} y1={y(d.h)} y2={y(d.l)} stroke={ink} strokeWidth={1} />
+              <rect x={cx(d) - bodyW / 2} y={top} width={bodyW} height={Math.max(1, bot - top)} fill={ink} />
+            </g>
+          );
+        })}
+
+        {/* settlement: a ballpoint ring around the settling candle */}
+        {ring && (
+          <path
+            d={ringPath(ring.x, ring.y, ring.rx, ring.ry)}
+            fill="none"
+            stroke="var(--r-violet)"
+            strokeWidth={1.75}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        )}
+
+        {/* live end marker */}
+        {!settled && endPrice != null && data.length > 0 && (
+          <g>
+            <circle cx={x(endT)} cy={y(endPrice)} r={9} fill="none" stroke="var(--r-violet)" strokeWidth={1.5}>
+              <animate attributeName="r" values="5;13;5" dur="2s" repeatCount="indefinite" />
+              <animate attributeName="opacity" values="0.7;0;0.7" dur="2s" repeatCount="indefinite" />
+            </circle>
+            <circle cx={x(endT)} cy={y(endPrice)} r={5} fill="var(--r-hi)" stroke="var(--r-ink)" strokeWidth={1.5} />
+          </g>
+        )}
 
         {/* crosshair */}
         {hv && (
           <g pointerEvents="none">
-            <line
-              x1={x(hv.t + 30_000)}
-              x2={x(hv.t + 30_000)}
-              y1={M.t}
-              y2={M.t + PLOT_H}
-              stroke="var(--color-bone-3)"
-              strokeWidth={1}
-            />
-            <circle cx={x(hv.t + 30_000)} cy={y(hv.c)} r={4} fill="var(--color-bone)" stroke="var(--color-ink-2)" strokeWidth={2} />
+            <line x1={cx(hv)} x2={cx(hv)} y1={M.t} y2={M.t + PLOT_H} stroke="var(--r-ink)" strokeWidth={1} strokeDasharray="2 3" />
+            <circle cx={cx(hv)} cy={y(hv.c)} r={4} fill="var(--r-paper-hi)" stroke="var(--r-ink)" strokeWidth={1.5} />
           </g>
         )}
 
@@ -280,27 +306,124 @@ export function CallChart({ call, bars, now }: { call: CallView; bars: Bar[]; no
           onPointerLeave={() => setHover(null)}
           style={{ cursor: data.length ? "crosshair" : "default" }}
         />
-
-        {data.length === 0 && (
-          <text x={M.l + plotW / 2} y={M.t + PLOT_H / 2} textAnchor="middle" className="fill-bone-3 font-mono text-[11px]">
-            Waiting for the first one-minute candle…
-          </text>
-        )}
       </svg>
 
-      {hv && (
-        <div
-          className="pointer-events-none absolute top-4 z-10 w-[160px] border border-hair-2 bg-ink/95 px-3 py-2.5 backdrop-blur"
-          style={{ left: tipLeft }}
-          role="status"
+      {/* y axis */}
+      {ticks.map((v) => (
+        <span key={`y${v}`} className={s.axisY} style={{ left: M.l, top: y(v) }} aria-hidden="true">
+          <DotoNum value={v.toFixed(dp)} size={11} group={v >= 1000} burn={false} tone="ink-3" />
+        </span>
+      ))}
+      {/* x axis */}
+      {xTicks.map((t, i, a) => (
+        <span
+          key={`x${t}`}
+          className={s.axisX}
+          data-edge={i === 0 ? "start" : i === a.length - 1 ? "end" : undefined}
+          style={{ left: x(t), top: M.t + PLOT_H + 10 }}
+          aria-hidden="true"
         >
-          <p className="font-mono text-[15px] text-bone tnum">{fmtPrice(hv.c)}</p>
-          <p className="mt-0.5 font-mono text-[10px] text-bone-3 tnum">
-            H {fmtPrice(hv.h)} · L {fmtPrice(hv.l)}
+          <NumText text={timeLabel(t, span)} size={11} />
+        </span>
+      ))}
+
+      {/* ENTRY, labelled on its rail */}
+      {entryY != null && (
+        <span
+          className={s.entryLab}
+          style={{ left: M.l + 8, top: entryTagBelow ? entryY + 26 : entryY }}
+          aria-hidden="true"
+        >
+          ENTRY <Price v={call.entry} size={11} tone="violet" />
+          {!narrow && (
+            <>
+              {" "}
+              · PHOENIX MARK
+              {call.entrySlot ? (
+                <>
+                  {" "}
+                  · SLOT <DotoNum value={call.entrySlot} group size={11} tone="violet" burn={false} />
+                </>
+              ) : null}
+            </>
+          )}
+        </span>
+      )}
+
+      {/* TARGET / STOP at the right edge */}
+      {rails.map(([v, label, ink], i) => (
+        <span
+          key={label}
+          className={s.railLab}
+          style={{ left: M.l + plotW + 4, top: labelY[i], ["--rail" as string]: ink }}
+          aria-hidden="true"
+        >
+          <span className={s.railKey}>{label}</span>
+          <Price v={v} size={11} tone="ink" />
+        </span>
+      ))}
+
+      {showExpiry && (
+        <span className={s.expLab} style={{ left: x(tExp), top: M.t + 6 }} aria-hidden="true">
+          EXPIRY
+        </span>
+      )}
+
+      {/* the return, printed beside the ballpoint ring (numbers stay in DotoNum) */}
+      {settle && ring && call.returnPct != null && (
+        <span
+          className={s.retLab}
+          data-side={retLeft ? "left" : undefined}
+          style={
+            retLeft
+              ? { left: ring.x - ring.rx - 6, top: ring.y }
+              : {
+                  left: Math.min(Math.max(ring.x, M.l + 40), M.l + plotW - 40),
+                  top: Math.max(y(settle.h) - 10, M.t + 34),
+                }
+          }
+        >
+          <DotoNum
+            value={call.returnPct}
+            frac={2}
+            sign="always"
+            unit="%"
+            size={22}
+            tone="violet"
+            burn={false}
+            label={fmtPct(call.returnPct)}
+          />
+        </span>
+      )}
+
+      {data.length === 0 && (
+        <p
+          className="label pointer-events-none absolute"
+          style={{ left: M.l, width: plotW, top: M.t + PLOT_H / 2 - 8, textAlign: "center" }}
+        >
+          Waiting for the first one-minute candle…
+        </p>
+      )}
+
+      {hv && (
+        <div className={s.tip} style={{ left: tipLeft }} role="status">
+          <Price v={hv.c} size={20} burn={false} />
+          <p className="mt-1.5">
+            H <Price v={hv.h} size={11} tone="ink-2" burn={false} /> · L <Price v={hv.l} size={11} tone="ink-2" burn={false} />
           </p>
-          <div className="mt-2 flex items-center justify-between border-t border-hair pt-2">
-            <span className="label">{timeLabel(hv.t, span)} UTC</span>
-            <span className="font-mono text-[11px] text-bone tnum">{fmtPct(hvRet)}</span>
+          <div className={s.tipFoot}>
+            <span className="label">
+              <NumText text={`${timeLabel(hv.t, span)} UTC`} size={11} />
+            </span>
+            <DotoNum
+              value={hvRet ?? null}
+              frac={2}
+              sign="always"
+              unit="%"
+              size={11}
+              burn={false}
+              tone={hvRet == null || hvRet === 0 ? "ink" : hvRet > 0 ? "long" : "short"}
+            />
           </div>
         </div>
       )}
@@ -318,39 +441,60 @@ export function CallChartTable({ call, bars }: { call: CallView; bars: Bar[] }) 
   const every = Math.max(1, Math.ceil(rows.length / 24));
   const sample = rows.filter((_, i) => i % every === 0 || i === rows.length - 1);
   return (
-    <details className="group mt-3 border-t border-hair pt-3">
-      <summary className="label cursor-pointer list-none hover:text-bone">
-        <span className="inline-block transition-transform group-open:rotate-90">›</span>&nbsp;&nbsp;View as table ·{" "}
-        {rows.length.toLocaleString("en-US")} one-minute candles
+    <details className={`${s.table} px-4 pb-3 pt-1`}>
+      <summary className="label flex cursor-pointer list-none items-center gap-2 py-2 hover:text-r-ink">
+        <span className={s.tableChev} aria-hidden="true">
+          ›
+        </span>
+        <NumText text={`View as table · ${rows.length.toLocaleString("en-US")} one-minute candles`} size={11} />
       </summary>
-      <div className="mt-3 grid grid-cols-2 gap-x-8 gap-y-1 font-mono text-[11.5px] text-bone-2 sm:grid-cols-4">
+      <div className="mt-2 grid grid-cols-2 gap-x-8 gap-y-1 font-mono text-[12px] text-r-ink-2 sm:grid-cols-4">
         <span>High since entry</span>
-        <span className="text-right text-bone tnum">{fmtPrice(hi)}</span>
+        <span className="text-right">
+          <Price v={hi} size={12} burn={false} />
+        </span>
         <span>Low since entry</span>
-        <span className="text-right text-bone tnum">{fmtPrice(lo)}</span>
+        <span className="text-right">
+          <Price v={lo} size={12} burn={false} />
+        </span>
       </div>
       <div className="scroll-thin mt-3 max-h-64 overflow-y-auto">
-        <table className="w-full font-mono text-[11px] text-bone-2">
+        <table className="w-full font-mono text-[11.5px] text-r-ink-2">
           <thead>
             <tr className="text-left">
               {["Time (UTC)", "Open", "High", "Low", "Close", "vs entry"].map((h, i) => (
-                <th key={h} className={`label sticky top-0 bg-ink-2 py-1.5 font-normal ${i ? "text-right" : ""}`}>
+                <th key={h} className={`label py-1.5 font-normal ${i ? "text-right" : ""}`}>
                   {h}
                 </th>
               ))}
             </tr>
           </thead>
           <tbody>
-            {sample.map((b) => (
-              <tr key={b.t} className="border-t border-hair">
-                <td className="py-1.5">{new Date(b.t).toISOString().slice(5, 16).replace("T", " ")}</td>
-                <td className="text-right tnum">{fmtPrice(b.o)}</td>
-                <td className="text-right tnum">{fmtPrice(b.h)}</td>
-                <td className="text-right tnum">{fmtPrice(b.l)}</td>
-                <td className="text-right text-bone tnum">{fmtPrice(b.c)}</td>
-                <td className="text-right tnum">{fmtPct(directionalPct(call.entry, b.c, call.dir))}</td>
-              </tr>
-            ))}
+            {sample.map((b) => {
+              const vs = directionalPct(call.entry, b.c, call.dir);
+              return (
+                <tr key={b.t}>
+                  <td className="py-1.5">
+                    <NumText text={new Date(b.t).toISOString().slice(5, 16).replace("T", " ")} size={11.5} />
+                  </td>
+                  <td className="text-right">
+                    <Price v={b.o} size={11.5} tone="ink-2" burn={false} />
+                  </td>
+                  <td className="text-right">
+                    <Price v={b.h} size={11.5} tone="ink-2" burn={false} />
+                  </td>
+                  <td className="text-right">
+                    <Price v={b.l} size={11.5} tone="ink-2" burn={false} />
+                  </td>
+                  <td className="text-right">
+                    <Price v={b.c} size={11.5} burn={false} />
+                  </td>
+                  <td className="text-right">
+                    <DotoNum value={vs ?? null} frac={2} sign="always" unit="%" size={11.5} tone="ink-2" burn={false} />
+                  </td>
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       </div>

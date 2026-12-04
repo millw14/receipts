@@ -1,10 +1,14 @@
 "use client";
 
 import { useState } from "react";
+import { NumText } from "@/components/call/NumText";
 import { useToast } from "@/components/ui/Toast";
+import { PaperButton } from "@/design/PaperButton";
+import { StampMark } from "@/design/StampMark";
 import { buildBuilder, builderStatus, type BuilderStatus } from "@/lib/client/api";
 import { humanError, useSignAndSend, type SendStage } from "@/lib/client/tx";
 import { useApi } from "@/lib/client/useApi";
+import { s } from "./styles";
 
 type Step = "onboard" | "register";
 
@@ -19,7 +23,9 @@ function label(stage: SendStage, step: Step | null) {
 /**
  * "Earn from your calls": registers the caller's wallet as a Phoenix Flight builder, so
  * copy-trades of their calls route through it and the builder fee is paid to them.
- * Only rendered on the caller's own scorecard.
+ * Only rendered on the caller's own scorecard, on its header row right of the
+ * BUILDER stamp slot (DESIGN §8.2): a ticket whose perforated stub carries the
+ * action, and whose stub becomes the landed BUILDER stamp once registered.
  */
 export function EarnCard({ wallet, onChange }: { wallet: string; onChange?: () => void }) {
   const status = useApi<BuilderStatus>(`builder:${wallet}`, () => builderStatus(wallet), { maxAgeMs: 10_000 });
@@ -32,11 +38,16 @@ export function EarnCard({ wallet, onChange }: { wallet: string; onChange?: () =
   const b = status.data?.builder;
   if (status.data?.registered && b?.active) {
     return (
-      <div id="earn" className="flex flex-wrap items-baseline gap-x-4 gap-y-1 border-l-2 border-long pl-4">
-        <p className="text-[15px] text-bone">You earn on every copy.</p>
-        <p className="font-mono text-[12px] text-bone-3">
-          Flight builder · {b.feeBps} bps of copied notional, paid by Phoenix
-        </p>
+      <div id="earn" className={s.earn}>
+        <div className={s.earnBody}>
+          <p className={s.earnTitle}>You earn on every copy.</p>
+          <p className={s.earnSmall}>
+            <NumText text={`Flight builder · ${b.feeBps} bps of copied notional, paid by Phoenix`} size={12} />
+          </p>
+        </div>
+        <div className={s.earnStub}>
+          <StampMark label="Builder" tone="violet" size="sm" seed={wallet} />
+        </div>
       </div>
     );
   }
@@ -70,27 +81,22 @@ export function EarnCard({ wallet, onChange }: { wallet: string; onChange?: () =
   }
 
   return (
-    <div id="earn" className="xframe scroll-mt-24 border border-hair-2 bg-ink-2/60 p-5">
-      <span className="xm xm-tl" />
-      <span className="xm xm-tr" />
-      <span className="xm xm-bl" />
-      <span className="xm xm-br" />
-      <p className="label">
-        <span className="label-idx">{"{E}"}</span>&nbsp;&nbsp;Earn from your calls
-      </p>
-      <div className="mt-4 grid gap-5 sm:grid-cols-[1fr_auto] sm:items-end">
-        <p className="max-w-[52ch] text-[14.5px] leading-relaxed text-bone-2">
+    <div id="earn" className={`${s.earn} scroll-mt-24`}>
+      <div className={s.earnBody}>
+        <p className="label">
+          <span className="label-idx">{"{E}"}</span>&nbsp;&nbsp;Earn from your calls
+        </p>
+        <p className={s.earnText}>
           Every copy of your calls is a Phoenix order with a builder fee on it. Register this wallet as a Flight builder
           and that fee is paid to you, by Phoenix, on every copy from then on.
-          <span className="mt-2 block text-[12.5px] text-bone-4">
-            One-time setup: a Phoenix trader account if you don’t have one, plus network fees. Your wallet shows the
-            exact cost before you approve.
-          </span>
         </p>
-        <button type="button" className="btn btn-hi whitespace-nowrap" onClick={register} disabled={busy}>
-          {label(stage, step)}
-          {busy ? <span className="animate-blink">▍</span> : <span aria-hidden>→</span>}
-        </button>
+        <p className={s.earnSmall}>
+          One-time setup: a Phoenix trader account if you don’t have one, plus network fees. Your wallet shows the exact
+          cost before you approve.
+        </p>
+      </div>
+      <div className={s.earnStub}>
+        <PaperButton label={label(stage, step)} icon={busy ? "clock" : "stamp"} scale="app" onClick={register} disabled={busy} />
       </div>
     </div>
   );
