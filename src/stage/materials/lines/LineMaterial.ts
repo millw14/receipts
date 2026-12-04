@@ -82,6 +82,12 @@
  *  5. `UniformsLib.line` is NOT mutated. Upstream writes a new entry into three's global
  *     `UniformsLib` and a new `ShaderLib['line']`; a fork that did the same would fight the
  *     copy in `node_modules` if anything ever imported both. The uniforms are built locally.
+ *  6. RECEIPTS ADDITION (mat4, ERRATA 2026-12-03 23:39 (a)): the `USE_FACE_PULL` variant and its
+ *     `depthPull` cap. Upstream's quad is flat to the lens, so the face an edge bounds hides
+ *     the half of the line that lies over it wherever that face comes toward the camera; the
+ *     variant moves each side of the quad along its view ray onto its own face's plane. A
+ *     segment with no faces (or a material without the define) is moved as a whole by
+ *     `flatPull` half-widths instead; at `flatPull` 0 the vertex stage is upstream's.
  */
 import {
   Color, ShaderMaterial, UniformsLib, UniformsUtils, Vector2,
@@ -97,9 +103,38 @@ const VERT = /* glsl */ `
 
 uniform float linewidth;
 uniform vec2 resolution;
+uniform float depthPull;
+uniform float flatPull;
 
 attribute vec3 instanceStart;
 attribute vec3 instanceEnd;
+
+#ifdef USE_FACE_PULL
+  // RECEIPTS FORK (mat4): the two faces this segment is an edge of (LineSegmentsGeometry.setFaces).
+  attribute vec3 instanceFaceA;
+  attribute vec3 instanceFaceB;
+
+  // How far a quad vertex must come along its own view ray to lie ON the plane of one face of
+  // its edge, as a scale of its view position: 1 = stay, under 1 = toward the lens.
+  //   n       the face's normal                      inward  a vector into the face from the edge
+  //   e       the edge's point                       dE      its view ray, e / -e.z
+  //   d       the vertex's view ray (z = -1)         offPx   the vertex's offset from the centre
+  //   lone    the edge has no other face (a sheet's rim): the face counts from either side
+  // all in view space, offPx in pixels (direction only).
+  float facePull( vec3 n, vec3 inward, vec3 e, vec3 d, vec3 dE, vec2 offPx, bool lone ) {
+    float nE = dot( n, dE );                                   // < 0: the face looks at the lens
+    if ( abs( nE ) < 1e-7 ) return 1.0;                        // exactly edge-on: no plane to reach
+    if ( ! lone && nE > 0.0 ) return 1.0;                      // turned away: nothing to clear
+    // The face covers the side of the centre line its interior projects to; this vertex clears
+    // only the face on its own side.
+    vec2 inPx = inward.xy * ( - e.z ) + e.xy * inward.z;
+    if ( dot( inPx, offPx ) <= 0.0 ) return 1.0;
+    // The plane through e: n.(s d - e) = 0, and e = -e.z dE, so s / -e.z = nE / (n.d).
+    float r = dot( n.xy, d.xy - dE.xy ) / nE;
+    if ( r <= 0.0 ) return 1.0;                                // the face falls away here: already clear
+    return 1.0 / ( 1.0 + r );
+  }
+#endif
 
 attribute vec3 instanceColorStart;
 attribute vec3 instanceColorEnd;
@@ -195,6 +230,42 @@ void main() {
   offset *= clip.w;
   clip.xy += offset;
 
+  // RECEIPTS FORK (mat4, ERRATA 23:39 (a)): the quad comes toward the lens ALONG ITS VIEW RAY, so
+  // every point keeps its place on screen and only its depth changes. Perspective only.
+  //   - a segment that carries its faces (USE_FACE_PULL): each side comes until it lies on the
+  //     plane of the face on that side, and no further than depthPull half-widths of depth;
+  //   - a segment with no faces: the whole quad comes by flatPull half-widths of depth.
+  // See DEPTH_PULL and flatPullFor in EdgeLines.ts.
+  if ( perspective ) {
+    float unit = linewidth / ( projectionMatrix[ 1 ][ 1 ] * resolution.y );
+    float pull = 1.0 - flatPull * unit;
+    #ifdef USE_FACE_PULL
+      float hasA = dot( instanceFaceA, instanceFaceA );
+      float hasB = dot( instanceFaceB, instanceFaceB );
+      if ( hasA + hasB > 0.25 ) {
+        vec3 e = ( position.y < 0.5 ) ? start.xyz : end.xyz;
+        vec3 dE = e / ( - e.z );
+        vec3 d = vec3( ( clip.xy / clip.w + vec2( projectionMatrix[ 2 ][ 0 ], projectionMatrix[ 2 ][ 1 ] ) )
+          / vec2( projectionMatrix[ 0 ][ 0 ], projectionMatrix[ 1 ][ 1 ] ), - 1.0 );
+        vec3 eDir = end.xyz - start.xyz;
+        vec2 offPx = vec2( offset.x * aspect, offset.y );
+        float f = 1.0;
+        if ( hasA > 0.25 ) {
+          vec3 nA = normalize( normalMatrix * instanceFaceA );
+          f = min( f, facePull( nA, cross( nA, eDir ), e, d, dE, offPx, hasB <= 0.25 ) );
+        }
+        if ( hasB > 0.25 ) {
+          vec3 nB = normalize( normalMatrix * instanceFaceB );
+          f = min( f, facePull( nB, cross( eDir, nB ), e, d, dE, offPx, hasA <= 0.25 ) );
+        }
+        pull = max( f, 1.0 - depthPull * unit );
+      }
+    #endif
+    clip.xy *= pull;
+    clip.z = ( clip.z - projectionMatrix[ 3 ][ 2 ] ) * pull + projectionMatrix[ 3 ][ 2 ];
+    clip.w *= pull;
+  }
+
   gl_Position = clip;
 
   vec4 mvPosition = ( position.y < 0.5 ) ? start : end;   // an approximation, as upstream
@@ -279,6 +350,8 @@ export class LineMaterial extends ShaderMaterial {
           worldUnits: { value: 0 },
           linewidth: { value: 1 },
           resolution: { value: new Vector2(1, 1) },
+          depthPull: { value: 0 },
+          flatPull: { value: 0 },
           dashOffset: { value: 0 },
           dashScale: { value: 1 },
           dashSize: { value: 1 },
@@ -299,6 +372,13 @@ export class LineMaterial extends ShaderMaterial {
     if (dashSize !== undefined) this.dashSize = dashSize;
     if (dashOffset !== undefined) this.dashOffset = dashOffset;
     if (gapSize !== undefined) this.gapSize = gapSize;
+
+    // A face-pull material on a geometry with no faces reads zeros (no pull), not whatever
+    // constant another program last left at that attribute location.
+    // (`@types/three` types the map as its three built-in names; three reads it by any name.)
+    const defaults = this.defaultAttributeValues as unknown as Record<string, number[]>;
+    defaults.instanceFaceA = [0, 0, 0];
+    defaults.instanceFaceB = [0, 0, 0];
   }
 
   get color(): Color { return this.uniforms.diffuse.value as Color; }
@@ -334,6 +414,29 @@ export class LineMaterial extends ShaderMaterial {
     else delete this.defines.USE_DASH;
     this.needsUpdate = true;
   }
+
+  /**
+   * RECEIPTS FORK (mat4): read the geometry's FACES (`LineSegmentsGeometry.setFaces`) and bring
+   * each side of the line onto its own face, up to `depthPull` half-widths of depth. A separate
+   * program (the define `USE_FACE_PULL`), so a line with no faces runs upstream's vertex stage
+   * untouched and declares no attribute its geometry does not have.
+   */
+  get facePull(): boolean { return 'USE_FACE_PULL' in (this.defines ?? {}); }
+  set facePull(value: boolean) {
+    if (value === this.facePull) return;
+    this.defines ??= {};
+    if (value) this.defines.USE_FACE_PULL = '';
+    else delete this.defines.USE_FACE_PULL;
+    this.needsUpdate = true;
+  }
+
+  /** The cap on `facePull`, in half-widths of depth. */
+  get depthPull(): number { return this.uniforms.depthPull.value as number; }
+  set depthPull(value: number) { this.uniforms.depthPull.value = value; }
+
+  /** The pull of a segment that carries no faces, in half-widths of depth. 0 = upstream's quad. */
+  get flatPull(): number { return this.uniforms.flatPull.value as number; }
+  set flatPull(value: number) { this.uniforms.flatPull.value = value; }
 
   get dashScale(): number { return this.uniforms.dashScale.value as number; }
   set dashScale(value: number) { this.uniforms.dashScale.value = value; }

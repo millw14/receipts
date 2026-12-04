@@ -30,6 +30,7 @@ import type {
 } from '../types';
 import { sharedGrainTexture } from '../textures/grain';
 import { sharedWorleyTexture } from '../textures/worley';
+import { annotateCutEdges, CUT_EDGE_ATTRIBUTE, CUT_FAR } from './cutEdges';
 import {
   INKPAPER_FRAG, INKPAPER_VERT, INKPAPER_VERT_DECAL, SHADE_LIT_FLOOR, SHADOW_SLOPE_TEXELS,
   TAPE_GLOW_HEX, TERMINATOR, TERMINATOR_WIDTH, WORLD_INK_LINEAR,
@@ -134,6 +135,45 @@ export const grainFrame: { uCssHeight: { value: number } } = {
 };
 
 /**
+ * The cut edges' switch (ERRATA 2026-12-04 04:41; inkpaper.glsl.ts CUT_LIFT), shared BY REFERENCE
+ * like `grainFrame`: 1 draws them, 0 is the frame without them — the lane's before/after control,
+ * flipped from the console on any one material's `uniforms.uCutEdge`.
+ */
+export const cutFrame: { uCutEdge: { value: number } } = {
+  uCutEdge: { value: 1 },
+};
+
+/**
+ * Annotate a geometry with its cut edges the first time an InkPaper material draws it.
+ *
+ * DEFERRED TO A MICROTASK, ON PURPOSE. three uploads a geometry's attributes when it projects the
+ * object, before any material hook runs; an attribute added DURING the draw is recorded in the
+ * vertex-array cache as present-but-unbound and is then never bound (WebGLBindingStates compares
+ * the attribute OBJECT, which no longer changes). Added after the frame, it is absent from this
+ * draw — which reads the material's default, CUT_FAR, i.e. no cut edges for one frame — and is
+ * uploaded and bound on the next. Skinned figures are left out: their creases are the hex tubes'
+ * and DESIGN §2.3 draws figures with their own silhouette and score lines.
+ *
+ * The annotation belongs to the `position` attribute it was computed from. A kit part that
+ * REPLACES its positions (oldRoads.ts rebuilds its imprint quads once the stencil face loads)
+ * gets its stale `cutEdge` dropped here — the draw then reads the default — and a new one after
+ * the frame, so a count that changed can never be read past its end. Positions moved IN PLACE
+ * keep theirs: a rigid move (spike.ts's slips) keeps every distance on the face.
+ */
+const cutFor = new WeakMap<THREE.BufferGeometry, THREE.BufferAttribute | THREE.InterleavedBufferAttribute | null>();
+export function scheduleCutEdges(geometry: THREE.BufferGeometry, object: THREE.Object3D): void {
+  const pos = geometry.getAttribute('position') ?? null;
+  const seen = cutFor.get(geometry);
+  if (seen === null || (seen !== undefined && seen === pos)) return;
+  if (seen !== undefined) geometry.deleteAttribute(CUT_EDGE_ATTRIBUTE);
+  if ((object as THREE.SkinnedMesh).isSkinnedMesh || !pos) { cutFor.set(geometry, null); return; }
+  cutFor.set(geometry, pos);
+  queueMicrotask(() => {
+    if (geometry.getAttribute('position') === pos) annotateCutEdges(geometry);
+  });
+}
+
+/**
  * DESIGN §1.6's azimuth convention: `atan2(x, −z)` of the direction TOWARD the sun, 0° behind
  * the printer, −90° from −X; elevation from the ground. Exported so a world never has to
  * re-derive the trigonometry, and so `uSunDir` and the `DirectionalLight` are built from one
@@ -198,7 +238,21 @@ const GLOW = new THREE.Color(TAPE_GLOW_HEX);
  * Defaults are DESIGN §1.7's: `bite` 0.60 (the paper row), terminator 0.105 over 0.020, grain
  * 0.5, stipple on, `receiveShadow` true.
  */
-export const createInkPaperMaterial: CreateInkPaperMaterial = (p: InkPaperParams) => {
+export const createInkPaperMaterial: CreateInkPaperMaterial = (p: InkPaperParams) => createInkPaperVariant(p);
+
+/**
+ * `createInkPaperMaterial` plus a named VARIANT of the same source: extra defines (each one an
+ * `#ifdef` block inside inkpaper.glsl.ts, so the variant is the same law with one more term) and
+ * the uniforms those blocks read. This is how a variant is made WITHOUT `onBeforeCompile` string
+ * patches: the registry below sees its define set, so `inkPaperShaderStats()` counts it honestly
+ * as a second program, and nothing depends on a needle surviving an edit of the shader.
+ *
+ * The one variant today is the ground (GroundMaterial.ts, `GROUND`).
+ */
+export function createInkPaperVariant(
+  p: InkPaperParams,
+  variant: { defines?: Record<string, string>; uniforms?: Record<string, THREE.IUniform> } = {},
+): THREE.ShaderMaterial {
   attachInkTextures();
 
   const decal = p.decal !== undefined;
@@ -207,6 +261,10 @@ export const createInkPaperMaterial: CreateInkPaperMaterial = (p: InkPaperParams
   const defines: Record<string, string> = {};
   if (decal) defines.PRINT_DECAL = '';
   if (outcome) defines.OUTCOME_INK = '';
+  // Per-instance explicit shade and dither (see `setInstanceInk`). The per-instance LIT colour
+  // needs no define of ours: three sets USE_INSTANCING_COLOR from the mesh's `instanceColor`.
+  if (p.instanced === true) defines.INSTANCE_INK = '';
+  Object.assign(defines, variant.defines);
 
   const vert = decal ? INKPAPER_VERT_DECAL : INKPAPER_VERT;
   const frag = INKPAPER_FRAG;
@@ -252,8 +310,11 @@ export const createInkPaperMaterial: CreateInkPaperMaterial = (p: InkPaperParams
   uniforms.uWorleyTex = inkUniforms.uWorleyTex;
   uniforms.uStipple = inkUniforms.uStipple;
   uniforms.uCssHeight = grainFrame.uCssHeight;
+  uniforms.uCutEdge = cutFrame.uCutEdge;
   if (decal) uniforms.uPrintFront = p.decal!.printFront;
   if (outcome) uniforms.uOutcomeInk = p.outcome!.uOutcomeInk;
+  // A variant's uniforms are the caller's own objects, by reference, like the shared ones.
+  Object.assign(uniforms, variant.uniforms);
 
   const material = new THREE.ShaderMaterial({
     name: 'InkPaper',
@@ -268,6 +329,13 @@ export const createInkPaperMaterial: CreateInkPaperMaterial = (p: InkPaperParams
     transparent: false,
     fog: false,
   });
+  // A geometry with no `cutEdge` (not yet annotated, or never: skinned, unlit, the ground) reads
+  // this, so the shader sees CUT_FAR in every slot and draws no cut edge.
+  // three's type lists only its own three defaults; WebGLBindingStates reads any name in it.
+  (material.defaultAttributeValues as Record<string, number[]>)[CUT_EDGE_ATTRIBUTE] = [CUT_FAR, CUT_FAR, CUT_FAR, CUT_FAR];
+  // Horizon objects (unlit) have no outlines (DESIGN §1.7) and no cut edges; the ground variant's
+  // edges are at the horizon fade.
+  const wantsCut = p.unlit !== true && !(variant.defines && 'GROUND' in variant.defines);
 
   // THE SLOPE OFFSET FOLLOWS THE OBJECT, NOT THE MATERIAL (SHADOW_SLOPE_TEXELS). Only a
   // surface that casts can acne on itself, and a receiver that does not cast pays the offset as
@@ -277,7 +345,8 @@ export const createInkPaperMaterial: CreateInkPaperMaterial = (p: InkPaperParams
   // ShaderMaterial's uniforms only when the material changes between draws or when
   // uniformsNeedUpdate is set, so a change is flagged here, and only a change.
   const slope = uniforms.uSlopeTexels;
-  material.onBeforeRender = (_renderer, _scene, _camera, _geometry, object) => {
+  material.onBeforeRender = (_renderer, _scene, _camera, geometry, object) => {
+    if (wantsCut) scheduleCutEdges(geometry, object);
     const want = object.castShadow ? SHADOW_SLOPE_TEXELS : 0;
     if (slope.value !== want) {
       slope.value = want;
@@ -287,7 +356,7 @@ export const createInkPaperMaterial: CreateInkPaperMaterial = (p: InkPaperParams
 
   made.push({ material, vert, frag, defines: JSON.stringify(defines), side: material.side, transparent: false });
   return material;
-};
+}
 
 /**
  * The checkable form of "ONE InkPaper program".
@@ -349,6 +418,7 @@ export function createMats(): Mats {
         p.glow === true,
         p.unlit === true,
         p.dither ?? 1,
+        p.instanced === true,
       ]);
       let m = cache.get(key);
       if (!m) {
@@ -358,6 +428,72 @@ export function createMats(): Mats {
       return m;
     },
   };
+}
+
+// ---------------------------------------------------------------------------
+// per-instance ink (ERRATA 2026-12-04 04:37)
+// ---------------------------------------------------------------------------
+
+/** One instance's ink. `shade` and `dither` are read only by a material made with `instanced: true`. */
+export interface InstanceInk {
+  /** The instance's lit colour. It MULTIPLIES the material's `lit`, so make that `#ffffff`. */
+  lit: THREE.ColorRepresentation;
+  /** An explicit shade, replacing the material's own `shade` for this instance. */
+  shade?: THREE.ColorRepresentation;
+  /** Ordered-dither level, 1 opaque (DESIGN §4.8's post-exit candles are 0.35). */
+  dither?: number;
+}
+
+/** The geometry attribute `INSTANCE_INK` reads: rgb explicit shade (linear), a dither. */
+export const INSTANCE_INK_ATTRIBUTE = 'instanceInk';
+
+const _ink = new THREE.Color();
+
+/**
+ * Write instance `i`'s ink on an `InstancedMesh` drawn with an InkPaper material, so N props in
+ * N colours are ONE draw call.
+ *
+ * TWO LEVELS, and the first needs nothing from the material:
+ *
+ *  1. `lit` goes to three's own `mesh.instanceColor` (`setColorAt`). The renderer then defines
+ *     `USE_INSTANCING_COLOR` for that mesh and the shader multiplies `uLit` by it. With the
+ *     shade LAW (no `shade` on the material) that is everything: the law derives each
+ *     instance's shade and back from its own lit, as §1.7 does for any paper.
+ *  2. `shade` and `dither` go to a vec4 `instanceInk` attribute on the mesh's GEOMETRY, which
+ *     only a material made with `instanced: true` reads (`INSTANCE_INK`). The explicit shade is
+ *     used where the material itself has a `shade` (any value: it only switches the law off).
+ *     A material made with `instanced: true` MUST be drawn with this attribute present — an
+ *     absent attribute reads as GL's generic value, not as "opaque, no shade" — so call this
+ *     for every instance. The attribute is sized to the mesh's capacity
+ *     (`instanceMatrix.count`); an `InstancedMesh` with per-instance ink must not share its
+ *     geometry with one of a different capacity.
+ *
+ * Colours are converted like every `uLit`: sRGB in, linear stored.
+ *
+ * Shadows: the depth pass is three's and ignores ink, so a dithered instance still casts a
+ * solid shadow — as the four-mesh candles' ghosts did.
+ */
+export function setInstanceInk(mesh: THREE.InstancedMesh, i: number, ink: InstanceInk): void {
+  mesh.setColorAt(i, _ink.set(ink.lit));
+  if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+
+  const reads = (mesh.material as THREE.ShaderMaterial).defines?.INSTANCE_INK !== undefined;
+  if (!reads && ink.shade === undefined && ink.dither === undefined) return;
+
+  const cap = mesh.instanceMatrix.count;
+  let attr = mesh.geometry.getAttribute(INSTANCE_INK_ATTRIBUTE) as THREE.InstancedBufferAttribute | undefined;
+  if (!attr || attr.count !== cap) {
+    const data = new Float32Array(cap * 4);
+    for (let k = 0; k < cap; k += 1) data[k * 4 + 3] = 1;          // opaque until written
+    attr = new THREE.InstancedBufferAttribute(data, 4);
+    mesh.geometry.setAttribute(INSTANCE_INK_ATTRIBUTE, attr);
+  }
+  if (ink.shade !== undefined) {
+    _ink.set(ink.shade);
+    attr.setXYZ(i, _ink.r, _ink.g, _ink.b);
+  }
+  attr.setW(i, ink.dither ?? 1);
+  attr.needsUpdate = true;
 }
 
 /** The shade the law produces for a set of params, in LINEAR RGB — §1.8's "Shade" column.
