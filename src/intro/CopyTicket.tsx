@@ -37,6 +37,7 @@ import { PaperButton } from '@/design/PaperButton';
 import { StampMark } from '@/design/StampMark';
 import type { ChapterId } from '@/stage/types';
 import { TICKET, fill } from './copy';
+import { ExampleTag } from './ExampleTag';
 import { feedEase } from './eases';
 import { HoleLayer, clamp, seatStamp, useCard, useChapterTrack, useDock, useLayoutKey } from './Marginalia';
 
@@ -49,6 +50,12 @@ export interface CopyTicketProps {
   typeP: [number, number];
   copyP: number;
   tearP: number;
+  /**
+   * `EXAMPLE`: the order's TP / SL are the example call's (ERRATA 2026-12-04 04:30). The word
+   * alone — the action row is 315 px at 1440 and the tag with its date (157 px) beside the 182 px
+   * button overflowed it by 24 px; the date is on the composer and on the cards that quote it.
+   */
+  example?: string;
 }
 
 const LEV_TICKS = [1, 2, 3, 5, 10] as const;
@@ -97,7 +104,9 @@ const CSS = `
   font-family:var(--r-ff-mono),ui-monospace,monospace;font-size:var(--r-fs-label);letter-spacing:.04em;color:var(--r-ink);white-space:nowrap}
 .r-ct-row:last-child{border-bottom:max(var(--r-cu),1px) dashed var(--r-rule)}
 .r-ct-row .r-num,.r-ct-row .r-num-mono{font-size:inherit;font-family:inherit;line-height:inherit}
-.r-ct-act{display:flex;justify-content:flex-end;--r-k:max(calc(0.75 * var(--r-u)), calc(28px / 48))}
+.r-ct-act{display:flex;align-items:center;justify-content:flex-end;--r-k:max(calc(0.75 * var(--r-u)), calc(28px / 48))}
+/* ERRATA 04:30: the ticket copies the EXAMPLE call, and says so in the paper left of the button. */
+.r-ct-ex{margin-right:auto}
 /* COPIED is struck in the ticket's top-right corner, right of the header and the amounts —
    the one pocket that holds a −7° 40u stamp clear of every glyph and of the button at every
    artboard (ERRATA 19:00). The action row's left half, where it sat, leaves 48.5 px of paper
@@ -128,7 +137,7 @@ function splitRow(r: string): [string, string] {
   return i < 0 ? [r, ''] : [r.slice(0, i), r.slice(i + 3)];
 }
 
-export function CopyTicket({ presets, lev, tp, sl, typeP, copyP, tearP }: CopyTicketProps): ReactNode {
+export function CopyTicket({ presets, lev, tp, sl, typeP, copyP, tearP, example }: CopyTicketProps): ReactNode {
   const card = useCard();
   const hold: ChapterId = card?.hold ?? '5b';
   const layoutKey = useLayoutKey();
@@ -243,6 +252,7 @@ export function CopyTicket({ presets, lev, tp, sl, typeP, copyP, tearP }: CopyTi
                 ))}
               </div>
               <div className="r-ct-act">
+                {example ? <ExampleTag tag={example} className="r-ct-ex" /> : null}
                 <PaperButton label={TICKET.button} variant="primary" />
               </div>
             </div>

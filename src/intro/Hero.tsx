@@ -21,6 +21,17 @@
  *   V 0.00–0.55  the title block tears off at the lip: rot 0 → −3°, y 0 → −135 %, linear
  *   V 0.15–0.35  the annotation and arrow fade
  *   V 0.45–0.75  the subline, cue and strap fade as their paper feeds out of frame
+ *
+ * THE HERO HIDES ITSELF OUTSIDE CHAPTER H (ERRATA 2026-12-04 04:36). Its print is torn off by
+ * V 0.44 and rides the top paper, so wherever that paper grows tall again — the `slot` cuts at
+ * 4c / 5c / 7c — the torn title came back into frame. The three roots take `data-live="0"`
+ * (intro.css: `visibility: hidden`) from the frame callback on the chapter edge: no React state,
+ * no wrapper, and nothing a descendant's own opacity track can undo.
+ *
+ * THE PEN TIP (ERRATA 2026-12-04 03:55) has no rest state. The annotation is written on the wall
+ * clock, so its tip is ONE CSS animation — on for the write, a 0.2 s fade, gone — keyed off the
+ * attribute the write itself sets (intro.css `r-hero-tip-*`); no timer of this file's or of
+ * `Hand`'s holds it up or takes it down.
  */
 import { useEffect, useRef, useState } from 'react';
 import { gsap } from 'gsap';
@@ -91,7 +102,10 @@ export function Hero({ copy, play = true, annotationDelay = 1.0, anchor = 'print
   const overTrack = useRef<HTMLDivElement | null>(null);
   const strapTrack = useRef<HTMLSpanElement | null>(null);
   const head = useRef<SVGPathElement | null>(null);
+  const over = useRef<HTMLDivElement | null>(null);
+  const strap = useRef<HTMLParagraphElement | null>(null);
   const scrolled = useRef(false);
+  const liveCh = useRef(true);
   const [annot, setAnnot] = useState(false);
   // §4.3 writes the cue as `FOLLOW ONE CALL ↓`; the arrow is drawn (and bobs), so the typed one
   // is not printed twice.
@@ -149,16 +163,25 @@ export function Hero({ copy, play = true, annotationDelay = 1.0, anchor = 'print
     head.current?.setAttribute('d', pts.head);
   });
 
-  // The cue's arrow stops bobbing on the first scroll, for good.
+  // The cue's arrow stops bobbing on the first scroll, for good; and the hero is on the page in
+  // chapter H only (ERRATA 04:36), written on the chapter edge.
   useFrame((s: FrameState) => {
-    if (scrolled.current || s.V <= 0.002) return;
-    scrolled.current = true;
-    root.current?.setAttribute('data-scrolled', '1');
+    if (!scrolled.current && s.V > 0.002) {
+      scrolled.current = true;
+      root.current?.setAttribute('data-scrolled', '1');
+    }
+    const live = s.chapter === 'H';
+    if (live === liveCh.current) return;
+    liveCh.current = live;
+    const v = live ? '1' : '0';
+    root.current?.setAttribute('data-live', v);
+    over.current?.setAttribute('data-live', v);
+    strap.current?.setAttribute('data-live', v);
   });
 
   return (
     <>
-      <div ref={root} className="r-hero" data-in={play ? '1' : '0'} data-scrolled="0">
+      <div ref={root} className="r-hero" data-in={play ? '1' : '0'} data-scrolled="0" data-live="1">
         <div className="r-hero-ride">
           <div ref={block} className="r-hero-block">
             <h1 className="r-hero-h1">
@@ -201,7 +224,7 @@ export function Hero({ copy, play = true, annotationDelay = 1.0, anchor = 'print
         </div>
       </div>
 
-      <div className="r-hero-over" data-arrow={arrow ? '1' : '0'}>
+      <div ref={over} className="r-hero-over" data-arrow={arrow ? '1' : '0'} data-live="1">
         <span ref={ruler} className="r-hero-unit" aria-hidden="true" />
         <div className="r-hero-over-ride">
           <div ref={overTrack} style={{ position: 'absolute', inset: 0 }}>
@@ -218,7 +241,7 @@ export function Hero({ copy, play = true, annotationDelay = 1.0, anchor = 'print
         </div>
       </div>
 
-      <p className="r-hero-strap" data-in={play ? '1' : '0'}>
+      <p ref={strap} className="r-hero-strap" data-in={play ? '1' : '0'} data-live="1">
         <span ref={strapTrack}>{copy.strap}</span>
       </p>
     </>

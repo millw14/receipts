@@ -14,7 +14,18 @@
  *        (0.12 per line), receipt type-on (0.03 per glyph), CTA stub unfurl.
  *   hold chapterHold — the marginalia writes on at p 0.55–0.80 (Marginalia.tsx).
  *   out  the chapter after chapterHold, first 0.4 V — rot 0 → +4° about the top-INNER corner
- *        (top-left for textL, top-right for textR), y 0 → −118 %, on toss. Opacity stays 1.
+ *        (top-left for textL, top-right for textR), y 0 → −(card height + 48 px), on toss.
+ *        Opacity stays 1.
+ *
+ * THE THROW IS A PX VALUE, MEASURED PER CARD AT EXIT (ERRATA 2026-12-04 03:50). §4.4's −118 %
+ * of the card's own height stopped clearing the viewport once ERRATA 18:59 shortened the cards:
+ * a 520 px card thrown 118 % travels 614 px, and its foot started 610 px down the page with the
+ * +4° rotation dropping its outer corner another 29 px. The card height the throw uses is the
+ * card AS IT HANGS — from the top of the viewport to the lowest px it paints (the slot's offset,
+ * the tape, its serrated foot and its 4 px shadow) — read from layout when the tear leaves rest,
+ * so every card ends ≥ 48 px above the viewport before the rotation and clear of it after,
+ * whatever its height. The scrub tweens one unitless `--r-tear-k` 0 → 1 on toss; the transform
+ * is CSS (`k × throw`, `k × 4°`), so re-measuring the throw mid-tear never fights the tween.
  * Times inside a timeline are authored in timeline-seconds (the §5.5 staggers) and the
  * Director maps the scroll range onto the whole timeline, so "0.12 stagger in p" means 0.12 of
  * the timeline's own clock, scrubbed.
@@ -40,6 +51,7 @@ import { DotoNum, dotoWeight } from '@/design/DotoNum';
 import { GLYPH_PATHS } from '@/design/glyphs/paths';
 import type { ChapterId } from '@/stage/types';
 import type { ReceiptLine } from './copy';
+import { ExampleTag } from './ExampleTag';
 import { useFrame } from './useDirector';
 import { feedEase } from './eases';
 import {
@@ -54,7 +66,7 @@ import {
 } from './Marginalia';
 
 const CSS = `
-.r-bc{position:fixed;inset:0;pointer-events:none;z-index:6;
+.r-bc{position:fixed;inset:0;pointer-events:none;z-index:var(--r-z-card,6);
   --r-pu:min(var(--r-u), calc(40 * var(--r-hole-cell) / 640));
   --r-content-w:calc(512 * var(--r-pu));
   --r-slot-y:calc(7 * var(--r-hole-cell));
@@ -69,7 +81,8 @@ const CSS = `
 .r-bc-feed{position:absolute;top:0;width:calc(560 * var(--r-pu));transform-origin:50% 0;will-change:transform}
 .r-bc[data-side="L"] .r-bc-feed{left:calc(40 * var(--r-pu))}
 .r-bc[data-side="R"] .r-bc-feed{right:calc(40 * var(--r-pu))}
-.r-bc-tear{position:relative;will-change:transform}
+.r-bc-tear{position:relative;will-change:transform;
+  transform:translate3d(0,calc(var(--r-tear-k,0) * -1 * var(--r-tear-throw,0px)),0) rotate(calc(var(--r-tear-k,0) * 4deg))}
 .r-bc[data-side="L"] .r-bc-tear{transform-origin:0 0}
 .r-bc[data-side="R"] .r-bc-tear{transform-origin:100% 0}
 .r-bc-tape{position:relative;pointer-events:auto;
@@ -110,11 +123,14 @@ const CSS = `
 .r-bc-dup{position:absolute;inset:0;color:var(--r-violet);pointer-events:none}
 .r-bc-bw{display:inline}
 .r-bc-nw{white-space:nowrap}
-.r-bc-lines{margin:calc(24 * var(--r-u)) 0 0;width:var(--r-content-w);
+.r-bc-lines{position:relative;margin:calc(24 * var(--r-u)) 0 0;width:var(--r-content-w);
   font-family:var(--r-ff-mono),ui-monospace,monospace;font-variation-settings:"wdth" 100;
   font-size:var(--r-fs-receipt);line-height:1.71;letter-spacing:0.04em;color:var(--r-ink);
   font-variant-numeric:tabular-nums}
 .r-bc-row{display:flex;align-items:baseline;gap:0.6em;white-space:nowrap}
+/* ERRATA 04:30: a card whose rows quote the example says so, with its date. The tag sits in the
+   24u of paper above the rows (a caption to them), so it adds nothing to the card's height. */
+.r-bc-ex{position:absolute;left:0;bottom:100%;margin-bottom:calc(1 * var(--r-u))}
 .r-bc-lead{flex:1;align-self:stretch;min-width:1em;
   background:radial-gradient(circle,var(--r-ink-3) calc(0.75 * var(--r-u) + .35px),transparent calc(0.75 * var(--r-u) + .6px)) 0 calc(100% - .45em)/calc(4 * var(--r-u) + 1px) 3px repeat-x;opacity:.75}
 .r-bc-val{text-align:right}
@@ -162,7 +178,36 @@ export interface BeatCardProps {
     fallback?: { label: string; href?: string; handoff?: boolean };
   };
   marginalia?: { text: string; anchor: string };
+  /** `EXAMPLE · 2026-12-02` when the receipt rows quote the example call (ERRATA 04:30). */
+  example?: string;
   children?: ReactNode;
+}
+
+/** ERRATA 03:50: the tear's throw is the hanging card's height plus this, in px. */
+export const TEAR_CLEAR_PX = 48;
+/** `.r-bc-paperwrap`'s drop-shadow reaches this far below the serrated foot, px. */
+const TEAR_SHADOW_PX = 4;
+
+/** The toss turns the card this far (the CSS above multiplies the same 4deg by `--r-tear-k`). */
+export const TEAR_ROT_DEG = 4;
+
+/**
+ * How far the toss's turn swings the card's outer bottom corner DOWN, px. A left-side card turns
+ * about its top-left corner, so its bottom-right corner drops by `width × sin 4°` (29 px of a
+ * 420 px card); a right-side card turns about its top-right corner and its far corner rises.
+ */
+export function tearSwingPx(side: 'L' | 'R', width: number): number {
+  return side === 'L' ? Math.max(0, width) * Math.sin((TEAR_ROT_DEG * Math.PI) / 180) : 0;
+}
+
+/**
+ * The throw for one card, px: from the viewport's top to the lowest px the hanging card paints —
+ * its foot, the foot's shadow and the corner the turn swings down — plus `TEAR_CLEAR_PX`.
+ * Layout-only reads (`offsetHeight`, the untransformed well's rect), so the answer is the same
+ * whether the card is fed, mid-feed or already tossed.
+ */
+export function tearThrowPx(wellTop: number, tearH: number, footOverhang: number, swing = 0): number {
+  return Math.max(0, wellTop) + tearH + footOverhang + TEAR_SHADOW_PX + Math.max(0, swing) + TEAR_CLEAR_PX;
 }
 
 /** The in timeline's own clock, timeline-seconds; the Director maps the range onto it. */
@@ -249,7 +294,7 @@ function recorder() {
 }
 
 export function BeatCard(props: BeatCardProps) {
-  const { n, side, chapterIn, chapterHold, eyebrow, title, body, lines, cta, marginalia, children } = props;
+  const { n, side, chapterIn, chapterHold, eyebrow, title, body, lines, cta, marginalia, example, children } = props;
   const rootRef = useRef<HTMLElement | null>(null);
   const out = nextChapter(chapterHold);
   const layoutKey = useLayoutKey();
@@ -284,8 +329,24 @@ export function BeatCard(props: BeatCardProps) {
   const clipRef = useRef<HTMLDivElement | null>(null);
   const feedElRef = useRef<HTMLDivElement | null>(null);
   const tearTl = useRef<gsap.core.Timeline | null>(null);
+  const tearElRef = useRef<HTMLDivElement | null>(null);
   const lastClip = useRef('');
   const lastTorn = useRef(-1);
+  // ERRATA 03:50: the throw, measured from layout. Called when the out track is built and again
+  // each time the tear leaves rest (the card "at exit"), never per frame.
+  const measureThrow = () => {
+    const tear = tearElRef.current;
+    const root = rootRef.current;
+    if (!tear || !root) return;
+    const well = tear.closest<HTMLElement>('.r-bc-well');
+    const wrap = tear.querySelector<HTMLElement>('.r-bc-paperwrap');
+    const foot = wrap ? Math.max(0, wrap.offsetTop + wrap.offsetHeight - tear.offsetHeight) : 0;
+    const side = root.dataset.side === 'L' ? 'L' : 'R';
+    const px = tearThrowPx(well ? well.getBoundingClientRect().top : 0, tear.offsetHeight, foot, tearSwingPx(side, tear.offsetWidth));
+    const v = `${px.toFixed(1)}px`;
+    if (tear.style.getPropertyValue('--r-tear-throw') !== v) tear.style.setProperty('--r-tear-throw', v);
+    root.dataset.throw = px.toFixed(1);
+  };
   useFrame((s) => {
     const el = clipRef.current;
     const root = rootRef.current;
@@ -293,6 +354,7 @@ export function BeatCard(props: BeatCardProps) {
     const t = tearTl.current?.progress() ?? 0;
     const torn = t >= 0.999 ? 2 : t > 0 ? 1 : 0;
     if (torn !== lastTorn.current) {
+      if (torn && lastTorn.current <= 0) measureThrow();
       lastTorn.current = torn;
       if (torn) root.dataset.torn = torn === 2 ? 'gone' : 'tearing'; else delete root.dataset.torn;
       const feed = feedElRef.current;
@@ -364,6 +426,9 @@ export function BeatCard(props: BeatCardProps) {
       tl.fromTo(d, { opacity: DUP_PEAK, x: 3 * u, y: -2 * u }, { opacity: 0, x: 0, y: 0, duration: 0.4, ease: 'pen' }, at + 0.15);
       ft(row, { opacity: 0 }, { opacity: 1, duration: 0.25, ease: 'pen' }, at + 0.02);
     });
+    // The EXAMPLE tag prints just ahead of the rows it captions (ERRATA 04:30).
+    const ex = feed.querySelector<HTMLElement>('.r-bc-ex');
+    if (ex) ft(ex, { clipPath: 'inset(-30% 100% -30% -2%)' }, { clipPath: 'inset(-30% -2% -30% -2%)', duration: 0.3, ease: 'steps(10)' }, 1.08);
     // Receipt lines: typed, 0.03 per glyph — a clip stepped once per glyph.
     q<HTMLElement>('.r-bc-row').forEach((row, li) => {
       const g = Math.max(8, Number(row.dataset.glyphs) || 24);
@@ -391,7 +456,10 @@ export function BeatCard(props: BeatCardProps) {
       rec.note(t, from);
       tl.fromTo(t, from, to, at);
     };
-    ft(tear, { yPercent: 0, rotate: 0 }, { yPercent: -118, rotate: 4, duration: 1, ease: 'toss' }, 0);
+    // One unitless progress on toss; the CSS turns it into y −throw px and rot +4° (see the header).
+    tearElRef.current = tear;
+    measureThrow();
+    ft(tear, { '--r-tear-k': 0 }, { '--r-tear-k': 1, duration: 1, ease: 'toss' }, 0);
     if (stub) {
       ft(stub, { opacity: 0 }, { opacity: 1, duration: 0.02, ease: 'none' }, 0.02);
       tl.fromTo(stub, { opacity: 1 }, { opacity: 0, duration: 0.08, ease: 'none' }, 0.92);
@@ -458,6 +526,7 @@ export function BeatCard(props: BeatCardProps) {
                       <span className="r-bc-dup" aria-hidden="true">{words('d')}</span>
                     </p>
                     <div className="r-bc-lines">
+                      {example ? <ExampleTag tag={example} className="r-bc-ex" /> : null}
                       <Row line={lines[0]} />
                       <Row line={lines[1]} />
                     </div>

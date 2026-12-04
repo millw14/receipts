@@ -8,7 +8,8 @@
  * THE NOTE. Nanum Pen Script in `--r-graphite`, 0.92 × `--r-fs-hand`, LH 1.10, +2°, no text
  * stroke (§6: "a pencil that skates"). It is written, not faded: each word is revealed by a
  * `clip-path: inset(0 100% 0 0)` → `inset(0 0 0 0)` wipe at 0.06 timeline-s per glyph on
- * `pen`, with a 3 px graphite tip riding the wipe edge. A real hand does not sit on a ruled
+ * `pen`. It draws NO pen tip: the wipe is scrubbed by scroll, and ERRATA 2026-12-04 03:55 keeps
+ * the tip off every scroll-driven hand (it would rest wherever the reader stops). A real hand does not sit on a ruled
  * baseline, so every word gets a seeded drift (the line wanders by ≤ 0.05 em), a seeded tilt
  * of ≤ 1.1° and every glyph a seeded rise of ≤ 0.035 em; the ink is a graphite grain filter
  * (fractal-noise alpha, ≥ 0.55) so the stroke reads as pencil on thermal paper, not as type.
@@ -697,8 +698,6 @@ const CSS = `
 .r-mg-w{display:inline-block;white-space:nowrap;clip-path:inset(-20% 100% -30% -4%);will-change:clip-path}
 .r-mg-w[data-em]{font-style:normal;skew:-11deg;padding-right:.04em}
 .r-mg-g{display:inline-block}
-.r-mg-tip{position:absolute;left:0;top:0;width:3px;height:3px;margin:-1.5px 0 0 -1.5px;border-radius:50%;
-  background:currentColor;opacity:0;pointer-events:none}
 .r-mg-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 .r-mg-arrow{position:absolute;left:0;top:0;width:100%;height:100%;overflow:visible;pointer-events:none;opacity:0}
 .r-mg-arrow path{fill:none;stroke:var(--r-graphite);stroke-width:max(calc(2 * var(--r-u)),1.5px);
@@ -762,7 +761,6 @@ export function Marginalia({ text, anchor, side, writeP, voice }: MarginaliaOwnP
   const words = useMemo(() => wordsOf(text), [text]);
   const arrowRef = useRef<SVGSVGElement | null>(null);
   const pathRef = useRef<SVGPathElement | null>(null);
-  const tipRef = useRef<HTMLSpanElement | null>(null);
   const glyphRef = useRef<SVGSVGElement | null>(null);
   const glyphPathRef = useRef<SVGPathElement | null>(null);
   const noteRect = useRef<DOMRect | null>(null);
@@ -777,7 +775,6 @@ export function Marginalia({ text, anchor, side, writeP, voice }: MarginaliaOwnP
   const key = `${card?.layoutKey ?? ''}:${host ? 1 : 0}`;
   const noteRef = useChapterTrack<HTMLParagraphElement>(hold, writeP, (el) => {
     const ws = Array.from(el.querySelectorAll<HTMLElement>('.r-mg-w'));
-    const tip = tipRef.current;
     const path = pathRef.current;
     const tl = gsap.timeline({ paused: true, defaults: { immediateRender: false } });
     let t = 0;
@@ -785,15 +782,11 @@ export function Marginalia({ text, anchor, side, writeP, voice }: MarginaliaOwnP
       const n = Math.max(1, (w.textContent ?? '').length);
       const dur = n * GLYPH_S;
       tl.fromTo(w, { clipPath: 'inset(-20% 100% -30% -4%)' }, { clipPath: 'inset(-20% -4% -30% -4%)', duration: dur, ease: 'pen' }, t);
-      if (tip) {
-        const x0 = w.offsetLeft;
-        const x1 = w.offsetLeft + w.offsetWidth;
-        const y = w.offsetTop + w.offsetHeight * 0.62;
-        tl.fromTo(tip, { x: x0, y, opacity: 1 }, { x: x1, y, opacity: 1, duration: dur, ease: 'pen' }, t);
-      }
       t += dur + WORD_GAP_S;
     }
-    if (tip) tl.fromTo(tip, { opacity: 1 }, { opacity: 0, duration: 0.2, ease: 'none' }, t);
+    // No pen tip (ERRATA 2026-12-04 03:55): this hand is SCROLL-driven, and a dot riding a scrubbed
+    // wipe stops wherever the reader stops — a stuck cursor on the note. The tip belongs only to
+    // a hand written on the wall clock, where it can fade once and be gone.
     // The margin arrow, then the circle: the hand's order (§6 marks draw tip-last).
     const gp = glyphPathRef.current;
     if (gp) {
@@ -962,7 +955,6 @@ export function Marginalia({ text, anchor, side, writeP, voice }: MarginaliaOwnP
             );
           })()}
         </span>
-        <span ref={tipRef} className="r-mg-tip" aria-hidden="true" />
       </p>
       {host ? createPortal(arrow, host) : null}
     </>

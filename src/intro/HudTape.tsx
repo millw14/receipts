@@ -31,6 +31,13 @@
  * The crosshair's price band and the LOCKED clone hang off the same value, so neither can print a
  * figure the tape would not.
  *
+ * THE FIGURE'S OWN TAG (ERRATA 2026-12-04 04:30, 03:57 (3)). A figure on the right tape is a read
+ * of Phoenix's mark and always says which kind: LIVE, or STALE for the last live figure held under
+ * a cache answer. Unlocked, the chip beside it carries that word. While the chip burns to LOCKED
+ * the word would be lost, so the figure keeps its own tag (`.r-hud-tag`) for exactly that span: a
+ * cache answer that lands during the lock still reads STALE, and the live mark is never untagged
+ * beside the EXAMPLE call's 142.31 on the cards. The dash carries no tag: it is not a figure.
+ *
  * Every number is a `DotoNum`. The crosshair price is the one exception in form, not in source: it
  * changes every frame, so it is written imperatively with DotoNum's own `splitDotoNum` /
  * `joinDotoRuns`, which is exactly the string DotoNum prints below 18 px.
@@ -103,6 +110,9 @@ export interface HudTapeCopy {
   chip: Record<IntroPhase, string>;
   /** `LOCKED` */
   locked: string;
+  /** The figure's own tag while the chip says LOCKED. Default `chip.live` / `chip.cache`. */
+  liveTag?: string;
+  staleTag?: string;
   /** The crosshair's two keys, `T` and `P`. */
   time: string;
   price: string;
@@ -270,6 +280,10 @@ export function HudTape({ side, copy, feed: pinned, crosshair, locked, inline }:
   // or OFFLINE. A cache answer on a page that has no live mark to hold prints the dash, so its chip
   // says FALLBACK rather than calling nothing stale.
   const chipPhase: IntroPhase = phase === 'cache' && read.state === 'absent' ? 'fallback' : phase;
+  // The printed figure's own tag (shown by intro.css while the chip is LOCKED): never for a dash.
+  const markTag = read.state === 'live' ? (copy.liveTag ?? copy.chip.live)
+    : read.state === 'stale' ? (copy.staleTag ?? copy.chip.cache)
+      : null;
   useEffect(() => {
     markRef.current = mark;
     // A lock that engaged before any value had landed freezes on the first one that does.
@@ -331,6 +345,7 @@ export function HudTape({ side, copy, feed: pinned, crosshair, locked, inline }:
                 </span>
                 <span ref={frozen} className="r-hud-frozen" />
               </span>
+              {markTag ? <span className="r-hud-tag" data-state={read.state}>{markTag}</span> : null}
               <span ref={chip} className="r-hud-chip" data-phase={chipPhase} role="status">
                 <i className="r-hud-dot" aria-hidden="true" />
                 <span className="r-hud-chip-live">{copy.chip[chipPhase]}</span>

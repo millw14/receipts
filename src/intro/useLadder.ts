@@ -11,6 +11,13 @@
  *
  *   Every anchor and nav jump is a shutter blink (§4.16): 0.175 s close → `lenis.scrollTo(px,
  *   { immediate: true })` on the closed frame → 0.175 s open to the destination's window.
+ *
+ *   A RESIZE KEEPS THE READER'S V (ERRATA 2026-12-04 04:40 (a)). `--r-vh` is rewritten on a height
+ *   change of ≥ 120 px (a window resize, a rotation, a devtools dock), and the 17-V ladder is laid
+ *   out in it, so the same scroll px is then a different V: a reader at V 8 in a 900 px window
+ *   would land on V 6.5 at 1100 px. The rewrite's subscriber re-measures Lenis and scrolls,
+ *   immediately, to the px that is the same V (`keepVPx`); past V 17 it keeps the px scrolled
+ *   into the flow instead.
  */
 import { useEffect, useRef } from 'react';
 import { gsap } from 'gsap';
@@ -23,7 +30,7 @@ import type { StageImpl } from '@/stage/Stage';
 import type { RoadWorld } from '@/stage/worlds/RoadWorld';
 import { configureDirector, getDirector } from '@/intro/director';
 import { driveWindow, type PaperWindowEngine } from '@/intro/paperWindow';
-import type { Rvh } from '@/intro/fx/scroll';
+import { keepVPx, type Rvh } from '@/intro/fx/scroll';
 
 export interface LadderWiring {
   root: HTMLElement;
@@ -131,6 +138,18 @@ export function wireLadder(w: LadderWiring): LadderControls {
     stage.requestFrame();
   }, BUS_PRIORITY.ladder);
 
+  // ERRATA 04:40 (a): `--r-vh` was rewritten — put the reader back on the V they were reading.
+  const offRvh = rvh.onChange((next, prev) => {
+    const y = lenis.scroll || window.scrollY || 0;
+    const to = keepVPx(y, prev, next, ladder.totalV);
+    // Lenis clamps a scrollTo to the limit it last measured; the document just changed length.
+    lenis.resize();
+    ScrollTrigger.refresh();
+    lenis.scrollTo(to, { immediate: true, force: true });
+    forced = true;
+    html.dataset.rKeptV = (to / Math.max(next, 1)).toFixed(4);
+  });
+
   let down = false;
   const controls: LadderControls = {
     lenis,
@@ -155,7 +174,9 @@ export function wireLadder(w: LadderWiring): LadderControls {
       down = true;
       offRaf();
       offHole();
+      offRvh();
       html.removeAttribute(CUT_ATTR);
+      delete html.dataset.rKeptV;
       root.kill();
       configureLoop({ lenis: null });
       lenis.destroy();

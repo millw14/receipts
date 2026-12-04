@@ -11,27 +11,60 @@
  *           stamp ink (long, short, void, violet)
  *   line 3  Martian `--r-fs-label`, `--r-ink-3`: the illustrative note
  *
- * Prints in at V 14.6–14.9 on `feed(6)` — chapter `6h` is V 14.4–15.0, so p 1/3 → 5/6 — and
- * tears out at V 15.0, the start of feed cut `7c` (rot +4°, y −118 %, toss), over the cut's
- * close. Docked through `useDock('printerSlot')`, falling back to the hole's bottom-left +
+ * Prints in at V 14.3–14.6 on `feed(6)`, holds through V 15.0, and tears out at V 15.0, the
+ * start of feed cut `7c` (rot +4°, y −118 %, toss), over the cut's close, ENDING HIDDEN
+ * (autoAlpha 0) — ERRATA 2026-12-04 04:34. The thesis payoff had the shortest legible hold of
+ * any beat (V 14.9–15.0), and the torn card, still inside the hole at rot 4°, stood over the
+ * spike when the window reopened at 7b.
+ *
+ * THE PRINT SPANS TWO CHAPTERS. V 14.3–14.4 is the last 5 % of chapter `6` and V 14.4–14.6 the
+ * first third of `6h`, and a Director track belongs to one chapter. So the print is ONE paused
+ * master timeline that nothing tracks, and two one-tween driver timelines that are: `6` over
+ * p [0.95, 1] carries the master's first third, `6h` over p [0, 1/3] the rest, and the master's
+ * progress is their sum. Each driver is pinned to 0 before its chapter and 1 after it on every
+ * chapter change (`useChapterTrack`'s rule), so a jump or a reload mid-ladder lands on the
+ * right frame, and the card hides itself everywhere outside V 14.3 → the end of its tear with no
+ * wrapper holding it. Docked through `useDock('printerSlot')`, falling back to the hole's bottom-left +
  * (48u, −196u). On the mobile artboard 1u becomes u_m and the card spans the hole less a
  * mobile cell each side, one cell below the hole's TOP — in the sky band under the nav pill,
  * so the road the aerial exists to show stays clear (ERRATA 19:04; it sat one cell above the
  * hole's bottom, over the road). No per-frame React state.
  */
-import { useMemo, type CSSProperties, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, type CSSProperties, type ReactNode } from 'react';
 import { gsap } from 'gsap';
 import { dotoWeight } from '@/design/DotoNum';
+import { createLadder } from '@/stage/timeline/ladder';
+import type { ChapterId } from '@/stage/types';
 import { AERIAL } from './copy';
+import { getDirector } from './director';
 import { feedEase } from './eases';
-import { HoleLayer, clamp, outRangeOf, useChapterTrack, useDock, useLayoutKey } from './Marginalia';
+import { HoleLayer, chapterIndex, clamp, outRangeOf, useChapterTrack, useDock, useLayoutKey } from './Marginalia';
 
 export interface AerialCaptionProps {
   /** Cut order #5: the older roads are cut, so line 1 names the scorecard instead. */
   roadsCut?: boolean;
 }
 
-const PRINT: [number, number] = [(14.6 - 14.4) / 0.6, (14.9 - 14.4) / 0.6];
+/** ERRATA 04:34: the caption prints over these V, then holds to the end of `6h` (V 15.0). */
+export const AERIAL_PRINT_V: readonly [number, number] = [14.3, 14.6];
+
+/**
+ * The print's two legs on the desktop ladder: the p-range of each chapter it crosses and the
+ * share of the print that leg carries. Pure; `6` is V 12.4–14.4 and `6h` V 14.4–15.0, so the
+ * legs are `6` [0.95, 1] × 1/3 and `6h` [0, 1/3] × 2/3.
+ */
+export function aerialPrintLegs(): ReadonlyArray<{ ch: ChapterId; range: [number, number]; share: number }> {
+  const [v0, v1] = AERIAL_PRINT_V;
+  const out: Array<{ ch: ChapterId; range: [number, number]; share: number }> = [];
+  for (const c of createLadder('desktop').chapters) {
+    const a = Math.max(v0, c.v0);
+    const b = Math.min(v1, c.v1);
+    if (b - a <= 1e-9) continue;
+    const len = c.v1 - c.v0;
+    out.push({ ch: c.id, range: [(a - c.v0) / len, (b - c.v0) / len], share: (b - a) / (v1 - v0) });
+  }
+  return out;
+}
 
 const TONE: Record<string, string> = {
   long: 'var(--r-stamp-long)',
@@ -71,6 +104,28 @@ const CSS = `
 .r-ac-l3{margin-top:calc(8 * var(--r-ac-u));color:var(--r-ink-3);letter-spacing:.03em;text-wrap:pretty}
 `;
 
+/** The print as one paused timeline of duration 1 (its legs drive it; nothing tracks it). */
+function buildPrint(el: HTMLDivElement): gsap.core.Timeline {
+  const l1 = el.querySelector<HTMLElement>('.r-ac-l1');
+  const rest = Array.from(el.querySelectorAll<HTMLElement>('.r-ac-l2, .r-ac-l3'));
+  const tl = gsap.timeline({ paused: true, defaults: { immediateRender: false } });
+  const wght = l1 ? dotoWeight(parseFloat(getComputedStyle(l1).fontSize)) : 850;
+  if (l1) l1.style.setProperty('--r-ac-wght', String(wght));
+  gsap.set(el, { visibility: 'hidden', clipPath: 'inset(-10% -10% 100% -10%)', yPercent: -18 });
+  tl.fromTo(el, { visibility: 'hidden' }, { visibility: 'visible', duration: 0.001, ease: 'none' }, 0);
+  tl.fromTo(el, { clipPath: 'inset(-10% -10% 100% -10%)', yPercent: -18 }, { clipPath: 'inset(-10% -10% -10% -10%)', yPercent: 0, duration: 0.6, ease: feedEase(6) }, 0);
+  if (l1) {
+    gsap.set(l1, { fontWeight: 120, color: '#B8B0C8' });
+    tl.fromTo(l1, { fontWeight: 120, color: '#B8B0C8' }, { fontWeight: wght, color: '#221D2B', duration: 0.35, ease: 'ink' }, 0.25);
+  }
+  rest.forEach((r, i) => {
+    gsap.set(r, { clipPath: 'inset(-20% 100% -20% 0%)' });
+    tl.fromTo(r, { clipPath: 'inset(-20% 100% -20% 0%)' }, { clipPath: 'inset(-20% 0% -20% 0%)', duration: 0.3, ease: 'steps(24)' }, 0.5 + i * 0.2);
+  });
+  tl.set({}, {}, 1);
+  return tl;
+}
+
 export function AerialCaption({ roadsCut = false }: AerialCaptionProps): ReactNode {
   const layoutKey = useLayoutKey();
   const line1 = roadsCut ? AERIAL.line1Cut : AERIAL.line1;
@@ -90,31 +145,53 @@ export function AerialCaption({ roadsCut = false }: AerialCaptionProps): ReactNo
     };
   });
 
-  const ref = useChapterTrack<HTMLDivElement>('6h', PRINT, (el) => {
-    const l1 = el.querySelector<HTMLElement>('.r-ac-l1');
-    const rest = Array.from(el.querySelectorAll<HTMLElement>('.r-ac-l2, .r-ac-l3'));
-    const tl = gsap.timeline({ paused: true, defaults: { immediateRender: false } });
-    const wght = l1 ? dotoWeight(parseFloat(getComputedStyle(l1).fontSize)) : 850;
-    if (l1) l1.style.setProperty('--r-ac-wght', String(wght));
-    gsap.set(el, { visibility: 'hidden', clipPath: 'inset(-10% -10% 100% -10%)', yPercent: -18 });
-    tl.fromTo(el, { visibility: 'hidden' }, { visibility: 'visible', duration: 0.001, ease: 'none' }, 0);
-    tl.fromTo(el, { clipPath: 'inset(-10% -10% 100% -10%)', yPercent: -18 }, { clipPath: 'inset(-10% -10% -10% -10%)', yPercent: 0, duration: 0.6, ease: feedEase(6) }, 0);
-    if (l1) {
-      gsap.set(l1, { fontWeight: 120, color: '#B8B0C8' });
-      tl.fromTo(l1, { fontWeight: 120, color: '#B8B0C8' }, { fontWeight: wght, color: '#221D2B', duration: 0.35, ease: 'ink' }, 0.25);
-    }
-    rest.forEach((r, i) => {
-      gsap.set(r, { clipPath: 'inset(-20% 100% -20% 0%)' });
-      tl.fromTo(r, { clipPath: 'inset(-20% 100% -20% 0%)' }, { clipPath: 'inset(-20% 0% -20% 0%)', duration: 0.3, ease: 'steps(24)' }, 0.5 + i * 0.2);
+  // ---- the print: one master, driven by a leg per chapter it crosses (see the header) ---------
+  const ref = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return undefined;
+    const master = buildPrint(el);
+    const dir = getDirector();
+    // Each leg's contribution to the master's progress, written by its driver's one tween.
+    const part: number[] = [];
+    const apply = () => { master.progress(Math.min(1, part.reduce((s, x) => s + x, 0))); };
+    const legs = aerialPrintLegs().map((leg, i) => {
+      part[i] = 0;
+      const cell = { v: 0 };
+      const tl = gsap.timeline({ paused: true }).fromTo(cell, { v: 0 }, {
+        v: leg.share, duration: 1, ease: 'none', immediateRender: false,
+        onUpdate: () => { part[i] = cell.v; apply(); },
+      });
+      return { ...leg, i, at: chapterIndex(leg.ch), tl };
     });
-    tl.set({}, {}, 1);
-    return tl;
-  }, `${layoutKey}:${line1}`);
+    // A chapter the ladder never entered (a jump, a reload mid-ladder) leaves no track parked:
+    // before a leg's chapter it is pinned at 0, after it at its full share.
+    const sync = (cur: ChapterId) => {
+      const k = chapterIndex(cur);
+      for (const leg of legs) {
+        if (k < leg.at) { leg.tl.progress(0); part[leg.i] = 0; }
+        else if (k > leg.at) { leg.tl.progress(1); part[leg.i] = leg.share; }
+      }
+      apply();
+    };
+    sync(dir.state.chapter);
+    const un = legs.map((leg) => dir.track(leg.ch, leg.tl, { range: leg.range }));
+    un.push(dir.onChapter((cur) => sync(cur)));
+    return () => {
+      un.forEach((u) => u());
+      legs.forEach((leg) => leg.tl.kill());
+      master.progress(0);
+      master.kill();
+    };
+  }, [layoutKey, line1]);
 
   const tearRef = useChapterTrack<HTMLDivElement>('7c', outRange, (el) => {
     const tl = gsap.timeline({ paused: true, defaults: { immediateRender: false } });
-    gsap.set(el, { rotate: 0, yPercent: 0, transformOrigin: '0% 0%' });
+    gsap.set(el, { rotate: 0, yPercent: 0, autoAlpha: 1, transformOrigin: '0% 0%' });
     tl.fromTo(el, { rotate: 0, yPercent: 0 }, { rotate: 4, yPercent: -118, duration: 1, ease: 'toss' }, 0);
+    // ERRATA 04:34: the tear ENDS HIDDEN. At rot 4°, y −118 % the card is still inside the hole;
+    // autoAlpha 0 (opacity 0 + visibility hidden) is what keeps it off the spike at 7b.
+    tl.fromTo(el, { autoAlpha: 1 }, { autoAlpha: 0, duration: 0.25, ease: 'none' }, 0.75);
     return tl;
   }, layoutKey);
 
@@ -122,7 +199,7 @@ export function AerialCaption({ roadsCut = false }: AerialCaptionProps): ReactNo
     <HoleLayer z={6}>
       <style href="rcpt-domb-aerial" precedence="medium">{CSS}</style>
       <div ref={dockRef} className="r-ac-dock">
-        <div ref={tearRef}>
+        <div ref={tearRef} className="r-ac-tear">
           <div ref={ref} className="r-ac" role="note" aria-label={`${line1} ${AERIAL.line2}. ${AERIAL.line3}`}>
             <div className="r-ac-shadow" aria-hidden="true">
               <div className="r-ac-sheet">
