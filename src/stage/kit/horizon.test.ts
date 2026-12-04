@@ -9,18 +9,29 @@ import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import {
   CLOUD, CLOUD_CURL, CLOUD_CURLS, CLOUD_DRIFT, CLOUD_SHADE, CLOUD_TABLE, CLOUD_TEAR, CLOUD_WRAP, DAY_T0, DAY_T1, HORIZON_SEED, RIDGE,
-  RIDGE_BACK_SHIFT, RIDGE_DECKLE_GAP_SEP_M, RIDGE_DECKLE_M, RIDGE_DECKLE_MIN_M, RIDGE_DECKLE_STEP_M,
-  RIDGE_FRONT_SHIFT, RIDGE_HAZE_STRENGTH, RIDGE_HAZE_TARGET,
-  RIDGE_SAMPLES, RIDGE_SEED, SPINDLE, SPINDLE_TABLE, SPINDLE_TIP,
-  closeTheta, cloudCurl, cloudOutline, cloudWrapT, cloudX, curlOutline, hazedRidgeColor, normaliseRidge, ridgeContrast,
-  ridgeEdge, ridgeHaze, ridgeHazeLaw,
+  RIDGE_BACK_SHIFT, RIDGE_FRONT_SHIFT, RIDGE_HAZE_STRENGTH, RIDGE_HAZE_TARGET,
+  RIDGE_SAMPLES, RIDGE_SEED, RIDGE_STEP, SPINDLE, SPINDLE_TABLE, SPINDLE_TIP,
+  CLOUD_EDGE, CLOUD_FOLDS, SILO, SILO_CORE_R, SILO_SHEET_DEG, SILO_SINK, SILO_SPIRAL, SILO_TABLE, SPINDLE_BASE, SPINDLE_PILE,
+  SPINDLE_RIM, SPINDLE_YAW,
+  closeTheta, cloudBands, cloudCurl, cloudOutline, cloudStrip, cloudWrapT, cloudX, curlOutline, hazedRidgeColor, normaliseRidge,
+  ridgeContrast, ridgeEdge, ridgeHaze, ridgeHazeLaw, siloLinePoints, spindleSlipExtent, spindleSlipPanels, spindleSlipPoses,
 } from './horizon';
 import { SKY } from '../materials/SkyDome';
 import {
-  CLEARANCE_MIN, IMPRINT_DROPOUT, OUTCOME_INKS, ROAD_COUNT, ROAD_W, TEAR_DEPTH, TEAR_TEETH,
-  roadClearance, roadOutline2D, roadRows, roadToWorld, speckleAlpha,
+  CLEARANCE_MIN, IMPRINT_ACROSS, IMPRINT_DROPOUT, OUTCOME_INKS, ROAD_COUNT, ROAD_L0, ROAD_W, ROAD_Y, SCORE_END_CLEAR, SCORE_PITCH,
+  SCORE_STAMP_CLEAR, TEAR_DEPTH, TEAR_TEETH,
+  ROAD_PATCH_ANCHORS, patchRoadShader,
+  roadClearance, roadEndShift, roadGeometry, roadMatrix, roadOutline2D, roadRows, roadToWorld, roadY, scoreLinesAt, speckleAlpha,
+  stampHalfLength,
 } from './oldRoads';
-import { FILM_GAUGE, KEYS, upOf } from '../camera/keys';
+import {
+  AZ_0, AZ_1, AZ_PIN, DRIFT_T0, DRIFT_T1, ELEV_0, ELEV_1, azimuthClock, driftEase, sunAt, sunDirection, sunDirectionAt,
+} from '../camera/light';
+import { CUT_CLOSE_P, CUT_OPEN_P, CUT_SETKEY_P, createLadder } from '../timeline/ladder';
+import { INKPAPER_FRAG, INKPAPER_VERT, TERMINATOR, TERMINATOR_WIDTH } from '../materials/inkpaper.glsl';
+import { FILM_GAUGE, KEYS, aspectLens, upOf } from '../camera/keys';
+import { lcg } from '../textures/worley';
+import { CROWN_Y, DEPTH, FRONT_TOP_Y, HALF_W } from './printer';
 import {
   CROWD_PAIR, CROWD_PAIR_GAP_M, CROWD_YAW_JITTER_DEG, CROWD_Z, CROWD_Z_JITTER, DOLL_A, DOLL_B,
   createCrowd, crowdRows, dollOutline, dollTriangles,
@@ -153,94 +164,363 @@ function lab(hex: string): { L: number; C: number; h: number } {
   return { L, C: Math.hypot(a, b), h: ((Math.atan2(b, a) * 180) / Math.PI + 360) % 360 };
 }
 
-describe('horizon: the ridge edge is a LINE chart with a torn deckle (ERRATA 18:18)', () => {
+/**
+ * The 1b-b P0 series (a geometric random walk, ±3.1 % a day with a +0.22 % drift, from the same
+ * seed), kept HERE as the positive control for the slope floor that replaced it.
+ */
+const WALK_1BB: readonly number[] = (() => {
+  const rnd = lcg(HORIZON_SEED);
+  const out: number[] = [];
+  let p = 118;
+  for (let i = 0; i < RIDGE_SAMPLES; i += 1) {
+    p *= 1 + 0.0022 + (rnd() - 0.5) * 0.062;
+    out.push(p);
+  }
+  return out;
+})();
+
+const ARTBOARDS: Array<[number, number]> = [[1280, 800], [1366, 768], [1440, 900], [1920, 1080]];
+
+/**
+ * K0 at an artboard, dollied toward its look point, through the production aspect lens (the
+ * 16:9 zoom also at ERRATA 21:16's k 1.155 when `k` is given).
+ */
+function k0Cam(w: number, h: number, dolly: number, k?: number): THREE.PerspectiveCamera {
+  const key = KEYS.K0;
+  const cam = new THREE.PerspectiveCamera(50, w / h, 1, 5000);
+  cam.filmGauge = FILM_GAUGE;
+  cam.setFocalLength(key.f);
+  const look = new THREE.Vector3(...key.look);
+  cam.position.copy(new THREE.Vector3(...key.pos).sub(look).multiplyScalar(dolly).add(look));
+  cam.lookAt(look);
+  cam.updateMatrixWorld(true);
+  const lens = aspectLens('K0', w, h);
+  cam.zoom = k !== undefined && lens.zoom !== 1 ? 1 / k : lens.zoom;
+  if (lens.shiftY !== 0) cam.setViewOffset(cam.aspect, 1, 0, lens.shiftY, cam.aspect, 1);
+  cam.updateProjectionMatrix();
+  return cam;
+}
+
+/** Every K0 frame the slope floor is graded in: 4 artboards × dolly 1 / 0.97 (× k 1.155 at 16:9). */
+function k0Frames(): Array<{ w: number; h: number; cam: THREE.PerspectiveCamera }> {
+  const out: Array<{ w: number; h: number; cam: THREE.PerspectiveCamera }> = [];
+  for (const [w, h] of ARTBOARDS) for (const d of [1, 0.97]) {
+    out.push({ w, h, cam: k0Cam(w, h, d) });
+    if (aspectLens('K0', w, h).zoom !== 1) out.push({ w, h, cam: k0Cam(w, h, d, 1.155) });
+  }
+  return out;
+}
+
+/** A ring's closes in CSS px through `cam` (dpr 1: one CSS px is one device px), with view depth. */
+function ringOnScreen(cam: THREE.PerspectiveCamera, w: number, h: number, R: number, ys: readonly number[]): number[][] {
+  return ys.map((y, i) => {
+    const t = closeTheta(i);
+    const v = new THREE.Vector3(R * Math.sin(t), y, R * Math.cos(t));
+    const depth = -v.clone().applyMatrix4(cam.matrixWorldInverse).z;
+    v.project(cam);
+    return [((v.x + 1) / 2) * w, ((1 - v.y) / 2) * h, depth];
+  });
+}
+
+/**
+ * The longest run, in CSS px at dpr 1, that a 50 %-coverage edge can hold on one pixel row along
+ * this polyline inside [0, w]: 1 / slope on a segment that continues the same way, and
+ * 1 / s_left + 1 / s_right at an extremum, where both segments share their top (or bottom) row.
+ * A REAL flat close (two equal consecutive closes) is excluded, as ERRATA 21:27 says.
+ */
+function longestRun(P: readonly number[][], w: number): number {
+  const inFrame = (a: number[], b: number[]) => a[2] > 0 && b[2] > 0
+    && Math.min(w, Math.max(a[0], b[0])) > Math.max(0, Math.min(a[0], b[0]));
+  const run = (a: number[], b: number[]) => Math.abs(b[0] - a[0]) / Math.abs(b[1] - a[1]);
+  let worst = 0;
+  for (let i = 0; i < P.length - 1; i += 1) {
+    const a = P[i]; const b = P[i + 1];
+    if (!inFrame(a, b) || a[1] === b[1]) continue;
+    worst = Math.max(worst, run(a, b));
+    if (i + 2 < P.length) {
+      const c = P[i + 2];
+      const turns = Math.sign(b[1] - a[1]) === -Math.sign(c[1] - b[1]) && c[1] !== b[1];
+      if (turns && inFrame(b, c)) worst = Math.max(worst, run(a, b) + run(b, c));
+    }
+  }
+  return worst;
+}
+
+/** The worst `longestRun` over both rings and every K0 frame, for a series read at the shipped shifts. */
+function worstRidgeRun(series: readonly number[]): number {
+  const unit = normaliseRidge(series);
+  const ring = (id: 'front' | 'back', shift: number) =>
+    unit.map((_, i) => RIDGE[id].lo + (RIDGE[id].hi - RIDGE[id].lo) * unit[(i + shift) % RIDGE_SAMPLES]);
+  let worst = 0;
+  for (const { w, h, cam } of k0Frames()) {
+    worst = Math.max(worst, longestRun(ringOnScreen(cam, w, h, RIDGE.front.R, ring('front', RIDGE_FRONT_SHIFT)), w));
+    worst = Math.max(worst, longestRun(ringOnScreen(cam, w, h, RIDGE.back.R, ring('back', RIDGE_BACK_SHIFT)), w));
+  }
+  return worst;
+}
+
+/** The slope floor's two numbers over the CYCLIC move list (the 119 moves and the wrap 119 -> 0). */
+function slopeFloor(unit: readonly number[]): { moves: number; minMove: number; worstApex: number; turns: number } {
+  const n = unit.length;
+  const cyc = unit.map((_, i) => unit[(i + 1) % n] - unit[i]);
+  let worstApex = 0;
+  let turns = 0;
+  for (let i = 0; i < n; i += 1) {
+    const a = cyc[i]; const b = cyc[(i + 1) % n];
+    if (Math.sign(a) !== -Math.sign(b)) continue;
+    turns += 1;
+    worstApex = Math.max(worstApex, 1 / Math.abs(a) + 1 / Math.abs(b));
+  }
+  return { moves: cyc.length, minMove: Math.min(...cyc.map(Math.abs)), worstApex, turns };
+}
+
+/** The series' LEGS: maximal runs of same-signed close-to-close moves; `size` in fractions of the range. */
+function legsOf(unit: readonly number[]): Array<{ dir: number; n: number; size: number }> {
+  const out: Array<{ dir: number; n: number; size: number }> = [];
+  for (let i = 1; i < unit.length; i += 1) {
+    const m = unit[i] - unit[i - 1];
+    const last = out[out.length - 1];
+    if (last && Math.sign(m) === last.dir) { last.n += 1; last.size += Math.abs(m); }
+    else out.push({ dir: Math.sign(m), n: 1, size: Math.abs(m) });
+  }
+  return out;
+}
+
+/**
+ * Lag-k autocorrelation of the 119 close-to-close moves about their mean: the kitC3 verifier's
+ * instrument (legs.test.ts `moveACF`), which measured −0.52 on the 21:27 series.
+ */
+function moveAcf(unit: readonly number[], k = 1): number {
+  const m = unit.slice(1).map((v, i) => v - unit[i]);
+  const mean = m.reduce((a, b) => a + b, 0) / m.length;
+  let num = 0;
+  let den = 0;
+  for (let i = 0; i < m.length; i += 1) {
+    den += (m[i] - mean) ** 2;
+    if (i >= k) num += (m[i] - mean) * (m[i - k] - mean);
+  }
+  return num / den;
+}
+
+/** Two legs are NEAR-IDENTICAL when they have the same number of moves and sizes within 0.07 of the range. */
+const alikeLegs = (a: { n: number; size: number }, b: { n: number; size: number }): boolean =>
+  a.n === b.n && Math.abs(a.size - b.size) < 0.07;
+
+/** The longest run of near-identical legs, each compared with the leg `step` before it (1: its neighbour; 2: the last leg the same way). */
+function longestAlikeRun(legs: ReadonlyArray<{ n: number; size: number }>, step: 1 | 2): number {
+  let run = 1;
+  let worst = 1;
+  for (let k = step; k < legs.length; k += 1) {
+    run = alikeLegs(legs[k], legs[k - step]) ? run + 1 : 1;
+    worst = Math.max(worst, run);
+  }
+  return worst;
+}
+
+/**
+ * TRENDING STRETCHES: runs in which three successive highs AND the three lows between and
+ * around them all step the same way by more than 0.04 of the range (a stair, not a zigzag).
+ */
+function trendingStretches(unit: readonly number[]): { up: number; down: number } {
+  const legs = legsOf(unit);
+  const highs: number[] = [];
+  const lows: number[] = [];
+  let u = unit[0];
+  legs.forEach((l, k) => {
+    u += l.dir * l.size;
+    if (k === legs.length - 1) return;      // the last pivot is the series' end, not a turn
+    (l.dir > 0 ? highs : lows).push(u);
+  });
+  const count = (sgn: number): number => {
+    let n = 0;
+    let run = 0;
+    for (let k = 1; k < Math.min(highs.length, lows.length); k += 1) {
+      const ok = sgn * (highs[k] - highs[k - 1]) > 0.04 && sgn * (lows[k] - lows[k - 1]) > 0.04;
+      run = ok ? run + 1 : 0;
+      if (run === 2) n += 1;
+    }
+    return n;
+  };
+  return { up: count(1), down: count(-1) };
+}
+
+/**
+ * ERRATA 2026-12-03 21:27's P0 series, kept HERE as the positive control for 01:14: one steep
+ * move (0.45–0.68) beside one slow leg (2–4 moves of 0.15–0.26) all the way round, from the same
+ * seed. It meets the slope floor and reads as a saw blade.
+ */
+const SAW_2127: readonly number[] = (() => {
+  const rnd = lcg(HORIZON_SEED);
+  const min = 0.15; const slowEnd = 0.22; const slow = [0.15, 0.26]; const steep = [0.45, 0.68];
+  const NEXT = 0.48;
+  const lowest = (n: number) => (n === 1 ? steep[0] : 2 * slowEnd + (n - 2) * min);
+  const highest = (n: number) => (n === 1 ? steep[1] : n * slow[1]);
+  const moves: number[] = [];
+  let u = 0.5;
+  let dir = rnd() < 0.5 ? 1 : -1;
+  let prevSlow = false;
+  while (moves.length < RIDGE_SAMPLES - 1) {
+    const room = dir > 0 ? 1 - u : u;
+    const need = dir > 0 ? NEXT - u : u - (1 - NEXT);
+    const fits = (n: number) => Math.max(lowest(n), need) <= Math.min(highest(n), room);
+    let n = 1;
+    if (!prevSlow && rnd() < 0.68) {
+      const ok = [2, 3, 4].filter(fits);
+      if (ok.length > 0) n = ok[Math.floor(rnd() * ok.length)];
+    }
+    const lo = Math.max(lowest(n), need);
+    const hi = Math.min(highest(n), room);
+    const size = lo + (hi - lo) * rnd();
+    const leg: number[] = [];
+    if (n === 1) leg.push(size);
+    else {
+      for (let k = 0; k < n; k += 1) leg.push(k === 0 || k === n - 1 ? slowEnd : min);
+      let rest = size - lowest(n);
+      for (let pass = 0; pass < 3 * n && rest > 1e-12; pass += 1) {
+        const k = Math.floor(rnd() * n);
+        const add = Math.min(rest, slow[1] - leg[k]) * (0.35 + 0.65 * rnd());
+        leg[k] += add;
+        rest -= add;
+      }
+      for (let k = 0; k < n && rest > 1e-12; k += 1) {
+        const add = Math.min(rest, slow[1] - leg[k]);
+        leg[k] += add;
+        rest -= add;
+      }
+    }
+    for (const m of leg) {
+      if (moves.length >= RIDGE_SAMPLES - 1) break;
+      moves.push(dir * m);
+      u += dir * m;
+    }
+    prevSlow = n > 1;
+    dir = -dir;
+  }
+  const unit = [0.5];
+  for (const m of moves) unit.push(unit[unit.length - 1] + m);
+  return unit;
+})();
+
+describe('horizon: the P0 ridge reads as PRICES, not serration (ERRATA 2026-12-04 01:14)', () => {
+  const unit = normaliseRidge(RIDGE_SEED);
+  const legs = legsOf(unit);
+  const sizes = legs.map((l) => l.size);
+  const saw = normaliseRidge(SAW_2127);
+  const sd = (a: readonly number[]): number => {
+    const mu = a.reduce((x, y) => x + y, 0) / a.length;
+    return Math.sqrt(a.reduce((x, y) => x + (y - mu) ** 2, 0) / a.length);
+  };
+
+  it('holds the lag-1 autocorrelation of the daily moves inside −0.25 .. +0.35, by three conventions', () => {
+    const acf = moveAcf(unit);
+    expect(acf).toBeGreaterThanOrEqual(-0.25);
+    expect(acf).toBeLessThanOrEqual(0.35);
+    expect(acf).toBeCloseTo(-0.1476, 3);     // the number the lane reports
+    // about zero instead of about the mean, and round the ring (the wrap move included)
+    const m = unit.slice(1).map((v, i) => v - unit[i]);
+    const aboutZero = m.slice(1).reduce((a, b, i) => a + b * m[i], 0) / m.reduce((a, b) => a + b * b, 0);
+    const cyc = [...m, unit[0] - unit[unit.length - 1]];
+    const mu = cyc.reduce((a, b) => a + b, 0) / cyc.length;
+    const round = cyc.reduce((a, b, i) => a + (b - mu) * (cyc[(i + 1) % cyc.length] - mu), 0)
+      / cyc.reduce((a, b) => a + (b - mu) ** 2, 0);
+    for (const v of [aboutZero, round]) {
+      expect(v).toBeGreaterThanOrEqual(-0.25);
+      expect(v).toBeLessThanOrEqual(0.35);
+    }
+  });
+
+  it('varies the rhythm: legs of 1, 2, 3 and 4 moves, no count more than 40 % of the legs', () => {
+    expect(legs).toHaveLength(58);
+    const hist = [1, 2, 3, 4].map((n) => legs.filter((l) => l.n === n).length);
+    expect(hist).toEqual([20, 19, 15, 4]);
+    for (const h of hist.slice(0, 3)) expect(h / legs.length).toBeLessThanOrEqual(0.4);
+  });
+
+  it('varies the amplitude: leg sizes 0.29–0.94 of the range, sd >= 0.18, with sub-half-range swings', () => {
+    expect(Math.min(...sizes)).toBeGreaterThan(0.28);
+    expect(Math.max(...sizes)).toBeGreaterThan(0.9);
+    expect(sd(sizes)).toBeGreaterThanOrEqual(0.18);
+    expect(sizes.filter((s) => s < 0.5).length).toBe(20);          // sub-half-range swings
+    expect(sizes.filter((s) => s < 0.5).length / sizes.length).toBeGreaterThanOrEqual(0.3);
+    expect(sizes.filter((s) => s > 0.75).length).toBe(16);         // and whole-range ones beside them
+  });
+
+  it('has no run of more than 3 near-identical legs, against the neighbour or the last leg the same way', () => {
+    expect(longestAlikeRun(legs, 1)).toBeLessThanOrEqual(3);
+    expect(longestAlikeRun(legs, 2)).toBeLessThanOrEqual(3);
+    expect(Math.max(longestAlikeRun(legs, 1), longestAlikeRun(legs, 2))).toBe(2);
+  });
+
+  it('has trending stretches both ways: three highs and three lows in step', () => {
+    const t = trendingStretches(unit);
+    expect(t.up).toBeGreaterThanOrEqual(2);
+    expect(t.down).toBeGreaterThanOrEqual(2);
+  });
+
+  it('POSITIVE CONTROL: the 21:27 saw meets the floor and fails every one of these', () => {
+    const f = slopeFloor(saw);
+    expect(f.minMove).toBeGreaterThanOrEqual(RIDGE_STEP.min);
+    const sawLegs = legsOf(saw);
+    expect(sawLegs).toHaveLength(69);
+    expect(moveAcf(saw)).toBeLessThan(-0.5);                       // −0.516: the verifier's −0.52
+    expect(sawLegs.filter((l) => l.n === 1).length / sawLegs.length).toBeGreaterThan(0.4);
+    expect(sd(sawLegs.map((l) => l.size))).toBeLessThan(0.18);
+    expect(longestAlikeRun(sawLegs, 2)).toBeGreaterThan(3);
+    const t = trendingStretches(saw);
+    expect(t.up + t.down).toBeLessThan(2);
+  });
+});
+
+describe('horizon: the ridge edge is the LINE chart and nothing else (ERRATA 21:27)', () => {
   const unit = normaliseRidge(RIDGE_SEED);
   const heights = unit.map((u) => RIDGE.front.lo + (RIDGE.front.hi - RIDGE.front.lo) * u);
-  const edge = ridgeEdge(RIDGE.front.R, heights, HORIZON_SEED ^ 0x0f);
+  const edge = ridgeEdge(RIDGE.front.R, heights);
 
-  it('passes EXACTLY through all 120 closes, at their own arc angles', () => {
-    expect(edge.closeAt).toHaveLength(RIDGE_SAMPLES);
+  it('is one vertex per close, at the close\'s own arc angle, ON the line: no deckle', () => {
+    expect(edge.theta).toHaveLength(RIDGE_SAMPLES);
+    expect(edge.y).toHaveLength(RIDGE_SAMPLES);
     for (let i = 0; i < RIDGE_SAMPLES; i += 1) {
-      expect(edge.y[edge.closeAt[i]]).toBe(heights[i]);
-      expect(edge.theta[edge.closeAt[i]]).toBe(closeTheta(i));
+      expect(edge.closeAt[i]).toBe(i);
+      expect(edge.theta[i]).toBe(closeTheta(i));
+      expect(edge.y[i]).toBe(heights[i]);
+      expect(edge.line[i]).toBe(heights[i]);
     }
   });
 
-  it('is piecewise-LINEAR between closes, not a step', () => {
-    for (let i = 0; i < RIDGE_SAMPLES - 1; i += 1) {
-      const j0 = edge.closeAt[i];
-      const j1 = edge.closeAt[i + 1];
-      for (let j = j0 + 1; j < j1; j += 1) {
-        const u = (edge.theta[j] - edge.theta[j0]) / (edge.theta[j1] - edge.theta[j0]);
-        expect(edge.line[j]).toBeCloseTo(heights[i] + (heights[i + 1] - heights[i]) * u, 9);
-      }
-    }
+  it('builds the P0 series to the slope floor: every move >= RIDGE_STEP.min and every turn within RIDGE_STEP.apex, the wrap included', () => {
+    const f = slopeFloor(unit);
+    expect(f.moves).toBe(RIDGE_SAMPLES);     // 119 closes-to-close and the wrap, which both rings draw
+    expect(f.minMove).toBeGreaterThanOrEqual(RIDGE_STEP.min);
+    expect(f.worstApex).toBeLessThanOrEqual(RIDGE_STEP.apex);
+    expect(f.turns).toBeGreaterThan(20);     // a skyline, not a ramp
+    expect(RIDGE_STEP.apex).toBeCloseTo(1 / 0.45 + 1 / 0.22, 12);
   });
 
-  it('tips and bites sit 0.38–0.40 m off the line, shoulders ON it, theta ascending', () => {
-    expect(RIDGE_DECKLE_M).toBeLessThanOrEqual(0.4);
-    expect(RIDGE_DECKLE_MIN_M).toBeGreaterThanOrEqual(0.37);
-    const closes = new Set(edge.closeAt);
-    let extremes = 0;
-    let shoulders = 0;
-    for (let j = 0; j < edge.y.length; j += 1) {
-      if (j > 0) expect(edge.theta[j]).toBeGreaterThan(edge.theta[j - 1]);
-      if (closes.has(j)) continue;
-      const off = Math.abs(edge.y[j] - edge.line[j]);
-      if (off < 1e-12) { shoulders += 1; continue; }
-      expect(off).toBeGreaterThanOrEqual(RIDGE_DECKLE_MIN_M - 1e-12);
-      expect(off).toBeLessThanOrEqual(RIDGE_DECKLE_M + 1e-12);
-      extremes += 1;
-    }
-    expect(extremes).toBeGreaterThan(1000);
-    expect(shoulders).toBeGreaterThan(500);
+  it('POSITIVE CONTROL: the 1b-b walk breaks both halves of the floor', () => {
+    const f = slopeFloor(normaliseRidge(WALK_1BB));
+    expect(f.minMove).toBeLessThan(RIDGE_STEP.min);
+    expect(f.worstApex).toBeGreaterThan(RIDGE_STEP.apex);
   });
 
-  it('turns only through a FULL swing: extremes alternate, every swing >= 2·MIN', () => {
-    const ext = edge.y.map((v, j) => v - edge.line[j]).filter((o) => Math.abs(o) > 1e-12);
-    for (let k = 1; k < ext.length; k += 1) {
-      expect(Math.sign(ext[k])).toBe(-Math.sign(ext[k - 1]));
-      expect(Math.abs(ext[k] - ext[k - 1])).toBeGreaterThanOrEqual(2 * RIDGE_DECKLE_MIN_M - 1e-12);
-    }
+  it('holds every in-frame segment and apex to <= 8 CSS px a row at dpr 1, both rings, every K0 frame', () => {
+    expect(k0Frames()).toHaveLength(12);
+    expect(worstRidgeRun(RIDGE_SEED)).toBeLessThanOrEqual(8);
   });
 
-  it('spaces vertices over the full 0.35–1.0 m band, no two consecutive gaps within 0.1 m', () => {
-    for (const id of ['front', 'back'] as const) {
-      const h = unit.map((u) => RIDGE[id].lo + (RIDGE[id].hi - RIDGE[id].lo) * u);
-      const e = ridgeEdge(RIDGE[id].R, h, HORIZON_SEED ^ (id === 'front' ? 0x0f : 0xb0));
-      const gaps = e.theta.slice(1).map((t, j) => RIDGE[id].R * (t - e.theta[j]));
-      expect(Math.min(...gaps)).toBeGreaterThanOrEqual(RIDGE_DECKLE_STEP_M[0] - 1e-9);
-      expect(Math.max(...gaps)).toBeLessThanOrEqual(RIDGE_DECKLE_STEP_M[1] + 1e-9);
-      // The band is USED, not merely respected: both ends are reached within 2 cm.
-      expect(Math.min(...gaps)).toBeLessThan(RIDGE_DECKLE_STEP_M[0] + 0.02);
-      expect(Math.max(...gaps)).toBeGreaterThan(RIDGE_DECKLE_STEP_M[1] - 0.02);
-      for (let j = 1; j < gaps.length; j += 1) {
-        expect(Math.abs(gaps[j] - gaps[j - 1])).toBeGreaterThanOrEqual(RIDGE_DECKLE_GAP_SEP_M - 1e-9);
-      }
-    }
+  it('POSITIVE CONTROL: the 1b-b random walk, drawn without its deckle, fails the same 8 px rule', () => {
+    expect(worstRidgeRun(WALK_1BB)).toBeGreaterThan(8);
   });
 
-  it('a tear removes paper: well over half of the edge\'s length lies under the line', () => {
-    let below = 0;
-    let all = 0;
-    for (let j = 1; j < edge.y.length; j += 1) {
-      const g = edge.theta[j] - edge.theta[j - 1];
-      const m = (edge.y[j] - edge.line[j] + edge.y[j - 1] - edge.line[j - 1]) / 2;
-      all += g;
-      if (m < -1e-12) below += g; else if (Math.abs(m) <= 1e-12) below += g / 2;
-    }
-    expect(below / all).toBeGreaterThan(0.58);
+  it('POSITIVE CONTROL: the apex rule catches a zigzag whose every segment alone passes', () => {
+    const zig = Array.from({ length: 20 }, (_, i) => [6 * i, i % 2 === 0 ? 100 : 101, 1]);
+    const lone = zig.slice(0, 2);
+    expect(longestRun(lone, 1000)).toBeLessThanOrEqual(8);
+    expect(longestRun(zig, 1000)).toBeGreaterThan(8);
   });
 
-  it('POSITIVE CONTROL: a constant-pitch zigzag fails the gap-separation row', () => {
-    const gaps = new Array<number>(50).fill(0.6);
-    const bad = gaps.slice(1).some((g, j) => Math.abs(g - gaps[j]) < RIDGE_DECKLE_GAP_SEP_M);
-    expect(bad).toBe(true);
-  });
-
-  it('is deterministic in its seed and differs across seeds', () => {
-    expect(ridgeEdge(700, heights, 7)).toEqual(ridgeEdge(700, heights, 7));
-    expect(ridgeEdge(700, heights, 7).y).not.toEqual(ridgeEdge(700, heights, 8).y);
+  it('POSITIVE CONTROL: a REAL flat close is excluded, a near-flat one is not', () => {
+    expect(longestRun([[0, 100, 1], [400, 100, 1]], 1000)).toBe(0);
+    expect(longestRun([[0, 100, 1], [400, 101, 1]], 1000)).toBe(400);
   });
 });
 
@@ -258,8 +538,8 @@ describe('horizon: the front ring shift (art direction POLISH "RIDGE_FRONT_SHIFT
     cam.updateProjectionMatrix();
     return cam;
   };
-  const ringH = (band: { lo: number; hi: number }, shift: number): number[] => {
-    const unit = normaliseRidge(RIDGE_SEED);
+  const ringH = (band: { lo: number; hi: number }, shift: number, series: readonly number[] = RIDGE_SEED): number[] => {
+    const unit = normaliseRidge(series);
     return unit.map((_, i) => band.lo + (band.hi - band.lo) * unit[(i + shift) % RIDGE_SAMPLES]);
   };
   const screen = (cam: THREE.PerspectiveCamera, w: number, h: number, R: number, ys: number[]): number[][] =>
@@ -277,11 +557,11 @@ describe('horizon: the front ring shift (art direction POLISH "RIDGE_FRONT_SHIFT
     return [Math.min(...xs), Math.max(...xs)];
   };
   /** Longest in-frame close-to-close front segment within ±1.5° of level, printer span removed. */
-  const longestLevel = (shift: number): number => {
+  const longestLevel = (shift: number, series: readonly number[] = RIDGE_SEED): number => {
     let worst = 0;
     for (const [w, h] of ARTS) for (const d of [1, 0.97]) {
       const cam = k0(w, h, d);
-      const P = screen(cam, w, h, RIDGE.front.R, ringH(RIDGE.front, shift));
+      const P = screen(cam, w, h, RIDGE.front.R, ringH(RIDGE.front, shift, series));
       const [p0, p1] = printerSpan(cam, w);
       for (let i = 0; i < RIDGE_SAMPLES - 1; i += 1) {
         const a = P[i]; const b = P[i + 1];
@@ -323,8 +603,8 @@ describe('horizon: the front ring shift (art direction POLISH "RIDGE_FRONT_SHIFT
     expect(longestLevel(RIDGE_FRONT_SHIFT)).toBeLessThanOrEqual(120);
   });
 
-  it('POSITIVE CONTROL: the unshifted front ring held a 141 px level run', () => {
-    expect(longestLevel(0)).toBeGreaterThan(140);
+  it('POSITIVE CONTROL: the 1b-b walk\'s unshifted front ring held a 141 px level run', () => {
+    expect(longestLevel(0, WALK_1BB)).toBeGreaterThan(140);
   });
 
   it('keeps the front crest above the back ring in >= 280 columns of every K0 frame', () => {
@@ -562,16 +842,23 @@ describe('horizon: the cloud placements (art direction POLISH "cloud re-seed")',
     ['K5', 33.6, {}], ['K5', 37.2, { dolly: 0.97, tilt: -0.8 }],
     ['K7', 46.2, {}], ['K7', 51.0, {}],
   ];
-  const topH = SPINDLE.h + SPINDLE_TIP;
-  const spinTops = SPINDLE_TABLE.map(([x, z]) => corners(x, (30 + topH) / 2, z, 8.6, (topH - 30) / 2, 8.6));
-  const spindleHits = (rows: ReadonlyArray<readonly number[]>): string[] => {
+  // The spindle's upper half, pile top and point included, 3 m over the point for margin; the
+  // half-width is the 1b-b slip's 8.6 m reach, which the kitC4 folded slip (8.54 m) sits inside.
+  const tops = (lo: number, hi: number, table: ReadonlyArray<readonly number[]> = SPINDLE_TABLE) =>
+    table.map(([x, z]) => corners(x, (lo + hi) / 2, z, 8.6, (hi - lo) / 2, 8.6));
+  const spinTops = tops(SPINDLE.h / 2, SPINDLE.h + SPINDLE_TIP);
+  /** The 1b-b spindles where they stood (rows 0 and 2 were moved in the kitC4 polish)... */
+  const SPIN_1BB = [[-175.76, -250], [261.68, -375], [-292.9, -500]] as const;
+  /** ...and their 60 m top half (y 30–63): what the cloud table was first solved against. */
+  const spinTops60 = tops(30, 63, SPIN_1BB);
+  const spindleHits = (rows: ReadonlyArray<readonly number[]>, spinTops_ = spinTops): string[] => {
     const hits: string[] = [];
     for (const [id, T, r] of SPIN_SHOTS) for (const [w, h] of ARTS) {
       const c = cam(id, w, h, r);
       rows.forEach((row, i) => {
         const b = box(c, w, h, cloudPts(row, T));
         if (b.behind) return;
-        spinTops.forEach((st, j) => { const sb = box(c, w, h, st); if (!sb.behind && lap(b, sb, 16)) hits.push(`${id}@${T} ${w} cloud${i}/spindle${j}`); });
+        spinTops_.forEach((st, j) => { const sb = box(c, w, h, st); if (!sb.behind && lap(b, sb, 16)) hits.push(`${id}@${T} ${w} cloud${i}/spindle${j}`); });
       });
     }
     return hits;
@@ -581,8 +868,35 @@ describe('horizon: the cloud placements (art direction POLISH "cloud re-seed")',
     expect(spindleHits(CLOUD_TABLE)).toEqual([]);
   });
 
-  it('POSITIVE CONTROL: the 1b-b spread put a cloud on a spindle top', () => {
-    expect(spindleHits(OLD_1BB).length).toBeGreaterThan(0);
+  it('...and rows 1 and 2 of the 60 m spindle tops the table was first solved against', () => {
+    // Row 0 was re-solved in kitC4 polish 2 against the spindles as they stand (the test above): it
+    // now crosses where the 1b-b spindle 0 stood at (−175.76, −250), which the first polish moved.
+    expect(spindleHits(CLOUD_TABLE.slice(1), spinTops60)).toEqual([]);
+  });
+
+  it('POSITIVE CONTROL: the 1b-b spread put a cloud on a (60 m) spindle top', () => {
+    expect(spindleHits(OLD_1BB, spinTops60).length).toBeGreaterThan(0);
+  });
+
+  /** The smallest angle, degrees, between the T 0 sun and any point of a cloud's box, from K0's eye. */
+  const sunGap = (row: readonly number[]): number => {
+    const eye = new THREE.Vector3(...KEYS.K0.pos);
+    const sun = sunDirectionAt(0);
+    let min = Infinity;
+    for (let i = 0; i <= 10; i += 1) for (const dy of [-4.4, 4.4]) {
+      const d = new THREE.Vector3(row[0] - row[3] / 2 + (row[3] * i) / 10, row[1] + dy, row[2]).sub(eye).normalize();
+      min = Math.min(min, (Math.acos(Math.min(1, d.dot(sun))) * 180) / Math.PI);
+    }
+    return min;
+  };
+
+  it('keeps every cloud >= 5° off the K0 sun (ERRATA 01:13: az −15.4°, el 8.2°)', () => {
+    for (const r of CLOUD_TABLE) expect(sunGap(r)).toBeGreaterThanOrEqual(5);
+    expect(sunGap(CLOUD_TABLE[1])).toBeGreaterThan(9.5);
+  });
+
+  it('POSITIVE CONTROL: cloud 1 where it stood before the polish (x0 −360) was under 2° from the sun', () => {
+    expect(sunGap([-360, 200, -1500, 60])).toBeLessThan(2);
   });
 
   it('stays inside DESIGN §1.5\'s 60–90 m length and y 120–200', () => {
@@ -593,6 +907,338 @@ describe('horizon: the cloud placements (art direction POLISH "cloud re-seed")',
       expect(y).toBeLessThanOrEqual(CLOUD.yMax);
     }
     expect(CLOUD_TABLE).toHaveLength(CLOUD.count);
+  });
+});
+
+describe('horizon: the spindles are receipt spikes, not masts (ERRATA 2026-12-04 01:18 e)', () => {
+  const poses = spindleSlipPoses();
+  const { reach, drop } = spindleSlipExtent();
+  const rad = (deg: number) => (deg * Math.PI) / 180;
+  /** How far a tilted slip's long edge lifts or sinks over half its depth. */
+  const lift = (p: { tiltDeg: number }) => Math.sin(rad(Math.abs(p.tiltDeg))) * (SPINDLE_PILE.d / 2);
+
+  it('is shortened under the ruling\'s 30 m: 24 m to the point, where the 1b-b mast stood 60', () => {
+    expect(SPINDLE.h).toBe(24);
+    expect(SPINDLE.h).toBeLessThan(30);
+    expect(SPINDLE.h + SPINDLE_TIP).toBeLessThan(30);
+  });
+
+  it('piles nine slips 1.25 m apart on the pin\'s lower two thirds and leaves the pin bare above', () => {
+    expect(poses).toHaveLength(SPINDLE.slips);
+    expect(SPINDLE.slips).toBe(9);
+    for (let j = 1; j < poses.length; j += 1) expect(poses[j].y - poses[j - 1].y).toBeCloseTo(SPINDLE_PILE.pitch, 12);
+    // A tilted slip's highest corner is its middle panel's lifted edge; its lowest, a wing end's sunk edge.
+    const top = Math.max(...poses.map((p) => p.y + lift(p)));
+    const bottom = Math.min(...poses.map((p) => p.y - drop - lift(p)));
+    expect(bottom).toBeGreaterThan(SPINDLE_BASE.h + 0.5);     // the lowest wing end clears the base disc
+    expect(top).toBeLessThan(SPINDLE.h * (2 / 3));
+    // The bare pin and its point: at least a third of the spindle.
+    expect((SPINDLE.h - top) / SPINDLE.h).toBeGreaterThan(1 / 3);
+  });
+
+  it('folds every slip over the pin, so it shows paper and not an edge, and every wing hangs past the slip below', () => {
+    const panels = spindleSlipPanels();
+    expect(panels).toHaveLength(3);
+    expect(panels[0]).toEqual({ len: SPINDLE_PILE.mid, x: 0, y: 0, rollDeg: 0, outer: 0 });
+    for (const side of [1, -1] as const) {
+      const w = panels.find((q) => q.outer === side)!;
+      const a = rad(w.rollDeg);
+      // The wing's inner end is ON the middle panel's end (the fold), its outer end `drop` below it.
+      const end = (s: number) => ({ x: w.x + s * (w.len / 2) * Math.cos(a), y: w.y + s * (w.len / 2) * Math.sin(a) });
+      expect(end(-side).x).toBeCloseTo(side * SPINDLE_PILE.mid / 2, 9);
+      expect(end(-side).y).toBeCloseTo(0, 9);
+      expect(end(side).y).toBeCloseTo(-drop, 9);
+      expect(Math.abs(end(side).x)).toBeCloseTo(SPINDLE_PILE.mid / 2 + SPINDLE_PILE.wing * Math.cos(rad(SPINDLE_PILE.fold)), 9);
+    }
+    // Seen from the side a slip stands `drop` tall: more than 10 × the card's own edge.
+    expect(drop).toBeCloseTo(2.2795, 3);
+    expect(drop / SPINDLE_PILE.t).toBeGreaterThan(10);
+    // ...and hangs past the next slip down: a pile, not yards.
+    expect(drop).toBeGreaterThan(SPINDLE_PILE.pitch * 1.5);
+  });
+
+  it('POSITIVE CONTROL: a FLAT slip (the first kitC4 pile, fold 0) hangs nowhere and shows only its edge', () => {
+    const flat = spindleSlipExtent({ mid: 6, wing: 3.5, fold: 0, d: 6.5 });
+    expect(flat.drop).toBe(0);
+    expect(flat.drop).toBeLessThan(2);                        // the 34 m pile's own 2 m pitch: gaps, not a pile
+    for (const q of spindleSlipPanels({ mid: 6, wing: 3.5, fold: 0 })) { expect(q.y).toBeCloseTo(0, 12); expect(Math.abs(q.rollDeg)).toBe(0); }
+  });
+
+  it('POSITIVE CONTROL: the 1b-b mast spaced its 4 slips 12.5 m apart to its top — the "yards"', () => {
+    const y1bb = [0, 1, 2, 3].map((j) => 8 + j * 12.5);
+    const pitch = y1bb[1] - y1bb[0];
+    expect(pitch / 10).toBeGreaterThan(1);                    // gap > the slip's own 10 m depth
+    expect(SPINDLE_PILE.pitch / SPINDLE_PILE.d).toBeLessThan(0.35);
+    expect(y1bb[3] / 60).toBeGreaterThan(2 / 3);              // slips to within the top third
+  });
+
+  it('follows §1.3\'s spike law: yaw 18°·j ± 7°, tilt steepening up the pile', () => {
+    poses.forEach((p, j) => {
+      expect(Math.abs(p.yawDeg - SPINDLE_PILE.yawStep * j)).toBeLessThanOrEqual(SPINDLE_PILE.yawJitter);
+      expect(p.tiltDeg).toBeCloseTo(SPINDLE_PILE.tilt0 + SPINDLE_PILE.tiltStep * j, 12);
+    });
+    expect(spindleSlipPoses()).toEqual(poses);
+  });
+
+  it('stays inside the 1b-b silhouette: no slip reaches past the old 8.6 m, and each spindle is turned differently', () => {
+    expect(reach).toBeLessThan(8.6);
+    expect(reach).toBeGreaterThan(SPINDLE_BASE.r);            // the pile overhangs its base, as a bill spike's does
+    expect(new Set(SPINDLE_YAW).size).toBe(SPINDLE.count);
+    expect(SPINDLE_YAW).toHaveLength(SPINDLE_TABLE.length);
+  });
+
+  it('rims every slip in a strip that survives a pixel at the near spindle and stands proud of both faces', () => {
+    expect(SPINDLE_RIM.proud).toBeGreaterThan(0);
+    expect(SPINDLE_RIM.w).toBeGreaterThan(SPINDLE_RIM.score);
+    expect(SPINDLE_RIM.w * 2).toBeLessThan(SPINDLE_PILE.d * 0.1);
+  });
+
+  it('stands every spindle at DESIGN §1.5\'s 250–500 m and every roll at its 380–620 m', () => {
+    for (const [x, z] of SPINDLE_TABLE) { const r = Math.hypot(x, z); expect(r).toBeGreaterThanOrEqual(SPINDLE.near); expect(r).toBeLessThanOrEqual(SPINDLE.far); }
+    // The roll table reads §1.5's 380–620 m as |z| (its header); row 3, moved in the polish, is held to the
+    // stricter reading as well: 480 m from the origin.
+    SILO_TABLE.forEach(([x, z], n) => {
+      const r = n === 3 ? Math.hypot(x, z) : Math.abs(z);
+      expect(r).toBeGreaterThanOrEqual(SILO.near);
+      expect(r).toBeLessThanOrEqual(SILO.far);
+    });
+    expect(Math.hypot(...SILO_TABLE[3])).toBeCloseTo(480, 0);
+    expect(SPINDLE_TABLE).toHaveLength(SPINDLE.count);
+    expect(SILO_TABLE).toHaveLength(SILO.count);
+  });
+});
+
+describe('horizon: polish 2 placements (the hero roll at M0, cloud 0 at K3)', () => {
+  /** A key's camera as the rig poses it at a hold (zoom 1: phones and the 16:10 desktops). */
+  const cam = (id: keyof typeof KEYS, w: number, h: number, dolly = 1): THREE.PerspectiveCamera => {
+    const k = KEYS[id];
+    const c = new THREE.PerspectiveCamera(50, w / h, 1, 5000);
+    c.filmGauge = FILM_GAUGE;
+    c.setFocalLength(k.f);
+    const up = upOf(k);
+    c.up.set(up[0], up[1], up[2]);
+    const look = new THREE.Vector3(...k.look);
+    c.position.copy(new THREE.Vector3(...k.pos).sub(look).multiplyScalar(dolly).add(look));
+    c.lookAt(look);
+    c.updateMatrixWorld(true);
+    c.updateProjectionMatrix();
+    return c;
+  };
+  type Box = { x0: number; x1: number; y0: number; y1: number };
+  const box = (c: THREE.PerspectiveCamera, w: number, h: number, pts: THREE.Vector3[]): Box => {
+    const b: Box = { x0: Infinity, x1: -Infinity, y0: Infinity, y1: -Infinity };
+    for (const p of pts) {
+      const s = p.clone().project(c);
+      const X = ((s.x + 1) / 2) * w; const Y = ((1 - s.y) / 2) * h;
+      b.x0 = Math.min(b.x0, X); b.x1 = Math.max(b.x1, X); b.y0 = Math.min(b.y0, Y); b.y1 = Math.max(b.y1, Y);
+    }
+    return b;
+  };
+  /** A roll: both end rims of the r 15 × 25 cylinder, sunk SILO_SINK. */
+  const roll = ([x, z]: readonly number[]): THREE.Vector3[] => {
+    const o: THREE.Vector3[] = [];
+    for (const dz of [-SILO.len / 2, SILO.len / 2]) for (let i = 0; i < 32; i += 1) {
+      const a = (i / 32) * Math.PI * 2;
+      o.push(new THREE.Vector3(x + Math.cos(a) * SILO.r, SILO.r - SILO_SINK + Math.sin(a) * SILO.r, z + dz));
+    }
+    return o;
+  };
+  /** The printer body's box: x ±HALF_W, y 0 → the crown, z −DEPTH → the front face at 0. */
+  const printerBox = (): THREE.Vector3[] => {
+    const o: THREE.Vector3[] = [];
+    for (const x of [-HALF_W, HALF_W]) for (const y of [0, CROWN_Y]) for (const z of [-DEPTH, 0]) o.push(new THREE.Vector3(x, y, z));
+    return o;
+  };
+  const PHONES: Array<[number, number]> = [[375, 812], [390, 844], [430, 932]];
+  /** CSS px the roll's right edge stands inside the printer's front-right edge at M0 (negative: it peeks). */
+  const m0Inset = (row: readonly number[]): number => {
+    let min = Infinity;
+    for (const [w, h] of PHONES) for (const d of [1, 0.97]) {
+      const c = cam('M0', w, h, d);
+      const r = box(c, w, h, roll(row));
+      const edge = box(c, w, h, [new THREE.Vector3(HALF_W, 0, 0), new THREE.Vector3(HALF_W, FRONT_TOP_Y, 0)]);
+      expect(r.y0).toBeGreaterThan(edge.y0);           // the whole roll is under the printer's front top edge
+      min = Math.min(min, edge.x0 - r.x1);
+    }
+    return min;
+  };
+
+  it('hides the hero roll behind the printer at M0 (375, 390 and 430 px wide; the hold\'s 3 % dolly)', () => {
+    // 4.2 px on these key poses (the rendered hold, masks at 375 / 390 / 430 px, keeps 6 px and shows 0 px of it)
+    expect(m0Inset(SILO_TABLE[0])).toBeGreaterThanOrEqual(3);
+  });
+
+  it('POSITIVE CONTROL: the roll at (52.2, −498.5) peeked past the printer\'s right edge at M0', () => {
+    expect(m0Inset([52.2, -498.5])).toBeLessThan(-5);              // −13.7 px: the 10 px of spiral the page showed
+  });
+
+  it('keeps the hero roll the K0 roll: wholly in frame and >= 40 px clear of the printer at 1440 and 1280', () => {
+    for (const [w, h] of [[1440, 900], [1280, 800]] as const) {
+      const c = cam('K0', w, h);
+      const r = box(c, w, h, roll(SILO_TABLE[0])); const p = box(c, w, h, printerBox());
+      expect(r.x0 - p.x1).toBeGreaterThanOrEqual(40);
+      expect(r.x1).toBeLessThanOrEqual(w - 88);
+    }
+  });
+
+  /** Cloud 0's box at T, against the printer's, at the K3 hold. */
+  const k3Gap = (row: readonly number[]): number => {
+    let min = Infinity;
+    for (const [w, h] of [[1440, 900], [1280, 800]] as const) for (const T of [24, 25.6, 27]) {
+      const c = cam('K3', w, h);
+      const x = cloudX(row[0], T);
+      const cl = box(c, w, h, [-1, 1].flatMap((a) => [-4.4, 4.4].map((b) => new THREE.Vector3(x + (a * row[3]) / 2, row[1] + b, row[2]))));
+      const p = box(c, w, h, printerBox());
+      // the horizontal gap if they share rows, else the vertical one; negative when the boxes overlap
+      const gx = Math.max(p.x0 - cl.x1, cl.x0 - p.x1); const gy = Math.max(p.y0 - cl.y1, cl.y0 - p.y1);
+      min = Math.min(min, Math.max(gx, gy));
+    }
+    return min;
+  };
+
+  it('stands cloud 0 clear of the printer at the K3 hold, not half behind it (the old stub beside the gate leg)', () => {
+    expect(k3Gap(CLOUD_TABLE[0])).toBeGreaterThanOrEqual(200);      // 264 px
+  });
+
+  it('POSITIVE CONTROL: cloud 0 at (−620, 120, −1500, 90) overlapped the printer at K3', () => {
+    expect(k3Gap([-620, 120, -1500, 90])).toBeLessThan(0);          // −50 px
+  });
+
+  it('keeps cloud 0 inside the drift band, so the wrap never moves it during the intro', () => {
+    expect(CLOUD_TABLE[0][0]).toBeGreaterThanOrEqual(-CLOUD_WRAP / 2);
+    expect(cloudX(CLOUD_TABLE[0][0], 51)).toBeCloseTo(CLOUD_TABLE[0][0] + CLOUD_DRIFT * 51, 9);
+  });
+});
+
+describe('horizon: the silos\' cut edges and sheet ends (ERRATA 2026-12-04 04:41)', () => {
+  const places = SILO_TABLE.map(([x, z]) => ({ x, y: SILO.r - SILO_SINK, z }));
+  const pts = siloLinePoints(places);
+  const perSilo = SILO_SPIRAL.turns * 72 + 128 + 48 + 2;
+
+  it('is one segment list: spiral, rim, core mouth and sheet end for each of the five', () => {
+    expect(pts.length).toBe(perSilo * 6 * SILO.count);
+    expect(pts.every(Number.isFinite)).toBe(true);
+  });
+
+  it('keeps every cap line on the cap, inside the body\'s radius', () => {
+    places.forEach((p, n) => {
+      const zc = p.z + SILO.len / 2 + 0.06;
+      for (let k = n * perSilo; k < (n + 1) * perSilo - 2; k += 1) {
+        for (const o of [0, 3]) {
+          expect(pts[k * 6 + o + 2]).toBeCloseTo(zc, 9);
+          expect(Math.hypot(pts[k * 6 + o] - p.x, pts[k * 6 + o + 1] - p.y)).toBeLessThan(SILO.r);
+        }
+      }
+    });
+  });
+
+  it('draws the rim within 0.1 m of the cap\'s edge and the mouth on the core tube', () => {
+    const p = places[0];
+    const k0 = SILO_SPIRAL.turns * 72;
+    const r = (k: number) => Math.hypot(pts[k * 6] - p.x, pts[k * 6 + 1] - p.y);
+    for (let k = k0; k < k0 + 128; k += 1) { expect(r(k)).toBeGreaterThan(SILO.r - 0.1); expect(r(k)).toBeLessThan(SILO.r); }
+    for (let k = k0 + 128; k < k0 + 176; k += 1) expect(r(k)).toBeCloseTo(SILO_CORE_R, 9);
+  });
+
+  it('runs the sheet\'s end from the spiral\'s outer end out to the rim and back the whole length of the body', () => {
+    places.forEach((p, n) => {
+      const a = (SILO_SHEET_DEG[n] * Math.PI) / 180;
+      const k = (n + 1) * perSilo - 2;
+      // The spiral's first point is where the radial stroke starts.
+      expect(pts[n * perSilo * 6]).toBeCloseTo(p.x + Math.cos(a) * SILO_SPIRAL.rOut, 9);
+      expect(pts[k * 6]).toBeCloseTo(p.x + Math.cos(a) * SILO_SPIRAL.rOut, 9);
+      expect(Math.hypot(pts[k * 6 + 3] - p.x, pts[k * 6 + 4] - p.y)).toBeGreaterThan(SILO.r);
+      // The second stroke: along Z only, cap to back.
+      expect(pts[(k + 1) * 6]).toBe(pts[(k + 1) * 6 + 3]);
+      expect(pts[(k + 1) * 6 + 1]).toBe(pts[(k + 1) * 6 + 4]);
+      expect(Math.abs(pts[(k + 1) * 6 + 5] - pts[(k + 1) * 6 + 2])).toBeCloseTo(SILO.len + 0.06, 9);
+    });
+  });
+
+  it('puts each sheet end on the flank the keys see, above the land line, each at its own height', () => {
+    expect(SILO_SHEET_DEG).toHaveLength(SILO.count);
+    expect(new Set(SILO_SHEET_DEG).size).toBe(SILO.count);
+    SILO_TABLE.forEach(([x], n) => {
+      const a = (SILO_SHEET_DEG[n] * Math.PI) / 180;
+      // A roll right of the axis shows its −X flank, one left of it its +X flank.
+      expect(Math.sign(Math.cos(a))).toBe(x > 0 ? -1 : 1);
+      // Above the ground (the roll is sunk 3 m) and below the roll's own top.
+      const y = SILO.r - SILO_SINK + Math.sin(a) * SILO.r;
+      expect(y).toBeGreaterThan(SILO.r - SILO_SINK + 4);
+      expect(Math.sin(a)).toBeLessThan(0.75);
+    });
+  });
+});
+
+describe('horizon: the clouds\' cut edge and folds (ERRATA 2026-12-04 04:41)', () => {
+  const rows = CLOUD_TABLE.map(([, , , w], i) => ({ w, seed: HORIZON_SEED ^ (0xc10 + i * 0x101), curl: CLOUD_CURLS[i] }));
+
+  it('tells the two slits of the outline apart without changing the outline', () => {
+    for (const r of rows) {
+      const strip = cloudStrip(r.w, r.seed, r.curl);
+      expect(strip.outline).toEqual(cloudOutline(r.w, r.seed, r.curl));
+      // 8 torn points close each end, so the two slits and the two tears are the whole ring.
+      expect(strip.top[0]).toBe(0);
+      expect(strip.bottom[0]).toBe(strip.top[1] + 9);
+      expect(strip.outline).toHaveLength(strip.bottom[1] + 9);
+      // Top runs left → right above the bottom, which runs right → left.
+      expect(strip.outline[strip.top[1]][0]).toBeGreaterThan(strip.outline[strip.top[0]][0]);
+      expect(strip.outline[strip.bottom[1]][0]).toBeLessThan(strip.outline[strip.bottom[0]][0]);
+    }
+  });
+
+  it('lays a lit band under the top slit, a shade band over the bottom slit, and two lit + shade folds', () => {
+    for (const r of rows) {
+      const strip = cloudStrip(r.w, r.seed, r.curl);
+      const b = cloudBands(strip, r.w);
+      const quads = (strip.top[1] - strip.top[0]) + (strip.bottom[1] - strip.bottom[0]) + 2 * CLOUD_FOLDS.length;
+      expect(b.pos.length).toBe(quads * 6 * 3);
+      expect(b.nor.length).toBe(b.pos.length);
+      let up = 0; let down = 0;
+      for (let v = 0; v < b.nor.length; v += 3) {
+        expect(b.nor[v]).toBe(0); expect(b.nor[v + 2]).toBe(0);
+        if (b.nor[v + 1] === 1) up += 1; else if (b.nor[v + 1] === -1) down += 1;
+      }
+      expect(up).toBe(((strip.top[1] - strip.top[0]) + CLOUD_FOLDS.length) * 6);
+      expect(down).toBe(((strip.bottom[1] - strip.bottom[0]) + CLOUD_FOLDS.length) * 6);
+      // Proud of the front face, and never outside the strip's own box.
+      const xs = strip.outline.map((q) => q[0]); const ys = strip.outline.map((q) => q[1]);
+      for (let v = 0; v < b.pos.length; v += 3) {
+        expect(b.pos[v + 2]).toBeGreaterThan(CLOUD.d / 2);
+        expect(b.pos[v]).toBeGreaterThanOrEqual(Math.min(...xs) - 1e-9);
+        expect(b.pos[v]).toBeLessThanOrEqual(Math.max(...xs) + 1e-9);
+        expect(b.pos[v + 1]).toBeGreaterThanOrEqual(Math.min(...ys) - CLOUD_EDGE.band);
+        expect(b.pos[v + 1]).toBeLessThanOrEqual(Math.max(...ys) + CLOUD_EDGE.band);
+      }
+    }
+  });
+
+  it('winds every band counter-clockwise seen from +Z, where every key eye stands', () => {
+    for (const r of rows) {
+      const b = cloudBands(cloudStrip(r.w, r.seed, r.curl), r.w);
+      for (let t = 0; t < b.pos.length; t += 9) {
+        const ax = b.pos[t + 3] - b.pos[t]; const ay = b.pos[t + 4] - b.pos[t + 1];
+        const bx = b.pos[t + 6] - b.pos[t]; const by = b.pos[t + 7] - b.pos[t + 1];
+        expect(ax * by - ay * bx).toBeGreaterThanOrEqual(0);
+      }
+    }
+  });
+
+  it('keeps the +Y band lit and the −Y band in shade at every sun of the piece', () => {
+    // InkPaper's law: lit above N·L 0.125, shade below 0.105. N = ±Y, so N·L = ±sin(elevation).
+    for (const el of [8.2, 17.96, 28.79, 37]) {
+      expect(Math.sin((el * Math.PI) / 180)).toBeGreaterThan(0.125);
+      expect(-Math.sin((el * Math.PI) / 180)).toBeLessThan(0.105);
+    }
+  });
+
+  it('POSITIVE CONTROL: a 6° sun would drop the lit band into shade', () => {
+    expect(Math.sin((6 * Math.PI) / 180)).toBeLessThan(0.125);
+  });
+
+  it('folds each cloud clear of its curl (the last 15 % of either end)', () => {
+    for (const u of CLOUD_FOLDS) expect(Math.abs(u)).toBeLessThan(0.5 - CLOUD_CURL.span - 0.05);
+    expect(CLOUD_FOLDS.length).toBe(2);
   });
 });
 
@@ -715,6 +1361,107 @@ describe('oldRoads: the fixed seed table', () => {
     expect(Math.min(...far.map(([, dz]) => dz))).toBeCloseTo(len / 2 - 0.35, 12);
     expect(Math.max(...near.map(([, dz]) => dz))).toBeCloseTo(-len / 2 + 0.35, 12);
     expect(Math.max(...ring.map(([dx]) => Math.abs(dx)))).toBe(ROAD_W / 2);
+  });
+});
+
+describe('oldRoads: ONE instanced draw (ERRATA 2026-12-04 04:37)', () => {
+  it('moves each end of the 90 m outline in, and reproduces every road\'s own outline exactly', () => {
+    const ring0 = roadOutline2D(ROAD_L0);
+    for (const r of roadRows()) {
+      const want = roadOutline2D(r.len);
+      expect(ring0).toHaveLength(want.length);
+      ring0.forEach(([dx, dz], k) => {
+        expect(dx).toBe(want[k][0]);
+        expect(roadEndShift(r.len, dz)).toBeCloseTo(want[k][1], 12);
+      });
+    }
+  });
+
+  it('POSITIVE CONTROL: scaling the outline instead would stretch the tear with the road', () => {
+    const len = 40;
+    const scaled = roadOutline2D(ROAD_L0).map(([, dz]) => dz * (len / ROAD_L0));
+    const depth = Math.max(...scaled) - Math.max(...scaled.filter((dz) => dz < Math.max(...scaled) - 1e-9));
+    expect(depth).toBeCloseTo(TEAR_DEPTH * (len / ROAD_L0), 9);
+    expect(depth).toBeLessThan(TEAR_DEPTH * 0.5);
+    const shifted = roadOutline2D(ROAD_L0).map(([, dz]) => roadEndShift(len, dz));
+    expect(Math.max(...shifted) - Math.max(...shifted.filter((dz) => dz < Math.max(...shifted) - 1e-9))).toBeCloseTo(TEAR_DEPTH, 9);
+  });
+
+  it('places each instance where `roadToWorld` puts the road', () => {
+    const v = new THREE.Vector3();
+    for (const r of roadRows()) {
+      const mx = roadMatrix(r);
+      for (const [dx, dz] of [[0, 0], [ROAD_W / 2, r.len / 2], [-ROAD_W / 2, -r.len / 2], [1.5, -7]] as const) {
+        v.set(dx, 0, dz).applyMatrix4(mx);
+        const [wx, wz] = roadToWorld(r, dx, dz);
+        expect(v.x).toBeCloseTo(wx, 9);
+        expect(v.z).toBeCloseTo(wz, 9);
+        expect(v.y).toBeCloseTo(roadY(r.i), 12);
+      }
+    }
+  });
+
+  it('lays the six tapes within 2 mm of §1.3\'s y 0.015, each at its own height', () => {
+    const ys = roadRows().map((r) => roadY(r.i));
+    expect(new Set(ys).size).toBe(ROAD_COUNT);
+    for (const y of ys) { expect(y).toBeLessThanOrEqual(ROAD_Y); expect(y).toBeGreaterThan(ROAD_Y - 0.0021); }
+  });
+
+  it('builds one flat outline: 66 vertices, 64 triangles, every one facing +Y, bounds at 90 m', () => {
+    const g = roadGeometry();
+    const p = g.getAttribute('position');
+    expect(p.count).toBe(2 * (2 * TEAR_TEETH + 1));
+    expect(g.index!.count / 3).toBe(p.count - 2);
+    const a = new THREE.Vector3(); const b = new THREE.Vector3(); const c = new THREE.Vector3();
+    let area = 0;
+    for (let t = 0; t < g.index!.count; t += 3) {
+      a.fromBufferAttribute(p, g.index!.getX(t)); b.fromBufferAttribute(p, g.index!.getX(t + 1)); c.fromBufferAttribute(p, g.index!.getX(t + 2));
+      const n = b.clone().sub(a).cross(c.clone().sub(a));
+      expect(n.y).toBeGreaterThan(0);
+      area += n.y / 2;
+    }
+    // The band less the two tears' triangular notches (half a tooth-depth off each end on average).
+    expect(area).toBeCloseTo(ROAD_W * (ROAD_L0 - TEAR_DEPTH), 3);   // float32 positions
+    expect(g.boundingBox!.max.z).toBe(ROAD_L0 / 2);
+    expect(g.boundingBox!.min.z).toBe(-ROAD_L0 / 2);
+    g.dispose();
+  });
+});
+
+describe('oldRoads: the score lines (ERRATA 2026-12-04 04:41)', () => {
+  // A stamp's half length: the atlas ink boxes are ~2.9:1 at most, never over 34 % of the tape.
+  const half = (len: number) => stampHalfLength(len, { w: 600, h: 220 });
+
+  it('folds every road at least twice, a whole number of pitches from its near end', () => {
+    for (const r of roadRows()) {
+      const lines = scoreLinesAt(r.len, half(r.len));
+      expect(lines.length).toBeGreaterThanOrEqual(2);
+      for (const dz of lines) {
+        const along = dz + r.len / 2;
+        expect(along / SCORE_PITCH).toBeCloseTo(Math.round(along / SCORE_PITCH), 9);
+      }
+    }
+  });
+
+  it('scores no fold through a stamp or within 3 m of a tear', () => {
+    for (const r of roadRows()) {
+      for (const dz of scoreLinesAt(r.len, half(r.len))) {
+        expect(Math.abs(dz)).toBeGreaterThanOrEqual(half(r.len) + SCORE_STAMP_CLEAR);
+        expect(r.len / 2 - Math.abs(dz)).toBeGreaterThanOrEqual(SCORE_END_CLEAR);
+      }
+    }
+  });
+
+  it('POSITIVE CONTROL: a stamp 20 m long would swallow both folds of a 44 m road', () => {
+    expect(scoreLinesAt(44, half(44))).toEqual([-11, 11]);
+    expect(scoreLinesAt(44, 10)).toEqual([]);
+    // ...and a tear clearance of 12 m would take them too: the rule is the constant, not the pitch.
+    expect(scoreLinesAt(66, half(66)).filter((dz) => 33 - Math.abs(dz) < 12)).toEqual([-22, 22]);
+  });
+
+  it('never stretches a stamp: its length follows its ink box up to 34 % of the tape', () => {
+    expect(stampHalfLength(90, { w: 600, h: 220 })).toBeCloseTo((IMPRINT_ACROSS / 2) * (600 / 220), 12);
+    expect(stampHalfLength(40, { w: 2000, h: 220 })).toBeCloseTo(40 * 0.34, 12);
   });
 });
 
@@ -957,5 +1704,144 @@ describe('coins: the two-segment path (art direction BLOCKER "coins")', () => {
       const at = Array.from({ length: COIN_COUNT }, (_, i) => coinPose(i, k)).filter((p) => p.s === 0);
       for (const p of at) expect(p.scale).toBe(0);
     }
+  });
+});
+
+describe('light: the 01:13 sun and the azimuth pin across K3', () => {
+  const { lead, dwell, band, t0, at, cut } = AZ_PIN;
+  /** N·L on a +Z face — the printer's front and the gate's — at path time T. */
+  const nl = (T: number) => sunDirectionAt(T).z;
+  const az = (T: number) => sunAt(T).azDeg;
+  const drift = (T: number) => driftEase(Math.min(Math.max((T - DRIFT_T0) / (DRIFT_T1 - DRIFT_T0), 0), 1));
+  /** First T in [a, b] (step 0.001) at which f rises through `level`. */
+  const rises = (f: (T: number) => number, level: number, a: number, b: number): number => {
+    for (let T = a; T <= b; T += 0.001) if (f(T) < level && f(T + 0.001) >= level) return T + 0.001;
+    return NaN;
+  };
+
+  it('starts at az −15.4°, el 8.2° and holds there through the hero', () => {
+    expect(AZ_0).toBe(-15.4);
+    expect(ELEV_0).toBe(8.2);
+    for (const T of [0, 1.2, DRIFT_T0]) expect(sunAt(T)).toEqual({ azDeg: -15.4, elevDeg: 8.2 });
+    const d = sunDirectionAt(0);
+    expect(d.distanceTo(sunDirection(-15.4, 8.2))).toBeLessThan(1e-12);
+    expect(sunAt(DRIFT_T1).azDeg).toBeCloseTo(AZ_1, 9);
+    expect(sunAt(DRIFT_T1).elevDeg).toBeCloseTo(ELEV_1, 9);
+  });
+
+  it('is the plain drift outside the window: the clock is the identity for T <= lead and T >= cut', () => {
+    for (const T of [0, 2.4, 9, 17.7, lead]) expect(azimuthClock(T)).toBe(T);
+    for (const T of [cut, cut + 1e-9, 28.2, 34, 51]) expect(azimuthClock(T)).toBe(T);
+    // ...and the elevation is never pinned: it is the drift at T itself, inside the window too.
+    for (let T = 0; T <= 51; T += 0.37) expect(sunAt(T).elevDeg).toBeCloseTo(ELEV_0 + (ELEV_1 - ELEV_0) * drift(T), 12);
+  });
+
+  it('holds the azimuth still from K3\'s first frame to the feed cut\'s shut frame', () => {
+    const held = az(t0);
+    expect(held).toBeCloseTo(-102.3906, 3);
+    for (let T = t0; T < cut; T += 0.01) { expect(azimuthClock(T)).toBe(at); expect(az(T)).toBe(held); }
+    expect(az(cut - 1e-9)).toBe(held);
+  });
+
+  it('lets go ON the cut\'s setKey frame, while the window is shut, on both ladders', () => {
+    for (const mode of ['desktop', 'mobile'] as const) {
+      const ch = createLadder(mode).chapters.find((c) => c.id === '4c')!;
+      const len = ch.t1 - ch.t0;
+      expect(cut).toBeCloseTo(ch.t0 + CUT_SETKEY_P * len, 12);
+      expect(cut).toBeGreaterThan(ch.t0 + CUT_CLOSE_P * len);
+      expect(cut).toBeLessThan(ch.t0 + CUT_OPEN_P * len);
+    }
+    // One step, the size of the drift it skipped, and nothing left to catch up after it.
+    expect(az(cut - 1e-9) - az(cut)).toBeCloseTo(8.68, 1);
+    expect(az(cut)).toBeCloseTo(AZ_0 + (AZ_1 - AZ_0) * drift(cut), 12);
+  });
+
+  it('never runs backwards, and is C1 at every joint the viewer can see', () => {
+    let prev = -Infinity;
+    for (let T = 0; T <= 51; T += 0.005) { const c = azimuthClock(T); expect(c).toBeGreaterThanOrEqual(prev); prev = c; }
+    const slope = (T: number, side: -1 | 1) => (azimuthClock(T + side * 1e-4) - azimuthClock(T)) / (side * 1e-4);
+    for (const T of [lead, dwell[0], dwell[1], t0]) expect(Math.abs(slope(T, 1) - slope(T, -1))).toBeLessThan(2e-3);
+    for (const T of [lead, dwell[0], dwell[1], t0]) expect(Math.abs(azimuthClock(T + 1e-9) - azimuthClock(T - 1e-9))).toBeLessThan(1e-6);
+    expect(azimuthClock(dwell[0])).toBeCloseTo(band[0], 12);
+    expect(azimuthClock(dwell[1])).toBeCloseTo(band[1], 12);
+  });
+
+  it('keeps the +Z fronts lit across K3: N·L above the terminator from T 24 to the cut', () => {
+    let min = Infinity;
+    for (let T = t0; T < cut; T += 0.01) min = Math.min(min, nl(T));
+    expect(min).toBeGreaterThan(TERMINATOR + TERMINATOR_WIDTH);
+    expect(min).toBeGreaterThan(0.18);
+  });
+
+  it('takes the terminator across the +Z fronts INSIDE the dwell, over >= 0.6 T (180 px of scroll at 900)', () => {
+    const a = rises(nl, TERMINATOR, lead, t0);
+    const b = rises(nl, TERMINATOR + TERMINATOR_WIDTH, lead, t0);
+    expect(a).toBeGreaterThan(dwell[0]);
+    expect(b).toBeLessThan(dwell[1]);
+    expect(b - a).toBeGreaterThanOrEqual(0.6);
+    expect(a).toBeCloseTo(22.327, 2);
+    expect(b).toBeCloseTo(23.04, 2);
+    // Once lit it stays lit: no second crossing before the cut.
+    for (let T = b; T < cut; T += 0.005) expect(nl(T)).toBeGreaterThanOrEqual(TERMINATOR + TERMINATOR_WIDTH - 1e-9);
+  });
+
+  it('POSITIVE CONTROL: the first kitC4 pin (one Hermite, T 20.7 → 24) crossed it in under 0.2 T', () => {
+    const hermite = (u: number, p0: number, p1: number, m0: number, m1: number) =>
+      (2 * u ** 3 - 3 * u ** 2 + 1) * p0 + (u ** 3 - 2 * u ** 2 + u) * m0 + (-2 * u ** 3 + 3 * u ** 2) * p1 + (u ** 3 - u ** 2) * m1;
+    const clock = (T: number) => (T <= 20.7 ? T : T >= 24 ? 25.6 : hermite((T - 20.7) / 3.3, 20.7, 25.6, 3.3, 0));
+    const nlOld = (T: number) => {
+      const azR = ((AZ_0 + (AZ_1 - AZ_0) * drift(clock(T))) * Math.PI) / 180;
+      const elR = ((ELEV_0 + (ELEV_1 - ELEV_0) * drift(T)) * Math.PI) / 180;
+      return -Math.cos(elR) * Math.cos(azR);
+    };
+    const a = rises(nlOld, TERMINATOR, 20.7, 24);
+    const b = rises(nlOld, TERMINATOR + TERMINATOR_WIDTH, 20.7, 24);
+    expect(b - a).toBeLessThan(0.2);
+    expect(b - a).toBeGreaterThan(0.1);
+  });
+
+  it('bounds how fast the azimuth runs inside the window', () => {
+    let inside = 0; let outside = 0;
+    for (let T = 0; T < 51; T += 0.005) {
+      if (T < cut && T + 0.005 >= cut) continue;              // the step behind the shut window
+      const r = Math.abs(az(T + 0.005) - az(T)) / 0.005;
+      if (T >= lead && T < cut) inside = Math.max(inside, r); else outside = Math.max(outside, r);
+    }
+    expect(outside).toBeLessThan(4.5);
+    expect(inside).toBeLessThan(14.2);
+    expect(inside).toBeGreaterThan(outside);
+  });
+});
+
+describe('oldRoads: the shader patch cannot be dropped silently (kitC4 polish)', () => {
+  const inVertex = (k: keyof typeof ROAD_PATCH_ANCHORS) => k === 'vertexMain' || k === 'beginVertex';
+  const keys = Object.keys(ROAD_PATCH_ANCHORS) as Array<keyof typeof ROAD_PATCH_ANCHORS>;
+
+  it('finds every anchor in the InkPaper shader it patches', () => {
+    expect(keys).toHaveLength(5);
+    for (const k of keys) expect((inVertex(k) ? INKPAPER_VERT : INKPAPER_FRAG).includes(ROAD_PATCH_ANCHORS[k])).toBe(true);
+  });
+
+  it('patches InkPaper\'s shipped shaders: every one of the five replacements lands', () => {
+    const p = patchRoadShader(INKPAPER_VERT, INKPAPER_FRAG);
+    for (const m of ['attribute vec2 aRoad;', 'attribute vec4 aCell;', 'attribute vec3 aInk;', 'varying vec2 vRoadP;']) expect(p.vertexShader).toContain(m);
+    for (const m of ['uniform sampler2D uRoadMap;', 'uniform vec3 uRoadStandIn;', 'uniform float uRoadOutcome;', 'uniform vec3 uRoadLine;', 'float gRoadEdge = 0.0;']) expect(p.fragmentShader).toContain(m);
+    // The tape's line is mixed in on the line before the output, which is kept.
+    const mixAt = p.fragmentShader.indexOf('color = mix(color, uRoadLine, gRoadEdge);');
+    expect(mixAt).toBeGreaterThan(0);
+    expect(p.fragmentShader.indexOf(ROAD_PATCH_ANCHORS.out)).toBeGreaterThan(mixAt);
+    expect(p.fragmentShader.length).toBeGreaterThan(INKPAPER_FRAG.length);
+    expect(p.vertexShader.length).toBeGreaterThan(INKPAPER_VERT.length);
+    expect(p.vertexShader).toContain(ROAD_PATCH_ANCHORS.beginVertex);
+  });
+
+  it('POSITIVE CONTROL: throws, naming the anchor, when any one of the five is gone from the source', () => {
+    for (const k of keys) {
+      const gone = (src: string) => src.split(ROAD_PATCH_ANCHORS[k]).join('/* moved */');
+      const v = inVertex(k) ? gone(INKPAPER_VERT) : INKPAPER_VERT;
+      const f = inVertex(k) ? INKPAPER_FRAG : gone(INKPAPER_FRAG);
+      expect(() => patchRoadShader(v, f)).toThrow(new RegExp(`\\(${k}\\)`));
+    }
+    expect(() => patchRoadShader(INKPAPER_VERT, INKPAPER_FRAG)).not.toThrow();
   });
 });
