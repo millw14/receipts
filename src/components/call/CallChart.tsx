@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
+import { useCallback, useEffect, useMemo, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { DotoNum } from "@/design/DotoNum";
 import { directionalPct, fmtPct, fmtPrice, priceDecimals } from "@/lib/client/format";
 import type { Bar, CallView } from "@/lib/types";
@@ -67,17 +67,22 @@ function ringPath(cx: number, cy: number, rx: number, ry: number) {
 }
 
 export function CallChart({ call, bars, now }: { call: CallView; bars: Bar[]; now: number | null }) {
-  const wrapRef = useRef<HTMLDivElement>(null);
+  const [wrap, setWrap] = useState<HTMLDivElement | null>(null);
   const [w, setW] = useState(720);
   const [hover, setHover] = useState<number | null>(null);
 
-  useEffect(() => {
-    const el = wrapRef.current;
-    if (!el) return;
-    const ro = new ResizeObserver(([e]) => setW(Math.max(300, Math.round(e.contentRect.width))));
-    ro.observe(el);
-    return () => ro.disconnect();
+  // measured as the wrapper attaches (in the commit), so the first paint is
+  // already at the column's width and never a 720 px chart overflowing a phone
+  const wrapRef = useCallback((el: HTMLDivElement | null) => {
+    setWrap(el);
+    if (el) setW(Math.max(300, Math.round(el.getBoundingClientRect().width)));
   }, []);
+  useEffect(() => {
+    if (!wrap) return;
+    const ro = new ResizeObserver(([e]) => setW(Math.max(300, Math.round(e.contentRect.width))));
+    ro.observe(wrap);
+    return () => ro.disconnect();
+  }, [wrap]);
 
   const narrow = w < 560;
   const M = narrow ? { l: 54, r: 82, t: 16 } : { l: 64, r: 110, t: 16 };
@@ -129,6 +134,17 @@ export function CallChart({ call, bars, now }: { call: CallView; bars: Bar[]; no
       ? data.reduce((best, d, i) => (d.t <= tExit ? i : best), 0)
       : null;
   const settle = settleIdx != null ? data[settleIdx] : null;
+  // the ballpoint ring's geometry, shared by the ring and the return printed beside it
+  const ring = settle
+    ? {
+        x: x(settle.t) + pitch / 2,
+        y: (y(settle.h) + y(settle.l)) / 2,
+        rx: Math.max(10, bodyW * 1.6),
+        ry: Math.max(16, (y(settle.l) - y(settle.h)) / 2 + 12),
+      }
+    : null;
+  // near the right edge the return would run into the TARGET/STOP labels: print it left of the ring
+  const retLeft = ring != null && ring.x > M.l + plotW - 80;
 
   // right-edge rails: [value, label, ink]; ENTRY is labelled in place, on its rail
   const rails: [number, string, string][] = [];
@@ -188,7 +204,7 @@ export function CallChart({ call, bars, now }: { call: CallView; bars: Bar[]; no
         tabIndex={0}
         onKeyDown={onKey}
         onBlur={() => setHover(null)}
-        className="block outline-none focus-visible:outline-2 focus-visible:outline-r-ink"
+        className="block outline-none focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-r-ink"
       >
         <defs>
           <pattern id={`hatch-${call.id}`} width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
@@ -250,9 +266,9 @@ export function CallChart({ call, bars, now }: { call: CallView; bars: Bar[]; no
         })}
 
         {/* settlement: a ballpoint ring around the settling candle */}
-        {settle && (
+        {ring && (
           <path
-            d={ringPath(cx(settle), (y(settle.h) + y(settle.l)) / 2, Math.max(10, bodyW * 1.6), Math.max(16, (y(settle.l) - y(settle.h)) / 2 + 12))}
+            d={ringPath(ring.x, ring.y, ring.rx, ring.ry)}
             fill="none"
             stroke="var(--r-violet)"
             strokeWidth={1.75}
@@ -354,13 +370,18 @@ export function CallChart({ call, bars, now }: { call: CallView; bars: Bar[]; no
       )}
 
       {/* the return, printed beside the ballpoint ring (numbers stay in DotoNum) */}
-      {settle && call.returnPct != null && (
+      {settle && ring && call.returnPct != null && (
         <span
           className={s.retLab}
-          style={{
-            left: Math.min(Math.max(cx(settle), M.l + 40), M.l + plotW - 40),
-            top: Math.max(y(settle.h) - 10, M.t + 34),
-          }}
+          data-side={retLeft ? "left" : undefined}
+          style={
+            retLeft
+              ? { left: ring.x - ring.rx - 6, top: ring.y }
+              : {
+                  left: Math.min(Math.max(ring.x, M.l + 40), M.l + plotW - 40),
+                  top: Math.max(y(settle.h) - 10, M.t + 34),
+                }
+          }
         >
           <DotoNum
             value={call.returnPct}

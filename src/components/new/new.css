@@ -745,9 +745,18 @@
 
 /* ── the tear-off bar: Sign & stamp ──────────────────────────────────── */
 
+/* Keyboard focus never lands under the sticky bar (WCAG 2.4.11): NewCallForm
+   writes the bar's live height to --rn-tear-h on <html>, and DemoPill writes
+   the demo note's footprint to --r-demo-h (0 px outside demo mode). */
+html:has(.rn-tear) {
+  scroll-padding-bottom: calc(var(--rn-tear-h, 140px) + var(--r-demo-h, 0px) + 16px);
+}
+
 .rn-tear {
   position: sticky;
-  bottom: 0;
+  /* stands on the demo note, never under it: chrome.css lifts '.sticky.bottom-0'
+     bars by --r-demo-h, and this bar is sticky by its own class */
+  bottom: var(--r-demo-h, 0px);
   z-index: 20;
   margin-top: 28px;
   padding: 16px 20px 16px;
@@ -784,6 +793,13 @@
 .rn-tearRow > button {
   flex: none;
 }
+@media (max-width: 479px) {
+  /* on a phone the stamp is the whole width of the bar */
+  .rn-tearRow > button {
+    flex: 1 1 100%;
+    width: 100%;
+  }
+}
 .rn-sum {
   display: flex;
   align-items: center;
@@ -811,6 +827,7 @@
 }
 .rn-sumSub {
   margin: 3px 0 0;
+  text-wrap: balance;
   font-size: 12px;
   line-height: 17px;
   color: var(--r-ink-3);
@@ -860,6 +877,16 @@
 }
 
 /* ── the right column: the draft in the printer slot ─────────────────── */
+
+@media (max-width: 639px) {
+  /* the preview is the last thing on a phone: the footer follows the paper
+     after its own 128 px margin, with no page padding or empty Printer room
+     stacked on top (the page drops its pb; the Printer clips its paper, not
+     its shadow, so the shadow still prints into the footer's margin) */
+  .rn-asideCol {
+    margin-bottom: -64px;
+  }
+}
 
 @media (min-width: 1024px) {
   .rn-asideCol {

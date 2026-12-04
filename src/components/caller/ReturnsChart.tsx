@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+import { NumText } from "@/components/call/NumText";
 import { DotoNum } from "@/design/DotoNum";
 import { fmtPct, marketLabel } from "@/lib/client/format";
 import type { CallView } from "@/lib/types";
@@ -11,24 +12,33 @@ import { s } from "./styles";
 // losses down in --r-short from a 1.5 px --r-violet baseline. Polarity is carried
 // by position as well as ink, so colour is never the only channel. The rest of
 // the strip is unprinted: a dot at every pitch the record has not reached yet.
+// Past the strip's capacity only the most recent calls that fit are printed
+// (ERRATA 2026-12-04 05:36 (7)), and the caption says how many of how many.
 
 const H = 180;
 const PITCH = 6;
 const BAR = 3;
 const L = 52;
 const R = 8;
+/** Below this printed width, OLDEST and NEWEST cannot both sit under the bars. */
+const BRACKET_MIN = 150;
 
 export function ReturnsChart({ calls, loading = false }: { calls: CallView[]; loading?: boolean }) {
-  const ref = useRef<HTMLDivElement>(null);
+  const [el, setEl] = useState<HTMLDivElement | null>(null);
   const [w, setW] = useState(640);
   const [hover, setHover] = useState<number | null>(null);
+  // measured as the strip attaches (in the commit), so the first paint is
+  // already at the column's width; the observer follows it after that
+  const ref = useCallback((node: HTMLDivElement | null) => {
+    setEl(node);
+    if (node) setW(Math.max(280, Math.round(node.getBoundingClientRect().width)));
+  }, []);
   useEffect(() => {
-    const el = ref.current;
     if (!el) return;
     const ro = new ResizeObserver(([e]) => setW(Math.max(280, Math.round(e.contentRect.width))));
     ro.observe(el);
     return () => ro.disconnect();
-  }, []);
+  }, [el]);
 
   const rows = calls
     .filter((c) => c.returnPct != null && (c.status === "target" || c.status === "stopped" || c.status === "closed"))
@@ -52,9 +62,10 @@ export function ReturnsChart({ calls, loading = false }: { calls: CallView[]; lo
 
   const maxAbs = Math.max(1, ...rows.map((c) => Math.abs(c.returnPct!)));
   const plotW = w - L - R;
-  const capacity = Math.max(rows.length, Math.floor(plotW / PITCH));
+  const capacity = Math.max(1, Math.floor(plotW / PITCH));
   // past capacity, the oldest calls scroll off the left of the strip
   const shown = rows.slice(-capacity);
+  const clipped = rows.length - shown.length;
   const mid = H / 2;
   const scale = (H / 2 - 8) / maxAbs;
   const tick = maxAbs >= 20 ? 10 : maxAbs >= 8 ? 5 : maxAbs >= 4 ? 2 : 1;
@@ -66,7 +77,17 @@ export function ReturnsChart({ calls, loading = false }: { calls: CallView[]; lo
 
   return (
     <div ref={ref} className={s.bars}>
-      <svg width={w} height={H} role="img" aria-label={`Returns of ${rows.length} settled calls`} className="block">
+      <svg
+        width={w}
+        height={H}
+        role="img"
+        aria-label={
+          clipped > 0
+            ? `Returns of the last ${shown.length} of ${rows.length} settled calls`
+            : `Returns of ${rows.length} settled calls`
+        }
+        className="block"
+      >
         {ticks.map((v) => (
           <line key={v} x1={L} x2={w - R} y1={mid - v * scale} y2={mid - v * scale} stroke="var(--r-dot)" strokeDasharray="1 4" />
         ))}
@@ -93,7 +114,7 @@ export function ReturnsChart({ calls, loading = false }: { calls: CallView[]; lo
                 onBlur={() => setHover(null)}
                 tabIndex={0}
                 aria-label={`${marketLabel(c.market)} ${c.dir}: ${fmtPct(v)}`}
-                className="outline-none"
+                className={s.barHit}
               />
             </g>
           );
@@ -109,10 +130,20 @@ export function ReturnsChart({ calls, loading = false }: { calls: CallView[]; lo
       <span className={s.axis} style={{ left: L, top: mid }} aria-hidden="true">
         <DotoNum value={0} frac={0} unit="%" size={11} tone="violet" burn={false} />
       </span>
-      <div className={s.barsFoot} style={{ paddingLeft: L, width: Math.min(w, Math.max(lastX + 60, L + 160)) }}>
-        <span>OLDEST</span>
-        <span>NEWEST</span>
-      </div>
+      {lastX - L >= BRACKET_MIN ? (
+        // the caption brackets the printed bars only, never the unprinted dots
+        <div className={s.barsFoot} style={{ paddingLeft: L, width: lastX }}>
+          {clipped > 0 ? <NumText text={`LAST ${shown.length} OF ${rows.length}`} size={11} /> : <span>OLDEST</span>}
+          <span>NEWEST</span>
+        </div>
+      ) : (
+        <div className={s.barsFoot} style={{ paddingLeft: L }}>
+          <NumText
+            text={rows.length === 1 ? "1 SETTLED" : `${rows.length} SETTLED · OLDEST → NEWEST`}
+            size={11}
+          />
+        </div>
+      )}
       {hv && hover != null && (
         <div className={s.slip} style={{ left: Math.min(Math.max(xAt(hover) - 88, 0), w - 176) }}>
           <DotoNum value={hv.returnPct ?? null} frac={2} sign="always" unit="%" size={20} burn={false} tone={hv.returnPct! >= 0 ? "long" : "short"} />

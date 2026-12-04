@@ -236,6 +236,14 @@
   font-size: 11px;
   color: var(--r-ink-3);
 }
+/* each bar's hit column is a tab stop: the house focus ring (DESIGN §9.4), never none */
+.ru-barHit {
+  outline: none;
+}
+.ru-barHit:focus-visible {
+  outline: 2px solid var(--r-ink);
+  outline-offset: 2px;
+}
 .ru-barsFoot {
   display: flex;
   justify-content: space-between;

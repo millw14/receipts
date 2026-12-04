@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useState, type ReactNode } from "react";
 import { NumText } from "@/components/call/NumText";
 import { CallCard } from "@/components/feed/CallCard";
-import { Printer } from "@/components/receipt/Printer";
+import { ClientPrinter } from "@/components/call/ClientPrinter";
 import { EmptyReceipt } from "@/components/ui/EmptyReceipt";
 import { ErrorVoid } from "@/components/ui/ErrorVoid";
 import { Glyph } from "@/components/ui/Glyph";
@@ -78,7 +78,10 @@ function VerifyBadge({ wallet, onRepaired }: { wallet: string; onRepaired?: () =
     }
   };
   const r = state.res;
-  const n = (v: number | undefined) => <DotoNum value={v ?? null} absentWhole={2} size={12} />;
+  // before the first scan the tally is not checked yet, not unavailable
+  const n = (v: number | undefined) => (
+    <DotoNum value={v ?? null} absentWhole={2} size={12} label={v == null ? "not verified yet" : undefined} />
+  );
   return (
     <div className={s.verify}>
       <div className={s.verifyRow}>
@@ -197,9 +200,9 @@ export function CallerScreen({ wallet }: { wallet: string }) {
       <div className="grid grid-cols-1 gap-12 lg:grid-cols-12 lg:gap-10">
         <div className="order-2 min-w-0 lg:order-1 lg:col-span-5">
           <div className="lg:sticky lg:top-[84px]">
-            <Printer printKey={wallet} duration={1.6} delay={0.1}>
+            <ClientPrinter printKey={wallet} duration={1.6} delay={0.1}>
               <Statement wallet={wallet} stats={st} calls={calls} />
-            </Printer>
+            </ClientPrinter>
           </div>
         </div>
 

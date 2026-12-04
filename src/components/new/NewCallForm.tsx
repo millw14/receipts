@@ -3,9 +3,9 @@
 import { useWallet } from "@solana/wallet-adapter-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { memo, useState, type ReactNode } from "react";
+import { memo, useEffect, useRef, useState, type ReactNode } from "react";
+import { ClientPrinter } from "@/components/call/ClientPrinter";
 import { NumText } from "@/components/call/NumText";
-import { Printer } from "@/components/receipt/Printer";
 import type { ReceiptData } from "@/components/receipt/model";
 import { Receipt } from "@/components/receipt/Receipt";
 import { ErrorVoid } from "@/components/ui/ErrorVoid";
@@ -257,6 +257,24 @@ export function NewCallForm() {
     await send(built);
   }
 
+  // The tear-off bar is sticky at the bottom; its live height goes on <html> as
+  // --rn-tear-h, which new.css turns into scroll padding so keyboard focus is
+  // never left under the bar (WCAG 2.4.11).
+  const tearRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = tearRef.current;
+    if (!el) return;
+    const root = document.documentElement;
+    const ro = new ResizeObserver(() =>
+      root.style.setProperty("--rn-tear-h", `${Math.ceil(el.getBoundingClientRect().height)}px`),
+    );
+    ro.observe(el);
+    return () => {
+      ro.disconnect();
+      root.style.removeProperty("--rn-tear-h");
+    };
+  }, []);
+
   const marketsDown = !!markets.error && !markets.data;
 
   return (
@@ -466,6 +484,9 @@ export function NewCallForm() {
             <textarea
               value={note}
               onChange={(e) => setNote(e.target.value)}
+              // Chrome scrolls a focused textarea only as far as its caret line;
+              // bring the whole field clear of the sticky tear-off bar
+              onFocus={(e) => e.currentTarget.scrollIntoView({ block: "nearest" })}
               rows={3}
               maxLength={NOTE_MAX + 20}
               placeholder="Why this trade, in one breath."
@@ -487,7 +508,7 @@ export function NewCallForm() {
           </Step>
         </div>
 
-        <div className={s.tear}>
+        <div ref={tearRef} className={s.tear}>
           <div className={s.tearRow}>
             <div className={s.sum}>
               {market ? <LogoSquare m={market} /> : null}
@@ -601,7 +622,7 @@ export function NewCallForm() {
               </p>
             </div>
           )}
-          <Printer printKey="draft" duration={1.6}>
+          <ClientPrinter printKey="draft" duration={1.6}>
             <DraftReceipt
               caller={callerKey}
               symbol={symbol}
@@ -612,7 +633,7 @@ export function NewCallForm() {
               horizon={horizon}
               note={note}
             />
-          </Printer>
+          </ClientPrinter>
         </div>
       </aside>
     </div>

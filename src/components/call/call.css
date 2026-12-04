@@ -243,6 +243,20 @@
   line-height: 1;
   transform: translate(-50%, -100%);
   margin-top: -10px;
+  /* printed on a paper chit, so the candles behind it never cut its digits */
+  padding: 1px 4px;
+  background: var(--r-paper-hi);
+}
+.rc-retLab[data-side="left"] {
+  transform: translate(-100%, -50%);
+  margin-top: 0;
+}
+/* the leverage readout: the × is a unit in Martian, not a second violet glyph
+   (a large violet × read like a close button) */
+.rc-levBig .r-num-unit {
+  font-size: 0.45em;
+  margin-left: 0.04em;
+  color: var(--r-ink-3);
 }
 .rc-tip {
   position: absolute;

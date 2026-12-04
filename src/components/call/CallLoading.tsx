@@ -1,7 +1,7 @@
 "use client";
 
-import { Printer } from "@/components/receipt/Printer";
 import { DotoNum } from "@/design/DotoNum";
+import { ClientPrinter } from "./ClientPrinter";
 import { s } from "./styles";
 
 /**
@@ -54,9 +54,9 @@ export function CallLoading({ id }: { id?: string }) {
       </div>
       <div className="grid grid-cols-1 gap-12 lg:grid-cols-12 lg:gap-10" aria-hidden="true">
         <div className="min-w-0 lg:col-span-5">
-          <Printer printKey="blank" duration={2.2}>
+          <ClientPrinter printKey="blank" duration={2.2}>
             <Blank />
-          </Printer>
+          </ClientPrinter>
         </div>
         <div className="min-w-0 space-y-8 lg:col-span-7">
           <div className="flex items-center gap-5">

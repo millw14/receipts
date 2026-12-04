@@ -340,7 +340,7 @@ export function TakePanel({
                     <span className="label">
                       <NumText text={`${maxLev}× max`} size={11} />
                     </span>
-                    <DotoNum value={lev} frac={0} unit="×" size={40} tone="violet" />
+                    <DotoNum value={lev} frac={0} unit="×" size={40} tone="violet" className={s.levBig} />
                   </span>
                 </div>
                 <div className={s.ruler} style={{ ["--tick" as string]: `${maxLev > 1 ? 100 / (maxLev - 1) : 100}%` }}>

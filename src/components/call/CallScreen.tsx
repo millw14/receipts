@@ -3,7 +3,7 @@
 import { motion } from "motion/react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { fromCall } from "@/components/receipt/model";
 import { Printer } from "@/components/receipt/Printer";
 import { Receipt } from "@/components/receipt/Receipt";
@@ -88,17 +88,25 @@ function Ago({ iso, now }: { iso: string | null; now: number | null }) {
   return <NumText text={timeAgo(iso, now)} size={11} />;
 }
 
-/** Observe an element's content width (0 until measured). */
+/**
+ * Observe an element's content width (0 until measured). The first measure is
+ * taken as the element attaches, in the commit, so the first paint is already
+ * at the measured size; the ResizeObserver keeps it current after that.
+ */
 function useWidth() {
   const [el, setEl] = useState<HTMLElement | null>(null);
   const [w, setW] = useState(0);
+  const ref = useCallback((node: HTMLElement | null) => {
+    setEl(node);
+    if (node) setW(node.getBoundingClientRect().width);
+  }, []);
   useEffect(() => {
     if (!el) return;
     const ro = new ResizeObserver(([e]) => setW(e.contentRect.width));
     ro.observe(el);
     return () => ro.disconnect();
   }, [el]);
-  return [setEl, w] as const;
+  return [ref, w] as const;
 }
 
 /**
@@ -138,7 +146,7 @@ function Figures({
   const stampTone = call.status === "target" ? "long" : call.status === "stopped" ? "short" : "void";
 
   return (
-    <div ref={ref} style={{ visibility: w ? undefined : "hidden" }}>
+    <div ref={ref}>
       <dl className={s.figs} data-cols={cols} style={{ ["--cols" as string]: cols }}>
         <div className={s.fig}>
           <dt className="label">Entry · mark</dt>
@@ -218,7 +226,8 @@ export function CallScreen({ id }: { id: string }) {
   }, [id, loaded]);
 
   if (detail.error && !detail.data) {
-    const notFound = /not.?found|404/i.test(detail.error.message);
+    // a malformed id answers 400 'invalid call id': the same NO SUCH RECEIPT (ERRATA 2026-12-04 05:34)
+    const notFound = /not.?found|404|invalid call id/i.test(detail.error.message);
     return (
       <div className="shell py-16 lg:py-24">
         <div className="mb-10 flex items-center justify-between gap-4">
