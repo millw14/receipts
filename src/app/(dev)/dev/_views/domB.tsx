@@ -45,6 +45,7 @@ import { ComposerCard, COMPOSER_TIMING } from '@/intro/ComposerCard';
 import { CopyTicket } from '@/intro/CopyTicket';
 import { ScorerSlip, scorerCaption } from '@/intro/ScorerSlip';
 import { B1, B2, B3, B4, B5, COMPOSER, fill, type BeatCopy } from '@/intro/copy';
+import { EXAMPLE_TAG } from '@/intro/fx/introCopy';
 import { useSearch } from '../../_lib/useLocation';
 
 /** §3.1's hole cells for one window state, in px. Mobile states use the mobile cell. */
@@ -320,7 +321,7 @@ export default function DomBView() {
       ) : null}
       {show('beat5') ? (
         <BeatCard {...props(B5, 'L', '5c', '5b')}>
-          <CopyTicket presets={[10, 25, 50, 100]} lev={3} tp={TP} sl={SL} typeP={[0.05, 0.45]} copyP={0.5} tearP={0.9} />
+          <CopyTicket presets={[10, 25, 50, 100]} lev={3} tp={TP} sl={SL} typeP={[0.05, 0.45]} copyP={0.5} tearP={0.9} example={EXAMPLE_TAG} />
         </BeatCard>
       ) : null}
       {show('aerial') ? <AerialCaption /> : null}

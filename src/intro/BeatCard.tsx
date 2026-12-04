@@ -487,7 +487,9 @@ export function BeatCard(props: BeatCardProps) {
     : cta.href?.includes('{featuredId}') && cta.featuredId
       ? cta.href.replace('{featuredId}', cta.featuredId)
       : cta.href;
-  const handoff = cta.featuredId === null && cta.fallback ? cta.fallback.handoff : cta.handoff;
+  // A fallback to /app is the hand-off, as every other "Open the app" on the page is (MobileBand's
+  // `resolveCta` reads it the same way).
+  const handoff = cta.featuredId === null && cta.fallback ? (cta.fallback.handoff ?? cta.fallback.href === '/app') : cta.handoff;
 
   return (
     <CardContext.Provider value={ctx}>

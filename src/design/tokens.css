@@ -55,7 +55,7 @@
   --r-canary: #F3EDB8;
   --r-pink: #F2D9DD;
   --r-carbon: #DAD6DE;
-  --r-endroll: #D86A7C;
+  --r-endroll: color-mix(in oklab, var(--r-violet) 15%, var(--r-paper)); /* ERRATA 03:52: the end of roll is a pale violet tint, not salmon */
 
   /* ---- Stamp tones: the four tones StampMark accepts (§5.1, §5.8) ---- */
   --r-stamp-violet: #443493;

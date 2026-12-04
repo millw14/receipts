@@ -296,6 +296,9 @@ export const DOC_CSS = `
 .r-rd-layer{position:fixed;inset:0;z-index:12;pointer-events:none;opacity:0;transition:opacity .15s linear}
 .r-rd-layer[data-live]{opacity:1}
 .r-rd-layer[data-live] :is(a,button){pointer-events:auto}
+/* ERRATA 14:55: below 1240 px the 7b panel yields to the manifesto tape (IntroRoot's stills path). */
+@media (max-width:1239.98px){.r-rd-layer[data-live][data-yield]{opacity:0;visibility:hidden;transition:opacity .15s linear,visibility 0s linear .15s}
+  .r-rd-layer[data-yield] :is(a,button){pointer-events:none}}
 .r-rd-hero .r-hero{z-index:auto}
 .r-rd-title{font-variation-settings:"ROND" 40;font-weight:850}
 .r-rd-card{--pu:min(var(--r-u), calc(40 * var(--r-hole-cell) / 640));position:absolute;top:calc(7 * var(--r-hole-cell));

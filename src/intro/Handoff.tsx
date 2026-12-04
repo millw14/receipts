@@ -11,9 +11,14 @@
  *   0.57  the window is shut: nothing of the 3D is visible, so the WebGL stage, Lenis and every
  *         ScrollTrigger are torn down here (the teardown accept runs 50 ms after the push and
  *         must not depend on how long `/app` takes to arrive)
- *   0.72  a full-viewport receipt feeds down, 0.5 s on `feed(12)`, carrying the `NAV` header at
- *         the real nav's pixels (one shared constant, tokens.ts) — the logo mark, the wordmark
- *         and the CTA's frame — and the slit's line, so no frame of the feed is a blank sheet
+ *   0.72  a full-viewport receipt feeds down, 0.5 s on `feed(12)`, already printed as /app's
+ *         first frame (ERRATA 2026-12-04 04:31, closed 14:55): the `NAV` strip at the real
+ *         nav's pixels and tones (one shared constant, tokens.ts) — `--r-paper-hi` with its
+ *         8 / 4 teeth on the `--r-paper` dot-grid ground, the logo mark, the wordmark, and the
+ *         CTA's frame (>= 1240 px) or the Menu button (below, where /app's strip is 48 px and
+ *         carries no CTA) — then /app's slot bar and three receipt-column skeletons, drawn by
+ *         /app's own `LoadingSlot` where /app's tape puts it, so no frame of the feed is blank
+ *         and the push swaps like for like
  *   1.22  the sheet covers the viewport; `sessionStorage[RETURN_KEY] = V`,
  *         `sessionStorage[HANDOFF_KEY] = '1'`, `router.push('/app')`
  *
@@ -32,6 +37,8 @@ import { useRouter } from 'next/navigation';
 import { gsap } from 'gsap';
 import { HANDOFF_KEY, NAV, RETURN_KEY } from '@/design/tokens';
 import { Glyph } from '@/design/glyphs/Glyph';
+import { LoadingSlot } from '@/components/ui/LoadingSlot';
+import { buildGrainTile } from '@/design/grain';
 import { HANDOFF, NAV_COPY } from '@/intro/copy';
 import { easeOf } from '@/intro/eases';
 import type { PaperWindowEngine } from '@/intro/paperWindow';
@@ -62,13 +69,67 @@ function writeFlags(v: number): void {
   }
 }
 
-/** The serrated bottom edge of the skeleton header: NAV.serration's 8 px period, 4 px depth. */
-function serration(w: number): string {
-  const { period, depth } = NAV.serration;
-  let d = `M0 0H${w}V${NAV.h}`;
-  for (let x = w; x > 0; x -= period) d += `L${Math.max(x - period / 2, 0)} ${NAV.h + depth}L${Math.max(x - period, 0)} ${NAV.h}`;
-  return `${d}Z`;
+/** NAV (tokens.ts) as custom properties, the way the real strip (`chrome/Nav.tsx`) takes it. */
+const SHEET_VARS = {
+  '--ho-h': `${NAV.h}px`,
+  '--ho-h-c': `${NAV.hCompact}px`,
+  '--ho-px': `${NAV.padX}px`,
+  '--ho-px-m': `${NAV.padXMobile}px`,
+  '--ho-brand': `${NAV.brandSize}px`,
+  '--ho-logo-w': `${NAV.logoW}px`,
+  '--ho-cta-w': `${NAV.ctaW}px`,
+  '--ho-cta-h': `${NAV.ctaH}px`,
+  '--ho-tooth-p': `${NAV.serration.period}px`,
+  '--ho-tooth-d': `${NAV.serration.depth}px`,
+  '--ho-max-w': `${NAV.maxW}px`,
+} as CSSProperties;
+
+/*
+ * THE SHEET IS /app's FIRST FRAME (ERRATA 2026-12-04 04:31 / 14:55). The strip copies
+ * `chrome.css`'s `.r-nav` rules (DESIGN §8.1) — not imported, the intro does not load the app
+ * chrome — and its breakpoint: /app's strip turns compact below 1240 px, so the sheet does too
+ * (which covers 14:55's "below 768 px"). The body is /app's tape column: the `.shell` gutters
+ * (24 / 16 px), the 1016 px column beside the 336 px rail from 1280 px, and the slot bar at the
+ * y /app's tape head leaves it, measured on /app's loading frame: 250.9 px at >= 1240
+ * (64 + 48 + 138.9), 234.9 at 768-1239 where the controls fit one row (48 + 48 + 138.9), and
+ * 358.5 below 768 (48 + 40 + 270.5: the title on two lines, the controls on two rows).
+ */
+/**
+ * /app lays the §5.7 grain over its whole viewport (`#r-grain`, the seeded 384 px tile); the
+ * intro does not. The sheet carries the same tile, built once (on the 4 s idle, or at the
+ * press), so the landed sheet and /app's first frame are the same paper to the pixel.
+ */
+let grainUrl: string | null = null;
+function grainTile(): string | null {
+  if (grainUrl === null) {
+    try { grainUrl = buildGrainTile().canvas.toDataURL('image/png'); } catch { grainUrl = ''; }
+  }
+  return grainUrl || null;
 }
+
+const SHEET_CSS = `
+.r-ho-sheet{position:fixed;inset:0;z-index:4;visibility:hidden;overflow:hidden;will-change:transform;color:var(--r-ink);background-color:var(--r-paper);background-image:var(--r-dot-grid);background-size:16px 16px;background-position:0 0;box-shadow:0 4px 0 rgb(34 29 43 / .10)}
+.r-ho-sheet::after{content:"";position:absolute;inset:0;z-index:2;pointer-events:none;background-image:var(--ho-grain,none);background-repeat:repeat;background-position:0 0}
+.r-ho-nav{position:relative;z-index:1;height:var(--ho-h);background:var(--r-paper-hi);filter:drop-shadow(0 3px 0 rgb(34 29 43 / .08))}
+.r-ho-nav::after{content:"";position:absolute;left:0;right:0;top:100%;height:var(--ho-tooth-d);background:var(--r-paper-hi);-webkit-mask:var(--r-teeth-down) 0 0 / var(--ho-tooth-p) 100% repeat-x;mask:var(--r-teeth-down) 0 0 / var(--ho-tooth-p) 100% repeat-x}
+.r-ho-nav-in{display:flex;align-items:center;justify-content:space-between;height:100%;max-width:var(--ho-max-w);margin-inline:auto;padding-inline:var(--ho-px)}
+.r-ho-brand{display:inline-flex;align-items:center;gap:9px;flex:0 0 var(--ho-logo-w);width:var(--ho-logo-w)}
+.r-ho-brand>svg{flex:none}
+.r-ho-word{font-family:var(--r-ff-doto),ui-monospace,monospace;font-size:var(--ho-brand);font-weight:850;font-variation-settings:"ROND" 40;line-height:1;letter-spacing:0;white-space:nowrap}
+.r-ho-cta{box-sizing:border-box;width:var(--ho-cta-w);height:var(--ho-cta-h);border:1px solid var(--r-ink);box-shadow:3px 3px 0 rgb(34 29 43 / .12);background:var(--r-paper-hi)}
+.r-ho-menu{display:none}
+.r-ho-body{position:absolute;z-index:0;left:0;right:0;top:250.9px;max-width:1440px;margin-inline:auto;padding-inline:24px}
+.r-ho-grid{display:grid;grid-template-columns:minmax(0,1fr);column-gap:40px}
+@media (min-width:1280px){.r-ho-grid{grid-template-columns:minmax(0,1fr) 336px}}
+@media (max-width:1239.98px){
+  .r-ho-nav{height:var(--ho-h-c)}
+  .r-ho-nav-in{padding-inline:var(--ho-px-m)}
+  .r-ho-cta{display:none}
+  .r-ho-menu{display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;width:40px;height:40px;border:1.5px solid var(--r-ink);background:var(--r-paper-hi);box-shadow:var(--r-sh-1);color:var(--r-ink)}
+  .r-ho-body{top:234.9px}
+}
+@media (max-width:767.98px){.r-ho-body{top:358.5px;padding-inline:16px}}
+`;
 
 const SLIT_STYLE: CSSProperties = {
   position: 'fixed', left: 0, right: 0, top: '50%', textAlign: 'center', opacity: 0,
@@ -89,7 +150,7 @@ export function Handoff({ from, engine, reduced, readV, onTeardown }: HandoffPro
 
   // Prefetch: after 4 s idle (§4.15). The press prefetches again, which is a no-op when warm.
   useEffect(() => {
-    const t = window.setTimeout(() => router.prefetch('/app'), 4000);
+    const t = window.setTimeout(() => { router.prefetch('/app'); grainTile(); }, 4000);
     return () => window.clearTimeout(t);
   }, [router]);
 
@@ -142,6 +203,8 @@ export function Handoff({ from, engine, reduced, readV, onTeardown }: HandoffPro
     // 0.72: the receipt feeds down over everything, already printed.
     const sheet = sheetRef.current;
     if (sheet) {
+      const grain = grainTile();
+      if (grain) sheet.style.setProperty('--ho-grain', `url(${grain})`);
       tl.set(sheet, { visibility: 'visible' }, T.feed);
       tl.fromTo(sheet, { yPercent: -100 }, { yPercent: 0, duration: HANDOFF_FEED_S, ease: easeOf('feed12') }, T.feed);
     }
@@ -160,7 +223,6 @@ export function Handoff({ from, engine, reduced, readV, onTeardown }: HandoffPro
 
   if (!from) return null;
 
-  const pad = NAV.padX;
   const host: CSSProperties = { position: 'fixed', inset: 0, zIndex: 80, pointerEvents: 'auto' };
   return (
     <div ref={rootRef} className="r-handoff" style={host} aria-live="polite" data-r-handoff="">
@@ -176,53 +238,22 @@ export function Handoff({ from, engine, reduced, readV, onTeardown }: HandoffPro
         {HANDOFF.stamp}
       </div>
       <div ref={slitRef} style={SLIT_STYLE} />
-      <div
-        ref={sheetRef}
-        aria-hidden="true"
-        style={{
-          position: 'fixed', inset: 0, background: 'var(--r-paper-hi, #FAF9F4)', visibility: 'hidden', zIndex: 4,
-          willChange: 'transform', boxShadow: '0 4px 0 rgb(34 29 43 / .10)',
-        }}
-      >
-        <svg
-          width="100%" height={NAV.h + NAV.serration.depth} style={{ position: 'absolute', top: 0, left: 0, overflow: 'visible' }}
-          viewBox={`0 0 1440 ${NAV.h + NAV.serration.depth}`} preserveAspectRatio="none"
-        >
-          <path d={serration(1440)} fill="var(--r-paper, #ECEAE4)" stroke="var(--r-hair, rgb(34 29 43 / .14))" strokeWidth={1} vectorEffect="non-scaling-stroke" />
-        </svg>
-        <div
-          style={{
-            position: 'relative', height: NAV.h, maxWidth: NAV.maxW, margin: '0 auto', padding: `0 ${pad}px`,
-            display: 'flex', alignItems: 'center', justifyContent: 'space-between', color: 'var(--r-ink, #221D2B)',
-          }}
-        >
-          <span style={{ width: NAV.logoW, display: 'inline-flex', alignItems: 'center', gap: 9 }}>
-            <Glyph name="logo" size={NAV.logoGlyph} />
-            <span
-              style={{
-                fontFamily: 'var(--r-ff-doto), ui-monospace, monospace', fontSize: NAV.brandSize, lineHeight: 1,
-                fontWeight: 850, fontVariationSettings: '"ROND" 40', whiteSpace: 'nowrap',
-              }}
-            >
-              {NAV_COPY.brand}
+      <style href="rcpt-handoff" precedence="rcpt-intro">{SHEET_CSS}</style>
+      <div ref={sheetRef} className="r-ho-sheet" style={SHEET_VARS} aria-hidden="true" data-r-ho-sheet="">
+        <div className="r-ho-nav">
+          <div className="r-ho-nav-in">
+            <span className="r-ho-brand">
+              <Glyph name="logo" size={NAV.logoGlyph} />
+              <span className="r-ho-word">{NAV_COPY.brand}</span>
             </span>
-          </span>
-          <span
-            style={{
-              width: NAV.ctaW, height: NAV.ctaH, boxSizing: 'border-box', border: '1px solid var(--r-ink, #221D2B)',
-              boxShadow: '3px 3px 0 rgb(34 29 43 / .12)', background: 'var(--r-paper-hi, #FAF9F4)',
-            }}
-          />
+            <span className="r-ho-cta" />
+            <span className="r-ho-menu"><Glyph name="menu" size={20} /></span>
+          </div>
         </div>
-        <div
-          style={{
-            position: 'absolute', left: 0, right: 0, top: '50%', display: 'flex', flexDirection: 'column', alignItems: 'center',
-            gap: 14, fontFamily: 'var(--r-ff-mono), ui-monospace, monospace', fontSize: 'var(--r-fs-label, 13px)',
-            letterSpacing: '0.08em', color: 'var(--r-ink-3, #655E70)',
-          }}
-        >
-          <span style={{ width: 'min(420px, 60vw)', borderTop: '1px dashed var(--r-rule, #CFC9D8)' }} />
-          <span>{HANDOFF.slit}</span>
+        <div className="r-ho-body">
+          <div className="r-ho-grid">
+            <LoadingSlot variant="cards" count={3} />
+          </div>
         </div>
       </div>
     </div>

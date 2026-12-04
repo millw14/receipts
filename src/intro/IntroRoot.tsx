@@ -23,7 +23,7 @@ import { configureDirector, disposeDirector, getDirector } from '@/intro/directo
 import { Handoff, delegateHandoff } from '@/intro/Handoff';
 import { HudTape } from '@/intro/HudTape';
 import { IntroFooter } from '@/intro/IntroFooter';
-import { ManifestoTape } from '@/intro/ManifestoTape';
+import { MANIFESTO_SCREEN_P, ManifestoTape } from '@/intro/ManifestoTape';
 import { NavCard, type NavJump } from '@/intro/NavCard';
 // @ts-expect-error -- TS5097: explicit `.tsx` (see IntroExperience.tsx).
 import { PaperWindow } from '@/intro/PaperWindow.tsx';
@@ -92,11 +92,23 @@ function IntroStills({ boot, proofExplorer }: { boot: IntroBoot; proofExplorer?:
       bus.emit('progress', reduced.at(window.scrollY / Math.max(start.rvh.px(), 1)));
     }, BUS_PRIORITY.ladder);
     startLoop(bus);
+    // ERRATA 2026-12-04 14:55: below 1240 px the 7b panel yields while the manifesto tape is on
+    // screen — a phone cannot hold both (390 × 844: the tape's last rows ran 155 px into it).
+    const narrow = window.matchMedia('(max-width: 1239.98px)');
+    let yielding = false;
+    const offYield = getDirector().onFrame((s) => {
+      const want = narrow.matches && s.chapter === '7b' && s.p >= MANIFESTO_SCREEN_P[0] && s.p <= MANIFESTO_SCREEN_P[1];
+      if (want === yielding) return;
+      const el = root.current?.querySelector<HTMLElement>('.r-rd-layer[data-ch="7b"]');
+      if (!el) return;
+      yielding = want;
+      if (want) el.dataset.yield = ''; else delete el.dataset.yield;
+    });
     // ERRATA 04:40 (a): a height change of ≥ 120 px rewrites `--r-vh`; keep the reader's V.
     const offRvh = start.rvh.onChange((next, prev) => {
       window.scrollTo({ top: keepVPx(window.scrollY, prev, next, reduced.totalV), behavior: 'instant' });
     });
-    return () => { off(); offRvh(); stopLoop(); disposeDirector(); };
+    return () => { off(); offYield(); offRvh(); stopLoop(); disposeDirector(); };
   }, [reduced, start]);
 
   // ---- the cut: window state and card, at the still's dark instant -----------------------------
