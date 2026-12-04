@@ -33,6 +33,7 @@
  * true elevation of the ray through each pixel and is what the table describes.
  */
 import * as THREE from 'three';
+import { sunDirectionAt } from '../camera/light';
 
 /**
  * DESIGN §1.5: r 1900, inside the background pass's far 2000 — measured from the CAMERA, which
@@ -66,6 +67,54 @@ export const SUN_HALO_ALPHA = 0.2;
 /** DESIGN §1.5: haze on the background pass only, `1 − exp(−d/900)`. */
 export const HAZE_D = 900;
 
+/**
+ * THE DISC FADES AT THE WINDOW'S EDGES (ERRATA 2026-12-04 18:10, "kitC4 sun"): the sun's
+ * contribution — disc and halo — is multiplied by `smoothstep(0, SUN_EDGE_FADE_D · d, e)`, `e` the
+ * pixel's distance to the nearest edge of the paper window and `d` the disc's own diameter on
+ * screen. So the paper never cuts a bright disc: at V 0.40–0.49 the window's top edge slides up
+ * across it and at V 0.98–1.10 the dive carries it out through the left edge (kitC4 measured both
+ * as hard cuts), and in both the disc now meets the edge at zero and is whole only from 0.5 d in.
+ * The HUD's SLOT tape hangs 14u–46u inside the top edge (intro.css `.r-hud`), all of it inside the
+ * 0.5 d band at every artboard (d is 122 CSS px at 1440 × 900), so it can only ever lie over the
+ * faded part. kitC's nav margin of 0.64–0.71 d (light.ts, ELEV_0) clears the band, so the nav
+ * window still shows the whole disc.
+ *
+ * The edge is read where every other piece of paper reads it: the four px custom properties the
+ * window engine writes on `<html>` (`--r-win-t/-r/-b/-l`, src/intro/paperWindow.ts: "one write per
+ * frame moves every piece of paper and nothing positions itself from a second number"). A page with
+ * no paper window (a dev stage) has none, and its window is the viewport.
+ */
+export const SUN_EDGE_FADE_D = 0.5;
+
+/** The window engine's four inset properties, CSS px, on `<html>`'s inline style. */
+export const WINDOW_INSET_VARS = ['--r-win-t', '--r-win-r', '--r-win-b', '--r-win-l'] as const;
+
+/**
+ * The paper window's insets in CSS px, `[top, right, bottom, left]`, as the window engine last
+ * wrote them; 0 for any it has not written (no window: the viewport is the window). Inline style
+ * only — the stylesheet's defaults are unresolved `calc()`s, and the engine writes inline.
+ */
+export function readWindowInsets(root: { style: { getPropertyValue(p: string): string } } | null =
+  typeof document === 'undefined' ? null : document.documentElement): [number, number, number, number] {
+  const out: [number, number, number, number] = [0, 0, 0, 0];
+  if (!root) return out;
+  for (let i = 0; i < 4; i += 1) {
+    const v = Number.parseFloat(root.style.getPropertyValue(WINDOW_INSET_VARS[i]));
+    out[i] = Number.isFinite(v) ? v : 0;
+  }
+  return out;
+}
+
+/**
+ * The shader's edge fade, in JS: the sun's weight at a pixel `edgePx` inside the nearest window
+ * edge (negative outside), for a disc `discPx` across — both in the same px. `smoothstep(0, 0.5 d)`.
+ */
+export function sunEdgeFade(edgePx: number, discPx: number): number {
+  const w = Math.max(SUN_EDGE_FADE_D * discPx, 1e-6);
+  const t = THREE.MathUtils.clamp(edgePx / w, 0, 1);
+  return t * t * (3 - 2 * t);
+}
+
 const VERT = /* glsl */ `
 // Receipts sky dome — vertex. DESIGN 1.5.
 varying vec3 vWorld;
@@ -94,6 +143,8 @@ uniform float uTopStop;    // 40 degrees
 uniform float uDiscCos;    // cos(2.2/2 degrees)
 uniform float uHaloCos;    // cos(6/2 degrees)
 uniform float uHaloAlpha;
+uniform vec4 uWinPx;       // the paper window in DEVICE px, gl_FragCoord's frame: x0, y0, x1, y1
+uniform float uDiscPx;     // the disc's diameter in device px (2.2 deg on this lens)
 
 varying vec3 vWorld;
 
@@ -126,7 +177,12 @@ void main() {
   float c = dot(dir, normalize(uSunDir));
   float halo = smoothstep(uHaloCos, 1.0, c) * uHaloAlpha;
   float disc = smoothstep(uDiscCos, mix(uDiscCos, 1.0, 0.06), c);
-  color = mix(color, uSunColor, clamp(halo + disc, 0.0, 1.0));
+  // The window's edge fade (SUN_EDGE_FADE_D): zero ON the paper's edge, whole from 0.5 d inside it,
+  // so no edge of the window ever cuts a bright disc. Outside the window the paper covers the sky.
+  vec2 fc = gl_FragCoord.xy;
+  float edge = min(min(fc.x - uWinPx.x, uWinPx.z - fc.x), min(fc.y - uWinPx.y, uWinPx.w - fc.y));
+  float edgeFade = smoothstep(0.0, ${SUN_EDGE_FADE_D.toFixed(2)} * max(uDiscPx, 1.0), edge);
+  color = mix(color, uSunColor, clamp(halo + disc, 0.0, 1.0) * edgeFade);
 
   gl_FragColor = vec4(color, 1.0);
 
@@ -164,7 +220,9 @@ export function createSkyDome(): SkyDome {
     uTopDay: { value: new THREE.Color(SKY.topDay) },
     uGroundFar: { value: new THREE.Color(SKY.groundFar) },
     uSunColor: { value: new THREE.Color(SKY.sun) },
-    uSunDir: { value: new THREE.Vector3(0, 0.17, -0.98).normalize() },
+    // The sun at path time 0, from cam's light.ts (ERRATA 2026-12-04 18:10: no stale copies). A
+    // world moves it with setSunDirection every frame; this is only the first frame's.
+    uSunDir: { value: sunDirectionAt(0) },
     uDay: { value: 0 },
     uBandTop: { value: Math.sin(THREE.MathUtils.degToRad(SKY_STOPS.bandTop)) },
     uMidStop: { value: Math.sin(THREE.MathUtils.degToRad(SKY_STOPS.mid)) },
@@ -172,6 +230,9 @@ export function createSkyDome(): SkyDome {
     uDiscCos: { value: Math.cos(THREE.MathUtils.degToRad(SUN_DISC_DEG / 2)) },
     uHaloCos: { value: Math.cos(THREE.MathUtils.degToRad(SUN_HALO_DEG / 2)) },
     uHaloAlpha: { value: SUN_HALO_ALPHA },
+    // Written per draw (onBeforeRender) from the window and the lens; these only stand until then.
+    uWinPx: { value: new THREE.Vector4(-1e6, -1e6, 1e6, 1e6) },
+    uDiscPx: { value: 1 },
   };
 
   const material = new THREE.ShaderMaterial({
@@ -212,13 +273,28 @@ export function createSkyDome(): SkyDome {
   // horizon, kitb, the lab, road) gets it without a line of its own. The y stays 0 (the ERRATA's
   // `mesh.position.set(camera.position.x, 0, camera.position.z)`); a parent transform, if a
   // world gives the dome one, is undone so the CENTRE lands under the camera in world space.
+  //
+  // THE WINDOW AND THE DISC'S SIZE, per draw too (SUN_EDGE_FADE_D). The insets are CSS px from the
+  // viewport's edges; the canvas fills the viewport (Stage.ts), so in the drawing buffer the window
+  // is the insets times the pixel ratio, flipped to gl_FragCoord's bottom-left origin. The disc's
+  // diameter is its 2.2° on this lens: 2 tan(1.1°) times the vertical focal length in device px,
+  // P[1][1] · H / 2 (the rig's aim offset is a pure shift, so P[1][1] is the lens's own).
   const camWorld = new THREE.Vector3();
-  mesh.onBeforeRender = (_renderer, _scene, camera) => {
+  const size = new THREE.Vector2();
+  const discTan = 2 * Math.tan(THREE.MathUtils.degToRad(SUN_DISC_DEG / 2));
+  mesh.onBeforeRender = (renderer, _scene, camera) => {
     camWorld.setFromMatrixPosition(camera.matrixWorld);
     camWorld.y = 0;
     if (mesh.parent) mesh.parent.worldToLocal(camWorld);
     mesh.position.copy(camWorld);
     mesh.updateMatrixWorld();
+
+    renderer.getSize(size);
+    const dpr = renderer.getPixelRatio();
+    const [t, r, b, l] = readWindowInsets();
+    (uniforms.uWinPx.value as THREE.Vector4).set(l * dpr, b * dpr, (size.x - r) * dpr, (size.y - t) * dpr);
+    const focalPx = camera.projectionMatrix.elements[5] * 0.5 * size.y * dpr;
+    uniforms.uDiscPx.value = discTan * focalPx;
   };
 
   return {
