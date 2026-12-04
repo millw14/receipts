@@ -127,6 +127,17 @@ export const MANIFESTO_BEATS = {
 } as const;
 
 /**
+ * The share of 7b the tape is on screen for — print0 → tear1 (0.125 → 0.75) with a margin either
+ * side. Below 1240 px the tape and the spike's copy cannot share a phone's height, so the copy
+ * yields over this span: the MobileBand on the WebGL path, the 7b panel on the stills path
+ * (ERRATA 2026-12-04 14:55).
+ */
+export const MANIFESTO_SCREEN_P: readonly [number, number] = [
+  +(MANIFESTO_BEATS.print0 - 0.025).toFixed(4),
+  +(MANIFESTO_BEATS.tear1 + 0.02).toFixed(4),
+];
+
+/**
  * The house signature (§6.1), stretched SIG_K× along x about its first point and SIG_KY×
  * along y about its baseline, by rewriting its coordinates rather than by a transform: the
  * stroke stays round and even, and `pathLength=1` still draws it. A signature is wide and
@@ -360,12 +371,18 @@ const CSS = String.raw`
   pointer-events: none;
   color: var(--r-ink);
 }
+/* The column hangs under the right HUD tape, as the mobile one does: the tape rides the hole at
+   ht + 14u (floored under the nav card) and is max(32u, 24 px) tall (intro.css .r-hud), and at the
+   hole's top the slot bar and the RECEIPTS row ran under it (1440 × 900: 10.5 px, 8 glyphs). The
+   bar's top (the column's top less its 10u lip) sits 8u under the tape's bottom edge. */
 .r-mf-col {
+  --m-hud-b: calc(max(calc(var(--m-hole-top) + 14 * var(--m-u)), calc(38 * var(--m-u) + 64px)) + max(calc(32 * var(--m-u)), 24px));
+  --m-top: max(var(--m-hole-top), calc(var(--m-hud-b) + 18 * var(--m-u)));
   position: absolute;
-  top: var(--m-hole-top);
+  top: var(--m-top);
   left: calc((var(--m-zone-l) + var(--m-zone-r) - var(--m-w)) / 2);
   width: var(--m-w);
-  height: calc(100% - var(--m-hole-top));
+  height: calc(100% - var(--m-top));
 }
 .r-mf-slot {
   position: absolute;
@@ -516,11 +533,30 @@ const CSS = String.raw`
 
 @media (max-width: 1239.98px) {
   .r-mf { --m-u: var(--r-um); }
-  .r-mf-col { left: calc(50% - 170 * var(--m-u)); width: calc(340 * var(--m-u)); }
+  /* The slot bar hangs 8 px under the HUD tape (win-t + 10 px, 28 px tall), so the tape, the HUD
+     and the spike's band never share a pixel (ERRATA 2026-12-04 14:55; the band yields while the
+     tape is out). The bar's 10u lip sits above the column's top. */
+  /* The column is 340u_m, but never narrower than the 36-glyph leader block at the receipt
+     role's 12 px floor needs (312 px with its pads): u_m is bounded by the HEIGHT too, so at
+     360 × 640 340u_m is 258 px and the leaders ran 46 px off the screen's right edge. */
+  .r-mf-col {
+    --m-top: calc(var(--r-win-t, 64px) + 46px + 10 * var(--m-u));
+    --m-cw: min(calc(100vw - 24px), max(calc(340 * var(--m-u)), 312px));
+    top: var(--m-top);
+    height: calc(100% - var(--m-top));
+    left: calc(50% - var(--m-cw) / 2);
+    width: var(--m-cw);
+  }
   /* The receipt role at its mobile size and 12 px floor (was a raw 11 px); long rows wrap. */
   .r-mf-print { padding-inline: calc(16 * var(--m-u)); }
   /* No hole on the mobile artboard: the paper is clipped at the slot line only. */
   .r-mf-clip { clip-path: inset(0 -100vw -100vh -100vw); }
   .r-mf-slot { --m-over: calc(16 * var(--m-u)); }
+}
+/* A short phone (360 × 640, 375 × 667): the tape's 23 printed lines at 1.71 reach the screen's
+   foot (638 of 640 px, measured), so the roll is set at a till's tighter 1.5 leading there. */
+@media (max-width: 1239.98px) and (max-height: 760px) {
+  .r-mf { --m-row: calc(var(--r-fs-receipt) * 1.5); }
+  .r-mf-print { line-height: 1.5; }
 }
 `;

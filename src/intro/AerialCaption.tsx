@@ -42,6 +42,15 @@
  * mobile artboard only: the desktop card docks at the hole's bottom-left, far from the tapes, and
  * is at 44 % and fading by the time the shutting hole brings the left tape to it, so there the
  * tape stays on top.
+ *
+ * ...AND NOW NEVER MEETS IT (ERRATA 2026-12-04 14:55). Lifted over the tape, the mobile card still
+ * showed three artefacts while the shutting hole carried the tape down through it (390 × 844,
+ * V 14.12 – 14.23): the tape's 4 px past the card's right edge, the hole's top teeth under the
+ * raised card, and the tape ghosting through the card's last-quarter fade. So the mobile tear is
+ * its own, short exit (`AERIAL_MOBILE_TEAR`): the card peels off its top-left corner — rot +4°,
+ * dropping 8 % AWAY from the tape, on `toss` — and is gone (autoAlpha 0) by the timeline's 0.36,
+ * V 14.115, before the tape's bottom edge reaches the card's top at V 14.12. The lift rule stays
+ * as a guard; with nothing left to lift it no longer draws anything over the teeth.
  */
 import { useEffect, useMemo, useRef, type CSSProperties, type ReactNode } from 'react';
 import { gsap } from 'gsap';
@@ -105,6 +114,21 @@ export const AERIAL_FEED_LIFT_PCT = -18;
 export function aerialFeedLiftPct(mobile: boolean, cardH: number): number {
   if (!mobile || !(cardH > 0)) return AERIAL_FEED_LIFT_PCT;
   return Math.max(AERIAL_FEED_LIFT_PCT, -(AERIAL_HUD_GAP_PX / cardH) * 100);
+}
+
+/**
+ * The mobile 7c tear, in its timeline's own progress (the timeline spans `outRangeOf('7c')`, the
+ * cut's close, V 14.05 – 14.23 on the mobile ladder): the peel runs [0, end] on `toss`, the fade
+ * [fadeAt, end], and the card is hidden from `end` on (ERRATA 14:55, see the header).
+ */
+export const AERIAL_MOBILE_TEAR = { end: 0.36, fadeAt: 0.1, rotate: 4, dropPct: 8 } as const;
+
+/** The mobile ladder V at which the mobile tear has ended hidden. Pure. */
+export function aerialMobileTearEndV(): number {
+  const c = createLadder('mobile').chapters.find((x) => x.id === '7c');
+  if (!c) return Number.NaN;
+  const [p0, p1] = outRangeOf('7c', 'mobile');
+  return c.v0 + (p0 + (p1 - p0) * AERIAL_MOBILE_TEAR.end) * (c.v1 - c.v0);
 }
 
 /**
@@ -247,6 +271,15 @@ export function AerialCaption({ roadsCut = false }: AerialCaptionProps): ReactNo
     const tl = gsap.timeline({ paused: true, defaults: { immediateRender: false } });
     tearTl.current = tl;
     gsap.set(el, { rotate: 0, yPercent: 0, autoAlpha: 1, transformOrigin: '0% 0%' });
+    if (window.matchMedia('(max-width: 1239.98px)').matches) {
+      // ERRATA 14:55: the mobile card peels down and away from the tape it hangs under, and is
+      // gone before the shutting hole brings that tape to it (see the header).
+      const m = AERIAL_MOBILE_TEAR;
+      tl.fromTo(el, { rotate: 0, yPercent: 0 }, { rotate: m.rotate, yPercent: m.dropPct, duration: m.end, ease: 'toss' }, 0);
+      tl.fromTo(el, { autoAlpha: 1 }, { autoAlpha: 0, duration: m.end - m.fadeAt, ease: 'none' }, m.fadeAt);
+      tl.set({}, {}, 1);
+      return tl;
+    }
     tl.fromTo(el, { rotate: 0, yPercent: 0 }, { rotate: 4, yPercent: -118, duration: 1, ease: 'toss' }, 0);
     // ERRATA 04:34: the tear ENDS HIDDEN. At rot 4°, y −118 % the card is still inside the hole;
     // autoAlpha 0 (opacity 0 + visibility hidden) is what keeps it off the spike at 7b.

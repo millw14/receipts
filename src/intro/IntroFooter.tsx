@@ -13,11 +13,9 @@
  * and under its torn edge, the cardboard core the paper was wound on. The teeth are cut from
  * the band, so the roll ends in the tint; the core is the last thing in the document.
  *
- * `--r-endroll` is declared in `src/design/tokens.css` (and mapped in `app/globals.css`), which
- * are not this file's: there it is still §5's salmon. The footer is the token's only consumer,
- * so it re-points the token on its own root — `--r-endroll: var(--r-endroll-band)` — and the
- * tint itself is `--r-endroll-band`, a mix of `--r-violet` into `--r-paper`. REQUESTS asks the
- * tokens' owner to carry the value there.
+ * `--r-endroll` is declared in `src/design/tokens.css` (and mapped in `app/globals.css`) as that
+ * tint — 15 % `--r-violet` mixed into `--r-paper` in oklab — so the band reads the root token
+ * and carries no local override (ERRATA 14:55 item 7).
  *
  * THE COLUMN. §4.14's stripes stood between the button and the small print (68u + 28u + 20u +
  * 14u + 34u = 164u). The band now closes the roll instead, so the small print moves up to 92u
@@ -245,10 +243,6 @@ const CSS = String.raw`
   overflow: clip;
   overflow-clip-margin: calc(12 * var(--f-u));
   color: var(--r-ink);
-  /* ERRATA 03:52: the end-of-roll tint, a pale mix of the ballpoint violet into the paper. The
-     token it replaces is re-pointed here, on the only surface that uses it (see the header). */
-  --r-endroll-band: color-mix(in oklab, var(--r-violet) 15%, var(--r-paper));
-  --r-endroll: var(--r-endroll-band);
   /* The core shows for 40u under the paper's teeth. */
   --f-core-show: max(calc(40 * var(--f-u)), 30px);
   --f-teeth: calc(10 * var(--f-u));

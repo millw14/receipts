@@ -65,6 +65,7 @@ import type { ChapterId } from '@/stage/types';
 import type { BeatCardProps } from './BeatCard';
 import { AERIAL, B5, BEATS, COMPOSER, TICKET, firstSentence } from './copy';
 import { getDirector } from './director';
+import { ExampleTag } from './ExampleTag';
 import { useReducedMotion } from './gate';
 
 // ---------------------------------------------------------------------------
@@ -80,8 +81,24 @@ export type { BeatCardProps };
 
 export interface MobileBandProps {
   beat: BeatCardProps;
-  /** The chapter whose ENTER opens the band; leaving it closes the band. */
-  trigger: ChapterId;
+  /**
+   * The chapter whose ENTER opens the band, or the run of chapters it stays open across (a beat's
+   * approach and its hold, ERRATA 2026-12-04 14:55: no chapter of the mobile ladder leaves the
+   * lower band bare). Leaving the last of them closes it.
+   */
+  trigger: ChapterId | readonly ChapterId[];
+  /**
+   * Optional: inside its chapters, the band is open only while this holds for the chapter and
+   * its p. The spike's band yields the hole to the manifesto while the tape prints, hangs and
+   * drops, and closes before the plies feed in over it.
+   */
+  openAt?: (chapter: ChapterId, p: number) => boolean;
+  /**
+   * Optional: a close inside its chapters where this holds is a YIELD (the paper feeds down at
+   * once, 0.4 s, no hold): the spike's band making way for the manifesto as the tape starts to
+   * print. Every other close keeps the reversed reveal's hold.
+   */
+  yieldAt?: (chapter: ChapterId, p: number) => boolean;
 }
 
 /** §9.1: the reveal is time-based, 1.4 s. */
@@ -153,6 +170,91 @@ export function readMobileBandInset(): number {
     if (r.height > 0 && r.top < top) top = r.top;
   }
   return Math.max(0, h - top);
+}
+
+// ---------------------------------------------------------------------------
+// one edge for every band
+// ---------------------------------------------------------------------------
+
+/*
+ * Every beat lands its serrated edge on the same line: the hole's bottom is the band (§9.1), so a
+ * band shorter than the last would move the camera's frame between two beats. The line is the
+ * TALLEST band's natural height, measured, not authored: the roles have px floors, so the tallest
+ * beat in u_m at 390 × 844 is not the tallest at 360 × 640, and an authored `calc(N * u_m)` left
+ * the edges 17 px apart there (measured). Each mounted band is measured with its min-height
+ * released, on mount, on resize and once the fonts have loaded; the answer is one custom
+ * property, `--mb-fit`, that every band's sheet takes as its min-height (still capped at 40 %).
+ *
+ * THE BODY PRINTS WHOLE OR NOT AT ALL (ERRATA 2026-12-04 14:55: no body copy is clipped). The body
+ * is the desktop body's first sentence, verbatim (ERRATA 2026-12-03 19:03), so it cannot be cut to
+ * fit: B5's runs to three lines below 409 px ('…stop / attached.'), and an ellipsis there dropped
+ * the clause that says what a copy IS (measured at 390 × 844: 62 px of text in a 42 px box). The
+ * measure reads each body's natural line count; a body longer than `--mb-body-max` lines, or one
+ * that would lift its band past the 40 % cap, is left out (`data-nobody`), the way the ≤ 700 px tier
+ * leaves every body out; a body that keeps a third line also tightens its band's proof block by
+ * 10u (`data-body-lines="3"`), which is what holds B5 under the cap at 360–390 px.
+ */
+const mounted = new Set<HTMLElement>();
+let fitRaf = 0;
+/** The serration's share of the band's `max-height`: 5 px tall, 1 px tucked under the sheet. */
+const SERR_PX = 4;
+
+/** `cap`: the sheet's most height under the band's 40 % guard, read before the measure lifts it. */
+function fitBody(el: HTMLElement, sheet: HTMLElement, cap: number): number {
+  const body = el.querySelector<HTMLElement>('.mb-body');
+  el.removeAttribute('data-nobody');
+  el.removeAttribute('data-body-lines');
+  if (!body || getComputedStyle(body).display === 'none') return sheet.getBoundingClientRect().height;
+  // The natural line count, read with the clamp released (data-measure lifts it).
+  const lh = parseFloat(getComputedStyle(body).lineHeight);
+  const lines = lh > 0 ? Math.round(body.scrollHeight / lh) : 1;
+  const most = parseInt(getComputedStyle(el).getPropertyValue('--mb-body-max'), 10) || 2;
+  if (lines > most) {
+    el.setAttribute('data-nobody', '');
+    return sheet.getBoundingClientRect().height;
+  }
+  el.setAttribute('data-body-lines', String(lines));
+  const h = sheet.getBoundingClientRect().height;
+  if (Number.isFinite(cap) && h > cap + 0.5) {
+    el.setAttribute('data-nobody', '');
+    el.removeAttribute('data-body-lines');
+    return sheet.getBoundingClientRect().height;
+  }
+  return h;
+}
+
+function fitBands(): void {
+  fitRaf = 0;
+  let max = 0;
+  for (const el of mounted) {
+    const sheet = el.querySelector<HTMLElement>('.mb-sheet');
+    if (!sheet) continue;
+    const cap = parseFloat(getComputedStyle(el).maxHeight) - SERR_PX;
+    el.setAttribute('data-measure', '');
+    max = Math.max(max, fitBody(el, sheet, cap));
+    el.removeAttribute('data-measure');
+  }
+  const root = document.documentElement.style;
+  if (max > 0) root.setProperty('--mb-fit', `${Math.ceil(max)}px`);
+  else root.removeProperty('--mb-fit');
+}
+
+function scheduleFit(): void {
+  if (!fitRaf) fitRaf = window.requestAnimationFrame(fitBands);
+}
+
+function watchFit(el: HTMLElement): () => void {
+  mounted.add(el);
+  scheduleFit();
+  if (mounted.size === 1) {
+    window.addEventListener('resize', scheduleFit);
+    void document.fonts?.ready.then(scheduleFit);
+  }
+  return () => {
+    mounted.delete(el);
+    if (mounted.size === 0) window.removeEventListener('resize', scheduleFit);
+    scheduleFit();
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -263,13 +365,16 @@ function ReceiptValue({ value, size }: { value: string; size: number }) {
   );
 }
 
-function resolveCta(cta: BeatCardProps['cta']): { label: string; href: string; handoff: boolean } {
-  if (cta.featuredId === null && cta.fallback) {
+function resolveCta(cta: BeatCardProps['cta']): { label: string; href: string; handoff: boolean; external: boolean } {
+  // A beat whose CTA needs the featured call (B2) falls back when there is none: `null` from the
+  // feed, or `undefined` before it has answered. Never an unfilled `/c/{featuredId}`.
+  if (!cta.featuredId && cta.fallback) {
     const f = cta.fallback;
-    return { label: f.label, href: f.href ?? '/app', handoff: !!f.handoff };
+    const href = f.href ?? '/app';
+    return { label: f.label, href, handoff: !!f.handoff || href === '/app', external: false };
   }
-  const href = cta.featuredId ? `/c/${cta.featuredId}` : cta.href ?? '/app';
-  return { label: cta.label, href, handoff: !!cta.handoff };
+  const href = cta.handoff ? '/app' : cta.featuredId ? `/c/${cta.featuredId}` : cta.href ?? '/app';
+  return { label: cta.label, href, handoff: !!cta.handoff, external: /^https?:\/\//.test(href) };
 }
 
 function markHandoff(e: MouseEvent<HTMLElement>): void {
@@ -283,29 +388,54 @@ const glyphCount = (s: string) => [...s].length;
 // the band
 // ---------------------------------------------------------------------------
 
-export function MobileBand({ beat, trigger }: MobileBandProps) {
+export function MobileBand({ beat, trigger, openAt, yieldAt }: MobileBandProps) {
   const root = useRef<HTMLElement | null>(null);
   const reduced = useReducedMotion();
   const uid = useId().replace(/:/g, '');
+  const key = typeof trigger === 'string' ? trigger : trigger.join(',');
+  const when = useRef(openAt);
+  const yields = useRef(yieldAt);
+  useEffect(() => { when.current = openAt; yields.current = yieldAt; });
 
   useEffect(() => {
     const el = root.current;
     if (!el) return undefined;
+    const chapters = new Set(key.split(','));
+    let isOpen = false;
     const open = () => {
+      isOpen = true;
       el.removeAttribute('inert');
+      el.removeAttribute('data-yield');
       el.setAttribute('data-open', '1');
     };
-    const close = () => {
+    // `yieldTo`: the band closes inside its own chapters where `yieldAt` holds (the spike's band
+    // making way for the manifesto): the paper feeds down at once instead of holding.
+    const close = (yieldTo = false) => {
+      isOpen = false;
+      if (yieldTo) el.setAttribute('data-yield', '1'); else el.removeAttribute('data-yield');
       el.setAttribute('data-open', '0');
       el.setAttribute('inert', '');
     };
-    const off = getDirector().toggle(trigger, open, close);
-    return () => { off(); close(); };
-  }, [trigger]);
+    // One edge per change of the wanted state, read from the frame the Director publishes: the
+    // band is keyed to the ladder's chapter (and, for the spike, its p), never to a pixel
+    // threshold, and a run of chapters is ONE open (no close/open flicker at the inner boundary).
+    // Nothing here sets React state, so a band still costs 0 commits.
+    const off = getDirector().onFrame((s) => {
+      const inside = chapters.has(s.chapter);
+      const want = inside && (when.current ? when.current(s.chapter, s.p) : true);
+      if (want === isOpen) return;
+      if (want) open(); else close(inside && !!yields.current?.(s.chapter, s.p));
+    });
+    const unfit = watchFit(el);
+    return () => { off(); unfit(); close(); };
+  }, [key]);
 
   const eyebrow = beat.eyebrow.replace(CIRCLED, '');
   const [l1, l2] = beat.title;
   const cta = resolveCta(beat.cta);
+  // ERRATA 2026-12-04 04:30: a band that quotes the example call says so, with its date, as a
+  // caption under the proof it quotes (the receipt line, the composer, the ticket).
+  const example = beat.example ? <ExampleTag tag={beat.example} className="mb-ex" /> : null;
   const line = beat.lines[RECEIPT_LINE[beat.n]];
   const outcome = beat.children ? null : OUTCOME.find((o) => o.re.test(line.value)) ?? null;
   const titleId = `mb-${uid}-t`;
@@ -328,7 +458,7 @@ export function MobileBand({ beat, trigger }: MobileBandProps) {
       className="mb"
       data-r-mobile-band=""
       data-beat={beat.n}
-      data-trigger={trigger}
+      data-trigger={key}
       data-open="0"
       data-motion={reduced ? 'reduced' : 'full'}
       aria-labelledby={titleId}
@@ -368,14 +498,20 @@ export function MobileBand({ beat, trigger }: MobileBandProps) {
               <span className="mb-rcpt-v"><ReceiptValue value={line.value} size={13} /></span>
             </p>
           )}
+          {example}
           <div className="mb-cta">
-            <PaperButton
-              label={cta.label}
-              variant={beat.n === 1 ? 'primary' : 'secondary'}
-              href={cta.href}
-              onClick={cta.handoff ? markHandoff : undefined}
-              className="mb-btn"
-            />
+            {/* A hand-off CTA is caught by the page's capture-phase delegate (`delegateHandoff`), so
+                it runs §4.15's hand-off instead of a bare navigation; the flag is still written. */}
+            <span className="mb-btn-w" data-rcpt-handoff={cta.handoff ? '' : undefined}>
+              <PaperButton
+                label={cta.label}
+                variant={beat.n === 1 ? 'primary' : 'secondary'}
+                href={cta.href}
+                external={cta.external}
+                onClick={cta.handoff ? markHandoff : undefined}
+                className="mb-btn"
+              />
+            </span>
             {beat.marginalia ? (
               <Hand voice="auditor" reveal={false} durMs={handMs} className="mb-hand">
                 {handText}
@@ -536,6 +672,9 @@ const FEED_OUT = feedLinear(8, true);
 /** Close: the content leaves first (0 – 0.5 s), then the paper feeds down. */
 const CLOSE_FEED_AT_S = 0.5;
 const CLOSE_FEED_S = 0.5;
+/** A yield (closing inside its own chapters): the paper feeds down at once, in 0.4 s. */
+export const MOBILE_BAND_YIELD_S = 0.4;
+const YIELD_S = MOBILE_BAND_YIELD_S;
 
 /*
  * Timeline, open (data-open 0 → 1):
@@ -552,6 +691,9 @@ const CLOSE_FEED_S = 0.5;
  * Close (1 → 0): note un-writes 0–0.2, stamps lift 0–0.15, CTA 0.1–0.3, receipt and
  * body un-burn 0.15–0.4, title un-burns 0.2–0.5, eyebrow 0.25–0.45, paper feeds down
  * 0.5–1.0 on the time-reversed feed(8); hidden at 1.0.
+ *
+ * Yield (1 → 0 inside the band's own chapters, `data-yield`): the same un-burns, but the paper
+ * feeds down from 0 to 0.4 at once; hidden at 0.4.
  */
 const BAND_CSS = `
 .mb {
@@ -564,8 +706,13 @@ const BAND_CSS = `
   --s3: calc(12 * var(--r-um));
   --s4: calc(16 * var(--r-um));
   --s5: calc(24 * var(--r-um));
-  /* Every beat lands its serrated edge on the same line (the tallest beat, measured). */
-  --mb-minh: calc(318 * var(--r-um));
+  /* Every beat lands its serrated edge on the same line: --mb-fit, the tallest band measured
+     (fitBands above). This is the line before the first measurement: B3 at 390 × 844 with its
+     EXAMPLE caption and its two-line note row, 326.8 px of sheet. */
+  --mb-minh: calc(327 * var(--r-um));
+  /* The most lines a body prints (fitBody above): §9.1's two, and the third B5's verbatim first
+     sentence needs below 409 px. A longer body, or one that would break the 40 % cap, is left out. */
+  --mb-body-max: 3;
 
   position: fixed;
   left: 0;
@@ -589,10 +736,21 @@ const BAND_CSS = `
     transform ${FEED_S}s ${FEED_IN} 0s,
     visibility 0s linear 0s;
 }
+/* Yielding inside its own chapters (the spike's band, as the manifesto starts to print): the paper
+   feeds down at once, its ink un-burning on the way, with no hold first. */
+.mb[data-motion="full"][data-open="0"][data-yield="1"] {
+  transition:
+    transform ${YIELD_S}s ${FEED_OUT} 0s,
+    visibility 0s linear ${YIELD_S}s;
+}
+/* fitBands(): the sheet's natural height, read with the shared min-height AND the 40 % guard
+   released (under the guard a band that overflows measures exactly the cap) */
+.mb[data-measure] { max-height: none !important; }
+.mb[data-measure] .mb-sheet { min-height: 0 !important; }
 .mb-serr { display: block; flex: none; width: 100%; height: 5px; margin-bottom: -1px; }
 .mb-sheet {
   flex: 0 1 auto;
-  min-height: min(var(--mb-minh), calc(40dvh - 4px));
+  min-height: min(var(--mb-fit, var(--mb-minh)), calc(40dvh - 4px));
   display: flex;
   flex-direction: column;
   /* The last guard: if the content ever exceeds the cap, it overflows at the TOP, so the
@@ -658,7 +816,8 @@ const BAND_CSS = `
   line-height: 1;
 }
 
-/* body — Newsreader, two lines at most */
+/* body — Newsreader, the first sentence whole (fitBody): never clamped mid-sentence. The clamp is
+   only the guard for a frame before the first measure. */
 .mb-body {
   margin: var(--s2) 0 0;
   font-family: var(--r-ff-news), Georgia, serif;
@@ -667,10 +826,18 @@ const BAND_CSS = `
   color: var(--r-ink-2);
   display: -webkit-box;
   -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  line-clamp: 2;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
   overflow: hidden;
   max-width: 34em;
+}
+.mb[data-nobody] .mb-body { display: none; }
+/* A body on its third line buys it back from the proof block under it: the ticket's top margin,
+   padding and row gap give up 10u in all, so B5 stays under the 40 % cap at 360–390 px. */
+.mb[data-body-lines="3"] .mb-ticket {
+  margin-top: var(--s1);
+  padding-block: calc(6 * var(--r-um));
+  gap: calc(6 * var(--r-um));
 }
 
 /* the one receipt line — Martian, a dotted leader between label and value (§4.4) */
@@ -712,7 +879,10 @@ const BAND_CSS = `
   column-gap: var(--s3);
   row-gap: var(--s3);
 }
-.mb-btn { flex: none; }
+.mb-btn-w, .mb-btn { flex: none; }
+.mb-btn-w { display: inline-flex; }
+/* ERRATA 04:30: the example caption under the proof it qualifies — set like the label it is. */
+.mb .mb-ex { align-self: flex-start; margin-top: var(--s1); }
 .mb .r-hand.mb-hand {
   /* §9.1: never below max(27u_m, 26px) on a phone, so the Auditor's 0.92× is not applied
      here; his other three differences (graphite, +2°, no stroke) are the voice. */
@@ -855,6 +1025,7 @@ const BAND_CSS = `
 .mb .mb-body { color: var(--r-preheat); transition: color 0.25s var(--r-ease-pen) 0.15s; }
 .mb .mb-rcpt { clip-path: inset(-2px 100% -2px 0); transition: clip-path 0.25s var(--r-ease-pen) 0.15s; }
 .mb .mb-cta { opacity: 0; transition: opacity 0.2s var(--r-ease-pen) 0.1s; }
+.mb .mb-ex { opacity: 0; transition: opacity 0.2s var(--r-ease-pen) 0.15s; }
 .mb[data-open="0"] .r-hand.mb-hand .r-hand-wipe { clip-path: inset(-0.3em 100% -0.3em -0.3em); transition: clip-path 0.2s var(--r-ease-pen) 0s; }
 .mb[data-open="0"] .r-hand.mb-hand .r-hand-tip { left: 0; transition: none; }
 .mb .mb-stamp { opacity: 0; scale: 1.35; transition: opacity 0.15s linear 0s, scale 0.15s linear 0s; }
@@ -871,6 +1042,8 @@ const BAND_CSS = `
 /* body and CTA are printed on the paper and ride up with it */
 .mb[data-open="1"] .mb-body { color: var(--r-ink-2); transition: color 0s linear 0s; }
 .mb[data-open="1"] .mb-cta { opacity: 1; transition: opacity 0s linear 0s; }
+/* the caption prints with the receipt line it qualifies */
+.mb[data-open="1"] .mb-ex { opacity: 1; transition: opacity 0.2s linear ${RCPT_AT_S}s; }
 .mb[data-open="1"] .mb-rcpt {
   clip-path: inset(-2px 0 -2px 0);
   transition: clip-path var(--mb-rcpt-dur) steps(var(--mb-rcpt-n), end) ${RCPT_AT_S}s;
@@ -926,6 +1099,7 @@ const BAND_CSS = `
 .mb[data-motion="reduced"] *::before,
 .mb[data-motion="reduced"] *::after { transition: none !important; animation: none !important; }
 .mb[data-motion="reduced"] .mb-cta,
+.mb[data-motion="reduced"] .mb-ex,
 .mb[data-motion="reduced"] .mb-ty,
 .mb[data-motion="reduced"] .mb-stamp { opacity: 1; scale: 1; }
 .mb[data-motion="reduced"] .mb-body { color: var(--r-ink-2); }
@@ -945,13 +1119,14 @@ const BAND_CSS = `
 
 /* ---- short viewports: the 40 % cap is a share of the VISIBLE height, and Safari's
    toolbars take 100–180 px of an 844 px phone. Two tiers, each measured:
-   ≤ 760 px (toolbars collapsed, ~745): one body line and tighter gaps;
+   ≤ 760 px (toolbars collapsed, ~745): tighter gaps, and a body prints only where it fits
+   whole under the cap (fitBody: at 390 × 750 B2, B4 and the spike's do; the rest go blank
+   rather than end on an ellipsis);
    ≤ 700 px (toolbars showing, ~664): no body — §9.1's "two lines maximum" admits zero,
    and the title, receipt line and CTA still carry the beat. ---------------------------- */
 @media (max-height: 760px) {
   .mb { --mb-minh: calc(303 * var(--r-um)); }
   .mb-sheet { padding-top: var(--s2); }
-  .mb-body { -webkit-line-clamp: 1; line-clamp: 1; }
   .mb-eyebrow { margin-bottom: var(--s1); }
 }
 @media (max-height: 700px) {
@@ -969,7 +1144,7 @@ const BAND_CSS = `
   .mb-col {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
-    grid-template-areas: "ti ct" "rc rc";
+    grid-template-areas: "ti ct" "rc ex";
     column-gap: 24px;
     row-gap: 4px;
     align-items: center;
@@ -979,6 +1154,7 @@ const BAND_CSS = `
   .mb-title { grid-area: ti; }
   .mb-cta { grid-area: ct; margin: 0; padding: 0; }
   .mb-rcpt, .mb-field, .mb-ticket { grid-area: rc; }
+  .mb .mb-ex { grid-area: ex; align-self: center; margin: 0; }
   .mb-field { min-height: 0; margin-top: 4px; padding: 4px 12px; border-width: 1.5px; border-radius: 2px; }
   .mb-field-l { display: inline; }
   .mb-field-l + .mb-field-l::before { content: ' '; }

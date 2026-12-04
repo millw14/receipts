@@ -165,7 +165,10 @@ export function beatProps(
       { label: b.lines[0].label, value: fill(b.lines[0].value, v) },
       { label: b.lines[1].label, value: fill(b.lines[1].value, v) },
     ],
-    cta: { ...b.cta, featuredId: b.cta.fallback ? (featuredId ?? undefined) : undefined },
+    // `null` is "the feed has no featured call": BeatCard takes the beat's fallback on null, so it
+    // is passed through, not folded into `undefined` — folded, B2 linked to a literal
+    // `/c/{featuredId}` (ERRATA 2026-12-04 14:55, measured on the desktop card).
+    cta: { ...b.cta, featuredId: b.cta.fallback ? featuredId : undefined },
     marginalia: b.marginalia,
     example: quotesExample(b) ? EXAMPLE_TAG : undefined,
   };

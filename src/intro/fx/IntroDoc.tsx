@@ -179,7 +179,7 @@ function StillCard({ side, eyebrow, title, titleId, body, lines, cta, example }:
       <div className="r-rd-paper">
         <p className="r-rd-eyebrow">{eyebrow}</p>
         <h2 id={titleId} className="r-rd-h2" style={{ '--n': n } as CSSProperties}>
-          {title.map((t, i) => <span key={i} className="r-rd-tl">{t}</span>)}
+          {title.map((t, i) => <span key={i} className="r-rd-tl"><Stop s={t} /></span>)}
         </h2>
         <p className="r-rd-body"><Runs s={body} /></p>
         {example ? <p className="r-rd-ex"><ExampleTag tag={example} /></p> : null}
@@ -198,10 +198,15 @@ function StillCard({ side, eyebrow, title, titleId, body, lines, cta, example }:
   );
 }
 
+/** A Doto line's closing period as the §7.13 `.r-dp` square: Doto's own '.' is a plus-shaped dot cluster. */
+function Stop({ s }: { s: string }) {
+  return s.endsWith('.') ? <>{s.slice(0, -1)}<span className="r-dp" aria-hidden="true" /></> : <>{s}</>;
+}
+
 function StillAerial() {
   return (
     <section className="r-rd-aerial" aria-labelledby="aerial-title">
-      <h2 id="aerial-title" className="r-rd-ac1">{AERIAL.line1}</h2>
+      <h2 id="aerial-title" className="r-rd-ac1"><Stop s={AERIAL.line1} /></h2>
       <p className="r-rd-ac2">
         {AERIAL.outcomes.map((o, i) => (
           <span key={o.label}>
@@ -296,6 +301,9 @@ export const DOC_CSS = `
 .r-rd-layer{position:fixed;inset:0;z-index:12;pointer-events:none;opacity:0;transition:opacity .15s linear}
 .r-rd-layer[data-live]{opacity:1}
 .r-rd-layer[data-live] :is(a,button){pointer-events:auto}
+/* ERRATA 14:55: below 1240 px the 7b panel yields to the manifesto tape (IntroRoot's stills path). */
+@media (max-width:1239.98px){.r-rd-layer[data-live][data-yield]{opacity:0;visibility:hidden;transition:opacity .15s linear,visibility 0s linear .15s}
+  .r-rd-layer[data-yield] :is(a,button){pointer-events:none}}
 .r-rd-hero .r-hero{z-index:auto}
 .r-rd-title{font-variation-settings:"ROND" 40;font-weight:850}
 .r-rd-card{--pu:min(var(--r-u), calc(40 * var(--r-hole-cell) / 640));position:absolute;top:calc(7 * var(--r-hole-cell));

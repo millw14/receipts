@@ -19,8 +19,9 @@ import ScrollTrigger from 'gsap/ScrollTrigger';
 import { LEDGER_LEAN_PATH } from '@/design/tokens';
 import { createLadder } from '@/stage/timeline/ladder';
 import type { ChapterId, IntroData, LeaderRow, Mode } from '@/stage/types';
-import { INTRO_SHOT } from '@/stage/types';
-import { COMPOSER, fill } from '@/intro/copy';
+import { BUS_PRIORITY, INTRO_SHOT } from '@/stage/types';
+import { COMPOSER, SPIKE, fill, plainText, type BeatCopy } from '@/intro/copy';
+import { MobileBand, MobileComposer, MobileTicket, readMobileBandInset, type BeatCardProps } from '@/intro/MobileBand';
 import { disposeDirector, getDirector } from '@/intro/director';
 import { AerialCaption } from '@/intro/AerialCaption';
 import { BeatCard } from '@/intro/BeatCard';
@@ -31,7 +32,7 @@ import { Hero } from '@/intro/Hero';
 import { HudTape } from '@/intro/HudTape';
 import { IntroFooter } from '@/intro/IntroFooter';
 import { Loader, type LoaderCue } from '@/intro/Loader';
-import { ManifestoTape } from '@/intro/ManifestoTape';
+import { MANIFESTO_SCREEN_P, ManifestoTape } from '@/intro/ManifestoTape';
 import { NavCard, type NavJump } from '@/intro/NavCard';
 // BUILD-PLAN names both `PaperWindow.tsx` (the component) and `paperWindow.ts` (its engine). On a
 // case-insensitive disk tsc resolves the extensionless name to the engine, so the component is
@@ -95,7 +96,60 @@ html[data-r-ho] .r-intro :is(.r-bc, .r-spike, .r-mf) { clip-path: inset(var(--r-
 /* The hero's three roots and the aerial caption go with it (they hide themselves outside their
    chapters; this is the hand-off pressed while one is live). */
 html[data-r-ho] .r-intro :is(.r-hero, .r-hero-over, .r-hero-strap, .r-ac-dock) { opacity: 0 !important; transition: opacity .3s linear; }
+/* ERRATA 2026-12-04 14:55, the mobile bands (DESIGN §9.1). One layer above the HUD tapes and the
+   cards (14, 11) and under the flow (16), so the plies feed in OVER a band that is still leaving
+   and never under it; the nav card (20) and its fed-down menu stay above. A band is the mobile
+   artboard's only: the desktop never mounts one, and a window widened past 1240 hides it. */
+.r-intro .mb { z-index: calc(var(--r-z-hud, 14) + 1); }
+@media (min-width: 1240px) { .r-intro .mb { display: none; } }
+/* §4.15 on a phone: the band feeds down with the window as it closes, on the same 0.45 s toss. */
+html[data-r-ho] .r-intro .mb { transform: translate3d(0, calc(100% + 2px), 0) !important; transition: transform .45s cubic-bezier(.7,0,.84,.3) !important; }
 `;
+
+/**
+ * One band's props: the desktop card's own (`beatProps`), with the Auditor's note as the plain
+ * text `Hand` prints (copy.ts marks emphasis with `*`). ERRATA 2026-12-04 14:55.
+ */
+function bandProps(
+  b: BeatCopy, side: 'L' | 'R', chIn: ChapterId, chHold: ChapterId, v: ReturnType<typeof exampleValues>,
+  featuredId: string | null, example?: string, children?: ReactNode,
+): BeatCardProps {
+  const p = beatProps(b, side, chIn, chHold, v, featuredId);
+  return {
+    ...p,
+    marginalia: { text: plainText(b.marginalia.text), anchor: b.marginalia.anchor },
+    example: p.example ?? example,
+    children,
+  };
+}
+
+/** The proof card (§4.11) as the spike's band: the same copy SpikeCard prints on the desktop. */
+const SPIKE_BAND: BeatCardProps = {
+  n: 6,
+  side: 'L',
+  chapterIn: '7c',
+  chapterHold: '7b',
+  eyebrow: SPIKE.eyebrow,
+  title: [SPIKE.title[0], SPIKE.title[1]],
+  body: plainText(SPIKE.body),
+  lines: [
+    { label: SPIKE.lines[0].label, value: SPIKE.lines[0].value },
+    { label: SPIKE.lines[1].label, value: SPIKE.lines[1].value },
+  ],
+  cta: { label: SPIKE.cta, href: LEDGER_LEAN_PATH },
+  marginalia: { text: SPIKE.marginalia, anchor: 'spikeTop' },
+};
+
+/**
+ * The spike's band yields the hole to the manifesto (§4.12) while the tape prints, hangs and drops
+ * (7b p 0.125 → 0.75), and closes before the plies feed in (p 1). On a 360 × 640 phone the tape's
+ * 21 rows at the receipt role's 12 px floor need 480 px under the HUD tape: the band and the tape
+ * cannot share the height, so they take turns and never overlap.
+ */
+const spikeBandOpen = (ch: ChapterId, p: number): boolean =>
+  ch === '7c' || (ch === '7b' && (p < MANIFESTO_SCREEN_P[0] || (p > MANIFESTO_SCREEN_P[1] && p < 0.97)));
+/** Its closes at the manifesto's edges (either way across p 0.10 / 0.77) yield; the p 0.97 close holds. */
+const spikeBandYield = (ch: ChapterId, p: number): boolean => ch === '7b' && p <= MANIFESTO_SCREEN_P[1];
 
 export function IntroExperience({ start, proofExplorer }: IntroExperienceProps) {
   // The feed, narrowed to the two fields this tree prints. A poll that changes neither (the
@@ -208,6 +262,60 @@ export function IntroExperience({ start, proofExplorer }: IntroExperienceProps) 
       if (mod) (window as unknown as { __rcptLeak?: () => unknown }).__rcptLeak = mod.readLeak;
     };
   }, [booted, start, ladder]);
+
+  // ---- the mobile hole's bottom edge ------------------------------------------------------------
+  // DESIGN §9.1's window table: the bottom inset is "the live MobileBand height, read from the
+  // element each frame", transforms included, so the hole follows a band as it feeds up or down
+  // (and opens to the viewport's foot where no band is up: the crane and the aerial). Read before
+  // the Director publishes the frame, so the cards and the anchors see this frame's hole.
+  useEffect(() => {
+    if (!booted || !engine || mode !== 'mobile') return undefined;
+    const off = booted.stage.bus.on('raf', () => { engine.setBandHeight(readMobileBandInset()); }, BUS_PRIORITY.ladder + 0.5);
+    return () => { off(); engine.setBandHeight(null); };
+  }, [booted, engine, mode]);
+
+  // ---- the spike's band never under the manifesto -----------------------------------------------
+  // ERRATA 2026-12-04 14:55: at 7b the manifesto and the spike's copy never overlap. The band yields
+  // at 7b p 0.10 and feeds down in 0.4 s, but the tape prints on the SCROLL: at 1 V/s its rows reach
+  // the band's edge (512 px at 390 × 844 by V 14.80, 391 px at 360 × 640 by V 14.77, measured)
+  // before a time-based feed is out of the way. So once the Director has seeked the tape this frame,
+  // a band still on screen is pushed down to stay PUSH_GAP under the printed paper's bottom edge, as
+  // the paper feeding out of the slot pushes the receipt below it, and the hole follows the band.
+  useEffect(() => {
+    if (!booted || !engine || mode !== 'mobile') return undefined;
+    const PUSH_GAP = 8;
+    let pushed = 0;
+    const set = (band: HTMLElement, px: number) => {
+      if (px === pushed) return;
+      pushed = px;
+      band.style.translate = px > 0 ? `0 ${px.toFixed(1)}px` : '';
+      engine.setBandHeight(readMobileBandInset());
+    };
+    const off = booted.stage.bus.on('raf', () => {
+      const band = document.querySelector<HTMLElement>('[data-r-mobile-band][data-beat="6"]');
+      if (!band) return;
+      const tape = document.querySelector<HTMLElement>('.r-mf-tape');
+      const drop = document.querySelector<HTMLElement>('.r-mf-drop');
+      // A torn tape keeps pushing only while the band is still feeding out (a fast scroll tears
+      // before the 0.4 s yield ends: 2 V/s, measured): the falling paper carries the band off with
+      // it. Once the band feeds back in at p 0.77 the fall has left the frame and lets it go.
+      const torn = tape?.style.getPropertyValue('--torn').trim() === '1';
+      if (!tape || !drop || getDirector().state.chapter !== '7b' || drop.style.visibility === 'hidden'
+        || (torn && band.getAttribute('data-open') !== '0') || getComputedStyle(band).visibility === 'hidden') {
+        set(band, 0);
+        return;
+      }
+      const r = band.getBoundingClientRect();
+      const paper = tape.getBoundingClientRect().bottom;
+      const want = Math.min(Math.max(0, paper + PUSH_GAP - (r.top - pushed)), r.height + 2);
+      set(band, Math.round(want * 10) / 10);
+    }, BUS_PRIORITY.director + 0.5);
+    return () => {
+      off();
+      const band = document.querySelector<HTMLElement>('[data-r-mobile-band][data-beat="6"]');
+      if (band) band.style.translate = '';
+    };
+  }, [booted, engine, mode]);
 
   // ---- shot mode with no loader: the window starts on the ladder -----------------------------
   useEffect(() => {
@@ -376,6 +484,25 @@ export function IntroExperience({ start, proofExplorer }: IntroExperienceProps) 
         </BeatCard>
         <AerialCaption />
         <SpikeCard featuredId={featuredId} leanPath={LEDGER_LEAN_PATH} copy={SPIKE_COPY} />
+        {/* ERRATA 2026-12-04 14:55: below 1240 px the beat cards and the proof card do not lay
+            out (no 40-cell panel beside a phone's hole); their copy prints in the bands instead,
+            each open from its beat's approach through its hold. The crane and the aerial carry
+            no band (the hole opens to the foot; the caption docks in the sky). */}
+        {mode === 'mobile' ? (
+          <>
+            <MobileBand
+              trigger={['1a', '1b']}
+              beat={bandProps(B1, 'R', '1a', '1b', v, featuredId, EXAMPLE_TAG, <MobileComposer text={fill(COMPOSER.field, { tp: v.tp, sl: v.sl })} />)}
+            />
+            <MobileBand trigger={['2a', '2b']} beat={bandProps(B2, 'L', '2a', '2b', v, featuredId)} />
+            <MobileBand trigger={['3a', '3b']} beat={bandProps(B3, 'R', '3a', '3b', v, featuredId)} />
+            <MobileBand trigger={['4c', '4b']} beat={bandProps(B4, 'L', '4c', '4b', v, featuredId)} />
+            {/* The band's ticket prints the order's amounts, leverage and fee, none of the example's
+                numbers, so it carries no EXAMPLE caption (ERRATA 04:30 tags what quotes the call). */}
+            <MobileBand trigger={['5c', '5b']} beat={bandProps(B5, 'L', '5c', '5b', v, featuredId, undefined, <MobileTicket />)} />
+            <MobileBand trigger={['7c', '7b']} openAt={spikeBandOpen} yieldAt={spikeBandYield} beat={SPIKE_BAND} />
+          </>
+        ) : null}
       </div>
       <ManifestoTape lines={MANIFESTO_LINES} />
 

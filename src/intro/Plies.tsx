@@ -741,5 +741,10 @@ const CSS = `
   .r-ply-c4 { grid-area: avg; }
   .r-ply-c5 { grid-area: last; justify-content: flex-start; }
   .r-ply-head { display: none; }
+  /* The empty board is one line across the whole row, not a word per line in the rank track
+     (45 px at 390): the live feed answers top5 [] until a call settles. */
+  .r-ply-empty { grid-template-columns: minmax(0, 1fr); grid-template-areas: none; }
+  .r-ply-empty > [role="cell"] { grid-column: 1 / -1; min-width: 0; }
+  .r-ply-empty a { width: auto; }
 }
 `;

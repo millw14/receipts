@@ -817,6 +817,19 @@ button.r-link[aria-expanded="true"] .r-navcard-chev { transform: rotate(180deg);
   }
 }
 
+/* ERRATA 2026-12-04 14:55 (NAV at 360): below 380 px the row — 16 + brand 128.8 + CTA 185.6 +
+   Menu 44 + gaps — measured 16.4 px wider than a 360 px screen, so the Menu target ran off the
+   edge. The CTA gives the width back (label padding 18.3 -> 8, tracking .08 -> .03em, the arrow
+   cell 44 -> 40 wide; the pill keeps its 44 px height); the Menu's 44 x 44 target never shrinks
+   and sits >= 8 px inside the edge. The empty third track (the hidden links) and its gap go. At
+   10 px / .04em the wordmark and the pill were 3.5 px apart at 360; this leaves them >= 8. */
+@media (max-width: 379.98px) {
+  .r-navcard-in { grid-template-columns: 1fr auto; padding-right: 8px; }
+  .r-navcard-cta .btn { --r-btn-pad: 8px; }
+  .r-navcard-cta .btn-label { letter-spacing: 0.03em; }
+  .r-navcard-cta .btn-ico { width: 40px; flex-basis: 40px; }
+}
+
 /* ========================================================================== *
  * HERO (§4.3)
  * ========================================================================== */

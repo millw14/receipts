@@ -880,8 +880,11 @@ const CSS = String.raw`
 .r-spike[data-anchor-off] .r-spike-leader,
 .r-spike[data-anchor-off] .r-spike-margin { opacity: 0; pointer-events: none; }
 
-/* Mobile artboard (§9.1): a still sheet in normal flow. */
-@media (max-width: 1239.98px) { .r-spike { --c-u: var(--r-um); } }
+/* Mobile artboard (§9.1): a still sheet in normal flow. On the WebGL path's phone ladder the proof
+   card's copy prints in the spike's MobileBand (ERRATA 2026-12-04 14:55): the 40-cell textL panel
+   does not exist beside a phone's hole, and the desktop sheet laid out there sat under the
+   manifesto with its body cut at the screen edge. */
+@media (max-width: 1239.98px) { .r-spike { --c-u: var(--r-um); } .r-spike:not(.r-spike-flow) { display: none; } }
 .r-spike-flow { position: relative; inset: auto; pointer-events: auto; padding: calc(24 * var(--c-u)) 0; }
 .r-spike-flow .r-spike-sheet-wrap { margin: 0 auto; width: min(100% - 32 * var(--c-u), var(--c-w)); }
 .r-spike-flow .r-spike-sheet { padding: calc(40 * var(--c-u)) calc(24 * var(--c-u)) calc(48 * var(--c-u)); }
