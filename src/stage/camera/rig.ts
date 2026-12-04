@@ -22,8 +22,9 @@
  * which samples `cameraAt` — the authored key-to-key ladder with no refinements, exactly as
  * DESIGN §3.0's table is defined — with ONE addition (cam4, ERRATA 2026-12-04 01:16 f): the
  * move-1a look waypoint below turns the camera where `cameraAt` does not, so `maxDegPerV` is
- * the larger of the ladder's and `auditWaypoints`' composite (66.24 deg/V at V 1.805 on the
- * shipped knots; move 2a's waypoint peaks at 66.80 at V 5.205, both under the crane's 81.49).
+ * the larger of the ladder's and `auditWaypoints`' composite (65.84 deg/V at V 1.805 on the
+ * shipped knots and cam5's K1, under the crane's 81.49; 1a is the only waypointed move since
+ * ERRATA 2026-12-04 18:10 deleted 2a's, whose 66.80 at V 5.205 was the old composite peak).
  * The refinements are measured separately: their own worst
  * contribution over the same sliding windows is 0.0119 doublings/V and 0.5208 deg/V (desktop),
  * two orders of magnitude under both caps, as ladder.ts:376 states. `refinementAt()` is
@@ -153,34 +154,28 @@ export function refinementOn(ladder: LadderArg, V: number): Refinement {
  * windows and `rig.audit()` reports the larger of the two, so §3.0's 90 deg/V cap is graded on
  * what the rig really does. Mobile's 1a is not part of the ruling and has none.
  *
- * MOVE 2a (ERRATA 2026-12-04 04:38 a: "frame the gate rising at V 5.0 (2a, raise 0.78)"). The
- * SHIPPED raise is not linear: chapters.ts drives `overshoot(k, 0.08)` and gate.ts clamps it to 1,
- * so the hinge turns 90° → 0° over V 4.5335 → 4.7745 (raise 0.156 at V 4.56; it reaches 1.0 at
- * V 4.7745 and holds there) and stands still at V 5.0. During that turn the gate is 67°–132° off
- * the ladder's axis, beside and behind the camera, against a ±18–19° frame: its nearest edge
- * reaches the frame edge only with −48° of yaw by V 4.77, out of reach under §3.0's 90 deg/V cap
- * (the rise is filed for a ruling).
- * cam4 polish 1 turned −31.6° by V 5.0 and framed NOTHING over V 4.82–4.95 (the verifier: printer,
- * gate and figures all 0 %). Polish 2 turns late and small: the printer's face and body and the
- * print stay in frame through V 4.98 (raycast on the shipped meshes, 1440 × 900: printer ≥ 6 %,
- * print blocks ≥ 17 % of the frame), and the gate's near leg enters at V 5.0 (15 % of the frame),
- * −15.58° / +0.96° there. ITS COST (re-verifier, measured again in polish 3): at V 5.0 the
- * printer face's headline is cropped at the frame's left edge (RECEIPTS / TRADE CALL read 'PTS' /
- * 'ALL'; printer 5.3 % of the frame against 19.5 % without the waypoint) and the Caller is out of
- * frame over V 4.6–5.2. Without it the gate's first pixels come at V 5.05 (4.6 % at 1440 × 900,
- * 14.2 % at V 5.10) with the headline whole. No smaller turn gets both: at 1440 × 900 the gate's
- * near edge and the headline's left edge are farther apart at V 5.0 than the frame is wide
- * (a −12° peak: gate 5.0 %, the headline's left edge at viewport x −2, under the paper window's
- * 48 px edge; −10°: the headline whole at x 72, gate 0 %).
- * Which of the two ships is for the ruling. This waypoint alone peaks at 66.80 deg/V at V 5.205
- * (the ladder's own 2a is 25.64); the drawn composite's peak over the whole ladder is the crane's
- * 81.49 deg/V at V 13.155.
+ * MOVE 2a HAS NO WAYPOINT (ERRATA 2026-12-04 18:10, 04:38 (a) re-ruled: "the gate is in frame,
+ * standing, by V 5.05–5.10; delete the '2a' entry from LOOK_WAYPOINTS so the whole headline reads
+ * at V 5.0"). The SHIPPED raise is not linear: chapters.ts drives `overshoot(k, 0.08)` and gate.ts
+ * clamps it to 1, so the hinge turns 90° → 0° over V 4.5333 → 4.7741 (raise 0.156 at V 4.56; it
+ * reaches 1.0 at V 4.774 and holds there) and stands still from then on. During that turn the gate
+ * is 66°–111° off the ladder's axis, beside and behind the camera, against a ±19–20° frame: framing
+ * it needed ~47° more yaw by V 4.77 than §3.0's 90 deg/V cap allows. cam4's 2a knots (peak −16° of
+ * yaw at V 5.0; the composite's own peak 66.80 deg/V at V 5.205 — THE DELETED 2a's, not 1a's) put
+ * the gate's near leg in frame at V 5.0 at the price of the printer face's headline, cropped to
+ * 'PTS' / 'ALL'. Without them the headline is whole at V 5.0 at 1440 × 900 (9.9 px clear of the
+ * nav hole, padded 0.1 m) and the standing gate's first pixels come at V 5.05 (V 5.04 at 1920),
+ * on the ladder's own straight pull-back. On the 16:9 boards the lens K1 → K2 lerps (KEY_DFY_16_9
+ * −.0242 → −.0320, content up) leaves RECEIPTS' top 5.1 / 3.7 px of ink above the nav hole at
+ * V 5.0 (1920 / 1366; whole from V 5.013) — FILED in `tools/solve.mjs`, which grades both halves
+ * of the re-ruling and keeps cam4's knots as the positive control that crops the headline.
  */
 export interface LookWaypoint { readonly knots: ReadonlyArray<readonly [number, number, number]> }
 export const LOOK_WAYPOINTS: Partial<Record<Mode, Partial<Record<ChapterId, LookWaypoint>>>> = {
   desktop: {
     '1a': { knots: [[0.1622, -7, -4.1], [0.2973, -13.5, -7.6], [0.4324, -20, -11], [0.5676, -26, -14.4], [0.8378, -15, -9]] },
-    '2a': { knots: [[0.32, -3, 0], [0.42, -9, 0.5], [0.49, -16, 1], [0.58, -14, 1], [0.74, -6, 0.4]] },
+    // No '2a' (ERRATA 2026-12-04 18:10, 04:38 a re-ruled). cam4's knots, for the record and for the
+    // solver's control: [[0.32, -3, 0], [0.42, -9, 0.5], [0.49, -16, 1], [0.58, -14, 1], [0.74, -6, 0.4]].
   },
 };
 
