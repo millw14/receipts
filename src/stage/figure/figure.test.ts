@@ -33,9 +33,9 @@ import {
 } from './dolls';
 import {
   BAND, BOB_WINDOW_K, CROP_PROFILE, CROP_THICK, CUP, CUP_SINK, FRINGE_T, FRINGE_Y, HEAD_CENTRE_Y, LOCK, PEN, PEN_AXIS,
-  PEN_EXIT, PEN_ROLL_DEG, SHELL, VISOR,
-  VISOR_INK_DENSITY, bandPath, bobCut, bobWindowX, cupCentreX, hairMesh, headSurfaceR, shellApex,
-  shellPoint, shellRidgeX, shellRings, visorInkLit, visorMesh,
+  PEN_EXIT, PEN_ROLL_DEG, SHELL, TIP, VISOR, WINDOW_PROFILE,
+  VISOR_INK_DENSITY, bandPath, bobCut, bobWindowX, bobWindowXs, cupCentreX, hairMesh, headSurfaceR, shellApex,
+  shellPoint, shellRidgeX, shellRings, visorInkLit, visorMesh, windowRings,
 } from './accessories';
 import { palmFromDownDeg, rollPalmDown, solveArmToGrip, solveArmToTip, solveArmToWrist } from './ik';
 import { radiusAt } from './cast';
@@ -51,7 +51,7 @@ import {
   CHAIN_NAMES, PEN_TIP_LOCAL, SOCKET, WRIST_ROLL_DEG, WRIST_X_DEG, createRig, wristQuat, type ChainName,
 } from './rig';
 import {
-  AUDITOR_CROWN_APEX, AUDITOR_HEAD_SIDES, CAP_APEX, HEAD_SIDES, MITTEN_CURL, SHOULDER_SLOPE, chainGeometry,
+  AUDITOR_CROWN_APEX, AUDITOR_HEAD_SIDES, CAP_APEX, HEAD_SIDES, MITTEN_CURL, SHOULDER_SLOPE, THUMB, chainGeometry,
   curlsMitten, headSidesFor, planRings, sidesOf, thumbGeometry,
 } from './skin';
 import type { Slot } from './cast';
@@ -831,10 +831,13 @@ describe('triangles', () => {
 });
 
 describe('outlines', () => {
-  it('scores §2.3\'s own segment counts: Caller 148 + 20:25\'s 16-segment hem + 23:32\'s 2 × 8 window sides, Auditor 206 + 03:40\'s 4 × 8 inseam', () => {
+  it('scores §2.3\'s own segment counts: Caller 148 + 20:25\'s 16-segment hem + 23:32\'s window sides (fig7: 2 × 11), Auditor 206 + 03:40\'s 4 × 8 inseam', () => {
     const c = createFigure(CALLER, mats) as PaperFigure;
     const a = createFigure(AUDITOR, mats) as PaperFigure;
-    expect(c.scoreSegments).toBe(180);
+    // fig7 (ERRATA 12-04 22:20): 23:32's 2 × 8 sides were 180; the profiled sides keep a corner on
+    // each of `windowRings`' 11 bands, so 2 × 11 — measured 186.
+    expect(c.scoreSegments).toBe(186);
+    expect(c.scoreSegments).toBe(148 + SCORE.hem + 2 * SCORE.side);
     // fig5, ERRATA 12-04 03:40 (5): + the inseam score, 8 segments front and 8 back on the
     // thighs, and (fig5 polish) the same two strokes on down the shins.
     expect(a.scoreSegments).toBe(206 + 4 * SCORE.inseam);
@@ -1032,6 +1035,8 @@ describe('ERRATA 20:26 — a 7-ring sine head, and every chain end closed', () =
       }
       for (const side of ['L', 'R'] as const) {
         expect(openEdges(thumbGeometry(rig, side).geometry), `${spec.id}.thumb${side}`).toHaveLength(0);
+        // fig7: the split thumb is the same closed tube, swung.
+        expect(openEdges(thumbGeometry(rig, side, { spread: true }).geometry), `${spec.id}.thumb${side} split`).toHaveLength(0);
         // fig2's thumb left its root open inside the mitten: 6 edges; with no caps, 12.
         expect(openEdges(thumbGeometry(rig, side, { caps: false }).geometry)).toHaveLength(12);
       }
@@ -1121,11 +1126,15 @@ describe('ERRATA 20:25 — the Caller\'s bob is a shell on the head\'s own ladde
     let curtain = 0;
     let hem = 0;
     let minY = Infinity;
+    let inWindow23 = 0;
     for (let i = 0; i < pos.count; i += 1) {
       const x = pos.getX(i); const y = pos.getY(i); const z = pos.getZ(i);
       minY = Math.min(minY, y);
-      if (y < FRINGE_Y - 1e-6 && z > 1e-6) {
-        if (Math.abs(x) < bobWindowX(y) - 1e-6) inWindow += 1; else curtain += 1;
+      // fig7: the window's own two sides (`bobWindowXs`), hem to fringe; the tips hang below it.
+      if (y < FRINGE_Y - 1e-6 && y > SHELL.hemY - 1e-6 && z > 1e-6) {
+        const { plus, minus } = bobWindowXs(y);
+        if (x < plus - 1e-6 && x > -minus + 1e-6) inWindow += 1; else curtain += 1;
+        if (Math.abs(x) < bobWindowX(y) - 1e-6) inWindow23 += 1;
       }
       if (Math.abs(y - SHELL.hemY) < 1e-6 && z < -0.04) hem += 1;
     }
@@ -1133,7 +1142,11 @@ describe('ERRATA 20:25 — the Caller\'s bob is a shell on the head\'s own ladde
     // face window, and in front of the ear plane the shell now continues as the two curtains.
     expect(inWindow).toBe(0);
     expect(curtain).toBeGreaterThan(0);
-    expect(minY).toBeCloseTo(SHELL.hemY, 6);
+    // POSITIVE CONTROL (fig7): read against 23:32's symmetric line instead, the far side's
+    // pulled-in profile DOES stand inside it — the cut moved, and this count sees it.
+    expect(inWindow23).toBeGreaterThan(0);
+    // fig7: the lowest point is the tips' (`TIP`), `drop` under the chin-level hem.
+    expect(minY).toBeCloseTo(SHELL.hemY - TIP.drop, 6);
     expect(hem).toBeGreaterThan(0);                         // the back runs down to chin level
     // Every open edge of the bob lies ON the head surface (2 mm inside it), so card meets skin
     // with no gap to see through. Round 4: ON THE HEAD'S HEX, not its circumcircle — the window
@@ -1190,9 +1203,10 @@ describe('ERRATA 20:25 — the Caller\'s bob is a shell on the head\'s own ladde
     c.dispose();
   });
 
-  it('scores every cut edge: the fringe (16), the hem (16) and — 23:32 — both window sides (8 each): 180', () => {
+  it('scores every cut edge: the fringe (16), the hem (16) and — 23:32 — both window sides (fig7: 11 each): 186', () => {
     const c = createFigure(CALLER, mats) as PaperFigure;
-    expect(SCORE).toEqual({ fringe: 16, hem: 16, band: 12, side: 8, inseam: 8 });
+    expect(SCORE).toEqual({ fringe: 16, hem: 16, band: 12, side: 11, inseam: 8 });
+    expect(windowRings()).toHaveLength(SCORE.side + 1);           // one segment a band
     expect(c.scoreSegments).toBe(148 + SCORE.hem + 2 * SCORE.side);
     c.dispose();
   });
@@ -1809,32 +1823,153 @@ describe('ERRATA 23:31 — the crossed arms kept', () => {
 });
 
 describe('ERRATA 23:32 — the bob\'s face window', () => {
-  it('cuts each ring at |x| = 0.62 × the local head rx, from the hem up to the fringe', () => {
-    const rings = shellRings();
-    const fi = rings.findIndex((r) => r.t === FRINGE_T);
+  it('cuts each ring at |x| = 0.62 × the local head rx (fig7: ± `WINDOW_PROFILE`), from the hem up to the fringe', () => {
+    // fig7: the window is cut on `windowRings` — the ladder's rings up to the fringe, every one of
+    // them kept, plus one ring per `WINDOW_PROFILE` row.
+    const rings = windowRings();
+    const ladder = shellRings();
+    const fi = ladder.findIndex((r) => r.t === FRINGE_T);
+    for (const lr of ladder.slice(0, fi + 1)) expect(rings.some((r) => Math.abs(r.y - lr.y) < 1e-12), `${lr.y}`).toBe(true);
     expect(BOB_WINDOW_K).toBe(0.62);
     const cs: number[] = [];
-    for (const rg of rings.slice(0, fi + 1)) {
+    for (const rg of rings) {
       const cut = bobCut(rg);
       const c = BOB_WINDOW_K * headSurfaceR(rg.y);
+      const { plus, minus } = bobWindowXs(rg.y);
       cs.push(c);
-      expect(cut.shell[0].x).toBeCloseTo(c, 12);
-      expect(cut.shell.at(-1)!.x).toBeCloseTo(-c, 12);
-      expect(cut.head[0].x).toBeCloseTo(c, 12);                      // the side rim is vertical in x
+      expect(cut.shell[0].x).toBeCloseTo(plus, 12);
+      expect(cut.shell.at(-1)!.x).toBeCloseTo(-minus, 12);
+      expect(cut.head[0].x).toBeCloseTo(plus, 12);                   // the side rim is vertical in x
+      expect(cut.head.at(-1)!.x).toBeCloseTo(-minus, 12);
     }
-    // Measured: 0.0375 at the chin (the hem), 0.0536 at the widest ring, 0.0485 at the fringe.
+    // 23:32's line under the profile, measured: 0.0375 at the chin (the hem), 0.0536 at the
+    // widest ring, 0.0485 at the fringe.
     expect(cs[0]).toBeCloseTo(0.0375, 4);
     expect(Math.max(...cs)).toBeCloseTo(0.0536, 4);
-    expect(cs[fi]).toBeCloseTo(0.0485, 4);
+    expect(cs.at(-1)!).toBeCloseTo(0.0485, 4);
     expect(rings[0].y).toBeCloseTo(SHELL.hemY, 12);                  // the hem: straight, chin level
+    expect(rings.at(-1)!.y).toBeCloseTo(FRINGE_Y, 12);
     // POSITIVE CONTROL: below the fringe the near curtain exists — the share of each ring's
-    // front half (|x| ≤ rx) the curtains cover, ≥ 25 % on every ring (measured 32–41 %); a
-    // window at the full width (K 1.0, 20:25's open face) covers 0 %.
-    for (const rg of rings.slice(0, fi)) {
-      const share = (rg.rx - BOB_WINDOW_K * headSurfaceR(rg.y)) / rg.rx;
-      expect(share, `ring t ${rg.t}`).toBeGreaterThanOrEqual(0.25);
+    // front half (|x| ≤ rx) the curtains cover, on the WIDER of the two sides, ≥ 25 % on every
+    // ring (measured 35–52 %, the least at the ear tab); a window at the full width (K 1.0,
+    // 20:25's open face) covers 0 %.
+    for (const rg of rings.slice(0, -1)) {
+      const { plus, minus } = bobWindowXs(rg.y);
+      const share = (rg.rx - Math.max(plus, minus)) / rg.rx;
+      expect(share, `ring y ${rg.y}`).toBeGreaterThanOrEqual(0.25);
       expect((rg.rx - Math.min(rg.rx, 1.0 * rg.rx)) / rg.rx).toBe(0);
     }
+  });
+});
+
+describe('fig7, ERRATA 12-04 22:20 — the Caller at B1: profile, ear cue, hood-edge tips, thumb split', () => {
+  it('cuts a profile into the window\'s far side — brow, notch, nose, lip, chin — and an ear tab into its near side', () => {
+    const rings = windowRings();
+    const far = rings.map((r) => bobWindowXs(r.y).plus);
+    const near = rings.map((r) => bobWindowXs(r.y).minus);
+    const base = rings.map((r) => bobWindowX(r.y));
+    const peaks = (a: number[]) => a.filter((v, i) => i > 0 && i < a.length - 1 && v > a[i - 1] && v > a[i + 1]).length;
+    // The far edge (her left, the side K1 and M1 see a profile on) turns out four times, hem to
+    // fringe: chin, lip, nose, brow.
+    expect(peaks(far)).toBe(4);
+    // POSITIVE CONTROL: 23:32's line at the same rings swells once, at the widest ring.
+    expect(peaks(base)).toBe(1);
+    const at = (y: number) => rings.findIndex((r) => Math.abs(r.y - y) < 1e-12);
+    const [brow, notch, nose, under] = [0.028, 0.010, -0.030, -0.036].map(at);
+    expect(Math.min(brow, notch, nose, under)).toBeGreaterThanOrEqual(0);
+    // The nose stands ≥ 20 mm proud of the notch above it and the lip line under it (measured
+    // 23.7 / 30.4 mm); the notch sits ≥ 20 mm in from the brow (measured 24.0).
+    expect(far[nose] - Math.max(far[nose + 1], far[under])).toBeGreaterThan(0.020);
+    expect(far[brow] - far[notch]).toBeGreaterThan(0.020);
+    // The far side never cuts OUT past the head's k1 vertex (0.707 r): past it the cut turns away
+    // from the cameras and reads as nothing (the reason the profile is cut inward).
+    for (const [i, r] of rings.entries()) expect(far[i], `far y ${r.y}`).toBeLessThan(Math.SQRT1_2 * headSurfaceR(r.y));
+    // The near side: 23:32's line except the ear tab, 12–15 mm out, inside the cup's height (its
+    // centre + 0.004 ± its r 0.050), where the bob tucks behind the ear.
+    const tab = near.map((n, i) => n - base[i]);
+    expect(Math.max(...tab)).toBeCloseTo(0.015, 12);
+    expect(tab[0]).toBe(0);
+    expect(tab.at(-1)).toBe(0);
+    expect(tab.filter((d) => d > 1e-9).length).toBeGreaterThanOrEqual(3);
+    // Every row is a cut of the existing plane — no row adds a vertex inside the window
+    // (the 20:25 block's `inWindow`) — and the two ends are the fringe and the hem.
+    expect(WINDOW_PROFILE[0].y).toBe(FRINGE_Y);
+    expect(WINDOW_PROFILE.at(-1)!.y).toBe(SHELL.hemY);
+  });
+
+  it('hangs a tip under each window corner of the hem, `drop` below it, closed onto the hem rim', () => {
+    const g = hairMesh().geometry;
+    const pos = g.getAttribute('position');
+    const below = new Map<string, THREE.Vector3>();
+    for (let i = 0; i < pos.count; i += 1) {
+      const v = new THREE.Vector3().fromBufferAttribute(pos, i);
+      if (v.y < SHELL.hemY - 1e-6) below.set(v.toArray().map((x) => x.toFixed(6)).join(), v);
+    }
+    // Exactly two points hang under the hem — the tips' apexes — one each side of the chin,
+    // `drop` under it and ahead of the corner they hang from.
+    const tips = [...below.values()].sort((a, b) => b.x - a.x);
+    expect(tips).toHaveLength(2);
+    const cut = bobCut(windowRings()[0]);
+    for (const [tip, corner, head, sx] of [
+      [tips[0], cut.shell[0], cut.head[0], 1], [tips[1], cut.shell.at(-1)!, cut.head.at(-1)!, -1],
+    ] as const) {
+      expect(tip.y).toBeCloseTo(SHELL.hemY - TIP.drop, 6);
+      const mid = corner.clone().add(head).multiplyScalar(0.5);
+      expect(tip.z - mid.z).toBeCloseTo(TIP.fwd, 6);
+      expect((tip.x - mid.x) * sx).toBeCloseTo(-TIP.in, 6);           // toward the chin
+    }
+    // POSITIVE CONTROL: the bob without them ends at the hem — 20:25's minY — so the count above
+    // reads the tips and nothing else: built with `TIP.drop` 0 the apexes would sit ON the hem.
+    expect(TIP.drop).toBeGreaterThan(0.02);
+    // Watertight: the 20:25 block's `openEdges(g, onHead)` (0) covers the tips' edges too.
+    expect(openEdges(g).every((e) => e.every((p) => p.y >= SHELL.hemY - 1e-6))).toBe(true);
+  });
+
+  it('swings the Caller\'s thumbs 40° out of the paddle — the split — and keeps §2.3\'s for the Auditor', () => {
+    expect(THUMB.spreadDeg).toBe(40);
+    /** The thumb's axis (root ring centre → tip ring centre) in the hand bone's frame. */
+    const axisOf = (g: THREE.BufferGeometry, rig: ReturnType<typeof createRig>, side: 'L' | 'R') => {
+      const inv = new THREE.Matrix4().copy(rig.bones[side === 'L' ? 'handL' : 'handR'].matrixWorld).invert();
+      const p = g.getAttribute('position');
+      const root = new THREE.Vector3(); const tip = new THREE.Vector3();
+      // `caps: false`: 2 bands × 6 quads × 4 vertices (root-ring a, b; next-ring c, d).
+      for (let q = 0; q < 6; q += 1) {
+        root.add(new THREE.Vector3().fromBufferAttribute(p, q * 4).applyMatrix4(inv));
+        tip.add(new THREE.Vector3().fromBufferAttribute(p, 24 + q * 4 + 2).applyMatrix4(inv));
+      }
+      return tip.sub(root).normalize();
+    };
+    const down = new THREE.Vector3(0, -1, 0);                     // the paddle's length
+    const c = createFigure(CALLER, mats) as PaperFigure;
+    const rig = createRig(CALLER);
+    for (const side of ['L', 'R'] as const) {
+      const sx = side === 'L' ? 1 : -1;
+      const split = axisOf(thumbGeometry(rig, side, { spread: true, caps: false }).geometry, rig, side);
+      expect(THREE.MathUtils.radToDeg(split.angleTo(down)), side).toBeCloseTo(40, 4);     // float32
+      expect(split.x * sx, side).toBeGreaterThan(0);              // away from the fingers
+      expect(Math.abs(split.z), side).toBeLessThan(1e-6);          // in the paddle's own plane
+      // POSITIVE CONTROL: §2.3's thumb lies along the paddle — the 0° that fused them.
+      const fused = axisOf(thumbGeometry(rig, side, { caps: false }).geometry, rig, side);
+      expect(THREE.MathUtils.radToDeg(fused.angleTo(down)), side).toBeLessThan(1e-3);
+      // Her built thumbs are the split ones: same vertices as `spread: true` at rest.
+      const built = (c.root.getObjectByName(`caller.thumb${side}`) as THREE.Mesh).geometry.getAttribute('position');
+      const want = thumbGeometry(rig, side, { spread: true }).geometry.getAttribute('position');
+      expect(built.count).toBe(want.count);
+      let d = 0;
+      for (let i = 0; i < want.count; i += 1) d = Math.max(d, Math.abs(built.getX(i) - want.getX(i)) + Math.abs(built.getY(i) - want.getY(i)));
+      expect(d, side).toBeLessThan(1e-5);
+    }
+    c.dispose();
+    const a = createFigure(AUDITOR, mats) as PaperFigure;
+    const ar = createRig(AUDITOR);
+    for (const side of ['L', 'R'] as const) {
+      const built = (a.root.getObjectByName(`auditor.thumb${side}`) as THREE.Mesh).geometry.getAttribute('position');
+      const want = thumbGeometry(ar, side).geometry.getAttribute('position');
+      let d = 0;
+      for (let i = 0; i < want.count; i += 1) d = Math.max(d, Math.abs(built.getX(i) - want.getX(i)) + Math.abs(built.getY(i) - want.getY(i)));
+      expect(d, side).toBeLessThan(1e-5);
+    }
+    a.dispose();
   });
 });
 
@@ -1880,7 +2015,10 @@ describe('ERRATA 23:33 — chin, shoulders and the section count', () => {
     expect((['head', 'neck', 'chest'] as const).map((b) => sidesOf(b, AUDITOR))).toEqual([6, 6, 6]);
     // fig5 polish: the Caller's + 34 are the bob's lock over the band (26) and its tail (8), twice
     // with the hull. fig6 (ERRATA 12-04 18:10) mirrors the lock onto her right: + 34 / + 68 more.
-    for (const [spec, own, withHull] of [[CALLER, 1442, 2720], [AUDITOR, 1492, 2568]] as const) {
+    // fig7 (ERRATA 12-04 22:20): + 128 / + 256 — the bob's window cut on `windowRings`' 12 rings,
+    // not the ladder's 6 up to the fringe (6 more bands of curtain and window-side rims, 20
+    // triangles each, measured), and its two 4-triangle tips.
+    for (const [spec, own, withHull] of [[CALLER, 1570, 2976], [AUDITOR, 1492, 2568]] as const) {
       const f = createFigure(spec, mats) as PaperFigure;
       expect([f.triangles, f.trianglesWithHull], spec.id).toEqual([own, withHull]);     // measured
       expect(f.triangles, `${spec.id} own`).toBeLessThanOrEqual(1600);
@@ -2733,9 +2871,10 @@ describe('ERRATA 12-04 03:40 (5) — the Auditor\'s legs read as two', () => {
     expect([INSEAM_FROM, INSEAM_TO]).toEqual([0.12, 0.94]);
     const a = auditor();
     const c = caller();
-    // 2 strokes × (thigh + shin) × 8 segments, his only: she is seated behind a desk and keeps her 180.
+    // 2 strokes × (thigh + shin) × 8 segments, his only: she is seated behind a desk and keeps her
+    // own count (fig7: 186, the profiled window sides).
     expect(a.scoreSegments - 206).toBe(4 * SCORE.inseam);
-    expect(c.scoreSegments).toBe(180);
+    expect(c.scoreSegments).toBe(186);
     a.dispose(); c.dispose();
   });
 

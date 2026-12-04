@@ -25,6 +25,10 @@
  *                              line of sight onto the chosen figure's chest, from this many
  *                              metres instead of the key's distance, same focal length. A 9 px
  *                              forearm at K2 is a 300 px forearm here, seen from the same side.
+ *   ?focus=head&orbit=90       fig7: with `?close`, look at the head's centre (or `handL` /
+ *                              `handR`'s origin, the wrist) instead of the chest, and swing the
+ *                              key's line of sight about world up by `orbit` degrees (the
+ *                              profile, the ear side). Inspection only.
  *   ?drift=1                   turn §2.4 rule 7's head drift ON even under `?shot` — the
  *                              POSITIVE CONTROL for the drift measurement, nothing else.
  *   ?grid=1                    draw a 1 cm reference grid on the pad plane.
@@ -109,6 +113,10 @@ interface FigQuery {
   hide: string[];
   /** `?close=1.6`: the key's own view of the figure, from this many metres (see `closeIn`). */
   close: number;
+  /** fig7 `?focus=head|handL|handR`: with `?close`, inspect that bone instead of the chest. */
+  focus: 'chest' | 'head' | 'handL' | 'handR';
+  /** fig7 `?orbit=90`: with `?close`, swing the line of sight this many degrees about world up. */
+  orbit: number;
 }
 
 function readQuery(): FigQuery {
@@ -129,6 +137,8 @@ function readQuery(): FigQuery {
     ids: q.get('ids') === '1',
     hide: (q.get('hide') ?? '').split(',').filter(Boolean),
     close: Math.max(0, Number(q.get('close') ?? 0) || 0),
+    focus: (['head', 'handL', 'handR'] as const).find((b) => b === q.get('focus')) ?? 'chest',
+    orbit: Number(q.get('orbit') ?? 0) || 0,
   };
 }
 
@@ -357,9 +367,16 @@ export default function FigView() {
       if (q.close <= 0) return;
       const f = figures.get(primary);
       if (!f) return;
-      f.bones.chest.updateWorldMatrix(true, false);
-      const chest = new THREE.Vector3().setFromMatrixPosition(f.bones.chest.matrixWorld);
+      // fig7: `?focus=head` looks at the head's ovoid centre (bone-local y 0.11, §2.2) and
+      // `?orbit=<deg>` swings the key's line of sight about world up — the face's profile and
+      // the ear side, seen from where no key stands. Inspection only, like `?close` itself.
+      const bone = f.bones[q.focus];
+      bone.updateWorldMatrix(true, false);
+      const chest = q.focus === 'head'
+        ? new THREE.Vector3(0, 0.11, 0).applyMatrix4(bone.matrixWorld)
+        : new THREE.Vector3().setFromMatrixPosition(bone.matrixWorld);
       const dir = new THREE.Vector3(key.pos[0], key.pos[1], key.pos[2]).sub(chest).normalize();
+      if (q.orbit) dir.applyAxisAngle(new THREE.Vector3(0, 1, 0), THREE.MathUtils.degToRad(q.orbit));
       camera.position.copy(chest).addScaledVector(dir, q.close);
       camera.near = 0.05;
       camera.lookAt(chest);

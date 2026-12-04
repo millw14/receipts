@@ -576,10 +576,22 @@ export const THUMB = {
   r1: 0.014,
   at: [0.026, -0.030, 0.010] as const,
   yawDeg: 38,
+  spreadDeg: 40,
 } as const;
 
+/*
+ * fig7, ERRATA 12-04 22:20 ("a thumb split on the mittens"). §2.3's thumb ran PARALLEL to the
+ * paddle — rooted at its side and turned 38° only about its own length — so it fused with the
+ * paddle into one block: the art pass's "block mittens" at the B1 hold. `spreadDeg` swings it
+ * out of the paddle in the paddle's own plane (about the hand's Z, the palm normal), tip away
+ * from the fingers, so a V of background opens between thumb and fingers: the split. The root,
+ * the radii, the 38° section turn and the 1.0 weighting to the hand are §2.3's. Rendered at B1,
+ * dpr 2: 24° on the writing mitten still lay along its top as a lump; 40° opens the V on both.
+ * The ruling is the Caller's, so only her build asks for it (`spread`); the Auditor keeps §2.3's.
+ */
+
 export function thumbGeometry(
-  rig: Rig, side: 'L' | 'R', opts: { caps?: boolean } = {},
+  rig: Rig, side: 'L' | 'R', opts: { caps?: boolean; spread?: boolean } = {},
 ): { geometry: THREE.BufferGeometry; triangles: number } {
   const bone = (side === 'L' ? 'handL' : 'handR') as Exclude<BoneName, 'root'>;
   // The thumb is not in §2.2's scale table, so it rides the hand bone's own factor.
@@ -588,6 +600,8 @@ export function thumbGeometry(
   const sx = side === 'L' ? 1 : -1;
   const local = new THREE.Matrix4()
     .makeTranslation(THUMB.at[0] * sx * k, THUMB.at[1] * k, THUMB.at[2] * k)
+    // fig7: the split — the thumb's axis (−Y) swung toward ±X, away from the paddle.
+    .multiply(new THREE.Matrix4().makeRotationZ(THREE.MathUtils.degToRad((opts.spread ? THUMB.spreadDeg : 0) * sx)))
     .multiply(new THREE.Matrix4().makeRotationY(THREE.MathUtils.degToRad(-THUMB.yawDeg * sx)));
   const m = hand.clone().multiply(local);
   const rot = new THREE.Matrix4().extractRotation(m);

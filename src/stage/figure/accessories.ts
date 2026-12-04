@@ -114,6 +114,22 @@ export function shellRings(sides = HEAD_SIDES): ShellRing[] {
   });
 }
 
+/**
+ * fig7: a shell ring at any centre-relative `y` between the ladder's own rings — ON the shell's
+ * faceted surface, because `headSurfaceR` (and so `rx` and `rz`) is linear in y between the head
+ * rings. `t` is the head bone's fraction there. Not for the crown ring (it is lifted).
+ */
+export function shellRingAt(y: number, sides = HEAD_SIDES): ShellRing {
+  const r = headSurfaceR(y);
+  return {
+    t: (y + HEAD_CENTRE_Y) / HEAD_LEN,
+    y,
+    r,
+    rx: SHELL.widenX * (r + SHELL.offset),
+    rz: HEAD_Z_SCALE * r + SHELL.offset / Math.cos(Math.PI / sides),
+  };
+}
+
 /** Vertex `k` of a shell ring (k 0 at +X, rising through +Z — the front — like the head). */
 export function shellPoint(ring: ShellRing, k: number, sides = HEAD_SIDES, proud = 0): THREE.Vector3 {
   const a = (k / sides) * Math.PI * 2;
@@ -207,6 +223,16 @@ export const BAND = { tube: 0.012, proud: 0.001, rise: 0.0086 } as const;
  * was): 20:25's numbers are measured against `shellRings`.
  */
 export const LOCK = { over: 0.0005, wide: 0.0006, up: 0.0022, down: 0.0032, root: 0.004, tail: 0.003 } as const;
+
+/**
+ * fig7, ERRATA 12-04 22:20 — "a hair silhouette break at the hood edge". The bob's hem ran dead
+ * level round the jaw and met the window in a square corner each side, so the hood's lower edge
+ * read as a helmet's rim. Each window corner now ends in a TIP: a blade of the curtain's own card
+ * that hangs `drop` below the hem at the corner, `fwd` forward and `in` toward the chin, closing
+ * to a point over the curtain's last hem edge (corner → the next curtain vertex back). Its top is
+ * the hem rim itself, so the tip is watertight with the bob and adds four triangles a side.
+ */
+export const TIP = { drop: 0.024, fwd: 0.006, in: 0.004 } as const;
 
 /**
  * §2.3's visor row, plus auditor.svg's derived vertical placement (§2.3 gives none): the ring's
@@ -348,6 +374,71 @@ function triOut(pos: number[], idx: number[], p0: THREE.Vector3, p1: THREE.Vecto
 export const BOB_WINDOW_K = 0.62;
 export const bobWindowX = (y: number): number => BOB_WINDOW_K * headSurfaceR(y);
 
+/**
+ * fig7, ERRATA 12-04 22:20 — "a profile nose/brow notch and an ear cue cut into the existing face
+ * plane's silhouette … no new face planes". The face plane is the head skin the window shows; its
+ * outline is the window's two side cuts. So the features are cut INTO those two cuts, and nothing
+ * is added to the face: each row moves the cut on one side outward (+) or inward (−) of 23:32's
+ * `bobWindowX`, at one centre-relative `y`, metres along X.
+ *
+ * `far` is the cut on her LEFT (+x): from both human holds' cameras (K1 and M1 stand 34–41° to her
+ * right) it is the face plane's far edge, the one a face in three-quarter view shows its profile
+ * on — brow, the notch at the root of the nose, the nose, the lip, the chin. A far cut moved
+ * OUTWARD past the head's k1 vertex (x = 0.707 r) turns away from those cameras and projects
+ * inward, so it reads as nothing: the far side is instead pulled in 4–30 mm all the way down, and
+ * the nose is the one row left near 23:32's line, standing proud of the pulled-in brow and lip.
+ * `near` is her RIGHT (−x), the edge those cameras see across: the ear cue, a tab of skin where
+ * the bob is tucked behind the ear under the cup. The near side is 23:32's line at the fringe and
+ * hem; the rims and score lines follow every row.
+ */
+export const WINDOW_PROFILE: ReadonlyArray<{ y: number; far: number; near: number }> = [
+  { y: FRINGE_Y, far: -0.010, near: 0 },
+  { y: 0.028, far: -0.004, near: 0 },
+  { y: 0.010, far: -0.030, near: 0 },
+  { y: -0.004, far: -0.022, near: 0.012 },
+  { y: -0.030, far: 0.0046, near: 0.015 },
+  { y: -0.036, far: -0.024, near: 0.012 },
+  { y: -0.050, far: -0.010, near: 0 },
+  { y: -0.060, far: -0.016, near: 0 },
+  { y: -0.078, far: -0.004, near: 0 },
+  { y: SHELL.hemY, far: -0.022, near: 0 },
+];
+
+/** `WINDOW_PROFILE` at `y`, linear between its rows, 0 outside them. */
+function windowProfileAt(y: number): { far: number; near: number } {
+  const rows = WINDOW_PROFILE;
+  for (let i = 0; i + 1 < rows.length; i += 1) {
+    const hi = rows[i]; const lo = rows[i + 1];
+    if (y <= hi.y + 1e-12 && y >= lo.y - 1e-12) {
+      const k = hi.y === lo.y ? 0 : (y - lo.y) / (hi.y - lo.y);
+      return { far: lo.far + k * (hi.far - lo.far), near: lo.near + k * (hi.near - lo.near) };
+    }
+  }
+  return { far: 0, near: 0 };
+}
+
+/** The window's two side cuts at `y`: `plus` on her left (+x), `minus` (a magnitude) on her right. */
+export function bobWindowXs(y: number): { plus: number; minus: number } {
+  const c = bobWindowX(y);
+  const p = windowProfileAt(y);
+  return { plus: c + p.far, minus: c + p.near };
+}
+
+/**
+ * The shell rings the window is cut on, hem to fringe: the ladder's own (`shellRings`) plus one at
+ * every `WINDOW_PROFILE` row, so each side cut runs straight between two rows. `shellRings` itself
+ * — and every band, cup and lock measured on it — is untouched.
+ */
+export function windowRings(sides = HEAD_SIDES): ShellRing[] {
+  const ladder = shellRings(sides);
+  const fi = ladder.findIndex((r) => r.t === FRINGE_T);
+  const out = ladder.slice(0, fi + 1);
+  for (const row of WINDOW_PROFILE) {
+    if (!out.some((r) => Math.abs(r.y - row.y) < 1e-9)) out.push(shellRingAt(row.y, sides));
+  }
+  return out.sort((a, b) => a.y - b.y);
+}
+
 /** Where the front half (z > 0) of a polygon at one y crosses x = `x`. */
 function frontCrossing(vert: (k: number) => THREE.Vector3, sides: number, x: number): THREE.Vector3 {
   for (let k = 0; k < sides / 2; k += 1) {
@@ -375,11 +466,12 @@ export interface BobCut {
  */
 export function bobCut(ring: ShellRing, sides = HEAD_SIDES, proud = 0): BobCut {
   const half = sides / 2;
-  const c = bobWindowX(ring.y);
+  // fig7: the two sides are cut apart (`bobWindowXs`): `c` on +x, `cn` on −x.
+  const { plus: c, minus: cn } = bobWindowXs(ring.y);
   const S = (k: number) => shellPoint(ring, k, sides, proud);
   const H = (k: number) => headInner(ring.y, k, sides);
-  const cp = frontCrossing(S, sides, c); const cm = frontCrossing(S, sides, -c);
-  const hp = frontCrossing(H, sides, c); const hm = frontCrossing(H, sides, -c);
+  const cp = frontCrossing(S, sides, c); const cm = frontCrossing(S, sides, -cn);
+  const hp = frontCrossing(H, sides, c); const hm = frontCrossing(H, sides, -cn);
   const shell: THREE.Vector3[] = [cp]; const head: THREE.Vector3[] = [hp];
   // A curtain vertex closes onto ITS head vertex unless that one sits inside the window (the
   // head is narrower than the shell: at the chin H1 is at x 0.029 against the cut's 0.0375),
@@ -390,14 +482,14 @@ export function bobCut(ring: ShellRing, sides = HEAD_SIDES, proud = 0): BobCut {
   }
   for (let k = sides; k >= half; k -= 1) { shell.push(S(k % sides)); head.push(H(k % sides)); }
   for (let k = half - 1; k >= 1; k -= 1) {
-    const v = S(k); const inCurtain = v.x < -c;
-    shell.push(inCurtain ? v : cm.clone()); head.push(inCurtain && H(k).x < -c ? H(k) : hm.clone());
+    const v = S(k); const inCurtain = v.x < -cn;
+    shell.push(inCurtain ? v : cm.clone()); head.push(inCurtain && H(k).x < -cn ? H(k) : hm.clone());
   }
   shell.push(cm); head.push(hm);
   const winShell: THREE.Vector3[] = [cp]; const winHead: THREE.Vector3[] = [hp];
   for (let k = 1; k < half; k += 1) {
     const v = S(k);
-    if (Math.abs(v.x) < c) { winShell.push(v); winHead.push(H(k)); }
+    if (v.x < c && v.x > -cn) { winShell.push(v); winHead.push(H(k)); }
   }
   winShell.push(cm); winHead.push(hm);
   return { shell, head, winShell, winHead };
@@ -409,6 +501,8 @@ export function bobCut(ring: ShellRing, sides = HEAD_SIDES, proud = 0): BobCut {
  * opening, so in front of the ear plane the shell continues as two side curtains. Rims close the
  * hem (straight, all round), the fringe across the window and both window sides back to the head
  * surface. The shell above the fringe, its offset, widening and crown are 20:25's, unchanged.
+ * fig7 (ERRATA 12-04 22:20): the two cuts carry `WINDOW_PROFILE` (cut on `windowRings`), and
+ * the hem ends in a `TIP` under each window corner.
  */
 export function hairMesh(sides = HEAD_SIDES, lock = true): THREE.Mesh {
   const rings = shellRings(sides);
@@ -424,9 +518,11 @@ export function hairMesh(sides = HEAD_SIDES, lock = true): THREE.Mesh {
     triOut(pos, idx, a, c, b, ref ?? radial(a, b, c));
     triOut(pos, idx, b, c, d, ref ?? radial(b, c, d));
   };
-  const cuts = rings.slice(0, fi + 1).map((r) => bobCut(r, sides));
+  // fig7: the window zone is cut on `windowRings` (the ladder + `WINDOW_PROFILE`'s rows).
+  const cuts = windowRings(sides).map((r) => bobCut(r, sides));
+  const wfi = cuts.length - 1;
   // The curtains and the back, hem to fringe: cut ring to cut ring.
-  for (let j = 0; j < fi; j += 1) {
+  for (let j = 0; j < wfi; j += 1) {
     const A = cuts[j].shell; const B = cuts[j + 1].shell;
     for (let i = 0; i + 1 < A.length; i += 1) quad(A[i], A[i + 1], B[i], B[i + 1]);
   }
@@ -434,7 +530,7 @@ export function hairMesh(sides = HEAD_SIDES, lock = true): THREE.Mesh {
   // window's two corners (C±) split where they fall on a ring edge: that quad becomes a fan from
   // the ring above over the split edge, so the fringe line carries no T-junction (fig4 round 4:
   // without it the cut's C+ → C− and the shell's S1 → S2 left 4 unshared, colinear edges).
-  const corners = [cuts[fi].winShell[0], cuts[fi].winShell.at(-1)!];
+  const corners = [cuts[wfi].winShell[0], cuts[wfi].winShell.at(-1)!];
   for (let j = fi; j + 1 < rings.length; j += 1) {
     for (let k = 0; k < sides; k += 1) {
       const a = P(j, k); const b = P(j, k + 1);
@@ -463,10 +559,27 @@ export function hairMesh(sides = HEAD_SIDES, lock = true): THREE.Mesh {
     for (let i = 0; i + 1 < S.length; i += 1) quad(S[i], S[i + 1], H[i], H[i + 1], ref);
   };
   strip(cuts[0].shell, cuts[0].head, down);
-  strip(cuts[fi].winShell, cuts[fi].winHead, down);
+  // fig7: the hem's two TIPS (`TIP`), one at each window corner, closed by the hem rim above.
+  {
+    const S = cuts[0].shell; const H = cuts[0].head;
+    for (const [i, step, sx] of [[0, 1, 1], [S.length - 1, -1, -1]] as const) {
+      // The corner, and the first curtain vertex behind it along the hem (clamped duplicates skipped).
+      let j = i + step;
+      while (j > 0 && j < S.length - 1 && S[j].distanceTo(S[i]) < 1e-9) j += step;
+      const A = S[i]; const B = S[j]; const Ai = H[i]; const Bi = H[j];
+      if (B.distanceTo(A) < 1e-9) continue;
+      const T = A.clone().add(Ai).multiplyScalar(0.5).add(new THREE.Vector3(-sx * TIP.in, -TIP.drop, TIP.fwd));
+      const out = (p: THREE.Vector3) => new THREE.Vector3(p.x, 0, p.z);
+      triOut(pos, idx, A, B, T, out(A.clone().add(B).add(T)));                          // outer
+      triOut(pos, idx, Ai, Bi, T, out(Ai.clone().add(Bi).add(T)).negate());             // inner
+      triOut(pos, idx, A, Ai, T, new THREE.Vector3(-sx, 0, 0));                         // into the window
+      triOut(pos, idx, B, Bi, T, B.clone().sub(A).setY(0));                             // back along the hem
+    }
+  }
+  strip(cuts[wfi].winShell, cuts[wfi].winHead, down);
   // The window's two sides, hem to fringe, facing into the window.
   for (const [end, ref] of [[0, new THREE.Vector3(-1, 0, 0)], [-1, new THREE.Vector3(1, 0, 0)]] as const) {
-    for (let j = 0; j < fi; j += 1) {
+    for (let j = 0; j < wfi; j += 1) {
       const a = cuts[j].shell.at(end)!; const b = cuts[j + 1].shell.at(end)!;
       const c = cuts[j].head.at(end)!; const d = cuts[j + 1].head.at(end)!;
       quad(a, c, b, d, ref);
