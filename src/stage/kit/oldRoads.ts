@@ -11,37 +11,35 @@
  * ```
  *
  * ---------------------------------------------------------------------------------------
- * THE IMPRINT IS NOT A `PRINT_DECAL`, AND THE REASON IS ONE LINE OF `mat`'s SHADER.
+ * ONE INSTANCED DRAW (ERRATA 2026-12-04 04:37: "kitC oldRoads 1 instanced").
  *
- * `inkpaper.glsl.ts`'s PRINT_DECAL block burns a HARD-CODED ink:
+ * Until kitC4 the six roads cost SIX main-pass calls: the merged tapes, one `LineSegments2`
+ * outline, and four alpha-tested imprint meshes, one per stamp ink. All of it is now one
+ * `InstancedMesh` of six, drawn by one InkPaper material that this file patches for itself
+ * (`onBeforeCompile`, the way `road` patches its ground):
  *
- *     lit_lin = mix(lit_lin, vec3(0.0144, 0.0116, 0.0252), a * fed);   // printInk #201C2C
+ *   - THE TAPE. One serrated outline, triangulated once at ROAD_L0 = 90 m. Every vertex sits on
+ *     one of the two tears, so the vertex shader moves each end in by (ROAD_L0 − len) / 2 and
+ *     the teeth keep their 0.35 m. Scaling a unit road per instance would stretch them with the
+ *     road's length, which is why the 1b-b build merged instead of instancing.
+ *   - THE IMPRINT. `inkpaper.glsl.ts`'s PRINT_DECAL burns a hard-coded `printInk` and
+ *     OUTCOME_INK tints the WHOLE fragment, so neither can give §1.3's "violet until beat 4,
+ *     then the stamp inks". The patch samples the imprint atlas in the road's own frame and
+ *     mixes the paper toward `mix(stand-in, this road's ink, uRoadOutcome)` BEFORE the shade
+ *     law, so the stamp is ink on the paper: lit where the tape is lit, and in a cast shadow
+ *     it goes to the shade ink with the tape (the unlit decal glowed inside shadows).
+ *   - THE CUT EDGE AND THE SCORE LINES (ERRATA 04:41). The outline is drawn in the fragment
+ *     shader from the fragment's distance to the tape's own edge — the long edges and the
+ *     16-tooth tear — at WIDTH.prop device px in `--r-outline`, where the `LineSegments2` drew
+ *     it; and a fold is scored across the tape every SCORE_PITCH m (`scoreLinesAt`).
  *
- * There is no ink uniform, and `OUTCOME_INK` applies `uStandIn` to the WHOLE fragment
- * (`lit_lin = mix(uStandIn, lit_lin, uOutcomeInk)`), not to the decal's ink. So the two
- * defines together can give an imprint in `printInk` on a road that turns violet whole, or a
- * violet slab, and they cannot give §1.3's "violet until beat 4, then the stamp inks" at all:
- * the four stamp inks are unreachable from any combination of the shipped uniforms. The
- * material is also opaque by construction (§1.7's dither is a discard precisely so it stays
- * opaque), so there is no way to punch the non-glyph area of a quad back to the road.
- *
- * So the imprint is its own flat, alpha-tested decal mesh in the stamp ink, grouped by ink —
- * FOUR draws, one per ink, on the main pass (§9.3 budgets "old roads 1 instanced"; the roads
- * themselves are that one draw and the imprints are four more, against a main-pass budget of
- * 86 whose own itemised list sums to about 60). `setOutcomeInk(k)` lerps each ink from the
- * violet stand-in, so the gate of §1.7's colour rule is a real lerp on a real colour.
- * The shader change that would collapse this back to one draw — a `uDecalInk` uniform, or an
- * OUTCOME_INK variant that tints only the decal's ink — is filed in REQUESTS as `[to-mat]`.
- *
- * `alphaTest`, not `transparent`: an alpha-tested material is still an opaque draw, so the
- * imprints need no sort order against the road under them and cost no blend.
+ * The four stamp inks ride as an instanced attribute, the atlas cell and the stamp's half
+ * length as two more. `setOutcomeInk(k)` is one uniform.
  * ---------------------------------------------------------------------------------------
  */
 import * as THREE from 'three';
-import { BITE, GRAIN } from '../materials/InkPaperMaterial';
-import { OUTLINE_HEX, OUTLINE_RENDER_ORDER, WIDTH, outlineMaterial } from '../materials/EdgeLines';
-import { LineSegments2 } from '../materials/lines/LineSegments2';
-import { LineSegmentsGeometry } from '../materials/lines/LineSegmentsGeometry';
+import { BITE, GRAIN, createInkPaperMaterial } from '../materials/InkPaperMaterial';
+import { OUTLINE_HEX, WIDTH } from '../materials/EdgeLines';
 import { STAND_IN } from './candles';
 import { canvasFont, ensureCanvasFonts } from '../textures/canvasText';
 import { lcg } from '../textures/worley';
@@ -51,8 +49,6 @@ import type { CreateOldRoads, Mats, OldRoadsProp } from '../types';
 export const ROAD_COUNT = 6;
 export const ROAD_W = 8;
 export const ROAD_Y = 0.015;
-/** The imprint sits one millimetre over its road, under the Z-fight threshold at every key. */
-export const IMPRINT_Y = ROAD_Y + 0.001;
 
 /**
  * DESIGN §1.3's clearance: "all lie at y 0.015, ≥ 14 m from the hero road".
@@ -354,6 +350,169 @@ export function drawImprintAtlas(
 }
 
 // ---------------------------------------------------------------------------
+// The one draw: pure parts.
+// ---------------------------------------------------------------------------
+
+/** The shared geometry's length: §1.3's longest road, rounded up. Each end moves in from it. */
+export const ROAD_L0 = 90;
+
+/**
+ * The vertex law of the one instanced draw: a vertex of the ROAD_L0 outline at `dz0` belongs to
+ * one tear or the other, and a road `len` long moves it toward the middle by (ROAD_L0 − len) / 2.
+ * Nothing scales, so the teeth keep TEAR_DEPTH.
+ */
+export function roadEndShift(len: number, dz0: number): number {
+  return dz0 + Math.sign(dz0) * (len - ROAD_L0) * 0.5;
+}
+
+/** Each road a hair higher than the last (0.4 mm), so two tapes can never z-fight at a grazing angle. */
+export function roadY(i: number): number {
+  return ROAD_Y - 0.0004 * (ROAD_COUNT - 1 - i);
+}
+
+/** One road's instance matrix: `roadToWorld`'s yaw about +Y, then its place on the plain. */
+export function roadMatrix(r: { i: number; x: number; z: number; yawDeg: number }, out = new THREE.Matrix4()): THREE.Matrix4 {
+  return out.makeRotationY((r.yawDeg * Math.PI) / 180).setPosition(r.x, roadY(r.i), r.z);
+}
+
+/** ERRATA 04:41's score lines: a fold across the tape every this many metres from its near end... */
+export const SCORE_PITCH = 11;
+/** ...none within this of a tear, nor within this of the stamp's box... */
+export const SCORE_END_CLEAR = 3;
+export const SCORE_STAMP_CLEAR = 1.5;
+/** ...drawn one outline wide (WIDTH.prop device px), as this much of the outline ink over the paper. */
+export const SCORE_ALPHA = 0.34;
+
+/**
+ * Where a road's folds lie, as dz in its own frame: the same rule the fragment shader draws
+ * (multiples of SCORE_PITCH from the near end, clear of both tears and of the stamp).
+ */
+export function scoreLinesAt(len: number, stampHalfL: number): number[] {
+  const out: number[] = [];
+  for (let along = SCORE_PITCH; along < len; along += SCORE_PITCH) {
+    const dz = along - len / 2;
+    if (Math.min(along, len - along) < SCORE_END_CLEAR) continue;
+    if (Math.abs(dz) < stampHalfL + SCORE_STAMP_CLEAR) continue;
+    out.push(dz);
+  }
+  return out;
+}
+
+/** The stamp's half length along its road, from its atlas cell: never stretched, never over 34 % of the tape. */
+export function stampHalfLength(len: number, cellPx: { w: number; h: number }): number {
+  return Math.min((IMPRINT_ACROSS / 2) * (cellPx.w / cellPx.h), len * 0.34);
+}
+
+/** The road's one outline at ROAD_L0, triangulated: (dx, 0, dz), +Y up. Pure, so vitest reads it. */
+export function roadGeometry(): THREE.BufferGeometry {
+  const ring = roadOutline2D(ROAD_L0);
+  const pos: number[] = [];
+  const nrm: number[] = [];
+  for (const [dx, dz] of ring) { pos.push(dx, 0, dz); nrm.push(0, 1, 0); }
+  const idx: number[] = [];
+  // The ring runs clockwise seen from +Y in (dx, dz), so (a, c, b) faces +Y.
+  for (const t of THREE.ShapeUtils.triangulateShape(ring.map(([dx, dz]) => new THREE.Vector2(dx, dz)), [])) {
+    idx.push(t[0], t[2], t[1]);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3));
+  geo.setIndex(idx);
+  // At ROAD_L0 the bounds hold every shorter road: the shader only ever moves the ends IN.
+  geo.computeBoundingBox();
+  geo.computeBoundingSphere();
+  return geo;
+}
+
+/** A number as a GLSL float literal. */
+const num = (v: number): string => v.toFixed(5);
+
+/**
+ * The tape's material: InkPaper's tape paper on the ground row's bite (§1.3 calls them "flat
+ * tapes", so the tape albedo `#F3F0E8`; `BITE.ground`'s own doc assigns 0.90 to "ground, old
+ * roads"), patched with the end shift, the imprint, the score lines and the cut edge. A unique
+ * instance, never `Mats.make`'s cached one: the patch must not reach another prop's paper.
+ */
+function createRoadMaterial(map: THREE.Texture): {
+  material: THREE.ShaderMaterial;
+  uOutcome: { value: number };
+} {
+  const material = createInkPaperMaterial({ lit: '#F3F0E8', bite: BITE.ground, grain: GRAIN.paper });
+  const u = {
+    uRoadMap: { value: map },
+    uRoadStandIn: { value: new THREE.Color(STAND_IN) },
+    uRoadOutcome: { value: 0 },
+    uRoadLine: { value: new THREE.Color(OUTLINE_HEX) },
+  };
+  Object.assign(material.uniforms, u);
+  material.customProgramCacheKey = () => 'rcpt-oldroads';
+  material.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, u);
+    const vary = 'varying vec2 vRoadP;\nvarying vec2 vRoadDim;\nvarying vec4 vRoadCell;\nvarying vec3 vRoadInk;\n';
+    shader.vertexShader = shader.vertexShader
+      .replace('void main() {', `attribute vec2 aRoad;\nattribute vec4 aCell;\nattribute vec3 aInk;\n${vary}void main() {`)
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+  // Each end moves in from ROAD_L0; nothing scales, so the tear keeps its depth.
+  transformed.z += sign(position.z) * (aRoad.x - ${num(ROAD_L0)}) * 0.5;
+  vRoadP = transformed.xz;
+  vRoadDim = aRoad;
+  vRoadCell = aCell;
+  vRoadInk = aInk;`,
+      );
+    const decl = `uniform sampler2D uRoadMap;\nuniform vec3 uRoadStandIn;\nuniform float uRoadOutcome;\nuniform vec3 uRoadLine;\n${vary}float gRoadEdge = 0.0;\n`;
+    let fs = shader.fragmentShader;
+    const v = fs.indexOf('varying vec3 vWorld;');
+    fs = v >= 0 ? `${fs.slice(0, v)}${decl}${fs.slice(v)}` : `${decl}${fs}`;
+    fs = fs.replace(
+      'vec3 lit_lin = uLit;',
+      `vec3 lit_lin = uLit;
+  {
+    // --- the stamp: the atlas cell's u runs ALONG the tape (dz) and its v ACROSS it (dx), so the word reads down the road ---
+    float halfL = vRoadDim.y;
+    vec2 q = vec2((vRoadP.y + halfL) / (2.0 * halfL), (vRoadP.x + ${num(IMPRINT_ACROSS / 2)}) / ${num(IMPRINT_ACROSS)});
+    float inStamp = step(0.0, q.x) * step(q.x, 1.0) * step(0.0, q.y) * step(q.y, 1.0);
+    float ia = texture2D(uRoadMap, mix(vRoadCell.xy, vRoadCell.zw, clamp(q, 0.0, 1.0))).a;
+    float aw = clamp(fwidth(ia) * 0.75, 0.03, 0.45);
+    float stamp = inStamp * smoothstep(0.5 - aw, 0.5 + aw, ia);
+
+    // --- the score lines: a fold every SCORE_PITCH m from the near end ---
+    float along = vRoadP.y + 0.5 * vRoadDim.x;
+    float inEnd = 0.5 * vRoadDim.x - abs(vRoadP.y);                 // metres in from the nominal end
+    float mPerPx = max(length(vec2(dFdx(along), dFdy(along))), 1e-6);
+    float foldPx = abs(fract(along / ${num(SCORE_PITCH)} + 0.5) - 0.5) * ${num(SCORE_PITCH)} / mPerPx;
+    float fold = 1.0 - smoothstep(${num(WIDTH.prop * 0.5 - 0.5)}, ${num(WIDTH.prop * 0.5 + 0.5)}, foldPx);
+    fold *= step(${num(SCORE_END_CLEAR)}, inEnd) * step(halfL + ${num(SCORE_STAMP_CLEAR)}, abs(vRoadP.y));
+    // Folds nearer than 12 px to each other fade, and are gone by 4 px: a comb of lines would shimmer.
+    fold *= clamp(${num(SCORE_PITCH)} / mPerPx * 0.125 - 0.5, 0.0, 1.0);
+
+    lit_lin = mix(lit_lin, uRoadLine, ${num(SCORE_ALPHA)} * fold);
+    lit_lin = mix(lit_lin, mix(uRoadStandIn, vRoadInk, uRoadOutcome), stamp);
+
+    // --- the cut edge: device px from this fragment to the tape's own outline ---
+    float dLong = ${num(ROAD_W / 2)} - abs(vRoadP.x);
+    float tooth = fract((vRoadP.x + ${num(ROAD_W / 2)}) / ${num(ROAD_W / TEAR_TEETH)});
+    float dTear = (inEnd - ${num(TEAR_DEPTH)} * abs(2.0 * tooth - 1.0)) * ${num(1 / Math.hypot(1, TEAR_DEPTH / (ROAD_W / TEAR_TEETH / 2)))};
+    // Teeth under two pixels wide cannot carry a line each: the edge falls back to the valleys' line.
+    float acrossPx = ${num(ROAD_W / TEAR_TEETH)} / max(length(vec2(dFdx(vRoadP.x), dFdy(vRoadP.x))), 1e-6);
+    dTear = mix(inEnd - ${num(TEAR_DEPTH)}, dTear, clamp(acrossPx * 0.5 - 0.5, 0.0, 1.0));
+    float pxLong = dLong / max(length(vec2(dFdx(dLong), dFdy(dLong))), 1e-6);
+    float pxTear = dTear / max(length(vec2(dFdx(dTear), dFdy(dTear))), 1e-6);
+    gRoadEdge = 1.0 - smoothstep(${num(WIDTH.prop - 0.5)}, ${num(WIDTH.prop + 0.5)}, min(pxLong, pxTear));
+  }`,
+    );
+    fs = fs.replace(
+      'gl_FragColor = vec4(max(color, 0.0), 1.0);',
+      `color = mix(color, uRoadLine, gRoadEdge);
+  gl_FragColor = vec4(max(color, 0.0), 1.0);`,
+    );
+    shader.fragmentShader = fs;
+  };
+  return { material, uOutcome: u.uRoadOutcome };
+}
+
+// ---------------------------------------------------------------------------
 // The prop.
 // ---------------------------------------------------------------------------
 
@@ -361,7 +520,7 @@ export interface KitCOldRoadsProp extends OldRoadsProp {
   /** DESIGN §1.7's colour rule: 0 before beat 4, 1 from beat 4. */
   setOutcomeInk(k: number): void;
   rows(): RoadRow[];
-  /** The colour each imprint is drawn in RIGHT NOW, as sRGB hex. */
+  /** The colour each stamp ink is drawn in RIGHT NOW, as sRGB hex, one per ink in table order. */
   inkNow(): string[];
   state(): { outcomeInk: number; roads: number; draws: number; triangles: number; minClearance: number };
 }
@@ -370,222 +529,97 @@ export const createOldRoads = ((m: Mats, seed: number): KitCOldRoadsProp => {
   const root = new THREE.Object3D();
   root.name = 'oldRoads';
   void lcg(OLD_ROADS_SEED ^ seed);   // the table is fixed; the seed selects nothing in §1.3
+  void m;                            // the tape's material is patched, so it is this file's own
 
   const rows = roadRows();
 
-  // --- the six tapes: ONE merged draw, serrated, and ONE merged outline -------
-  // Merged rather than instanced because the tear's teeth are a fixed 0.35 m deep: a unit
-  // quad scaled per instance would stretch them with each road's length.
-  const roadMat = m.make({
-    // §1.3 calls them "flat tapes", so the tape albedo (§1.8 `tape` #F3F0E8); the ink bite is
-    // the ground row's 0.90, which `BITE.ground`'s own doc comment assigns to "ground, old
-    // roads". Two tables, one surface, and this is what they jointly say.
-    lit: '#F3F0E8',
-    bite: BITE.ground,
-    grain: GRAIN.paper,
-  });
-  const roadGeo = new THREE.BufferGeometry();
-  const outlinePos: number[] = [];
-  {
-    const pos: number[] = [];
-    const nrm: number[] = [];
-    const uvs: number[] = [];
-    const idx: number[] = [];
-    // Each road a hair higher than the last (0.4 mm), so two tapes can never z-fight even
-    // where a crane move sees them at a grazing angle; all stay under IMPRINT_Y.
-    rows.forEach((r) => {
-      const y = ROAD_Y - 0.0004 * (ROAD_COUNT - 1 - r.i);
-      const ring = roadOutline2D(r.len);
-      const base = pos.length / 3;
-      const contour = ring.map(([dx, dz]) => new THREE.Vector2(dx, dz));
-      for (const [dx, dz] of ring) {
-        const [wx, wz] = roadToWorld(r, dx, dz);
-        pos.push(wx, y, wz); nrm.push(0, 1, 0); uvs.push(dx / ROAD_W + 0.5, dz / r.len + 0.5);
-      }
-      for (const t of THREE.ShapeUtils.triangulateShape(contour, [])) {
-        // The ring runs clockwise seen from +Y in (dx, dz), so (a, c, b) faces +Y.
-        idx.push(base + t[0], base + t[2], base + t[1]);
-      }
-      for (let j = 0; j < ring.length; j += 1) {
-        const [ax, az] = roadToWorld(r, ring[j][0], ring[j][1]);
-        const k = (j + 1) % ring.length;
-        const [bx, bz] = roadToWorld(r, ring[k][0], ring[k][1]);
-        outlinePos.push(ax, IMPRINT_Y + 0.002, az, bx, IMPRINT_Y + 0.002, bz);
-      }
-    });
-    roadGeo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    roadGeo.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3));
-    roadGeo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
-    roadGeo.setIndex(idx);
-    roadGeo.computeBoundingSphere();
-  }
-  const roads = new THREE.Mesh(roadGeo, roadMat);
-  roads.name = 'oldRoads.tapes';
-  roads.castShadow = false;
-  roads.receiveShadow = true;
-  root.add(roads);
-
-  const outlineGeo = new LineSegmentsGeometry();
-  outlineGeo.setPositions(outlinePos);
-  const outlines = new LineSegments2(outlineGeo, outlineMaterial(WIDTH.prop, OUTLINE_HEX));
-  outlines.name = 'oldRoads.outline';
-  outlines.renderOrder = OUTLINE_RENDER_ORDER;
-  outlines.castShadow = false;
-  outlines.receiveShadow = false;
-  root.add(outlines);
-
-  // --- the imprints: one mesh per ink --------------------------------------
+  // --- the imprint atlas --------------------------------------------------
   const canvas = document.createElement('canvas');
-  const cells = drawImprintAtlas(canvas, rows);
+  let cells = drawImprintAtlas(canvas, rows);
   const map = new THREE.CanvasTexture(canvas);
   map.colorSpace = THREE.SRGBColorSpace;
   map.generateMipmaps = true;
   map.minFilter = THREE.LinearMipmapLinearFilter;
   map.anisotropy = 4;
 
-  const byInk = new Map<string, RoadRow[]>();
-  for (const r of rows) {
-    const list = byInk.get(r.ink) ?? [];
-    list.push(r);
-    byInk.set(r.ink, list);
-  }
-
-  interface InkGroup {
-    ink: string; mat: THREE.MeshBasicMaterial; mesh: THREE.Mesh; geo: THREE.BufferGeometry;
-    list: RoadRow[];
-  }
-  const groups: InkGroup[] = [];
-  const violet = new THREE.Color(STAND_IN);
-  let cellsNow = cells;
-
-  /**
-   * The quads for one ink group, from whatever ink boxes the current atlas has.
-   *
-   * ACROSS is the road's width (local dx), ALONG is its length (local dz). The word reads
-   * ALONG the tape, so `u` runs with dz and `v` with dx — and that pairing is also the only
-   * one that is not MIRRORED at K6: the aerial's screen-right is world +Z and its screen-up
-   * is world +X (K6 has `up: [1,0,0]`), so mapping canvas-right onto dx and canvas-up onto dz
-   * puts the glyph frame in (up, right) — determinant −1, and all six words came back
-   * reversed. With u→dz and v→dx the frame is (right, up), determinant +1.
-   *
-   * The stamp's height across the tape is fixed at 55 % of the road's width; its length is
-   * that height times the ink box's own aspect, so the glyphs are never stretched by the
-   * quad, and capped at 34 % of the road so a stamp never runs off a short tape.
-   */
-  const quadsFor = (list: RoadRow[]): { pos: number[]; uv: number[] } => {
-    const pos: number[] = [];
-    const uv: number[] = [];
-    for (const r of list) {
-      const c = cellsNow[r.i];
-      const halfA = IMPRINT_ACROSS / 2;
-      const aspect = c.px.w / c.px.h;
-      const halfL = Math.min(halfA * aspect, r.len * 0.34);
-      const a = (r.yawDeg * Math.PI) / 180;
-      const ca = Math.cos(a); const sa = Math.sin(a);
-      const corner = (dx: number, dz: number): [number, number, number] => [
-        r.x + dx * ca + dz * sa,
-        IMPRINT_Y,
-        r.z - dx * sa + dz * ca,
-      ];
-      const p00 = corner(-halfA, -halfL);
-      const p10 = corner(halfA, -halfL);
-      const p11 = corner(halfA, halfL);
-      const p01 = corner(-halfA, halfL);
-      // Wound p00 → p11 → p10, which faces +Y. The first build wound p00 → p10 → p11, whose
-      // cross product is (2hA,0,0) × (0,0,2hL) = (0, −4·hA·hL, 0) — straight DOWN — so every
-      // imprint was back-facing to a camera above the plain and `side: FrontSide` culled all
-      // six. The K6 aerial came back with six blank tapes twice before this was the cause.
-      pos.push(...p00, ...p11, ...p10, ...p00, ...p01, ...p11);
-      uv.push(c.u0, c.v0, c.u1, c.v1, c.u0, c.v1, c.u0, c.v0, c.u1, c.v0, c.u1, c.v1);
+  // --- the six tapes, their stamps, folds and cut edges: ONE instanced draw ---
+  const geo = roadGeometry();
+  const { material, uOutcome } = createRoadMaterial(map);
+  const roads = new THREE.InstancedMesh(geo, material, ROAD_COUNT);
+  roads.name = 'oldRoads.tapes';
+  roads.castShadow = false;
+  roads.receiveShadow = true;
+  roads.userData.noOutline = true;      // the cut edge is drawn by the tape's own shader
+  const aRoad = new THREE.InstancedBufferAttribute(new Float32Array(ROAD_COUNT * 2), 2);
+  const aCell = new THREE.InstancedBufferAttribute(new Float32Array(ROAD_COUNT * 4), 4);
+  const aInk = new THREE.InstancedBufferAttribute(new Float32Array(ROAD_COUNT * 3), 3);
+  {
+    const mx = new THREE.Matrix4();
+    const c = new THREE.Color();
+    for (const r of rows) {
+      roads.setMatrixAt(r.i, roadMatrix(r, mx));
+      c.set(r.ink);                     // linear working space, as the shader's uniforms are
+      aInk.setXYZ(r.i, c.r, c.g, c.b);
     }
-    return { pos, uv };
-  };
-
-  for (const [ink, list] of byInk) {
-    const q = quadsFor(list);
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.Float32BufferAttribute(q.pos, 3));
-    geo.setAttribute('uv', new THREE.Float32BufferAttribute(q.uv, 2));
-    geo.computeVertexNormals();
-    const mat = new THREE.MeshBasicMaterial({
-      map,
-      color: new THREE.Color(ink),
-      alphaTest: 0.5,
-      transparent: false,
-      side: THREE.FrontSide,
-      // depthWrite TRUE, and this cost a frame to find: an alpha-tested material is opaque,
-      // three sorts the opaque list FRONT TO BACK, and the imprint at y 0.016 sorts ahead of
-      // its road at y 0.015. With `depthWrite: false` the imprint left no depth behind it, the
-      // road drew straight over every word, and the K6 aerial came back with six blank tapes.
-      depthWrite: true,
-      polygonOffset: true,
-      polygonOffsetFactor: -2,
-      polygonOffsetUnits: -2,
-    });
-    const mesh = new THREE.Mesh(geo, mat);
-    mesh.name = `oldRoads.imprint.${ink.slice(1)}`;
-    mesh.castShadow = false;
-    mesh.receiveShadow = false;
-    mesh.renderOrder = 0;
-    mesh.userData.noOutline = true;
-    root.add(mesh);
-    groups.push({ ink, mat, mesh, geo, list });
+    roads.instanceMatrix.needsUpdate = true;
   }
+  /** The stamps' cells and half lengths, from whatever ink boxes the current atlas has. */
+  const writeCells = () => {
+    for (const r of rows) {
+      const c = cells[r.i];
+      aRoad.setXY(r.i, r.len, stampHalfLength(r.len, c.px));
+      aCell.setXYZW(r.i, c.u0, c.v0, c.u1, c.v1);
+    }
+    aRoad.needsUpdate = true;
+    aCell.needsUpdate = true;
+  };
+  writeCells();
+  geo.setAttribute('aRoad', aRoad);
+  geo.setAttribute('aCell', aCell);
+  geo.setAttribute('aInk', aInk);
+  roads.computeBoundingSphere();
+  root.add(roads);
 
   // The atlas above is drawn at construction, which is BEFORE `ensureCanvasFonts()` resolves,
   // so `canvasFont('stencil', …)` can fall back to a system face for the first paint. Redraw
   // once the real face is in and re-upload. The ink boxes move when the metrics change, and
-  // the quads are sized FROM those boxes, so position and uv both have to be rebuilt — not
-  // just the texture re-flagged.
-  const redrawAtlas = () => {
-    cellsNow = drawImprintAtlas(canvas, rows);
+  // the stamps are sized FROM those boxes, so the cells have to be rewritten too.
+  void ensureCanvasFonts().then(() => {
+    cells = drawImprintAtlas(canvas, rows);
     map.needsUpdate = true;
-    for (const g of groups) {
-      const q = quadsFor(g.list);
-      g.geo.setAttribute('position', new THREE.Float32BufferAttribute(q.pos, 3));
-      g.geo.setAttribute('uv', new THREE.Float32BufferAttribute(q.uv, 2));
-      g.geo.computeBoundingSphere();
-    }
-  };
-  void ensureCanvasFonts().then(redrawAtlas);
+    writeCells();
+  });
 
+  const inks = [...new Set(rows.map((r) => r.ink))];
+  const violet = new THREE.Color(STAND_IN);
   let outcomeInk = 0;
   const setOutcomeInk = (k: number) => {
     outcomeInk = k < 0 ? 0 : k > 1 ? 1 : k;
-    for (const g of groups) {
-      g.mat.color.copy(violet).lerp(new THREE.Color(g.ink), outcomeInk);
+    if (uOutcome.value !== outcomeInk) {
+      uOutcome.value = outcomeInk;
+      material.uniformsNeedUpdate = true;
     }
   };
   setOutcomeInk(0);
 
-  const triangles = (): number => {
-    let t = (roadGeo.index ? roadGeo.index.count : 0) / 3;   // six serrated tapes
-    for (const g of groups) {
-      const p = g.geo.getAttribute('position');
-      t += p.count / 3;
-    }
-    return t;
-  };
-
   const prop: KitCOldRoadsProp = {
     root,
     anchors: {} as OldRoadsProp['anchors'],
-    outlines,
+    outlines: null,                    // no line object: see the header's "cut edge"
     setOutcomeInk,
     rows: () => rows.map((r) => ({ ...r })),
-    inkNow: () => groups.map((g) => `#${g.mat.color.getHexString().toUpperCase()}`),
+    inkNow: () => inks.map((ink) => `#${violet.clone().lerp(new THREE.Color(ink), outcomeInk).getHexString().toUpperCase()}`),
     state: () => ({
       outcomeInk,
       roads: ROAD_COUNT,
-      draws: 2 + groups.length,             // tapes, outline, one per ink
-      triangles: triangles(),
+      draws: 1,                         // tapes, stamps, folds and edges: one instanced call
+      triangles: ((geo.index ? geo.index.count : 0) / 3) * ROAD_COUNT,
       minClearance: Math.min(...rows.map((r) => r.clearance)),
     }),
     dispose() {
-      roadGeo.dispose();
-      outlineGeo.dispose();
-      for (const g of groups) { g.geo.dispose(); g.mat.dispose(); }
-      groups.length = 0;
+      geo.dispose();
+      roads.dispose();
+      material.dispose();
       map.dispose();
       root.clear();
     },

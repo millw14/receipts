@@ -21,16 +21,56 @@ import { cubicBezier } from '../timeline/ladder';
 export const DRIFT_T0 = 2.4;
 export const DRIFT_T1 = 34.0;
 /**
- * −13, not §1.6's −18: ERRATA 2026-12-03 21:26 lets the azimuth move within ±5° to place the sun
- * disc, and at −18 the disc was cut by K0's left frame edge at 1280, 1366 and 1440 wide (centre
- * CSS x 45 of 1440). At −13 it sits wholly inside the frame at all four desktop artboards (left
- * margin 230–399 CSS px). Changed by kitC3 as the one declared constant; the drift still ends at
- * AZ_1, and the loader sweep's end (DESIGN §1.6 "az +6° → −18°") must follow it.
+ * THE SUN'S START, SOLVED FOR THE K0 WINDOW (ERRATA 2026-12-04 01:13, amending 12-03 21:26). The two
+ * constants are `kitC`'s; the drift still ends at AZ_1 / ELEV_1, so every later key converges on
+ * §1.6's light.
+ *
+ * AZ_0 −15.4, not §1.6's −18. At −18 the 2.2° disc is cut by the LEFT edge of every K0 hole at
+ * every elevation: box x −23.7 … 100.5 against a hole edge of 48 at 1440 × 900 (L margin −0.57
+ * diameters at 16:10, −0.06 at 16:9). The margin reaches +0.5 diameters at az −15.65; −15.4
+ * leaves 0.64 (78 CSS px at 1440). 01:13 allows ±5°.
+ *
+ * ELEV_0 8.2, not §1.6's 10, AND NOT THE ≤ 4.05° THE HERO HOLE WOULD NEED. 01:13 asks for the disc
+ * wholly inside the K0 hole with ≥ 0.5 diameter of margin. The hero hole's top is 26 cells down, so
+ * that needs ELEV_0 ≤ 4.05° (1366 × 768 and 1920 × 1080; ≤ 4.48° at 16:10) — and the InkPaper law's
+ * terminator is `smoothstep(0.105, 0.125, N·L)`, which puts every sky-facing flat (the ground, the
+ * tape, the desk top) in FULL SHADE below sin⁻¹(0.105) = 6.03° and fully lit only from
+ * sin⁻¹(0.125) = 7.18°. Rendered at 3.9°, the whole K0 ground and tape drew in world ink. No
+ * ELEV_0 meets both, so this is the best solution, reported for a re-ruling:
+ *   - HERO state (hole top 26 cells): the disc is wholly ABOVE the hole, under the DOM paper, by
+ *     20.2 / 36.7 / 22.9 / 51.6 CSS px at 1280 × 800 / 1366 × 768 / 1440 × 900 / 1920 × 1080
+ *     (wholly above needs ELEV_0 ≥ 7.79°) — never a cut disc at rest;
+ *   - NAV state (hole top 7 cells, from V 0.8 and the start of 1a): the disc is wholly INSIDE the
+ *     hole with 0.640 / 0.706 / 0.640 / 0.707 diameters of margin at the same four (the disc is
+ *     48–68 CSS px per degree, so ≥ 0.5 holds up to ELEV_0 ≈ 8.6°), where az −18 / el 10 drew a
+ *     half disc in the hole's top-left corner (road art MAJOR);
+ *   - BETWEEN the two the window opens and its top edge slides up across the disc (at V 0.45 the
+ *     edge is 41 px into the 122 px disc at 1440 × 900; by V 0.6 the disc is clear by 0.50
+ *     diameters at all four): a moving reveal, which any disc inside the nav hole and above the
+ *     hero hole has;
+ *   - sin 8.2° = 0.143, so the flats are lit with 1.0° to spare.
+ * All of it measured on `/?shot=1` (kitC4); the loader sweep's end (DESIGN §1.6
+ * "az +6° → −18°") reads AZ_0 through `sunAt(0)` and follows it.
  */
-export const AZ_0 = -13.0;
+export const AZ_0 = -15.4;
 export const AZ_1 = -137.0;
-export const ELEV_0 = 10.0;
+export const ELEV_0 = 8.2;
 export const ELEV_1 = 37.0;
+
+/**
+ * THE PINNED-AZIMUTH WINDOW (ERRATA 2026-12-04 03:43 c). The drift's peak rate (1.147 × mean at
+ * 73.4 % of the segment, T 25.6) falls inside beat 3's hold, T 24 – 27, and the azimuth crossed
+ * the +Z faces' terminator there: N·L = −cos(el)·cos(az) passes 0.105 – 0.125 at az −96.8 … −98.2
+ * (el 27 – 30°), i.e. at T 24.3 – 24.7. The board, the gate posts and the printer's face all
+ * flipped from world ink to paper behind the Auditor's head while the camera stood still.
+ *
+ * Across `t0 … t1` the azimuth is HELD at the value the drift has at `at` (T 25.6, §1.6's own
+ * table row: the lit side, 4.2° past the band). It runs ahead from `lead` (the end of K2's hold,
+ * so K2 is untouched) on a C1 curve, so the flip now happens at T ≈ 22.9, inside camera move 3a,
+ * and it rejoins the drift at `release` (K4's first frame) through feed cut 4c, whose window is
+ * shut. The ELEVATION is not pinned: it stays on the drift. Outside `lead … release` nothing moves.
+ */
+export const AZ_PIN = { lead: 20.7, t0: 24.0, t1: 27.0, release: 28.2, at: 25.6 } as const;
 
 /** `--r-ease-drift`, DESIGN §1.6: peak rate 1.147 × mean at 73.4 % of the segment. */
 export const DRIFT_EASE: readonly [number, number, number, number] = [0.17, 0, 0.95, 1];
@@ -39,11 +79,33 @@ export function driftEase(t: number): number {
   return cubicBezier(DRIFT_EASE[0], DRIFT_EASE[1], DRIFT_EASE[2], DRIFT_EASE[3], t);
 }
 
-/** The sun's azimuth and elevation in degrees at path time `T` (DESIGN §1.6). */
+/** Cubic Hermite from (0, p0) to (1, p1) with end slopes m0, m1 (per unit s). */
+function hermite(s: number, p0: number, p1: number, m0: number, m1: number): number {
+  const s2 = s * s;
+  const s3 = s2 * s;
+  return (2 * s3 - 3 * s2 + 1) * p0 + (s3 - 2 * s2 + s) * m0 + (-2 * s3 + 3 * s2) * p1 + (s3 - s2) * m1;
+}
+
+/**
+ * The drift time the AZIMUTH reads at path time `T`: `T` itself outside AZ_PIN's window, `at`
+ * across the pin, and a monotone C1 blend on either side (slope 1 where it leaves and rejoins the
+ * drift, slope 0 where it meets the pin).
+ */
+export function azimuthClock(T: number): number {
+  const { lead, t0, t1, release, at } = AZ_PIN;
+  if (T <= lead || T >= release) return T;
+  if (T < t0) return hermite((T - lead) / (t0 - lead), lead, at, t0 - lead, 0);
+  if (T <= t1) return at;
+  return hermite((T - t1) / (release - t1), at, release, 0, release - t1);
+}
+
+/** The sun's azimuth and elevation in degrees at path time `T` (DESIGN §1.6, AZ_PIN). */
 export function sunAt(T: number): { azDeg: number; elevDeg: number } {
-  const x = (T - DRIFT_T0) / (DRIFT_T1 - DRIFT_T0);
-  const k = driftEase(Math.min(Math.max(x, 0), 1));
-  return { azDeg: AZ_0 + (AZ_1 - AZ_0) * k, elevDeg: ELEV_0 + (ELEV_1 - ELEV_0) * k };
+  const k = (t: number) => driftEase(Math.min(Math.max((t - DRIFT_T0) / (DRIFT_T1 - DRIFT_T0), 0), 1));
+  return {
+    azDeg: AZ_0 + (AZ_1 - AZ_0) * k(azimuthClock(T)),
+    elevDeg: ELEV_0 + (ELEV_1 - ELEV_0) * k(T),
+  };
 }
 
 /**

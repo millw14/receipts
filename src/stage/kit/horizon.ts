@@ -17,13 +17,16 @@
  *            ridge, not per pixel. §1.8's ridge rows are graded AS DRAWN; see below
  * Silos      5 thermal rolls, r 15 x 25, at 380-620 m from a FIXED TABLE (one in the K0
  *            frame), sunk 3 m, two-tone (body `stub`, cap paper-violet), each cap wound with
- *            an 8-turn hazed spiral around a core tube
- * Spindles   3 at 250-500 m: 60 m SPIKES (base disc, pin, 3 m taper) in hazed world ink,
- *            4 impaled slips each, stacked by §1.3's spike law at x4
+ *            an 8-turn hazed spiral around a core tube; rim, core mouth and the sheet's free
+ *            end ruled in the same line draw (ERRATA 12-04 04:41)
+ * Spindles   3 at 250-500 m: 34 m SPIKES (base disc, pin, 3 m taper) in hazed world ink, 9
+ *            impaled slips each piled 2 m apart by §1.3's spike law, rimmed and scored in the
+ *            pin's ink (ERRATA 12-04 01:18 e: was a 60 m mast with 4 slips 12.5 m apart)
  * Clouds     3 torn-receipt clouds 60-90 x 6 x 0.5 m, `cloud` #F2EFF6 / explicit shade
  *            #D2C9E3 (ERRATA 18:20: a paper-family violet on the world ink's hue axis, was
- *            #848286), each a slit-edged strip with TORN ends, y 120-200, drifting +X at
- *            0.6 m per path-s through a mod() wrap over 1600 m
+ *            #848286), each a slit-edged strip with TORN ends, a lit cut edge and two folds
+ *            (ERRATA 12-04 04:41), y 120-200, drifting +X at 0.6 m per path-s through a
+ *            mod() wrap over 1600 m
  * ```
  *
  * ---------------------------------------------------------------------------------------
@@ -111,13 +114,14 @@ export const RIDGE_HAZE_TARGET: string = SKY.haze;   // `sky.haze` #DCD3E8
 export const RIDGE_SAMPLES = 120;
 
 /**
- * THE SLOPE FLOOR — what replaces the deckle (ERRATA 2026-12-03 21:27).
+ * THE SLOPE FLOOR — what replaces the deckle (ERRATA 2026-12-03 21:27, kept by 2026-12-04 01:14).
  *
  * 21:27 drops 18:18's torn deckle: a <= 0.4 m tear at 700–900 m is ~2 CSS px, pinking shears at
  * dpr 2 and twinkle at dpr 1 under the hero dolly (kitC2's art director: 92 edge-row moves and
- * 15 sign reversals across 240 columns). The ridges are now scissor-cut card, and the top edge is
- * the line chart and nothing else. 21:27 keeps the 8 CSS px flat-run rule and moves it onto the
- * chart's OWN segments, excluding real flat closes (two equal consecutive closes).
+ * 15 sign reversals across 240 columns). The ridges are scissor-cut card, and the top edge is
+ * the line chart and nothing else (01:15: the drop stands). 21:27 keeps the 8 CSS px flat-run
+ * rule and moves it onto the chart's OWN segments, excluding real flat closes (two equal
+ * consecutive closes).
  *
  * A clean straight segment still rasterises in steps. Graded by the 50 %-coverage edge, a
  * segment of screen slope s holds one row for 1 / s device px, so at dpr 1 (the binding case:
@@ -125,33 +129,42 @@ export const RIDGE_SAMPLES = 120;
  * EXTREMUM the two segments share their top (or bottom) row and the run is up to
  * 1 / s_left + 1 / s_right. The 1b-b random walk (±3.1 % a day) put 13 of the 14 front segments
  * in K0's frame under 1/8 (runs of 10–33 px) and one at 0.002 — a 450 px "flat" — once the deckle
- * stopped hiding them (kitC3/seg-1440.txt). So the P0 series is drawn to a floor instead:
+ * stopped hiding them (kitC3/seg-1440.txt). So the P0 series is drawn to a floor instead.
  *
  * At K0 a close-to-close segment's screen slope is ~1.05 x |du| on the front ring and ~1.17 x
  * |du| on the back (du the move as a fraction of the series' range; the ratio holds at every
- * artboard, and the 16:9 lens scales rise and run alike). The P0 series is built from LEGS, and
- * its numbers are fractions of the range:
- *   - every move is >= RIDGE_STEP.min (0.15): a run of <= 1 / (1.05 x 0.15) = 6.3 px anywhere a
- *     segment continues the same way;
- *   - a STEEP leg is one move of 0.45–0.68 (a pump or a crash day), a SLOW leg is 2–4 moves whose
- *     two END moves are >= RIDGE_STEP.slowEnd (0.22), and two slow legs never meet, so every
- *     extremum has a steep side: 1 / 0.45 + 1 / 0.22 = 6.8, a run of <= 6.5 px at the apex.
- * horizon.test.ts grades the floor through the K0 camera at all four artboards x dolly 1 / 0.97
- * (and the 16:9 lens at k 1.095 and 1.155): worst 6.64 px, against 1365 px for the 1b-b walk.
- * As rendered and graded with the 50 %-coverage edge (kitC3/v3.js), the longest K0 run is 6 CSS px
- * at dpr 1 and 4.2 at dpr 2 at every artboard. Under the hero dolly (x1.00 -> x0.97) the sub-pixel
- * edge moves monotonically in every column except the few the dolly carries a peak or a valley
- * across, or where the hero roll's outline meets the crest (kitC3/dolly3.js; the deckle build
- * reversed in 103 front and 49 back columns of 1440 x 900).
+ * artboard, and the 16:9 lens scales rise and run alike). The floor is two numbers, both
+ * fractions of the range, and it binds every move of the series, the wrap from close 119 back to
+ * close 0 included (both rings draw it):
+ *   - `min`: no move is under 0.15, so a segment that continues the same way holds a row for
+ *     <= 1 / (1.05 x 0.15) = 6.3 px;
+ *   - `apex`: at every turn 1 / |in| + 1 / |out| <= 1 / 0.45 + 1 / 0.22 = 6.77, a run of
+ *     <= 6.5 px at the apex. 21:27's series met it with one steep move (>= 0.45) beside one slow
+ *     one (>= 0.22) at every turn, which is what made it a saw; 01:14's series meets the same
+ *     bound with any pair that satisfies it (0.30 beside 0.30 does).
+ * horizon.test.ts grades the floor on the table and through the K0 camera at all four artboards
+ * x dolly 1 / 0.97 (and the 16:9 lens at k 1.095 and 1.155).
+ *
+ * WHAT THE FLOOR DOES NOT BUY (the kitC3 verifier's correction). The 4x MSAA resolve moves a
+ * column's sub-pixel edge in quarters, and kitC3 counted a sub-pixel reversal only past 0.26 of
+ * a pixel, which cannot see one sample stepping back. Graded at 0.10 on the two rings alone
+ * (main scene and every other horizon prop hidden, so nothing but sky lies in the rows read)
+ * over the hero dolly's 31 steps from 1.000 to 0.970, the 01:14 series is NOT monotone in every
+ * column: 3–6 columns of the front ring and 0–2 of the back turn round at dpr 1 (1280, 1366,
+ * 1440 and 1920 wide), 9 and 3 at 1440 x 900 dpr 2, each ONCE, each at a close — the apex of a
+ * crest or valley passing through its column. No column reverses twice (the kitC3 series had one
+ * sample toggling up to 8 times in a column, 145 reversals in 35 columns at 1366), and the
+ * 50 %-coverage row itself reverses in at most 4 columns of 2 592. That residue is the geometry
+ * of an apex under a dolly, not the deckle's twinkle; it is not zero.
  *
  * `IntroData.ridge` (the P1 easter egg) is drawn as it arrives: real daily closes are not built
  * to this floor, and nothing here rewrites them.
  */
 export const RIDGE_STEP = {
+  /** No close-to-close move is smaller than this fraction of the series' range. */
   min: 0.15,
-  slowEnd: 0.22,
-  slow: [0.15, 0.26] as const,
-  steep: [0.45, 0.68] as const,
+  /** At every turn, 1 / |move in| + 1 / |move out| is at most this (1 / 0.45 + 1 / 0.22 = 6.77). */
+  apex: 1 / 0.45 + 1 / 0.22,
 } as const;
 /**
  * How far below the plain each ring runs. K0 needs 2.7 m (the ray over the ground's far edge
@@ -164,27 +177,28 @@ export const RIDGE_SKIRT = 200;
  * The back ring reads the SAME series, rotated by this many closes. One station point reading
  * the same 120 closes twice silhouettes as one ridge with a ledge, and §1.5 asks for two.
  *
- * Both shifts were re-picked for ERRATA 2026-12-03 21:27's series. The 1b-b pair (front 34,
- * back 54) put the back ring above the front crest across the whole K0 frame: the front ridge
- * met the sky in 0 columns, so §1.8's "ridgeFront vs the sky directly above it" row had no
- * pixels. Every (front, back) pair, 14 280 of them, was projected through K0 at 1280 × 800,
- * 1366 × 768, 1440 × 900 and 1920 × 1080, at dolly 1 and 0.97, with the 16:9 hero lens at
- * k 1.095 and at ERRATA 21:16's 1.155 (kitC3/zz-shift). (54, 99) keeps the front crest above
- * the back ring in >= 336 columns of every one of those frames, in two separate stretches, and
- * never lets the two crests run within 3 px of each other for more than 9 px (a tangent pair
- * reads as one ridge). Of the eleven pairs that cleared 300 columns, 12 px and 2–4 stretches,
- * four were rendered at 1440 × 900 and graded as drawn; (54, 99) shows the most ridge (the 4a
- * diff 18.49 % of the hero hole, against 14.52 / 15.68 / 14.64 %) and holds the K0 census at
- * ink 20.73 / mid 18.34 / paper 60.93 %, sky over ridgeFront dL* 6.43, sky / ridgeBack 1.569.
+ * Both shifts were re-picked for ERRATA 2026-12-04 01:14's series (21:27's pair, front 54 and
+ * back 99, leaves the new front crest above the back ring in only 145 columns of its worst K0
+ * frame, in one stretch). Every (front, back) pair, 14 280 of them, was projected through K0 at
+ * 1280 × 800, 1366 × 768, 1440 × 900 and 1920 × 1080, at dolly 1 and 0.97, with the 16:9 hero
+ * lens at k 1.095 and at ERRATA 21:16's 1.155 and without the lens (20 frames). (29, 78) keeps
+ * the front crest above the back ring in >= 594 columns of every one of those frames, in three
+ * separate stretches, never lets the two crests run within 3 px of each other for more than
+ * 12 px (a tangent pair reads as one ridge), and reads the two rings 49 closes apart, so no
+ * frame shows the same stretch of the chart twice. Of the pairs that cleared 550 columns and
+ * 12 px with the rings >= 30 closes apart, three were rendered at 1440 × 900 and viewed:
+ * (35, 118), (60, 15) and (29, 78); the last shows a rise, a pullback and a higher high on the
+ * back ring beside the printer, which is the chart reading 01:14 asks for.
  */
-export const RIDGE_BACK_SHIFT = 99;
+export const RIDGE_BACK_SHIFT = 78;
 /**
  * The front ring reads the series rotated by this many closes too; see RIDGE_BACK_SHIFT for
  * the search. The 1b-b reason for a front shift at all, a close-to-close run within ±1.5° of
  * level long enough to read as a ruled line (141 CSS px at shift 0 on the 1b-b walk), cannot
- * recur on the 21:27 series at any shift: every segment's screen slope is >= 0.15 (8.5°).
+ * recur on a series drawn to the slope floor at any shift: every segment's screen slope is
+ * >= 0.15 (8.5°).
  */
-export const RIDGE_FRONT_SHIFT = 54;
+export const RIDGE_FRONT_SHIFT = 29;
 
 /**
  * §1.5's word is "ring SEGMENT", so the 120 columns span an ARC and not the whole circle.
@@ -236,7 +250,7 @@ export const SILO_TABLE: ReadonlyArray<readonly [number, number]> = [
 /**
  * The roll's two tones (§1.5's "flat two-tone shading", art direction 1b-b-r). The BODY is
  * `stub` #E6E1EC, the paper of every die-cut card in the world; the CAP faces +Z, away from
- * K0's low az −13° sun (ERRATA 21:26) exactly as the printer's front does, so it takes a paper-family violet
+ * K0's low az −15.4° sun (ERRATA 01:13) exactly as the printer's front does, so it takes a paper-family violet
  * on the world ink's hue axis (CIELAB L* 78.0, C* 14, h 304°). §1.5's haze at the hero roll's
  * 422.6 m (0.375 toward `sky.hor`) draws them at L* 91.5 and 84.4: both in the paper family,
  * and the cap 4.8 L* off ridgeFront as drawn (79.6).
@@ -247,26 +261,62 @@ export const SILO_CAP = '#C6BDD6';
 export const SILO_CORE_R = 2.6;
 /** The wound paper: an Archimedean spiral from r 13.6 in to r 3.0 over this many turns. */
 export const SILO_SPIRAL = { rOut: 13.6, rIn: 3.0, turns: 8 } as const;
-/** DESIGN §1.5: 3 spindles at 250–500 m, 60 m pins, 4 impaled slips each. */
-export const SPINDLE = { count: 3, h: 60, r: 0.45, near: 250, far: 500, slips: 4 } as const;
+/**
+ * DESIGN §1.5's 3 spindles at 250–500 m, SHORTENED and given a receipt spike's pile (ERRATA
+ * 2026-12-04 01:18 (e): "spindles reading as masts from 30 m or more: shorten, or give them a
+ * receipt-spike head"). The 1b-b spindle was a 60 m pin with 4 slips 12.5 m apart, each pitched
+ * to show its face: a mast with four yards. It is now 34 m to the point with NINE slips piled
+ * 2 m apart in its lower two thirds and a bare pin above them, which is the hero spike's own
+ * silhouette (§1.3: 25 slips on the lower 70 % of a 15 m pin).
+ */
+export const SPINDLE = { count: 3, h: 34, r: 0.45, near: 250, far: 500, slips: 9 } as const;
 /**
  * The spindles' (x, z), unchanged from the 1b-b seeded draw (written out so the silo table
  * no longer shifts them through the shared generator). At K3 and K5 rows 0 and 2 stand left of
- * the printer; at K2 row 1 stands right of it; none is in the K0, K7 or M0 frame.
+ * the printer; at K2 row 1 stands right of it; none is in the K0, K7 or M0 frame. kitC4 did
+ * NOT move them: cam4 was solving K3 and K5 against these positions in the same round.
  */
 export const SPINDLE_TABLE: ReadonlyArray<readonly [number, number]> = [
   [-175.76, -250],
   [261.68, -375],
   [-292.9, -500],
 ];
+/** Each spindle turned about its pin, degrees, so the three piles are not one die stamped thrice. */
+export const SPINDLE_YAW: readonly number[] = [0, 137, 251];
 /**
- * Each spindle is a SPIKE, the hero spike (§1.3, z 92) at ×4: a base disc r 4.8 × 1.2 (the
- * hero's r 1.2 × 0.3), the pin, and a 3 m taper to a point. Slips stack by §1.3's spike law,
- * scaled: yaw 18°·j ± 7° (seeded), pitch about X −8° − 2°·j, so they show their faces from eye
- * height instead of reading edge-on as crossbars.
+ * Each spindle is a SPIKE: a base disc r 4.8 × 1.2 (the hero's r 1.2 × 0.3 at ×4), the pin, and
+ * a 3 m taper to a point.
  */
 export const SPINDLE_BASE = { r: 4.8, h: 1.2 } as const;
 export const SPINDLE_TIP = 3;
+/**
+ * The pile. A slip is 13 × 6.5 m of card 0.15 m thick (the hero slip's 3.0 × 1.6 at ×4), the
+ * first at y 5 and one every 2 m, by §1.3's spike law: yaw 18°·j ± 7° (seeded), pitch about X
+ * −6° − 1°·j, so from eye height each shows a sliver of its underside and the pile reads as
+ * loose sheets on a pin, not as one block.
+ */
+export const SPINDLE_PILE = { w: 13, d: 6.5, t: 0.15, y0: 5, pitch: 2, yawStep: 18, yawJitter: 7, tilt0: -6, tiltStep: -1 } as const;
+/**
+ * ERRATA 2026-12-04 04:41's cut edges and score lines on the slips: every slip is rimmed by a
+ * strip this wide in the PIN's ink and scored once across at 22 % of its length, the strips
+ * standing `proud` of both faces. They are boxes merged into the pin's own geometry, so the
+ * rims cost no draw: the pin, its base and 45 strips are one instance.
+ */
+export const SPINDLE_RIM = { w: 0.24, score: 0.16, proud: 0.03 } as const;
+
+/** One spindle's nine slips in its own frame: height on the pin, yaw about it, tilt about X. Pure. */
+export function spindleSlipPoses(): Array<{ y: number; yawDeg: number; tiltDeg: number }> {
+  const srnd = lcg(0x53504b45);                   // §1.3's spike seed
+  const out: Array<{ y: number; yawDeg: number; tiltDeg: number }> = [];
+  for (let j = 0; j < SPINDLE.slips; j += 1) {
+    out.push({
+      y: SPINDLE_PILE.y0 + j * SPINDLE_PILE.pitch,
+      yawDeg: SPINDLE_PILE.yawStep * j + (srnd() - 0.5) * 2 * SPINDLE_PILE.yawJitter,
+      tiltDeg: SPINDLE_PILE.tilt0 + SPINDLE_PILE.tiltStep * j,
+    });
+  }
+  return out;
+}
 /** The spike's tone before haze: the world ink #3E2F8F, the shade side of `printer`. */
 export const SPINDLE_INK = '#3E2F8F';
 /**
@@ -315,7 +365,11 @@ export const CLOUD_SHADE = '#D2C9E3';
  *     the same four artboards: no cloud within 16 px of a spindle's top half (y 30–63, the
  *     top slips and the tip);
  *   - cloud 1's lower edge at >= 6.3° elevation from K0's eye, where the sky as drawn is
- *     L* >= 88 and the shade's dL* >= 5 holds with margin; every cloud >= 5° off the sun;
+ *     L* >= 88 and the shade's dL* >= 5 holds with margin; every cloud >= 5° off the 21:26 sun
+ *     (az −13°, el 10°). ERRATA 01:13's sun (az −15.4°, el 8.2°) stands 2.7° from cloud 1's
+ *     centre, the cloud's nearest point 0.75° (41 CSS px at 1440) off the disc's edge: seen whole
+ *     and clear in the nav-state hole, but no longer 5°. Moving cloud 1 to restore it cuts the
+ *     cloud at M0's frame edge (tried at x0 −280), so it is reported and not moved;
  *   - <= 0.45 CSS px per 0.25 path-s of drift at K0 1440 × 900 (the 0.48 px motion bound).
  * All within DESIGN §1.5's 60–90 m length and y 120–200 m, and none reaches the wrap seam
  * before T 1233 (cloud 2's `cloudWrapT`).
@@ -342,10 +396,11 @@ export const CLOUD_CURLS: ReadonlyArray<{ end: -1 | 1; deg: number }> = [
  * authored per shipped cloud (CLOUD_CURLS); any other outline takes them from a seeded stream
  * of its own, so the outline before the bend is unchanged either way.
  * It is a bend IN the strip's plane (a silhouette), not a 3D roll or twist, because the
- * brief's "sliver of the lit face" cannot be drawn at K0 by any 8–15° turn: K0's sun (az −13°
- * since ERRATA 21:26, el 10°) is behind the clouds (front face · sun = −0.960), and a face must
- * turn >= asin(0.960) = 73.7° from the strip's front before it is lit (at the 1b-b az −18° it
- * was 69.5°, which a sphere sweep of normals at 0.25° × 0.5° confirmed for clouds 1 and 2). A 3D curl of 8–15° would draw in the
+ * brief's "sliver of the lit face" cannot be drawn at K0 by any 8–15° turn: K0's sun (az −15.4°,
+ * el 8.2° since ERRATA 01:13) is behind the clouds (front face · sun = −0.954), and a face must
+ * turn >= asin(0.954) = 72.6° from the strip's front before it is lit (73.7° at 21:26's az −13° /
+ * el 10°, 69.5° at the 1b-b az −18°, which a sphere sweep of normals at 0.25° × 0.5° confirmed
+ * for clouds 1 and 2). A 3D curl of 8–15° would draw in the
  * same explicit shade as the rest of the strip, i.e. change nothing; the in-plane bend at least
  * gives the torn end the lift of a curling receipt.
  */
@@ -410,75 +465,46 @@ const clamp01 = (x: number): number => (x < 0 ? 0 : x > 1 ? 1 : x);
 /**
  * `kit/horizon.ts`'s seeded fallback series — DESIGN §1.5's P0 ridge.
  *
- * 120 synthetic daily closes, NOT a recorded price history, from one fixed seed, so the P0 ridge
- * is identical in every still and in every owner's gate. The live SOL-PERP series is the P1
- * easter egg and arrives as `IntroData.ridge` (§5.8), which `createHorizon` prefers whenever it
- * is non-empty.
+ * 120 synthetic daily closes, NOT a recorded price history, drawn once from a seeded walk and
+ * frozen here, so the P0 ridge is identical in every still and in every owner's gate. The live
+ * SOL-PERP series is the P1 easter egg and arrives as `IntroData.ridge` (§5.8), which
+ * `createHorizon` prefers whenever it is non-empty.
  *
- * Drawn to RIDGE_STEP's slope floor (see there): alternating up and down LEGS, each either STEEP
- * (one move of 0.45–0.68 of the range: a pump or a crash day) or SLOW (2–4 moves, the two end
- * moves >= 0.22 and the inner ones 0.15–0.26), with no two slow legs adjacent, so every turn of
- * the chart has a steep side. Each leg's far end is drawn first, inside the band and leaving the
- * next leg its minimum room (a peak at >= 0.48, a trough at <= 0.52), then the moves are dealt
- * from it; a slow leg longer than the room allows becomes a steep one. The unit series is then
- * written as closes on a 128–196 scale, and `normaliseRidge` gives back exactly the unit series
- * (both ends are reached), so the floor survives the min-max.
+ * RE-SEEDED TO READ AS PRICES (ERRATA 2026-12-04 01:14). The 21:27 series alternated one steep
+ * move with one slow leg all the way round: 69 legs, 40 of them a single move, leg sizes within
+ * sd 0.10 of each other, five alike in a row, and a lag-1 autocorrelation of the daily moves of
+ * −0.52. At K3 and K7 that is a saw blade. This one is a regime walk (a run of legs with the
+ * trend, a run against it, a run of chop) under the same slope floor, searched over 200 000 seeds
+ * for the series that is all of these at once, and every number below is asserted in
+ * horizon.test.ts on the table as shipped:
+ *   - the slope floor: every move >= RIDGE_STEP.min and every turn within RIDGE_STEP.apex, the
+ *     WRAP move (close 119 back to close 0, which both rings draw) included: 0.153 and 6.63;
+ *   - 58 legs of 1, 2, 3 and 4 moves (20 / 19 / 15 / 4), 0.29 to 0.94 of the range, sd 0.21;
+ *   - sub-half-range swings: 20 legs are under half the range, 16 are over three quarters;
+ *   - no run of more than 2 near-identical legs (same move count, size within 0.07), counted
+ *     against the leg before and against the last leg the same way;
+ *   - trending stretches: two rising and two falling, each three highs and three lows in step;
+ *   - lag-1 autocorrelation of the 119 daily moves −0.148 (ruled band −0.25 .. +0.35).
+ * The floor is why it cannot sit nearer zero: a move is never under 0.15 of the range, so a quiet
+ * day does not exist, and every single-move swing costs the autocorrelation two reversals.
+ *
+ * Written as closes on a 128–196 scale, to the cent. `normaliseRidge` gives back the unit series
+ * (both ends are reached: 128.00 and 196.00).
  */
-export const RIDGE_SEED: readonly number[] = (() => {
-  const rnd = lcg(HORIZON_SEED);
-  const { min, slowEnd, slow, steep } = RIDGE_STEP;
-  /** A leg's far end leaves the next leg (the other way) at least this much room. */
-  const NEXT = 0.48;
-  const lowest = (n: number) => (n === 1 ? steep[0] : 2 * slowEnd + (n - 2) * min);
-  const highest = (n: number) => (n === 1 ? steep[1] : n * slow[1]);
-  const moves: number[] = [];
-  let u = 0.5;
-  let dir = rnd() < 0.5 ? 1 : -1;
-  let prevSlow = false;
-  while (moves.length < RIDGE_SAMPLES - 1) {
-    const room = dir > 0 ? 1 - u : u;
-    const need = dir > 0 ? NEXT - u : u - (1 - NEXT);
-    const fits = (n: number) => Math.max(lowest(n), need) <= Math.min(highest(n), room);
-    // A slow leg only after a steep one; 2–4 moves, whichever fit the room.
-    let n = 1;
-    if (!prevSlow && rnd() < 0.68) {
-      const ok = [2, 3, 4].filter(fits);
-      if (ok.length > 0) n = ok[Math.floor(rnd() * ok.length)];
-    }
-    const lo = Math.max(lowest(n), need);
-    const hi = Math.min(highest(n), room);
-    const size = lo + (hi - lo) * rnd();
-    const leg: number[] = [];
-    if (n === 1) leg.push(size);
-    else {
-      for (let k = 0; k < n; k += 1) leg.push(k === 0 || k === n - 1 ? slowEnd : min);
-      let rest = size - lowest(n);
-      for (let pass = 0; pass < 3 * n && rest > 1e-12; pass += 1) {
-        const k = Math.floor(rnd() * n);
-        const add = Math.min(rest, slow[1] - leg[k]) * (0.35 + 0.65 * rnd());
-        leg[k] += add;
-        rest -= add;
-      }
-      for (let k = 0; k < n && rest > 1e-12; k += 1) {
-        const add = Math.min(rest, slow[1] - leg[k]);
-        leg[k] += add;
-        rest -= add;
-      }
-    }
-    for (const m of leg) {
-      if (moves.length >= RIDGE_SAMPLES - 1) break;
-      moves.push(dir * m);
-      u += dir * m;
-    }
-    prevSlow = n > 1;
-    dir = -dir;
-  }
-  const unit = [0.5];
-  for (const m of moves) unit.push(unit[unit.length - 1] + m);
-  const lo = Math.min(...unit);
-  const hi = Math.max(...unit);
-  return unit.map((v) => 128 + 68 * ((v - lo) / (hi - lo)));
-})();
+export const RIDGE_SEED: readonly number[] = [
+  158.77, 133.61, 151.22, 161.87, 172.29, 192.09, 169.29, 146.31, 164.82, 175.27,
+  195.10, 173.70, 163.07, 149.74, 131.25, 157.61, 179.26, 155.83, 144.74, 128.00,
+  154.78, 133.74, 154.58, 176.33, 192.88, 165.95, 155.09, 133.36, 156.57, 168.91,
+  186.92, 160.98, 140.17, 160.80, 186.88, 169.20, 152.20, 179.92, 163.50, 150.86,
+  131.38, 155.87, 134.43, 158.72, 185.07, 158.93, 138.08, 158.25, 168.66, 192.38,
+  169.70, 189.90, 165.01, 154.60, 133.07, 153.81, 172.67, 149.37, 128.41, 148.55,
+  158.96, 178.70, 157.34, 146.87, 128.74, 154.90, 169.11, 189.47, 168.82, 158.24,
+  147.76, 128.14, 149.83, 130.00, 156.31, 167.75, 188.79, 168.79, 191.88, 172.68,
+  149.09, 129.73, 155.96, 130.04, 147.01, 168.59, 187.65, 161.87, 136.21, 156.80,
+  172.56, 193.74, 173.62, 153.60, 175.33, 196.00, 170.40, 191.33, 166.27, 145.61,
+  166.31, 187.20, 167.06, 156.65, 146.19, 128.45, 154.81, 178.97, 156.40, 135.76,
+  162.27, 138.49, 156.83, 182.64, 161.18, 188.51, 171.68, 147.78, 168.47, 191.17,
+];
 
 /**
  * Min-max normalise a close series onto 0..1 and resample it to `RIDGE_SAMPLES` points.
@@ -684,6 +710,17 @@ function ridgeRing(R: number, edge: RidgeEdge): THREE.BufferGeometry {
 export function cloudOutline(
   w: number, seed: number, curl: { end: -1 | 1; deg: number } = cloudCurl(seed),
 ): Array<[number, number]> {
+  return cloudStrip(w, seed, curl).outline;
+}
+
+/**
+ * `cloudOutline` with its two SLITS told apart: `top` and `bottom` are index ranges [from, to]
+ * into `outline` (top runs left → right, bottom right → left), which is what the cut-edge and
+ * fold bands of `cloudGeometry` are laid along.
+ */
+export function cloudStrip(
+  w: number, seed: number, curl: { end: -1 | 1; deg: number } = cloudCurl(seed),
+): { outline: Array<[number, number]>; top: [number, number]; bottom: [number, number] } {
   const rnd = lcg(seed);
   const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
   const half = CLOUD.h / 2;
@@ -738,6 +775,7 @@ export function cloudOutline(
   };
   out.push(...tearPts(R.xTop, R.xBot, 1));
   // Bottom slit, right → left.
+  const bot0 = out.length;
   const nBot = Math.max(8, Math.round((R.xBot - L.xBot) / 2));
   for (let k = 0; k <= nBot; k += 1) {
     const x = lerp(R.xBot, L.xBot, k / nBot);
@@ -745,12 +783,72 @@ export function cloudOutline(
   }
   // Left tear: generated top → bottom like the right one, then walked bottom → top.
   out.push(...tearPts(L.xTop, L.xBot, -1).reverse());
-  return curlOutline(out, w, curl.end, curl.deg);
+  return { outline: curlOutline(out, w, curl.end, curl.deg), top: [0, nTop], bottom: [bot0, bot0 + nBot] };
 }
 
 /**
- * The three clouds as ONE draw: each cloud's outline extruded `CLOUD.d`, concatenated into a
- * single non-indexed geometry. Positions are rewritten per `setTime` (3 × ~480 vertices),
+ * ERRATA 2026-12-04 04:41's cut edge and score lines on the clouds, in metres. The cloud's
+ * material has two tones and no third (`cloud` lit, CLOUD_SHADE in shade), picked by N·L, so
+ * a line is a thin band laid `proud` of the strip's front face whose NORMAL picks its tone:
+ * +Y is lit at every sun the piece has (sin(ELEV_0 8.2°) = 0.143, over the law's 0.125), −Y
+ * is in shade at every one. The top slit carries a lit band and the bottom slit a shade band
+ * — the light catching one cut edge, the other turned from it — and each fold is a lit band
+ * beside a shade band, so one of every pair shows whichever tone the face itself is drawn in
+ * (shade at K0, where the sun is behind the clouds; lit from the drift's end).
+ */
+export const CLOUD_EDGE = { band: 0.8, fold: 0.6, proud: 0.12 } as const;
+/** Where each cloud is folded, as fractions of its length from its centre: clear of the curl's last 15 %. */
+export const CLOUD_FOLDS: readonly number[] = [-0.19, 0.13];
+
+/**
+ * The bands of one cloud as flat triangle lists: positions (x, y, z) and one normal per vertex.
+ * Every triangle winds counter-clockwise seen from +Z, where every key eye stands. Pure.
+ */
+export function cloudBands(
+  strip: { outline: Array<[number, number]>; top: [number, number]; bottom: [number, number] }, w: number,
+): { pos: number[]; nor: number[] } {
+  const pos: number[] = [];
+  const nor: number[] = [];
+  const z = CLOUD.d / 2 + CLOUD_EDGE.proud;
+  /** A quad (a, b, c, d) given counter-clockwise from +Z, all four vertices on one normal. */
+  const quad = (q: Array<[number, number]>, ny: number, dz = 0) => {
+    for (const k of [0, 1, 2, 0, 2, 3]) { pos.push(q[k][0], q[k][1], z + dz); nor.push(0, ny, 0); }
+  };
+  const o = strip.outline;
+  const b = CLOUD_EDGE.band;
+  // The top slit, left → right: the lit cut edge, hanging `band` below it.
+  for (let k = strip.top[0]; k < strip.top[1]; k += 1) {
+    const p0 = o[k]; const p1 = o[k + 1];
+    quad([[p0[0], p0[1]], [p0[0], p0[1] - b], [p1[0], p1[1] - b], [p1[0], p1[1]]], 1);
+  }
+  // The bottom slit, right → left: the shade edge, standing `band` above it.
+  for (let k = strip.bottom[0]; k < strip.bottom[1]; k += 1) {
+    const q0 = o[k]; const q1 = o[k + 1];
+    quad([[q1[0], q1[1] + b], [q1[0], q1[1]], [q0[0], q0[1]], [q0[0], q0[1] + b]], -1);
+  }
+  // The folds: the strip's top and bottom at x, read off the two slits.
+  const at = (range: [number, number], x: number): number => {
+    for (let k = range[0]; k < range[1]; k += 1) {
+      const a = o[k]; const c = o[k + 1];
+      if ((a[0] - x) * (c[0] - x) <= 0 && a[0] !== c[0]) return a[1] + ((c[1] - a[1]) * (x - a[0])) / (c[0] - a[0]);
+    }
+    return Number.NaN;
+  };
+  const f = CLOUD_EDGE.fold;
+  for (const u of CLOUD_FOLDS) {
+    const x = u * w;
+    const yT = at(strip.top, x); const yB = at(strip.bottom, x);
+    if (!Number.isFinite(yT) || !Number.isFinite(yB)) continue;
+    quad([[x - f, yT], [x - f, yB], [x, yB], [x, yT]], 1, 0.02);
+    quad([[x, yT], [x, yB], [x + f, yB], [x + f, yT]], -1, 0.02);
+  }
+  return { pos, nor };
+}
+
+/**
+ * The three clouds as ONE draw: each cloud's outline extruded `CLOUD.d`, with its cut-edge and
+ * fold bands (`cloudBands`), concatenated into a single non-indexed geometry. Positions are
+ * rewritten per `setTime` (3 × ~1 000 vertices),
  * which keeps three DIFFERENT outlines on one draw call — an InstancedMesh would force one
  * shared outline scaled in x, which is exactly what flattened the 1b-b tear into bars.
  */
@@ -759,13 +857,27 @@ function cloudGeometry(rows: Array<{ w: number; seed: number; curl: { end: -1 | 
 } {
   const parts = rows.map((r) => {
     const s = new THREE.Shape();
-    const pts = cloudOutline(r.w, r.seed, r.curl);
+    const strip = cloudStrip(r.w, r.seed, r.curl);
+    const pts = strip.outline;
     s.moveTo(pts[0][0], pts[0][1]);
     for (let k = 1; k < pts.length; k += 1) s.lineTo(pts[k][0], pts[k][1]);
     s.closePath();
-    const g = new THREE.ExtrudeGeometry(s, { depth: CLOUD.d, bevelEnabled: false, curveSegments: 1, steps: 1 });
-    g.translate(0, 0, -CLOUD.d / 2);
-    return g.index ? g.toNonIndexed() : g;
+    const ex = new THREE.ExtrudeGeometry(s, { depth: CLOUD.d, bevelEnabled: false, curveSegments: 1, steps: 1 });
+    ex.translate(0, 0, -CLOUD.d / 2);
+    const body = ex.index ? ex.toNonIndexed() : ex;
+    if (body !== ex) ex.dispose();
+    // The strip, then its cut-edge and fold bands (CLOUD_EDGE), in the same vertex range.
+    const bands = cloudBands(strip, r.w);
+    const bp = body.getAttribute('position'); const bn = body.getAttribute('normal');
+    const n = bp.count + bands.pos.length / 3;
+    const pos = new Float32Array(n * 3); const nor = new Float32Array(n * 3);
+    pos.set(bp.array as Float32Array, 0); nor.set(bn.array as Float32Array, 0);
+    pos.set(bands.pos, bp.count * 3); nor.set(bands.nor, bp.count * 3);
+    body.dispose();
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    g.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+    return g;
   });
   const count = parts.reduce((a, g) => a + g.getAttribute('position').count, 0);
   const pos = new Float32Array(count * 3);
@@ -793,10 +905,12 @@ function cloudGeometry(rows: Array<{ w: number; seed: number; curl: { end: -1 | 
 }
 
 /**
- * The 5 silos' end-cap spirals, as ONE merged `LineSegments2`: an Archimedean spiral of
- * SILO_SPIRAL.turns on each +Z cap, from r 13.6 in to r 3.0, just outside the core tube. One
- * draw for all five. Each roll starts its wind at its own seeded angle so no two read as
- * stamped from one die.
+ * The 5 silos' line work, as ONE merged `LineSegments2`: an Archimedean spiral of
+ * SILO_SPIRAL.turns on each +Z cap, from r 13.6 in to r 3.0, just outside the core tube; and,
+ * since ERRATA 2026-12-04 04:41 ("score lines and edges on flat props"), the roll's CUT EDGES —
+ * the cap's rim and the core tube's mouth — and the SHEET'S FREE END: the spiral's outer end
+ * runs out to the rim at SILO_SHEET_DEG and the end of the sheet is ruled from there back along
+ * the body, which is what a roll of paper lying on its side shows. One draw for all five.
  *
  * The line is the outline ink HAZED like every other horizon surface (art direction 1b-b-r):
  * `mix(outline, sky.hor, hazeAt(d))` at the hero roll's 422.6 m — L* 63.3 as drawn. The 1b-b
@@ -808,14 +922,30 @@ export function siloSpiralColor(): THREE.Color {
   return new THREE.Color(OUTLINE_HEX).lerp(new THREE.Color(SKY.hor), hazeAt(Math.hypot(x, z)));
 }
 
-function siloSpirals(places: Array<{ x: number; y: number; z: number }>, rnd: () => number): THREE.Object3D {
+/**
+ * Where each roll's sheet ends, degrees about its axis from +X toward +Y. Authored, not
+ * seeded: the end is put on the flank the keys see (every key eye stands at |x| < 180, so a
+ * roll at x > 0 shows its −X flank and a roll at x < 0 its +X flank), above the land line and
+ * below the roll's own horizon, at a different height on each roll.
+ */
+export const SILO_SHEET_DEG: readonly number[] = [152, 24, 141, 33, 163];
+
+/** The silos' line segments as a flat (x, y, z) pair list: spirals, rims, core mouths, sheet ends. Pure. */
+export function siloLinePoints(places: ReadonlyArray<{ x: number; y: number; z: number }>): number[] {
   const { rOut, rIn, turns } = SILO_SPIRAL;
   // 72 steps a turn: the hero roll's cap is ~190 CSS px across at 1440, so a step is < 3 px.
   const steps = turns * 72;
   const pts: number[] = [];
-  for (const p of places) {
+  places.forEach((p, n) => {
     const zc = p.z + SILO.len / 2 + 0.06;
-    const a0 = rnd() * Math.PI * 2;
+    const a0 = (SILO_SHEET_DEG[n % SILO_SHEET_DEG.length] * Math.PI) / 180;
+    const circle = (r: number, seg: number) => {
+      for (let i = 0; i < seg; i += 1) {
+        const a = (i / seg) * Math.PI * 2; const b = ((i + 1) / seg) * Math.PI * 2;
+        pts.push(p.x + Math.cos(a) * r, p.y + Math.sin(a) * r, zc, p.x + Math.cos(b) * r, p.y + Math.sin(b) * r, zc);
+      }
+    };
+    // The spiral, wound inward from the sheet's end.
     let px = 0; let py = 0;
     for (let i = 0; i <= steps; i += 1) {
       const u = i / steps;
@@ -826,9 +956,21 @@ function siloSpirals(places: Array<{ x: number; y: number; z: number }>, rnd: ()
       if (i > 0) pts.push(px, py, zc, x, y, zc);
       px = x; py = y;
     }
-  }
+    // The cut edges: the cap's rim (a hair inside the body, so it is never clipped by it) and the core's mouth.
+    circle(SILO.r - 0.08, 128);
+    circle(SILO_CORE_R, 48);
+    // The sheet's free end: out from the spiral to the rim, then back along the body.
+    const cx = Math.cos(a0); const cy = Math.sin(a0);
+    const rb = SILO.r + 0.06;
+    pts.push(p.x + cx * rOut, p.y + cy * rOut, zc, p.x + cx * rb, p.y + cy * rb, zc);
+    pts.push(p.x + cx * rb, p.y + cy * rb, zc, p.x + cx * rb, p.y + cy * rb, p.z - SILO.len / 2);
+  });
+  return pts;
+}
+
+function siloSpirals(places: Array<{ x: number; y: number; z: number }>): THREE.Object3D {
   const geo = new LineSegmentsGeometry();
-  geo.setPositions(pts);
+  geo.setPositions(siloLinePoints(places));
   const mesh = new LineSegments2(geo, outlineMaterial(WIDTH.slip, `#${siloSpiralColor().getHexString()}`));
   mesh.name = 'horizon.siloSpirals';
   mesh.computeLineDistances();
@@ -884,9 +1026,17 @@ function siloGeometry(): THREE.BufferGeometry {
   return mergeGrouped([[body, core], [cap]]);
 }
 
+/** A slip's pose on its pin as a matrix: up the pin, yawed about it, tilted about its own X. */
+function slipPose(p: { y: number; yawDeg: number; tiltDeg: number }, out = new THREE.Matrix4()): THREE.Matrix4 {
+  const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), (p.yawDeg * Math.PI) / 180)
+    .multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), (p.tiltDeg * Math.PI) / 180));
+  return out.compose(new THREE.Vector3(0, p.y, 0), q, new THREE.Vector3(1, 1, 1));
+}
+
 /**
  * One receipt spindle as ONE geometry (one material, so the three are one instanced draw):
- * the base disc, the pin, and the 3 m taper to a point. Origin at the base centre, +Y up.
+ * the base disc, the pin, the 3 m taper to a point, and every slip's rim and score line
+ * (SPINDLE_RIM) in the slip's own pose. Origin at the base centre, +Y up.
  */
 function spindleGeometry(): THREE.BufferGeometry {
   const base = new THREE.CylinderGeometry(SPINDLE_BASE.r, SPINDLE_BASE.r, SPINDLE_BASE.h, 24, 1, false);
@@ -896,7 +1046,28 @@ function spindleGeometry(): THREE.BufferGeometry {
   pin.translate(0, SPINDLE_BASE.h + pinH / 2, 0);
   const tip = new THREE.ConeGeometry(SPINDLE.r, SPINDLE_TIP, 8, 1, true);
   tip.translate(0, SPINDLE.h - SPINDLE_TIP / 2, 0);
-  const g = mergeGrouped([[base, pin, tip]]);
+
+  const { w, d, t } = SPINDLE_PILE;
+  const { w: e, score, proud } = SPINDLE_RIM;
+  const th = t + 2 * proud;
+  const out = 0.02;                                // the rim stands this far past the slip's cut edge
+  const strips: THREE.BufferGeometry[] = [];
+  const mx = new THREE.Matrix4();
+  spindleSlipPoses().forEach((p, j) => {
+    slipPose(p, mx);
+    const add = (sx: number, sz: number, x: number, z: number) => {
+      const g = new THREE.BoxGeometry(sx, th, sz);
+      g.translate(x, 0, z);
+      g.applyMatrix4(mx);
+      strips.push(g);
+    };
+    add(w + 2 * out, e, 0, d / 2 - e / 2 + out);
+    add(w + 2 * out, e, 0, -(d / 2 - e / 2 + out));
+    add(e, d, w / 2 - e / 2 + out, 0);
+    add(e, d, -(w / 2 - e / 2 + out), 0);
+    add(score, d, (j % 2 === 0 ? 1 : -1) * w * 0.22, 0);     // the fold, on alternate sides up the pile
+  });
+  const g = mergeGrouped([[base, pin, tip, ...strips]]);
   g.clearGroups();
   return g;
 }
@@ -950,7 +1121,7 @@ export const createHorizon = ((m: Mats, ridge: number[] | null, seed: number): K
 
   // --- the two ridges -----------------------------------------------------
   // Both rings take the SAME series on their own height bands, each rotated by its own
-  // shift: see RIDGE_BACK_SHIFT for why 54 and 99.
+  // shift: see RIDGE_BACK_SHIFT for why 29 and 78.
   const frontH = unit.map((_, i) => {
     const u = unit[(i + RIDGE_FRONT_SHIFT) % RIDGE_SAMPLES];
     return RIDGE.front.lo + (RIDGE.front.hi - RIDGE.front.lo) * u;
@@ -989,7 +1160,6 @@ export const createHorizon = ((m: Mats, ridge: number[] | null, seed: number): K
   }
 
   // --- 5 thermal-roll silos ------------------------------------------------
-  const rnd = lcg(HORIZON_SEED ^ 0x51);
   const siloPlaces = SILO_TABLE.map(([x, z]) => ({ x, y: SILO.r - SILO_SINK, z }));
   // 64 sides: the hero cap is ~190 CSS px across at 1440, and a 16-gon's facets read on the
   // silhouette as a low-poly blockout. Axis along Z, cap toward +Z: see the header.
@@ -1019,7 +1189,7 @@ export const createHorizon = ((m: Mats, ridge: number[] | null, seed: number): K
   root.add(silos);
   disposables.push({ dispose: () => { siloGeo.dispose(); silos.dispose(); } });
 
-  const spirals = siloSpirals(siloPlaces, rnd);
+  const spirals = siloSpirals(siloPlaces);
   root.add(spirals);
 
   // --- 3 receipt spindles --------------------------------------------------
@@ -1045,17 +1215,19 @@ export const createHorizon = ((m: Mats, ridge: number[] | null, seed: number): K
   pins.castShadow = false;
   pins.receiveShadow = false;
   pins.userData.noOutline = true;
+  const spinMatrix = (i: number, out = new THREE.Matrix4()): THREE.Matrix4 =>
+    out.makeRotationY((SPINDLE_YAW[i] * Math.PI) / 180).setPosition(spinPlaces[i].x, 0, spinPlaces[i].z);
   {
     const mx = new THREE.Matrix4();
-    spinPlaces.forEach((p, i) => pins.setMatrixAt(i, mx.makeTranslation(p.x, 0, p.z)));
+    spinPlaces.forEach((_, i) => pins.setMatrixAt(i, spinMatrix(i, mx)));
     pins.instanceMatrix.needsUpdate = true;
   }
   root.add(pins);
   disposables.push({ dispose: () => { pinGeo.dispose(); pins.dispose(); } });
 
   // The impaled slips: paper seen from below, hazed and unlit like every other horizon surface.
-  // 4 per spindle, one instanced draw for all twelve. 14 × 10 m, 0.15 m thick.
-  const slipGeo = new THREE.BoxGeometry(14, 0.15, 10);
+  // Nine per spindle, one instanced draw for all 27; their rims ride in the pin's geometry.
+  const slipGeo = new THREE.BoxGeometry(SPINDLE_PILE.w, SPINDLE_PILE.t, SPINDLE_PILE.d);
   const slipMat = m.make({
     lit: new THREE.Color(SPINDLE_SLIP).lerp(new THREE.Color(SKY.hor), spinHaze),
     unlit: true,
@@ -1071,27 +1243,17 @@ export const createHorizon = ((m: Mats, ridge: number[] | null, seed: number): K
   slips.receiveShadow = false;
   slips.userData.noOutline = true;
   {
-    const mx = new THREE.Matrix4();
-    const qy = new THREE.Quaternion();
-    const qx = new THREE.Quaternion();
-    const one = new THREE.Vector3(1, 1, 1);
-    const Y = new THREE.Vector3(0, 1, 0);
-    const X = new THREE.Vector3(1, 0, 0);
-    const srnd = lcg(0x53504b45);                 // §1.3's spike seed, mulberry → lcg
+    const base = new THREE.Matrix4();
+    const pose = new THREE.Matrix4();
+    const poses = spindleSlipPoses();
     let k = 0;
-    for (const p of spinPlaces) {
-      for (let j = 0; j < SPINDLE.slips; j += 1) {
-        // §1.3's stacking law at ×4: the hero's y 0.45 + 0.42·i becomes a 12.5 m pitch here.
-        const y = 8 + j * 12.5;
-        const yaw = 18 * j + (srnd() - 0.5) * 14;
-        const pitch = -8 - 2 * j;
-        qy.setFromAxisAngle(Y, (yaw * Math.PI) / 180);
-        qx.setFromAxisAngle(X, (pitch * Math.PI) / 180);
-        mx.compose(new THREE.Vector3(p.x, y, p.z), qy.clone().multiply(qx), one);
-        slips.setMatrixAt(k, mx);
+    spinPlaces.forEach((_, i) => {
+      spinMatrix(i, base);
+      for (const p of poses) {
+        slips.setMatrixAt(k, slipPose(p, pose).premultiply(base));
         k += 1;
       }
-    }
+    });
     slips.instanceMatrix.needsUpdate = true;
   }
   root.add(slips);
