@@ -17,6 +17,11 @@ All four are licensed under the SIL Open Font License, Version 1.1
 (https://openfontlicense.org). Each file carries its copyright notice and licence URL in its
 name table. The files are unmodified.
 
+The full licence text for each family sits next to it, copied unmodified from that family's
+folder in https://github.com/google/fonts (`ofl/<family>/OFL.txt`) on 2026-12-04:
+`OFL-Doto.txt`, `OFL-MartianMono.txt`, `OFL-Newsreader.txt`, `OFL-BigShouldersStencil.txt`.
+(The Martian Mono licence reads "Copyright 2021"; the font's name table reads 2020.)
+
 SHA-256:
 
 ```
