@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { KEYS } from '@/stage/camera/keys';
 import { printFrontAt } from '@/stage/kit/tape';
 import { ANCHOR_ALIASES } from '@/stage/types';
-import { FADE, IMPRINT_T, groundFade, raises } from './RoadWorld';
+import { BOARD_DRAW_T, FADE, FLAT_FADE_T, GATE_DRAW_T, IMPRINT_T, drawnFlat, flatFade, groundFade, raises } from './RoadWorld';
 
 describe('ground fade (ERRATA 01:18 b)', () => {
   it('ends before every desktop key far plane, so the plane never shows a hard edge', () => {
@@ -43,6 +43,43 @@ describe('visibility rules', () => {
     expect(raises(T).board).toBe(0);
     // Positive control: mid-fold is still standing.
     expect(raises(27.3).gate).toBeGreaterThan(0.4);
+  });
+
+  /**
+   * ERRATA 2026-12-04 14:55 (landed by 18:10's road wiring): the flat gate fades in over T 13.3 →
+   * 13.6 and the board over 20.7 → 21.0, instead of appearing in one frame. Desktop T = 3 V, so
+   * the scroll stops a reader can land on (V × 900 px) are T 13.3 / 13.45 / 13.6 and 20.7 / 20.85
+   * / 21.0 — the six frames rendered for the record.
+   */
+  it('fades the flat gate in over T 13.3 → 13.6 and the board over 20.7 → 21.0, ending as each rise starts', () => {
+    expect(FLAT_FADE_T).toBe(0.3);
+    const at = (T: number) => flatFade(T);
+    expect(at(13.3).gate).toBe(0);
+    expect(at(13.45).gate).toBeCloseTo(0.5, 9);
+    expect(at(13.6).gate).toBeCloseTo(1, 9);
+    expect(at(20.7).board).toBe(0);
+    expect(at(20.85).board).toBeCloseTo(0.5, 9);
+    expect(at(21.0).board).toBeCloseTo(1, 9);
+    // On the scroll's own float T (V × 3): 4.4833… × 3 is mid-fade, not a step.
+    expect(at(4.035e3 / 900 * 3).gate).toBeGreaterThan(0.45);
+    expect(at(4.035e3 / 900 * 3).gate).toBeLessThan(0.55);
+    // The fade ends where the die-cut raise begins, and starts where `drawnFlat` first draws.
+    expect(GATE_DRAW_T + FLAT_FADE_T).toBeCloseTo(13.6, 12);
+    expect(BOARD_DRAW_T + FLAT_FADE_T).toBeCloseTo(21.0, 12);
+    expect(raises(13.6).gate).toBe(0);
+    expect(raises(13.61).gate).toBeGreaterThan(0);
+    for (const T of [13.29, 13.3, 13.31, 20.69, 20.7, 20.71]) {
+      const d = drawnFlat(T);
+      expect(at(T).gate > 0 ? d.gate : true, `gate T ${T}`).toBe(true);
+      expect(at(T).board > 0 ? d.board : true, `board T ${T}`).toBe(true);
+    }
+    // Monotone in T, and the gate's fade does not move the board's.
+    let prev = -1;
+    for (let T = 13.0; T <= 14.0; T += 0.01) { const k = at(T).gate; expect(k).toBeGreaterThanOrEqual(prev); prev = k; }
+    expect(at(13.6).board).toBe(0);
+    // Positive control: the drawn flag alone (the pre-14:55 behaviour) is a one-frame step.
+    expect(Number(drawnFlat(13.3).gate) - Number(drawnFlat(13.29).gate)).toBe(1);
+    expect(at(13.31).gate - at(13.29).gate).toBeLessThan(0.05);
   });
 
   it('the imprint ramps over the slam, contact at 18.9', () => {

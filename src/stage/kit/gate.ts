@@ -43,7 +43,7 @@
  * the board and the stamp, which use the same language.
  */
 import * as THREE from 'three';
-import { BITE, GRAIN, inkUniforms } from '../materials/InkPaperMaterial';
+import { BITE, GRAIN, createInkPaperMaterial, inkUniforms } from '../materials/InkPaperMaterial';
 import { TERMINATOR, TERMINATOR_WIDTH } from '../materials/inkpaper.glsl';
 import { OUTLINE_HEX, THRESHOLD_PROP_DEG, WIDTH, outlineMaterial } from '../materials/EdgeLines';
 import type { LineMaterial } from '../materials/lines/LineMaterial';
@@ -134,9 +134,38 @@ void main() {`)
       float kbNdl = dot( normalize( mat3( modelMatrix ) * instanceFaceN ), uSunDir );
       vColor.xyz = mix( uScoreShade, uScoreLit, smoothstep( ${TERMINATOR.toFixed(3)}, ${(TERMINATOR + TERMINATOR_WIDTH).toFixed(3)}, kbNdl ) );
     }`);
+  // The fade (kit5, ERRATA 2026-12-04 14:55): `uFade` < 1 drops fragments on the SAME 4 × 4
+  // ordered threshold InkPaper's `uDither` uses, so a fading card and its cut lines dissolve in
+  // one pattern. The shared material keeps 1 (no discard); a prop that fades takes its own
+  // `fadingPaperLineMaterial()`, which is this program with a private uniform.
+  const main = 'void main() {';
+  if (m.fragmentShader.split(main).length !== 2) throw new Error('kitB.paperLines: the line fragment shader no longer has one main()');
+  m.uniforms.uFade = { value: 1 };
+  m.fragmentShader = m.fragmentShader.replace(main, `uniform float uFade;
+float kbBayer2(vec2 p) { return 2.0 * p.x + 3.0 * p.y - 4.0 * p.x * p.y; }
+float kbBayer4(vec2 frag) {
+  vec2 q = floor(mod(frag, 4.0));
+  return (4.0 * kbBayer2(mod(q, 2.0)) + kbBayer2(floor(q * 0.5)) + 0.5) / 16.0;
+}
+void main() {
+  if (uFade < 0.999 && kbBayer4(gl_FragCoord.xy) > uFade) discard;`);
   m.name = 'kitB.paperLines';
   m.needsUpdate = true;
   paperLineMat = m;
+  return m;
+}
+
+/**
+ * `paperLineMaterial()` with its OWN `uFade` (and the shared `uSunDir` re-pointed: a clone deep-
+ * copies every uniform, and a private sun would stop the score inks following the light). Same
+ * shader source and defines, so three gives it the same program; draws are unchanged.
+ */
+export function fadingPaperLineMaterial(): LineMaterial {
+  const base = paperLineMaterial();
+  const m = base.clone() as LineMaterial;
+  m.uniforms.uSunDir = inkUniforms.uSunDir;
+  m.uniforms.uFade = { value: 1 };
+  m.name = 'kitB.paperLines.fading';
   return m;
 }
 
@@ -211,11 +240,11 @@ export class PaperLines {
   /** The segment count so far. */
   get count(): number { return this.pos.length / 6; }
 
-  build(name: string): LineSegments2 {
+  build(name: string, material: LineMaterial = paperLineMaterial()): LineSegments2 {
     const geo = new LineSegmentsGeometry().setPositions(this.pos);
     geo.setColors(this.col);
     geo.setAttribute('instanceFaceN', new THREE.InstancedBufferAttribute(new Float32Array(this.faceN), 3));
-    const lines = new LineSegments2(geo, paperLineMaterial());
+    const lines = new LineSegments2(geo, material);
     lines.name = name;
     lines.renderOrder = 1;
     return lines;
@@ -313,6 +342,13 @@ export function tabLines(L: PaperLines, x: number, z0: number, dir: 1 | -1, wBas
 }
 
 export interface KitBGateProp extends GateProp {
+  /**
+   * The flat card's presence, 0 → 1, as an ordered dither on the card and its cut lines (ERRATA
+   * 2026-12-04 14:55: the flat gate fades in over T 13.3 → 13.6 instead of appearing in one frame).
+   * Opaque throughout: a discard, never a blend, so no second program. The standing gate ignores it.
+   */
+  setFade(k: number): void;
+  readonly fade: number;
   /** What `setRaise` last applied, for the acceptance read-out. */
   state(): {
     raise: number; flat: boolean; solidVisible: boolean; cardVisible: boolean; castsShadow: boolean; hingeDeg: number;
@@ -418,7 +454,10 @@ export const createGate = ((m: Mats): KitBGateProp => {
    * thick in WORLD y is 4 cm thick in LOCAL z, sitting at local z −0.02 so it lies ON the road
    * rather than 4 cm under it.
    */
-  const cardMat = m.make({ lit: CARD_LIT, bite: BITE.diecut, grain: GRAIN.paper });
+  // The card's paper is its OWN material (not `m.make`'s cached one, which other die-cut props may
+  // share), so `setFade` can dither it in without touching anything else. Same params, so the same
+  // InkPaper program (`inkPaperShaderStats` counts one variant).
+  const cardMat = createInkPaperMaterial({ lit: CARD_LIT, bite: BITE.diecut, grain: GRAIN.paper });
   const cardLegGeo = new THREE.BoxGeometry(LEG_W, LEG_H, CARD_T);
   const cardBeamGeo = new THREE.BoxGeometry(BEAM_W, BEAM_H, CARD_T);
   const cardParts: Array<[THREE.BufferGeometry, THREE.Matrix4]> = [
@@ -440,7 +479,8 @@ export const createGate = ((m: Mats): KitBGateProp => {
   // local +z, the face that lies on the road).
   const zUp = -CARD_T - 0.001;
   for (const x of [-LEG_X, LEG_X]) CL.dash([x - LEG_W / 2, 0.02, zUp], [x + LEG_W / 2, 0.02, zUp], [0, 0, -1], 0.1, 0.07);
-  const cardLines = CL.build('gate.outline.card');
+  const cardLineMat = fadingPaperLineMaterial();
+  const cardLines = CL.build('gate.outline.card', cardLineMat);
   hinge.add(cardLines);
 
   let counterDigits = '000';
@@ -498,11 +538,18 @@ export const createGate = ((m: Mats): KitBGateProp => {
   };
   setRaise(0);
 
+  let fade = 1;
   const prop: KitBGateProp = {
     root,
     anchors: { beamL, beamR, legFootR, counter: counterA },
     outlines: solidLines,
     setRaise,
+    setFade(k: number) {
+      fade = THREE.MathUtils.clamp(Number.isFinite(k) ? k : 1, 0, 1);
+      cardMat.uniforms.uDither.value = fade;
+      cardLineMat.uniforms.uFade.value = fade;
+    },
+    get fade() { return fade; },
     setCounter(slot: number, k: number) {
       const next = String(Math.max(0, Math.floor(slot))).padStart(3, '0').slice(-3);
       counterK = k;
@@ -527,6 +574,8 @@ export const createGate = ((m: Mats): KitBGateProp => {
       for (const g of [legGeo, beamGeo, plateGeo, tabGeo, solidGeo, cardLegGeo, cardBeamGeo, cardGeo]) g.dispose();
       solidLines.geometry.dispose();
       cardLines.geometry.dispose();
+      cardMat.dispose();
+      cardLineMat.dispose();
       flapTex.dispose();
       root.clear();
     },

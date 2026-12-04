@@ -33,6 +33,9 @@ import { BITE, GRAIN } from '../materials/InkPaperMaterial';
 import { canvasFont, ensureCanvasFonts, PRINT_INK } from '../textures/canvasText';
 import { INK_SELECT, applyInkSelectors, liveDecal } from './printBlocks';
 import type { CreateDeskSet, DeskSetProp, Mats } from '../types';
+// fig's put-down point and grip yaw: the desk stands its mug on them (ERRATA 2026-12-04 18:10).
+// `figure/moves.ts` imports nothing from `kit/`, so this adds no cycle.
+import { MUG_DOWN_AT, MUG_GRIP_YAW_DEG } from '../figure/moves';
 
 // ---- §1.3's dimensions ----------------------------------------------------
 /** Desk centre (−8.40, 0, 9.00), yaw 0: she faces +Z, her back to the printer. */
@@ -104,44 +107,69 @@ export const PAD_LINE_LEN = [0.035, 0.075, 0.02] as const;
 /** §2.6: the pen's contact is at pad top y 0.757, so the ink plane is the pad's top face. */
 export const PAD_TOP_Y = 0.757;
 
-/** Phone 0.072 × 0.150 × 0.008 at (−8.05, 0.76, 9.00), yaw 8°. */
-export const PHONE_C = { x: -8.05, y: 0.76, z: 9.0 } as const;
+/**
+ * Phone 0.072 × 0.150 × 0.008, yaw 8°, at (−8.13, 0.76, 9.08).
+ *
+ * §1.3 printed (−8.05, 0.76, 9.00). kit5 moved it 8 cm toward the Caller and 8 cm back when the
+ * mug moved onto `MUG_DOWN_AT` (below): at the printed point the phone lay under the mug's new
+ * base (its footprint reached 1.3 cm inside the mug's wall). At (−8.13, 9.08) its nearest corner
+ * is 2.2 cm outside the mug's base, its far edge 7 cm short of the seated left hand's palm
+ * (`handL.mug` at rest, (−8.27, 0.752, 9.05), measured), and its K1 anchor moves from hole
+ * (.654, .535) to (.653, .542) against §3.1's (.67, .64) (1440 × 900, /?shot=1, V 3.6).
+ */
+export const PHONE_C = { x: -8.13, y: 0.76, z: 9.08 } as const;
 export const PHONE_W = 0.072;
 export const PHONE_L = 0.15;
 export const PHONE_T = 0.008;
 export const PHONE_YAW = (8 * Math.PI) / 180;
 
-/**
- * Mug r 0.045 × 0.095 at (−7.95, 0.75, 9.15).
- *
- * §1.3 records WHY it is there: 0.34 m from the seated `handL` IK rest at (−8.20, 0.77, 8.92),
- * inside `handL`'s reach, so the P1 lift needs no re-pose. Checked here: the distance from
- * (−7.95, 0.75, 9.15) to that rest is 0.3406 m.
- */
-export const MUG_C = { x: -7.95, y: 0.75, z: 9.15 } as const;
 export const MUG_R = 0.045;
 export const MUG_H = 0.095;
-export const HANDL_REST: readonly [number, number, number] = [-8.2, 0.77, 8.92];
-
-/**
- * The mug's yaw: its handle (the mug's local +X) turned toward the seated `handL` rest, so the
- * left hand meets the handle and not the far wall. atan2 of the rest's offset from the mug.
- */
-export const MUG_YAW = Math.atan2(-(HANDL_REST[2] - MUG_C.z), HANDL_REST[0] - MUG_C.x);
+/** ERRATA 2026-12-04 18:10 (fig5): the seated left wrist's rest. */
+export const HANDL_REST: readonly [number, number, number] = [-8.25, 0.784, 8.96];
 /** The handle's grip point in the mug's own frame: the outside of the loop, at 55 % height. */
 export const MUG_GRIP: readonly [number, number, number] = [MUG_R + 0.022, 0.55 * MUG_H, 0];
+
+/**
+ * The mug's yaw: fig5's grip yaw (`moves.ts` `MUG_GRIP_YAW_DEG`, 27°). The carrying hand's palm
+ * normal is (−cos 27°, 0, sin 27°), toward the mug's body, so the handle — the mug's local +X,
+ * which yaw θ turns to (cos θ, 0, −sin θ) — points the other way at θ = 27°. The desk mug and the
+ * carried one then share one yaw, and the hand that sets it down lets go of it where it stands.
+ */
+export const MUG_YAW = THREE.MathUtils.degToRad(MUG_GRIP_YAW_DEG);
+
+/**
+ * Mug r 0.045 × 0.095, standing HANDLE-ON at `MUG_DOWN_AT` (ERRATA 2026-12-04 18:10: "the mug
+ * sits on handL.mug at the sip and stands handle-on at MUG_DOWN_AT (kitI checks the desk side)").
+ *
+ * Its base centre is `MUG_DOWN_AT` less the grip turned by `MUG_YAW`: (−8.0557, 0.75, 8.9554).
+ * `MUG_DOWN_AT.y` 0.802 is the desk top plus the grip's 0.05225, rounded; the base keeps the top's
+ * 0.75 (0.25 mm above the unrounded figure). §1.3 printed (−7.95, 0.75, 9.15), 0.74 m from her
+ * turned left shoulder against 0.52 m of arm (fig5's measurement, `moves.ts`); there the hand
+ * could not reach the handle at all.
+ */
+export const MUG_C = {
+  x: MUG_DOWN_AT[0] - MUG_GRIP[0] * Math.cos(MUG_YAW),
+  y: 0.75,
+  z: MUG_DOWN_AT[2] + MUG_GRIP[0] * Math.sin(MUG_YAW),
+} as const;
 /** The band: 17 % of the mug's height, centred at 70 % — the band mesh's old extent. */
 export const MUG_BAND: readonly [number, number] = [0.615, 0.785];
 /**
- * The pick-up and the put-down, path-seconds: weights 0 → 1 and 1 → 0 on a smoothstep. Fitted
- * by sweeping the integrated intro's `handL.mug` socket at 0.25 s over T 37.5–46 (kitA4):
- * the socket comes closest to the handle (5.6 cm, mostly height) at T 40.0–40.25 inside
- * `caller.mugLift` (38.0 → 41.16), and in `caller.mugLower` (42.0 → 45.2) the held mug's base
- * meets the desk top at T 43.3 (0.757 m at 43.25, 0.736 at 43.5) — after which the socket goes
- * on down to y 0.700, so the release must finish there or the mug sinks 5 cm into the top.
+ * The pick-up and the put-down, path-seconds: weights 0 → 1 and 1 → 0 on a smoothstep. Re-fitted
+ * by kit5 on the integrated intro (`handL.mug` socket swept at 0.1 s over T 37.5–46, /?shot=1):
+ *
+ *  - the put-down: `caller.mugLower` (42.0 → 45.2) carries the socket straight down onto
+ *    `MUG_DOWN_AT`, 1.44 cm above it at 44.7, 0.95 cm at 44.8, ON it (0.0 mm) from 45.2. The mug
+ *    stands handle-on there, so the hand's mug and the desk's mug coincide at 45.2 and the release
+ *    ends exactly then;
+ *  - the pick-up: `caller.mugLift` (38.0 → 41.16) eases from the resting hand straight to the sip
+ *    point 22 cm above the handle; its socket comes no nearer the handle than 18.35 cm (T 39.9).
+ *    The grab is centred there. The hand going down to the handle first is the figure's
+ *    (filed for fig6); this window is the desk's best answer to the lift as it stands.
  */
-export const MUG_GRAB: readonly [number, number] = [39.7, 40.3];
-export const MUG_RELEASE: readonly [number, number] = [42.8, 43.3];
+export const MUG_GRAB: readonly [number, number] = [39.6, 40.2];
+export const MUG_RELEASE: readonly [number, number] = [44.8, 45.2];
 
 // ---- §1.8's palette -------------------------------------------------------
 /** The furniture takes `printer` `#D8D3CC` at the paper bite: §1.8 tabulates no desk row. */
@@ -552,7 +580,10 @@ export interface DeskKit extends DeskSetProp {
   /** The three §2.6 lines' current u-progress, for a harness and for `fig`'s own check. */
   revealOf(line: 0 | 1 | 2): number;
   readonly triangles: number;
-  /** DESIGN §1.3's own derivation: the mug is 0.34 m from the seated `handL` IK rest. */
+  /**
+   * The mug's base centre's distance from the seated left wrist (`HANDL_REST`). §1.3 derived
+   * 0.34 m for its printed mug; on `MUG_DOWN_AT` it is 0.197 m.
+   */
   readonly mugReach: number;
   /**
    * The live digits §1.3 asks the pad and the phone to carry: the pad's `{tp} / {sl}` line

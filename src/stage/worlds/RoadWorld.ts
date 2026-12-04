@@ -109,6 +109,21 @@ export function drawnFlat(T: number): { gate: boolean; board: boolean } {
   return { gate: T >= GATE_DRAW_T, board: T >= BOARD_DRAW_T };
 }
 
+/**
+ * ERRATA 2026-12-04 14:55 (and 18:10's road wiring): the flat gate and board FADE IN over those
+ * 0.3 s of T — gate T 13.3 → 13.6, board T 20.7 → 21.0 — instead of appearing in one frame, since
+ * a one-frame pop of a large flat prop reads as a glitch. 0 before the draw T (`drawnFlat` says
+ * not drawn), 1 from the raise on; linear in T between, which is linear in scroll (T = 3 V). The
+ * prop turns it into an ordered dither on its card (`setFade`): opaque, no second program.
+ */
+export const FLAT_FADE_T = 0.3;
+export function flatFade(T: number): { gate: number; board: number } {
+  return {
+    gate: span(T, GATE_DRAW_T, GATE_DRAW_T + FLAT_FADE_T),
+    board: span(T, BOARD_DRAW_T, BOARD_DRAW_T + FLAT_FADE_T),
+  };
+}
+
 /** The imprint's ramp (DESIGN §1.4, RULED 12-03: contact IS 18.9). */
 export const IMPRINT_T = [18.9, 19.4] as const;
 
@@ -141,7 +156,11 @@ export interface RoadWorld extends World {
   /** Parallax off (shot mode, coarse pointer, `__parkPointer`). */
   setParallax(on: boolean): void;
   /** For the probe: what the glue decided at the last `setTime`. */
-  readonly debug: { T: number; printFront: number; fade: { start: number; end: number }; visible: Record<string, boolean> };
+  readonly debug: {
+    T: number; printFront: number; fade: { start: number; end: number }; visible: Record<string, boolean>;
+    /** The flat gate's and board's fade-in (`flatFade`), as the props applied it. */
+    flatFade: { gate: number; board: number };
+  };
 }
 
 type Fit = OrthoFit;
@@ -272,7 +291,7 @@ export function createRoadWorld(opts: RoadWorldOpts = {}): RoadWorld {
   let offRaf: (() => void) | null = null;
   let offPointer: (() => void) | null = null;
   let onDown: ((e: PointerEvent) => void) | null = null;
-  const debug: RoadWorld['debug'] = { T: 0, printFront: 0, fade: { ...FADE }, visible: {} };
+  const debug: RoadWorld['debug'] = { T: 0, printFront: 0, fade: { ...FADE }, visible: {}, flatFade: { gate: 0, board: 0 } };
 
   const k0 = KEYS.K0;
   const k0Look = new THREE.Vector3(...k0.look);
@@ -336,10 +355,14 @@ export function createRoadWorld(opts: RoadWorldOpts = {}): RoadWorld {
 
   function applyVisibility(T: number): void {
     const r = raises(T);
-    // ERRATA 04:35: not drawn while still lying flat ahead of the raise (see `drawnFlat`).
+    // ERRATA 04:35: not drawn while still lying flat ahead of the raise (see `drawnFlat`), and
+    // ERRATA 14:55: faded in over the 0.3 s before it (`flatFade`); at fade 0 nothing is drawn.
     const flat = drawnFlat(T);
-    gate.root.visible = flat.gate && !(r.cleared && r.gate <= 0);
-    board.root.visible = flat.board && !(r.cleared && r.board <= 0);
+    const fade = flatFade(T);
+    gate.setFade(fade.gate);
+    board.setFade(fade.board);
+    gate.root.visible = flat.gate && fade.gate > 0 && !(r.cleared && r.gate <= 0);
+    board.root.visible = flat.board && fade.board > 0 && !(r.cleared && r.board <= 0);
     plumb.root.visible = r.board > 0;
     stamp.root.visible = r.gate > 0;
     phone.visible = T >= PHONE_IN_HAND_T;
@@ -350,6 +373,7 @@ export function createRoadWorld(opts: RoadWorldOpts = {}): RoadWorld {
       gate: gate.root.visible, board: board.root.visible, plumb: plumb.root.visible,
       stamp: stamp.root.visible, phone: phone.visible, candles: candles?.root.visible ?? false,
     };
+    debug.flatFade = { gate: gate.fade, board: board.fade };
   }
 
   function applyPad(T: number): void {
@@ -417,8 +441,9 @@ export function createRoadWorld(opts: RoadWorldOpts = {}): RoadWorld {
       spike.setSprings(ctx.tier !== 'low');
       candles = add(createCandles(mats, ctx.story));
 
-      // The board's 5 × 7 table has no comma: the slot goes in ungrouped (kitb, ERRATA).
-      board.setText(ctx.data.solMark.toFixed(2), String(ctx.data.slot));
+      // The board's 5 × 7 table has no comma: the slot goes in ungrouped (kitb, ERRATA). On the
+      // example call's data its second row is `EXAMPLE · ENTRY MARK` (ERRATA 2026-12-04 18:15).
+      board.setData(ctx.data);
       gate.setCounter(ctx.data.slot, 1);
       desk.setStory(ctx.story.tp, ctx.story.sl, ctx.data.solMark);
 

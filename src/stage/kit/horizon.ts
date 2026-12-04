@@ -238,7 +238,8 @@ export const SILO_SINK = 3;
  * Row 0 is the HERO roll: the one roll in the K0 frame, right of K0's look line (CSS x 1148–1286
  * at 1440 × 900 since polish 2), clear of the Caller at −11.1° and 200 px clear of the printer. It
  * sits wholly behind the printer at M0 and at cam4's K2. Rows 1–4 are out of the K0 frame and
- * dress K2, K3, K5 and K7.
+ * dress K2, K3, K5 and K7 (rows 2 and 4 stand outside every desktop hold window since the
+ * integration round: see the last note).
  *
  * ROW 0 WAS MOVED BACK in the kitC4 polish, from (46.7, −420.0) to (52.2, −498.5): ×1.15 along
  * the ray from K0's eye (10.10, 2.70, 103.26), so it stands on the same screen column at K0. At
@@ -270,13 +271,30 @@ export const SILO_SINK = 3;
  * set — the Caller, the desk and the Auditor fill K5's horizon — so the roll now stands where
  * cam4's K3 sees it whole through the gate (x 498–627 at 1440) and mobile M3 sees it whole, and
  * is out of every other hold frame.
+ *
+ * ROWS 2 AND 4 WERE MOVED in the integration round (kit5, ERRATA 2026-12-04 18:10 "clear of the
+ * gate's legs" under cam4's K2), row 2 from (137.1, −522.9) to (395, −430) and row 4 from
+ * (235.8, −410.9) to (370, −385). Measured on the integrated tree's main-pass masks at every K2
+ * hold (V 5.9, 6.4, 6.9) of 1280, 1366, 1440 and 1920 (`scr/out/kit5/p3/tools/`):
+ *   - row 4 was the roll K2 showed beside the gate: the RIGHT LEG stood across it at all twelve
+ *     frames (1440 × 900, V 5.9: roll x 1088–1207, leg 1088–1131; 6153 of its 9198 px seen);
+ *   - row 2 stood between the legs, hidden by the main-pass silhouettes (0 of 4572–9088 px seen)
+ *     with under 8 px to spare at V 6.9 (shifted 8 px right it shows 1–5 px at 1366 and 1280, 16 px right 189–277
+ *     px), and the mobile M2 hold cut it (939 of 995 px seen, 21 px from a leg).
+ * No roll can stand whole in the K2 window clear of both the legs and the spindles: every (x step
+ * 5, |z| 380–620) gives 0 positions once spindle 1's slip pile (8.6 m) is counted; the one slot
+ * clear of the legs by 24 px (x 315–324, z −511 … −528) puts the roll on spindle 1's slips (seen
+ * in a render). So both rows now stand OUT of every desktop hole at every dumped hold of the four
+ * artboards (row 2 by >= 25 CSS px, row 4 by >= 47) and are unseen by the 390 px mobile ladder
+ * (in the M1 / M2 window only, hidden there with >= 16 px to spare). Both keep the −X flank (x > 0)
+ * and |z| inside 380–620; `horizon.test.ts` holds them out of K2's window on the box model.
  */
 export const SILO_TABLE: ReadonlyArray<readonly [number, number]> = [
   [55.1, -617.5],
   [-499.6, -601.3],
-  [137.1, -522.9],
+  [395, -430],
   [-407.1, -254.4],
-  [235.8, -410.9],
+  [370, -385],
 ];
 /**
  * The roll's two tones (§1.5's "flat two-tone shading", art direction 1b-b-r). The BODY is
@@ -446,7 +464,7 @@ export const CLOUD_SHADE = '#D2C9E3';
  *     (ERRATA 01:13: az −15.4°, el 8.2°);
  *   - <= 0.45 CSS px per 0.25 path-s of drift at K0 1440 × 900 (the 0.48 px motion bound).
  * All within DESIGN §1.5's 60–90 m length and y 120–200 m, and none reaches the wrap seam
- * before T 1233 (cloud 2's `cloudWrapT`).
+ * before T 1425 (cloud 2's `cloudWrapT`).
  *
  * ROW 1 WAS MOVED in the kitC4 polish, from x0 −360 to x0 −110. At −360 its nearest point stood
  * 1.85° from the 01:13 sun's centre, 41 CSS px off the disc at 1440: a line under the sun. It was
@@ -475,11 +493,27 @@ export const CLOUD_SHADE = '#D2C9E3';
  * cut across every dumped hold (`edge2.mjs`; 375, 390 and 430 px mobile included). The window is
  * narrow: 10 m further left the 80d6cdb K5 cuts it, 20 m right M7's left edge does; nearer in z
  * than −1150 it meets the K5 edge, farther it meets M7. The drift band keeps x0 >= −800.
+ *
+ * ROW 2 WAS MOVED in the integration round (kit5, ERRATA 2026-12-04 18:10 "clear of the window's
+ * left edge"), from (60, 200, −1100, 90) to (−55, 200, −1075, 70). Under cam4's K2 the old row was
+ * cut by the hole's left edge at every K2 hold of all four artboards: at 1440 × 900 its box ran
+ * x 434–556 at V 5.9 and 464–585 at V 6.9 against the edge at 480 (46 and 16 px of it outside the
+ * window; 1366 × 768 put its left end ON the edge at V 6.9). The new row stands wholly LEFT of the
+ * window, under the paper, at every K2 hold: 94 / 64 px clear of the edge at 1440 (V 5.9 / 6.9),
+ * 98 / 61 at 1920, 70 / 43 at 1366, 83 / 57 at 1280 (`scr/out/kit5/p3/tools/k2gap.mjs` on the
+ * main-pass masks of the integrated tree; `horizon.test.ts` holds >= 40 px on the box model with
+ * K2's ±1° pan). Graded by `row2.mjs` (cl0m.mjs's rules) at every dumped hold of the four desktop
+ * artboards and the 390 px mobile ladder: unseen or whole everywhere (the old row: 12 K2 cuts and
+ * an M2 touch). K0 keeps its pair: clouds 1 and 2 >= 120 px apart in height, lengths 0.63, cloud 2
+ * still right of cloud 1; M0 wholly in; 10.5° off the sun; 0.389 px of drift per 0.25 path-s at K0
+ * (the old row 0.388). The window is narrow: right of x0 −20 the K2 edge cuts it or comes within
+ * 5 px; at x0 −70 M2's left edge touches it (26 px) and at −90 cuts it, and M7's right edge too;
+ * at z −900 the K1 hole's top edge cuts it at all four artboards.
  */
 export const CLOUD_TABLE: ReadonlyArray<readonly [number, number, number, number]> = [
   [-780, 180, -1150, 70],
   [-110, 200, -1500, 60],
-  [60, 200, -1100, 90],
+  [-55, 200, -1075, 70],
 ];
 /**
  * Each cloud's curl (CLOUD_CURL), authored with its placement: the two K0 clouds curl their

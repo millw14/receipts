@@ -29,7 +29,7 @@ import {
 } from '../camera/light';
 import { CUT_CLOSE_P, CUT_OPEN_P, CUT_SETKEY_P, createLadder } from '../timeline/ladder';
 import { INKPAPER_FRAG, INKPAPER_VERT, TERMINATOR, TERMINATOR_WIDTH } from '../materials/inkpaper.glsl';
-import { FILM_GAUGE, KEYS, aspectLens, upOf } from '../camera/keys';
+import { FILM_GAUGE, HOLE_CELLS, KEYS, aspectLens, holeCellsPerWidth, upOf } from '../camera/keys';
 import { lcg } from '../textures/worley';
 import { CROWN_Y, DEPTH, FRONT_TOP_Y, HALF_W } from './printer';
 import {
@@ -748,7 +748,8 @@ describe('horizon: the cloud wrap', () => {
 
 describe('horizon: the cloud placements (art direction POLISH "cloud re-seed")', () => {
   const ARTS: Array<[number, number]> = [[1280, 800], [1366, 768], [1440, 900], [1920, 1080]];
-  type Ref = { dolly?: number; pan?: number; tilt?: number };
+  /** `lens`: the page's aspect lens (`aspectLens`: zoom, and the view offset where it shifts). */
+  type Ref = { dolly?: number; pan?: number; tilt?: number; lens?: boolean };
   type Box = { x0: number; x1: number; y0: number; y1: number; behind: boolean };
   const cam = (id: keyof typeof KEYS, w: number, h: number, r: Ref = {}): THREE.PerspectiveCamera => {
     const k = KEYS[id];
@@ -763,6 +764,11 @@ describe('horizon: the cloud placements (art direction POLISH "cloud re-seed")',
     if (r.pan) c.rotateOnWorldAxis(new THREE.Vector3(0, 1, 0), (r.pan * Math.PI) / 180);
     if (r.tilt) c.rotateX((r.tilt * Math.PI) / 180);
     c.updateMatrixWorld(true);
+    if (r.lens) {
+      const lens = aspectLens(id, w, h);
+      c.zoom = lens.zoom;
+      if (lens.shiftY !== 0) c.setViewOffset(c.aspect, 1, 0, lens.shiftY, c.aspect, 1);
+    }
     c.updateProjectionMatrix();
     return c;
   };
@@ -897,6 +903,30 @@ describe('horizon: the cloud placements (art direction POLISH "cloud re-seed")',
 
   it('POSITIVE CONTROL: cloud 1 where it stood before the polish (x0 −360) was under 2° from the sun', () => {
     expect(sunGap([-360, 200, -1500, 60])).toBeLessThan(2);
+  });
+
+  /**
+   * ERRATA 2026-12-04 18:10: under cam4's K2, cloud 2 stands clear of the window's LEFT edge (the
+   * textL hole's 40 cells), wholly on one side of it, at K2's hold ends (T 17.7, and T 20.7 with
+   * the ±1° pan envelope), through the page's aspect lens, at the four artboards. The gap in CSS
+   * px; negative when the cloud straddles the edge.
+   */
+  const k2EdgeGap = (row: readonly number[]): number => {
+    let gap = Infinity;
+    for (const [w, h] of ARTS) for (const [T, r] of [[17.7, {}], [20.7, { pan: 1 }], [20.7, { pan: -1 }]] as Array<[number, Ref]>) {
+      const b = box(cam('K2', w, h, { ...r, lens: true }), w, h, cloudPts(row, T));
+      const edge = (HOLE_CELLS[KEYS.K2.hole].left * w) / holeCellsPerWidth(w);
+      gap = Math.min(gap, b.x1 <= edge ? edge - b.x1 : b.x0 >= edge ? b.x0 - edge : -Math.min(edge - b.x0, b.x1 - edge));
+    }
+    return gap;
+  };
+
+  it('stands cloud 2 >= 40 CSS px clear of K2\'s window left edge, wholly outside it (ERRATA 18:10)', () => {
+    expect(k2EdgeGap(CLOUD_TABLE[2])).toBeGreaterThanOrEqual(40);
+  });
+
+  it('POSITIVE CONTROL: cloud 2 at (60, 200, −1100, 90) straddled that edge', () => {
+    expect(k2EdgeGap([60, 200, -1100, 90])).toBeLessThan(0);
   });
 
   it('stays inside DESIGN §1.5\'s 60–90 m length and y 120–200', () => {
@@ -1102,6 +1132,51 @@ describe('horizon: polish 2 placements (the hero roll at M0, cloud 0 at K3)', ()
 
   it('POSITIVE CONTROL: cloud 0 at (−620, 120, −1500, 90) overlapped the printer at K3', () => {
     expect(k3Gap([-620, 120, -1500, 90])).toBeLessThan(0);          // −50 px
+  });
+
+  /** cam4's K2 as the page frames it: the key pose through the page's aspect lens. */
+  const k2Cam = (w: number, h: number): THREE.PerspectiveCamera => {
+    const c = cam('K2', w, h);
+    const lens = aspectLens('K2', w, h);
+    c.zoom = lens.zoom;
+    if (lens.shiftY !== 0) c.setViewOffset(c.aspect, 1, 0, lens.shiftY, c.aspect, 1);
+    c.updateProjectionMatrix();
+    return c;
+  };
+  const K2_ARTS = [[1280, 800], [1366, 768], [1440, 900], [1920, 1080]] as const;
+  /** CSS px a roll stands OUTSIDE K2's window (the textL hole), worst artboard; negative when inside it. */
+  const k2Out = (row: readonly number[]): number => {
+    let min = Infinity;
+    for (const [w, h] of K2_ARTS) {
+      const r = box(k2Cam(w, h), w, h, roll(row));
+      const cell = w / holeCellsPerWidth(w); const hc = HOLE_CELLS[KEYS.K2.hole];
+      const hole = { x0: hc.left * cell, x1: w - hc.right * cell, y0: (hc.top ?? 0) * cell, y1: h - (hc.bottom ?? 0) * cell };
+      min = Math.min(min, Math.max(hole.x0 - r.x1, r.x0 - hole.x1, hole.y0 - r.y1, r.y0 - hole.y1));
+    }
+    return min;
+  };
+  /** CSS px of a roll's box that overlap the gate's right leg (x 6.9, z 26, 0.7 m square, 15 m) at K2, worst artboard. */
+  const k2LegLap = (row: readonly number[]): number => {
+    const leg: THREE.Vector3[] = [];
+    for (const a of [-0.35, 0.35]) for (const y of [0, 15]) for (const b of [-0.35, 0.35]) leg.push(new THREE.Vector3(6.9 + a, y, 26 + b));
+    let max = -Infinity;
+    for (const [w, h] of K2_ARTS) {
+      const c = k2Cam(w, h); const r = box(c, w, h, roll(row)); const l = box(c, w, h, leg);
+      max = Math.max(max, Math.min(r.x1, l.x1) - Math.max(r.x0, l.x0));
+    }
+    return max;
+  };
+
+  it('stands rolls 2 and 4 out of K2\'s window, clear of the gate\'s legs (ERRATA 2026-12-04 18:10)', () => {
+    // The page's masks across the hold (V 5.9 / 6.4 / 6.9) keep 25 and 47 px; the key pose 25 and 48.
+    expect(k2Out(SILO_TABLE[2])).toBeGreaterThanOrEqual(20);
+    expect(k2Out(SILO_TABLE[4])).toBeGreaterThanOrEqual(40);
+  });
+
+  it('POSITIVE CONTROL: row 4 at (235.8, −410.9) stood behind the right leg in the K2 window; row 2 at (137.1, −522.9) inside it', () => {
+    expect(k2LegLap([235.8, -410.9])).toBeGreaterThan(40);         // 54.5 px of the roll behind the leg
+    expect(k2Out([235.8, -410.9])).toBeLessThan(-100);
+    expect(k2Out([137.1, -522.9])).toBeLessThan(-100);
   });
 
   it('keeps cloud 0 inside the drift band, so the wrap never moves it during the intro', () => {

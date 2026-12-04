@@ -7,7 +7,8 @@
  *         uBite 0.74, NO cast shadow. Rises T 21.0–22.2, folds flat again T 27.0–27.6
  * Face    `printInk` with PAPER dot-matrix digits — 490 instanced dots, r 0.06
  * Row 1   `SOL-PERP  {mark}`              glyph h 1.00
- * Row 2   `PHOENIX MARK · SLOT {slot}`    glyph h 0.35
+ * Row 2   `PHOENIX MARK · SLOT {slot}`    glyph h 0.35 — `EXAMPLE · ENTRY MARK` on the example
+ *         call's data (ERRATA 2026-12-04 18:15; `setData`, kit/example.ts)
  * Table   5 × 7. `.` is ONE dot at column 3, row 7 (the baseline row); `:` is dots at
  *         column 3, rows 3 and 6. The board never prints `%`. Those two rows are its
  *         ONLY content, and there are no logos
@@ -56,8 +57,9 @@
  */
 import * as THREE from 'three';
 import { BITE, GRAIN, createInkPaperMaterial } from '../materials/InkPaperMaterial';
-import type { BoardProp, CreateBoard, Mats } from '../types';
-import { PaperLines, at, mergeParts, tabGeometry, tabLines, TAB_T } from './gate';
+import type { BoardProp, CreateBoard, IntroData, Mats } from '../types';
+import { EXAMPLE_MARK_LINE, isExampleData } from './example';
+import { PaperLines, at, fadingPaperLineMaterial, mergeParts, tabGeometry, tabLines, TAB_T } from './gate';
 
 export const BOARD_Z = 28.8;
 export const PANEL_W = 9.0;
@@ -123,6 +125,8 @@ const FONT: Record<string, readonly string[]> = {
   S: ['.####', '#....', '#....', '.###.', '....#', '....#', '####.'],
   T: ['#####', '..#..', '..#..', '..#..', '..#..', '..#..', '..#..'],
   X: ['#...#', '#...#', '.#.#.', '..#..', '.#.#.', '#...#', '#...#'],
+  // ERRATA 2026-12-04 18:15's `EXAMPLE · ENTRY MARK` is the only row with a Y.
+  Y: ['#...#', '#...#', '.#.#.', '..#..', '..#..', '..#..', '..#..'],
   '0': ['.###.', '#...#', '#..##', '#.#.#', '##..#', '#...#', '.###.'],
   '1': ['..#..', '.##..', '..#..', '..#..', '..#..', '..#..', '.###.'],
   '2': ['.###.', '#...#', '....#', '...#.', '..#..', '.#...', '#####'],
@@ -150,6 +154,21 @@ const ADVANCE_UNITS = COLS + 1;
 const DOT_CAPACITY = 60 * COLS * ROWS;
 
 export interface KitBBoardProp extends BoardProp {
+  /**
+   * Both rows from one payload (`pushData` routes `world.setData` here). On the example call's
+   * data (kit/example.ts `isExampleData`) row 2 is `EXAMPLE · ENTRY MARK`, never `PHOENIX MARK ·
+   * SLOT <live slot>` under the example's price (ERRATA 2026-12-04 18:15); on live data it is
+   * §1.3's row. The frozen `setText(mark, slot)` keeps whichever the last `setData` chose.
+   */
+  setData(d: IntroData): void;
+  /** True while row 2 is the example's line. */
+  readonly example: boolean;
+  /**
+   * The flat card's presence, 0 → 1, as an ordered dither on the card and its cut lines (ERRATA
+   * 2026-12-04 14:55: the flat board fades in over T 20.7 → 21.0). The standing board ignores it.
+   */
+  setFade(k: number): void;
+  readonly fade: number;
   /** Every derived figure of the header, plus the live dot count and text. */
   metrics(): {
     row1: string; row2: string;
@@ -185,8 +204,9 @@ export const createBoard = ((m: Mats): KitBBoardProp => {
   card.name = 'board.card';
   hinge.add(card);
 
-  // RULED 2026-12-03 (ERRATA): the flat board is `BITE.diecut` 0.74.
-  const cardMat = m.make({ lit: CARD_LIT, bite: BITE.diecut, grain: GRAIN.paper });
+  // RULED 2026-12-03 (ERRATA): the flat board is `BITE.diecut` 0.74. Its OWN material (kit5): the
+  // cached `m.make` one is the gate card's too, and each card fades in at its own T (`setFade`).
+  const cardMat = createInkPaperMaterial({ lit: CARD_LIT, bite: BITE.diecut, grain: GRAIN.paper });
   const dotMat = m.make({ lit: CARD_LIT, bite: BITE.paper, grain: GRAIN.paper });
   /**
    * The standing board's ONE material: white `uLit` × a paper per vertex. Made directly rather
@@ -290,7 +310,8 @@ export const createBoard = ((m: Mats): KitBBoardProp => {
   // On the card's UP face, local −z under the hinge's +90° (kitB4 polish: was local +z, underneath).
   const zUp = -CARD_T - 0.001;
   for (const x of [-POST_X, POST_X]) CL.dash([x - POST_W / 2, 0.02, zUp], [x + POST_W / 2, 0.02, zUp], [0, 0, -1], 0.1, 0.07);
-  const cardLines = CL.build('board.outline.card');
+  const cardLineMat = fadingPaperLineMaterial();
+  const cardLines = CL.build('board.outline.card', cardLineMat);
   card.add(cardLines);
 
   // ---- the dot matrix ------------------------------------------------------------------
@@ -310,6 +331,8 @@ export const createBoard = ((m: Mats): KitBBoardProp => {
   // two rows "are its only content"), so the hyphen cell stands in until `setText` lands.
   let row1Text = 'SOL-PERP  ---.--';
   let row2Text = 'PHOENIX MARK · SLOT ---------';
+  /** ERRATA 18:15: row 2 says it is the example while the world shows the example call. */
+  let example = false;
   let dotCount = 0;
   let unknown: string[] = [];
   let r1: RowMetrics = { pitch: 0, dotR: 0, width: 0 };
@@ -440,16 +463,29 @@ export const createBoard = ((m: Mats): KitBBoardProp => {
   layout();
   setRaise(0);
 
+  let fade = 1;
   const prop: KitBBoardProp = {
     root,
     anchors: { center, L, R, plumbTop },
     outlines: solidLines,
     setRaise,
+    setFade(k: number) {
+      fade = THREE.MathUtils.clamp(Number.isFinite(k) ? k : 1, 0, 1);
+      cardMat.uniforms.uDither.value = fade;
+      cardLineMat.uniforms.uFade.value = fade;
+    },
+    get fade() { return fade; },
     setText(mark: string, slot: string) {
       row1Text = `SOL-PERP  ${mark}`;
-      row2Text = `PHOENIX MARK · SLOT ${slot}`;
+      row2Text = example ? EXAMPLE_MARK_LINE : `PHOENIX MARK · SLOT ${slot}`;
       layout();
     },
+    setData(d: IntroData) {
+      example = isExampleData(d);
+      // The 5 × 7 table has no comma: the slot goes in ungrouped.
+      prop.setText(d.solMark.toFixed(2), String(d.slot));
+    },
+    get example() { return example; },
     setLock(k: number) {
       lock = THREE.MathUtils.clamp(k, 0, 1);
       applyLock();
@@ -478,6 +514,8 @@ export const createBoard = ((m: Mats): KitBBoardProp => {
       dots.dispose();
       solidLines.geometry.dispose();
       cardLines.geometry.dispose();
+      cardMat.dispose();
+      cardLineMat.dispose();
       root.clear();
     },
   };
