@@ -75,7 +75,10 @@ describe('the sheet grain (ERRATA 01:12)', () => {
   it('keeps a facing surface on the 1b-d expression, term for term', () => {
     // gAmp is graze unless the sheet grain was read; the multiply is the old line with gAmp for graze.
     expect(INKPAPER_FRAG).toContain('float gAmp = graze;');
-    expect(INKPAPER_FRAG).toMatch(/color \*= max\(1\.0 \+ [0-9.]+ \* uGrainK \* gAmp \* \(2\.0 \* g\), 0\.0\);/);
+    // ERRATA 18:10 (mat5) puts shadeGain in the line; it is mix(1.0, x, shadeK), exactly 1.0
+    // wherever the law leaves the paper lit, so a lit facing surface is still term for term.
+    expect(INKPAPER_FRAG).toMatch(/color \*= max\(1\.0 \+ [0-9.]+ \* uGrainK \* shadeGain \* gAmp \* \(2\.0 \* g\), 0\.0\);/);
+    expect(INKPAPER_FRAG).toMatch(/float shadeGain = mix\(1\.0, .*, shadeK\);/);
   });
 
   it('takes the surface point\'s derivatives outside the per-pixel branch', () => {

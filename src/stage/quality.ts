@@ -12,8 +12,16 @@ export const ARTBOARD_BREAKPOINT = 1240;
 /** DESIGN §9.3: High caps DPR 2 at 4.2 MP; Mid 1.5; Low 1.25; Mobile 1.5. */
 export const TIER_DPR: Record<Tier, number> = { high: 2, mid: 1.5, low: 1.25, mobile: 1.5 };
 
-/** DESIGN §9.3 mechanism 6: 2048 on High and Mid, 1024 on Low and Mobile. */
-export const TIER_SHADOW_RES: Record<Tier, number> = { high: 2048, mid: 2048, low: 1024, mobile: 1024 };
+/**
+ * DESIGN §9.3 mechanism 6: 2048 on High and Mid, 1024 on Low; Mobile RAISED to 2048 by ERRATA
+ * 2026-12-04 18:10 item 2 ("only if the mobile frame budget holds"). Measured headless (so
+ * advisory, §9.3) on the real intro under --mobile (390 × 844, stage DPR 1.5) at M1 and M5, with
+ * the 9-tap PCF: __rcpt.fps median 59.9 / p5 ≥ 59.5 at both 1024 and 2048 (§9.3's floor: 45 / 35;
+ * the probe's control, 20 ms of main-thread work per frame, reads p5 29.9), and a forced
+ * shadow-plus-frame render 2.1–2.9 ms at 1024 against 1.7–3.6 ms at 2048 (8192: 5.9 ms). At 1024
+ * the M1 shadow texel is 2.56 cm, and the desk and Auditor shadows drew as lumpy blobs.
+ */
+export const TIER_SHADOW_RES: Record<Tier, number> = { high: 2048, mid: 2048, low: 1024, mobile: 2048 };
 
 /** DESIGN §9.3: High is capped at 4.2 MP of backing store. */
 export const MAX_PIXELS = 4.2e6;
