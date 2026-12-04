@@ -15,7 +15,7 @@ import {
   CUT_CHAPTERS, EXPECTED_EXCLUDED_WINDOWS, gateTanHalfV, HORIZON_GATE_HW, lookAtAt, movePlan, quatSlerp,
   RAIL_LONG, RAIL_LONG_PEAK, remapMove, TOTAL_V, type Quat,
 } from './ladder';
-import { auditComposite, auditWaypoints, composedPoseAt, lookWaypointAt } from '../camera/rig';
+import { auditComposite, auditWaypoints, composedPoseAt, LOOK_WAYPOINTS, lookWaypointAt } from '../camera/rig';
 import type { CameraKey, ChapterId, Ladder, Mode } from '../types';
 
 const MODES: Mode[] = ['desktop', 'mobile', 'reduced'];
@@ -747,26 +747,42 @@ describe('the drawn pose — refinements carried across the boundary, waypoints 
     const d = auditComposite(createLadder('desktop'));
     const m = auditComposite(createLadder('mobile'));
     expect(d.maxDoublingsPerV).toBeCloseTo(3.5998, 3);
-    expect(d.maxDegPerV).toBeCloseTo(82.1411, 3); // move 2a's look waypoint, at V 5.340
-    expect(d.atDeg).toBeCloseTo(5.34, 2);
+    // cam4 polish 2 (verifier: 2a looked at nothing over V 4.82–4.95): the 2a waypoint is a smaller,
+    // later turn (66.80 deg/V at V 5.205), so the drawn pose peaks on the crane, the ladder's own
+    // 81.4939 at V 13.155. It was 82.1411 at V 5.340 on the polish-1 knots.
+    expect(d.maxDegPerV).toBeCloseTo(81.4939, 3);
+    expect(d.atDeg).toBeCloseTo(13.155, 2);
     expect(m.maxDoublingsPerV).toBeCloseTo(3.9684, 3);
     expect(m.maxDegPerV).toBeCloseTo(73.6643, 3); // mobile has no waypoint: the ladder's own 3a
     for (const a of [d, m]) {
       expect(a.maxDoublingsPerV).toBeLessThanOrEqual(CAP_DOUBLINGS_PER_V);
       expect(a.maxDegPerV).toBeLessThanOrEqual(CAP_DEG_PER_V);
     }
-    expect(auditWaypoints(createLadder('desktop')).maxDegPerV).toBeCloseTo(82.1411, 3);
+    // The larger of the two waypointed moves: 2a 66.8042 at V 5.205 (1a alone: 66.2376 at V 1.805).
+    expect(auditWaypoints(createLadder('desktop')).maxDegPerV).toBeCloseTo(66.8042, 3);
     expect(auditWaypoints(createLadder('mobile')).maxDegPerV).toBe(0);
   });
 
-  it('ERRATA 04:38 (a): move 2a\'s waypoint turns the view onto the rising gate at V 5.0 and moves nothing', () => {
+  it('ERRATA 04:38 (a): move 2a\'s waypoint brings the gate\'s near leg in at V 5.0 and moves nothing', () => {
     const l = createLadder('desktop');
     const ch = l.chapters.find((c) => c.id === '2a')!;
     const tAt = (V: number) => remapMove(l.at(V).p, ch.v1 - ch.v0);
     const [yaw, pitch] = lookWaypointAt('desktop', '2a', tAt(5.0));
-    expect(yaw).toBeLessThan(-30); // −31.6°: the left leg's eye-level stretch is 47° off the ladder's axis
-    expect(yaw).toBeGreaterThan(-33);
-    expect(pitch).toBeGreaterThan(4);
+    // −15.58° / +0.96° (cam4 polish 2): enough for the near leg (its nearest edge 30.9° off the
+    // ladder's axis against a ±20.7° frame) and no more, so the printer and the print stay in frame
+    // through V 4.80–4.98. Polish 1 turned −31.6° and framed nothing there (verifier).
+    expect(yaw).toBeLessThan(-15);
+    expect(yaw).toBeGreaterThan(-16);
+    expect(pitch).toBeGreaterThan(0.9);
+    expect(pitch).toBeLessThan(1.0);
+    for (const V of [4.8, 4.9]) expect(lookWaypointAt('desktop', '2a', tAt(V))[0], `V ${V}`).toBeGreaterThan(-10.5);
+    // POSITIVE CONTROL: polish 1's knots had already turned −21.1° by V 4.8 and fail the same bound.
+    const keep = LOOK_WAYPOINTS.desktop!['2a']!;
+    LOOK_WAYPOINTS.desktop!['2a'] = { knots: [[0.14, -7, 1], [0.30, -21, 3], [0.46, -32, 5], [0.52, -31, 5], [0.68, -20, 3], [0.84, -8, 1.2], [0.94, -2, 0.3]] };
+    try {
+      expect(lookWaypointAt('desktop', '2a', tAt(4.8))[0]).toBeLessThan(-20);
+      expect(lookWaypointAt('desktop', '2a', tAt(4.9))[0]).toBeLessThan(-10.5);
+    } finally { LOOK_WAYPOINTS.desktop!['2a'] = keep; }
     expect(lookWaypointAt('desktop', '2a', 0)).toEqual([0, 0]);
     expect(lookWaypointAt('desktop', '2a', 1)).toEqual([0, 0]);
     expect(lookWaypointAt('mobile', '2a', 0.5)).toEqual([0, 0]);
@@ -778,7 +794,8 @@ describe('the drawn pose — refinements carried across the boundary, waypoints 
       expect(b.d).toBe(a.d);
       turned = Math.max(turned, toDeg(tq(a.q as Quat).angleTo(tq(b.q))));
     }
-    expect(turned).toBeGreaterThan(30);
+    expect(turned).toBeGreaterThan(16); // 16.22° at V 5.05
+    expect(turned).toBeLessThan(16.5);
     // and both ends are the keys themselves
     for (const V of [ch.v0, ch.v1]) expect(toDeg(tq(cameraAt(l, V).q as Quat).angleTo(tq(composedPoseAt(l, V).q)))).toBeLessThan(1e-4); // 2.4e-6°: acos at 1
   });

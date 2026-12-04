@@ -23,8 +23,8 @@
  * DESIGN §3.0's table is defined — with ONE addition (cam4, ERRATA 2026-12-04 01:16 f): the
  * move-1a look waypoint below turns the camera where `cameraAt` does not, so `maxDegPerV` is
  * the larger of the ladder's and `auditWaypoints`' composite (66.24 deg/V at V 1.805 on the
- * shipped knots; move 2a's waypoint, added by the cam4 polish, peaks at 82.14 at V 5.340, over
- * the ladder's own 81.49). The refinements are measured separately: their own worst
+ * shipped knots; move 2a's waypoint peaks at 66.80 at V 5.205, both under the crane's 81.49).
+ * The refinements are measured separately: their own worst
  * contribution over the same sliding windows is 0.0119 doublings/V and 0.5208 deg/V (desktop),
  * two orders of magnitude under both caps, as ladder.ts:376 states. `refinementAt()` is
  * exported so that figure is reproducible without a browser.
@@ -153,20 +153,24 @@ export function refinementOn(ladder: LadderArg, V: number): Refinement {
  * windows and `rig.audit()` reports the larger of the two, so §3.0's 90 deg/V cap is graded on
  * what the rig really does. Mobile's 1a is not part of the ruling and has none.
  *
- * MOVE 2a (cam4 polish, ERRATA 2026-12-04 04:38 a: "frame the gate rising at V 5.0 (2a, raise
- * 0.78)"). The pull-back passes through the gate's footprint while the gate stands up (T 13.6 →
- * 15.4, V 4.53 → 5.13) and looked past it at the printer's blank face: no part of the gate was
- * in frame before V 5.14, when its rise was over. The same mechanism turns the view toward +x,
- * onto the rising left leg and beam, and brings it back to K2: at V 5.0 the offset is −31.6° of
- * yaw and +5.0° of pitch, 4.9 % of the gate's sample points are in frame at 1440 × 900 (4.2 % at
- * 1920 × 1080; 0 before), 25 % at the best V of the rise, first in frame at V 5.00. The composite
- * peaks at 82.14 deg/V at V 5.340, on the way back (the ladder's own 2a is 25.64).
+ * MOVE 2a (ERRATA 2026-12-04 04:38 a: "frame the gate rising at V 5.0 (2a, raise 0.78)"). The
+ * SHIPPED raise is not linear: chapters.ts drives `overshoot(k, 0.08)` and gate.ts clamps it to 1,
+ * so the hinge turns 90° → 0° over V 4.533 → 4.800 (raise 0.157 at V 4.56, 1.0 from V 4.80) and
+ * stands still at V 5.0. During that turn the gate is 67°–132° off the ladder's axis, beside and
+ * behind the camera, against a ±18–19° frame: its nearest edge reaches the frame edge only with
+ * −48° of yaw by V 4.80, out of reach under §3.0's 90 deg/V cap (the rise is filed for a ruling).
+ * cam4 polish 1 turned −31.6° by V 5.0 and framed NOTHING over V 4.82–4.95 (the verifier: printer,
+ * gate and figures all 0 %). Polish 2 turns late and small: the printer's face and body and the
+ * print stay in frame through V 4.98 (raycast on the shipped meshes, 1440 × 900: printer ≥ 6 %,
+ * print blocks ≥ 17 % of the frame), and the gate's near leg enters at V 5.0 (15 % of the frame),
+ * −15.58° / +0.96° there. The composite peaks at 66.80 deg/V at V 5.205 (the ladder's own 2a is
+ * 25.64).
  */
 export interface LookWaypoint { readonly knots: ReadonlyArray<readonly [number, number, number]> }
 export const LOOK_WAYPOINTS: Partial<Record<Mode, Partial<Record<ChapterId, LookWaypoint>>>> = {
   desktop: {
     '1a': { knots: [[0.1622, -7, -4.1], [0.2973, -13.5, -7.6], [0.4324, -20, -11], [0.5676, -26, -14.4], [0.8378, -15, -9]] },
-    '2a': { knots: [[0.14, -7, 1], [0.30, -21, 3], [0.46, -32, 5], [0.52, -31, 5], [0.68, -20, 3], [0.84, -8, 1.2], [0.94, -2, 0.3]] },
+    '2a': { knots: [[0.32, -3, 0], [0.42, -9, 0.5], [0.49, -16, 1], [0.58, -14, 1], [0.74, -6, 0.4]] },
   },
 };
 
