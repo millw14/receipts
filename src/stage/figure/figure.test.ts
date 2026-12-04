@@ -2354,7 +2354,7 @@ describe('fig4 polish — the round-4 verifier and art pass', () => {
     f.dispose();
   });
 
-  it('M5: his thighs hang flush with §2.0\'s hip width, so the K5 hip outline steps ≤ 1 css px (rows 685–725)', () => {
+  it('M5: his thighs hang flush with §2.0\'s hip width, so the K5 hip outline steps ≤ 1 css px (rows 508–548)', () => {
     // auditor.svg note 8: axis = hip width / 2 − thigh r@0 = 0.0714; thighs span 0.2992 (§2.0's 1.19 HH).
     expect(AUDITOR_HIP_WIDTH).toBeCloseTo(1.19 * HH.auditor, 12);
     expect(AUDITOR_THIGH_X).toBeCloseTo(0.0714, 4);
@@ -2369,7 +2369,7 @@ describe('fig4 polish — the round-4 verifier and art pass', () => {
       g.setTime(35.6);
       const s = grow(silhouette(g, cam, 1440, 900, (n) => n === 'auditor.torso' || n.startsWith('auditor.leg')));
       let prev: [number, number] | null = null; let worst = 0;
-      for (let yc = 685; yc <= 725; yc += 2) {
+      for (let yc = 508; yc <= 548; yc += 2) { // the hips (pelvis css y 527, thighs 532–536) at cam4's K5
         const y = yc * 2; let a = -1; let b = -1;
         for (let x = 1200; x < 1640; x += 1) if (s.d[y * s.W + x]) { if (a < 0) a = x; b = x; }
         if (prev) worst = Math.max(worst, Math.abs(a - prev[0]) / 2, Math.abs(b - prev[1]) / 2);
