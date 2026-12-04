@@ -25,8 +25,9 @@ import {
   MUG_GRAB, MUG_GRIP, MUG_H, MUG_R, MUG_RELEASE, MUG_YAW, PAD_C, PAD_CAP, PAD_HEAD, PAD_L,
   PAD_LINES_V, PAD_T, PAD_TOP_Y, PAD_W, PAD_YAW, PHONE_C, PHONE_L, PHONE_W, PHONE_YAW, SHEET,
   STRETCHER_Y, TOP_D, TOP_T, TOP_W, TOP_Y, TRESTLE_LEGS, buildDeskFurniture, buildMugGeometry,
-  buildPaperGeometry, createDeskKit, mugHold, sheetBox,
+  buildPaperGeometry, createDeskKit, mugHold, screenLitRect, sheetBox,
 } from './desk';
+import { NO_LIT_RECT } from './printBlocks';
 
 const EPS = 1e-6;
 const near = (a: number, b: number, eps = 1e-5) => Math.abs(a - b) <= eps;
@@ -473,6 +474,56 @@ describe('the desk set — DESIGN §9.3\'s budget of six main-pass draws', () =>
     desk.pad.reveal(0, 1);
     expect(copy.version).toBe(c0);
     expect(tex.version).toBeGreaterThan(v0 + 1);
+    desk.dispose();
+  });
+
+  it('re-uploads the sheet only when what it shows changes (kitA4v r1: +3 versions per setTime)', () => {
+    const desk = createDeskKit(createMats());
+    const paper = desk.root.getObjectByName('desk.paper') as THREE.Mesh;
+    const tex = (paper.material as THREE.ShaderMaterial).uniforms.uDecalMap.value as THREE.Texture;
+    desk.setStory(153.69, 136.62, 142.31);
+    desk.pad.reveal(0, 1);
+    desk.pad.reveal(1, 0.4);
+    const v0 = tex.version;
+    // road's applyPad: three reveals per setTime, the same values while the pen is still.
+    for (let i = 0; i < 5; i += 1) for (const [k, u] of [[0, 1], [1, 0.4], [2, 0]] as const) desk.pad.reveal(k, u);
+    desk.setStory(153.69, 136.62, 142.31);
+    desk.pad.setLens(null, 0);
+    expect(tex.version).toBe(v0);
+    // POSITIVE CONTROL: each real change still reaches the GPU.
+    desk.pad.reveal(1, 0.41);
+    expect(tex.version).toBe(v0 + 1);
+    desk.setStory(153.69, 136.62, 142.5);
+    expect(tex.version).toBe(v0 + 2);
+    desk.pad.setLens([0.5, 0.5], 0.01);
+    expect(tex.version).toBe(v0 + 3);
+    expect(desk.revealOf(1)).toBeCloseTo(0.41, 9);
+    desk.dispose();
+  });
+
+  it('keeps the phone\'s screen out of the cast shadow, and only the screen (§1.3 "screen in paper-hi")', () => {
+    const desk = createDeskKit(createMats());
+    const paper = desk.root.getObjectByName('desk.paper') as THREE.Mesh;
+    const rect = (paper.material as THREE.ShaderMaterial).uniforms.uLitRect.value as THREE.Vector4;
+    expect(rect.toArray()).toEqual(screenLitRect());
+    // The rect is the screen cell's inner inset, in the cell: x and rows inside SHEET.screen.
+    const [u0, v0, u1, v1] = screenLitRect();
+    const a = texel(u0, v1);
+    const b = texel(u1, v0);
+    const c = SHEET.screen;
+    expect(a[0]).toBeCloseTo(c.x + c.w * SHEET.screenInset.x, 6);
+    expect(a[1]).toBeCloseTo(c.y + c.h * SHEET.screenInset.y, 6);
+    expect(b[0]).toBeCloseTo(c.x + c.w * (1 - SHEET.screenInset.x), 6);
+    expect(b[1]).toBeCloseTo(c.y + c.h * (1 - SHEET.screenInset.y), 6);
+    // No pad texel and not the bare texel (the bodies' sides) falls in it.
+    expect(a[0]).toBeGreaterThan(SHEET.pad.x + SHEET.pad.w);
+    const [bx, brow] = [(SHEET.bare.x + 0.5) / SHEET.w, 1 - (SHEET.bare.y + 0.5) / SHEET.h];
+    expect(bx >= u0 && bx <= u1 && brow >= v0 && brow <= v1).toBe(false);
+    // The mug prints through the same patch and keeps the empty rect: its band takes shadow.
+    const mug = desk.root.getObjectByName('desk.mugBody') as THREE.Mesh;
+    expect(((mug.material as THREE.ShaderMaterial).uniforms.uLitRect.value as THREE.Vector4).toArray()).toEqual([...NO_LIT_RECT]);
+    // The mesh itself still receives: the pad and both bodies keep the Caller's shadow.
+    expect(paper.receiveShadow).toBe(true);
     desk.dispose();
   });
 });

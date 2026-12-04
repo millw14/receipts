@@ -13,9 +13,10 @@ import { splitDotoNum } from '@/design/DotoNum';
 import { INKPAPER_FRAG } from '../materials/inkpaper.glsl';
 import { createMats } from '../materials/InkPaperMaterial';
 import {
-  ATLAS_COLUMNS, ATLAS_GUTTER, ATLAS_MAX_PX, ATLAS_W, PERF, PRINT_INK_NEEDLES, PRINT_W, SPANS,
-  TICK_COUNT, atlasItems, fitLine, fitShared, lineAt, liveDecal, packAtlas, patchPrintInk,
-  rowExtent, rowSpecs, type GateState, type LineSpec, type Measure,
+  ATLAS_COLUMNS, ATLAS_GUTTER, ATLAS_MAX_PX, ATLAS_W, K6_CANDLE_BAND_X, NO_LIT_RECT, PERF, PERF4_GAP,
+  PRINT_INK_NEEDLES, PRINT_W, SPANS, TICK_COUNT, applyInkSelectors, atlasItems, fitLine, fitShared,
+  lineAt, liveDecal, packAtlas, patchPrintInk, rowExtent, rowSpecs, type GateState, type LineSpec,
+  type Measure,
 } from './printBlocks';
 import { FLAT_Z0, FLAT_Z1, TAPE_HALF } from './tape';
 
@@ -171,6 +172,27 @@ describe('the ink selectors — patched into the shipped InkPaper fragment', () 
   it('POSITIVE CONTROL: a fragment whose needle moved is refused, not half-patched', () => {
     expect(patchPrintInk(INKPAPER_FRAG.replace(PRINT_INK_NEEDLES.cov, 'inkCov = a;'))).toBeNull();
     expect(patchPrintInk(INKPAPER_FRAG + PRINT_INK_NEEDLES.cov)).toBeNull();
+    expect(patchPrintInk(INKPAPER_FRAG.replace(PRINT_INK_NEEDLES.law, 'float ndl = dot(N, L);'))).toBeNull();
+  });
+
+  it('lifts the cast shadow inside uLitRect only, after the shadow and its stipple are final', () => {
+    const out = patchPrintInk(INKPAPER_FRAG)!;
+    expect(out).toContain('uniform vec4 uLitRect;');
+    const lift = out.indexOf('shadow = 1.0;', out.indexOf('uLitRect.x'));
+    // After the last write the stipple makes, and before the law reads `shadow`.
+    expect(lift).toBeGreaterThan(out.lastIndexOf('shadow = c0 * (1.0 - ink);'));
+    expect(lift).toBeLessThan(out.indexOf('* shadow;'));
+    expect(lift).toBeLessThan(out.indexOf(PRINT_INK_NEEDLES.law));
+  });
+
+  it('gives every patched material an EMPTY lit rect by default: no UV in 0..1 falls in it', () => {
+    const mat = createMats().make({ lit: 0xffffff, decal: { map: new THREE.Texture(), printFront: { value: 1 }, s0: 0, s1: 1 } });
+    const u = applyInkSelectors(mat, { r: 0xff0000, g: 0x00ff00, b: 0x0000ff });
+    expect(u.uLitRect.value.toArray()).toEqual([...NO_LIT_RECT]);
+    expect(NO_LIT_RECT[0]).toBeGreaterThan(1);
+    expect(NO_LIT_RECT[2]).toBeLessThan(0);
+    expect(mat.uniforms.uLitRect).toBe(u.uLitRect);
+    mat.dispose();
   });
 });
 
@@ -202,15 +224,72 @@ describe('printBlocks: the printed perforation (ERRATA 04:41), sized to resolve 
   it('puts each perforation row in a gap between blocks, overlapping no other road row', () => {
     const rows = rowSpecs().filter((r) => r.face === 'road');
     const perfs = rows.filter((r) => r.block === 'perf');
-    expect(perfs).toHaveLength(4);
+    // Four perforations; perf.4 is printed as two halves either side of the candle column.
+    expect(new Set(perfs.map((p) => p.id.replace(/[ab]$/, '')))).toEqual(new Set(['perf.1', 'perf.2', 'perf.3', 'perf.4']));
+    expect(perfs).toHaveLength(5);
     for (const p of perfs) {
       expect(p.a1 - p.a0).toBeCloseTo(PERF.row, 9);
       for (const r of rows) {
         if (r === p) continue;
-        const overlap = Math.min(p.a1, r.a1) - Math.max(p.a0, r.a0);
-        expect(overlap, `${p.id} vs ${r.id}`).toBeLessThanOrEqual(0);
+        const along = Math.min(p.a1, r.a1) - Math.max(p.a0, r.a0);
+        const across = Math.min(p.x1, r.x1) - Math.max(p.x0, r.x0);
+        expect(along > 0 && across > 0, `${p.id} vs ${r.id}`).toBe(false);
       }
     }
+  });
+});
+
+describe('printBlocks: perf.4 breaks across the candle column (kitA4 polish r2)', () => {
+  const rows = rowSpecs();
+  const row = (id: string) => rows.find((r) => r.id === id)!;
+  const ringX = (k: number) => -PRINT_W / 2 + PERF.x0 + k * PERF.pitch;
+
+  it('prints nothing inside the K6 candle band, and each half ends on a whole ring', () => {
+    const a = row('perf.4a');
+    const b = row('perf.4b');
+    expect(a.x0).toBeCloseTo(-PRINT_W / 2, 9);
+    expect(b.x1).toBeCloseTo(PRINT_W / 2, 9);
+    expect(a.x1).toBeLessThanOrEqual(-K6_CANDLE_BAND_X - 0.05);
+    expect(b.x0).toBeGreaterThanOrEqual(K6_CANDLE_BAND_X + 0.05);
+    // Ring 3 and ring 5 are whole inside their halves, and no dash toward the centre starts.
+    expect(ringX(3) + PERF.ringD / 2).toBeLessThan(a.x1);
+    expect(ringX(3) + PERF.gap / 2).toBeGreaterThan(a.x1);
+    expect(ringX(5) - PERF.ringD / 2).toBeGreaterThan(b.x0);
+    expect(ringX(5) - PERF.gap / 2).toBeLessThan(b.x0);
+    expect(PERF4_GAP).toBeCloseTo(-a.x1, 9);
+    expect(PERF4_GAP).toBeCloseTo(b.x0, 9);
+  });
+
+  it('maps each half onto its own stretch of the shared rule, texel for texel', () => {
+    for (const r of [row('perf.4a'), row('perf.4b')]) {
+      const [f0, f1] = r.artU!;
+      expect(r.art).toBe('perf');
+      expect(-PRINT_W / 2 + f0 * PRINT_W).toBeCloseTo(r.x0, 9);
+      expect(-PRINT_W / 2 + f1 * PRINT_W).toBeCloseTo(r.x1, 9);
+    }
+    // The shared cell keeps perf.1's full-width size.
+    const cell = atlasItems(rows).find((i) => i.key === 'perf')!;
+    expect(cell.w).toBe(Math.round(PRINT_W * row('perf.1').ppm));
+  });
+
+  it('wipes as ONE rule across the column: the head reaches each half when the sweep does', () => {
+    const at = (k: number) => [row('perf.4a'), row('perf.4b')]
+      .map((r) => rowExtent(r, state({ r: { result: k } })).across);
+    const head = (k: number) => -PRINT_W / 2 + (k / 0.25) * PRINT_W;
+    for (const k of [0.02, 0.05, 0.1, 0.125, 0.15, 0.2, 0.24]) {
+      const [ea, eb] = at(k);
+      const a = row('perf.4a');
+      const b = row('perf.4b');
+      expect(a.x0 + ea * (a.x1 - a.x0)).toBeCloseTo(Math.min(Math.max(head(k), a.x0), a.x1), 6);
+      expect(b.x0 + eb * (b.x1 - b.x0)).toBeCloseTo(Math.min(Math.max(head(k), b.x0), b.x1), 6);
+    }
+    expect(at(0.25)).toEqual([1, 1]);
+    expect(at(0)).toEqual([0, 0]);
+  });
+
+  it('POSITIVE CONTROL: kitA4\'s full-width perf.4 put its centre ring at x 0, inside the band', () => {
+    expect(Math.abs(ringX(4))).toBeLessThan(1e-9);
+    expect(Math.abs(ringX(4))).toBeLessThan(K6_CANDLE_BAND_X);
   });
 });
 

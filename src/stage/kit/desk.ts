@@ -266,6 +266,21 @@ export const SHEET = {
 } as const;
 
 /**
+ * The phone's lit screen as a decal-UV rect (u0, v0, u1, v1) on the sheet: the screen cell's
+ * inner `screenInset`, which `drawScreen` fills with the paper-hi selector. `CanvasTexture` flips
+ * Y, so canvas row r is v 1 − r / H. Pure, for `desk.test.ts`.
+ */
+export function screenLitRect(): [number, number, number, number] {
+  const c = SHEET.screen;
+  const sx = c.w * SHEET.screenInset.x;
+  const sy = c.h * SHEET.screenInset.y;
+  return [
+    (c.x + sx) / SHEET.w, 1 - (c.y + c.h - sy) / SHEET.h,
+    (c.x + c.w - sx) / SHEET.w, 1 - (c.y + sy) / SHEET.h,
+  ];
+}
+
+/**
  * A box `w × h × d` with its TOP face at local y 0, as a non-indexed buffer with UVs: the top
  * face samples `top` (a sheet cell) and the five other faces the bare texel.
  *
@@ -597,7 +612,11 @@ export function createDeskKit(m: Mats): DeskKit {
     decal: { map: sheetTex, printFront: { value: 1 }, s0: 0, s1: 1 },
   });
   liveDecal(paperMat, sheetTex);
-  applyInkSelectors(paperMat, { r: SCREEN_LIT, g: VIOLET_LIT, b: PRINT_INK });
+  const paperInks = applyInkSelectors(paperMat, { r: SCREEN_LIT, g: VIOLET_LIT, b: PRINT_INK });
+  // §1.3's screen is LIT paper-hi: the one rect of this mesh that takes no cast shadow, as the
+  // separate screen quad it replaced did (receiveShadow false). The pad and both bodies still
+  // receive: at B1 the Caller's shadow lies across them and the screen stays bright in it.
+  paperInks.uLitRect.value.set(...screenLitRect());
   const paperMesh = new THREE.Mesh(paperGeo, paperMat);
   paperMesh.name = 'desk.paper';
   paperMesh.castShadow = true;
@@ -903,24 +922,35 @@ export function createDeskKit(m: Mats): DeskKit {
       const p = new THREE.Vector3().setFromMatrixPosition(mug.matrixWorld);
       return { hold: mugHoldNow, pos: [p.x, p.y, p.z] };
     },
+    // The sheet redraws, and so re-uploads its 672 × 768 canvas with mips, ONLY when what it
+    // shows changes: road calls `reveal` three times on every setTime, and before this each
+    // call redrew and uploaded (+3 texture versions per setTime at every T; kitA4v r1).
     pad: {
       /** §2.6: clip line `line`'s ink to the pen's u-progress on that line. */
       reveal(line: 0 | 1 | 2, u: number) {
-        reveals[line] = Math.min(Math.max(u, 0), 1);
+        const v = Math.min(Math.max(Number.isFinite(u) ? u : 0, 0), 1);
+        if (reveals[line] === v) return;
+        reveals[line] = v;
         drawPad();
       },
       setLens(uv: [number, number] | null, r: number) {
-        lens = uv ? { uv, r } : null;
+        const next = uv ? { uv, r } : null;
+        const same = next === null ? lens === null
+          : lens !== null && lens.r === next.r && lens.uv[0] === next.uv[0] && lens.uv[1] === next.uv[1];
+        if (same) return;
+        lens = next;
         drawPad();
       },
     },
     revealOf(line) { return reveals[line]; },
     setStory(tp: number, sl: number, mark: number) {
+      const padSame = tp === padTp && sl === padSl;
+      const screenSame = mark === screenMark;
       padTp = tp;
       padSl = sl;
       screenMark = mark;
-      drawPad();
-      drawScreen();
+      if (!padSame) drawPad();
+      if (!screenSame) drawScreen();
     },
     dispose() {
       furnitureMesh.geometry.dispose();

@@ -139,6 +139,8 @@ export const PRINT_INK_NEEDLES = {
   main: 'void main() {',
   cov: 'inkCov = a * fed;',
   ink: 'lit_lin = mix(lit_lin, vec3(0.0144, 0.0116, 0.0252), inkCov);',
+  /** The shade law's first line: the cast shadow (and its stipple) is final by here. */
+  law: 'float ndl   = dot(N, L);',
 } as const;
 
 const PRINT_INK_DECL = `uniform sampler2D uDecalMap;
@@ -148,7 +150,22 @@ const PRINT_INK_DECL = `uniform sampler2D uDecalMap;
   uniform vec4 uDisA;
   uniform float uDisAk;
   uniform vec4 uDisB;
-  uniform float uDisBk;`;
+  uniform float uDisBk;
+  uniform vec4 uLitRect;`;
+
+/**
+ * The unshadowed rect (kitA4 polish r2). `uLitRect` is a decal-UV rect (u0, v0, u1, v1) whose
+ * texels take no cast shadow, exactly as a mesh with `receiveShadow = false` takes none; outside
+ * it the shadow is untouched, and the default rect is empty. It exists for the desk's phone:
+ * §1.3's "screen in paper-hi" is a lit screen, and since the polish merged it into the paper
+ * mesh (which must receive the Caller's shadow on the pad), at B1 the Caller's shadow shaded the
+ * screen to its body's lavender (kitA4v r1: mean sRGB 99,94,138 against 247,245,239 unshadowed).
+ * Applied where the law starts, after the stipple, so neither the hard edge nor its dots land.
+ */
+const PRINT_INK_LAW = `#ifdef PRINT_DECAL
+  if ( vDecalUv.x >= uLitRect.x && vDecalUv.x <= uLitRect.z && vDecalUv.y >= uLitRect.y && vDecalUv.y <= uLitRect.w ) shadow = 1.0;
+#endif
+  float ndl   = dot(N, L);`;
 
 /**
  * The stamp dissolve. `r` is a UV rect (u0, v0, u1, v1); outside it the print is untouched.
@@ -186,14 +203,18 @@ export function patchPrintInk(frag: string): string | null {
     .replace(PRINT_INK_NEEDLES.decl, PRINT_INK_DECL)
     .replace(PRINT_INK_NEEDLES.main, PRINT_INK_FN)
     .replace(PRINT_INK_NEEDLES.cov, PRINT_INK_COV)
-    .replace(PRINT_INK_NEEDLES.ink, PRINT_INK_MIX);
+    .replace(PRINT_INK_NEEDLES.ink, PRINT_INK_MIX)
+    .replace(PRINT_INK_NEEDLES.law, PRINT_INK_LAW);
 }
 
 let inkPatchState: boolean | null = null;
 /** `true` once a print material compiled with the ink patch; `false` if the needles moved. */
 export function inkPatched(): boolean | null { return inkPatchState; }
 
-/** The uniforms `applyInkSelectors` adds: three inks and the two stamp-dissolve rects. */
+/**
+ * The uniforms `applyInkSelectors` adds: three inks, the two stamp-dissolve rects, and the
+ * unshadowed rect (`uLitRect`, empty unless the owner sets it; see `PRINT_INK_LAW`).
+ */
 export interface InkSelectorUniforms {
   uInkR: { value: THREE.Color };
   uInkG: { value: THREE.Color };
@@ -202,7 +223,11 @@ export interface InkSelectorUniforms {
   uDisAk: { value: number };
   uDisB: { value: THREE.Vector4 };
   uDisBk: { value: number };
+  uLitRect: { value: THREE.Vector4 };
 }
+
+/** A `uLitRect` no decal UV falls in: u0 > u1. */
+export const NO_LIT_RECT: readonly [number, number, number, number] = [2, 2, -1, -1];
 
 /**
  * Give an InkPaper DECAL material three inks, selected per texel by the decal canvas's pure red,
@@ -221,9 +246,10 @@ export function applyInkSelectors(
     uDisAk: { value: 1 },
     uDisB: { value: new THREE.Vector4() },
     uDisBk: { value: 1 },
+    uLitRect: { value: new THREE.Vector4(...NO_LIT_RECT) },
   };
   Object.assign(mat.uniforms, u);
-  mat.customProgramCacheKey = () => 'rcpt-print-ink-1';
+  mat.customProgramCacheKey = () => 'rcpt-print-ink-2';
   mat.onBeforeCompile = (shader) => {
     const next = patchPrintInk(shader.fragmentShader);
     if (next === null) {
@@ -361,6 +387,11 @@ export interface RowSpec {
   ppm: number;
   /** The atlas cell this row samples; rows that print the same art share one. */
   art: string;
+  /**
+   * The part of the art cell's width this row prints, as fractions left to right (the whole
+   * cell when absent): perf.4's two halves each print their own stretch of the shared rule.
+   */
+  artU?: readonly [number, number];
   gate: Gate;
 }
 
@@ -423,6 +454,25 @@ export const PERF = (() => {
 })();
 
 /**
+ * perf.4's break across the candle column (kitA4 polish r2), as the half-width of the gap, world
+ * x either side of the tape's centre line.
+ *
+ * perf.4 sits between the last candle's footprint and the stamp, but at the K6 aerial the
+ * post-target candles stand 4.7–13.5 m up toward the camera and their silhouette projects over
+ * the tape at perf.4's z: x −0.56 … +0.56 at 13230 (1440 × 900) and −0.50 … +0.54 at 15876
+ * (1920 × 1080), measured in page off a candles-only silhouette pass. The candles are hatched, so
+ * a rule under them shows through the gaps: kitA4's full-width perf.4 put 44 and 48 device px of
+ * dash and ring inside that band, its centre ring at exactly x 0 (kitA4v r1). So perf.4 stops at
+ * ring 3 and starts again at ring 5: each half ends on a whole ring, the cut midway between the
+ * ring's outer edge (±0.6625) and where the next dash would begin (±0.6025), 0.07 m clear of the
+ * band. The candles stand over the gap at K6; anywhere else it reads as a rule that stops short
+ * of the candle column on both sides, ends punched like the rule's own two ends.
+ */
+export const PERF4_GAP = -(COL_X0 + PERF.x0 + 3 * PERF.pitch + (PERF.ringD / 2 + PERF.gap / 2) / 2);
+/** The candle column's half-width over the tape at perf.4's z, K6, the wider of 1440 and 1920. */
+export const K6_CANDLE_BAND_X = 0.56;
+
+/**
  * §1.4's table, row by row. Pure: the world positions every test and `layout()` read.
  *
  * Bands along z leave each line its own ruled row, and the separators (`perf.*`) sit in the
@@ -466,8 +516,20 @@ export function rowSpecs(): RowSpec[] {
     road(`tick.${i}`, 'ticks', zc - TICK_L / 2, zc + TICK_L / 2, 90,
       { kind: 'wipe', block: 'ticks', k0: 0, k1: 1, tick: i }, `tick.${i}`, TICK_X0, TICK_X0 + TICK_W);
   }
-  // Past candle 39's footprint (z 76.4 .. 77.4) and short of the stamp's cell (78.25).
-  perf('perf.4', 77.75, { kind: 'wipe', block: 'result', k0: 0, k1: 0.25 });
+  // Past candle 39's footprint (z 76.4 .. 77.4) and short of the stamp's cell (78.25), in two
+  // halves either side of the candle column (`PERF4_GAP`). The wipe stays ONE wipe across the
+  // column: each half's k-range is its own stretch of the 0 .. 0.25 sweep, the gap included.
+  {
+    const zc = 77.75;
+    const K1 = 0.25;
+    const f = (x: number) => (x - L) / (R - L);
+    road('perf.4a', 'perf', zc - PERF.row / 2, zc + PERF.row / 2, ROW_PPM,
+      { kind: 'wipe', block: 'result', k0: 0, k1: K1 * f(-PERF4_GAP) }, 'perf', L, -PERF4_GAP);
+    rows[rows.length - 1].artU = [0, f(-PERF4_GAP)];
+    road('perf.4b', 'perf', zc - PERF.row / 2, zc + PERF.row / 2, ROW_PPM,
+      { kind: 'wipe', block: 'result', k0: K1 * f(PERF4_GAP), k1: K1 }, 'perf', PERF4_GAP, R);
+    rows[rows.length - 1].artU = [f(PERF4_GAP), 1];
+  }
   road('result.0', 'result', RESULT_LINE_Z[0], RESULT_LINE_Z[1], ROW_PPM,
     { kind: 'wipe', block: 'result', k0: 0, k1: RESULT_LINE_K1 });
   road('result.1', 'result', STAMP_C.z - STAMP_R - 0.05, STAMP_C.z + STAMP_R + 0.05, 100,
@@ -481,7 +543,8 @@ export function atlasItems(rows: readonly RowSpec[]): AtlasItem[] {
   const seen = new Map<string, AtlasItem>();
   for (const r of rows) {
     if (seen.has(r.art)) continue;
-    seen.set(r.art, { key: r.art, w: Math.round((r.x1 - r.x0) * r.ppm), h: Math.round((r.a1 - r.a0) * r.ppm) });
+    const span = r.artU ? r.artU[1] - r.artU[0] : 1;
+    seen.set(r.art, { key: r.art, w: Math.round(((r.x1 - r.x0) * r.ppm) / span), h: Math.round((r.a1 - r.a0) * r.ppm) });
   }
   return [...seen.values()];
 }
@@ -1165,7 +1228,9 @@ export function createPrintBlocksKit(
   geo.setIndex(idx);
 
   const write = (r: RowSpec, i: number, along: number, across: number) => {
-    const q = uvRect(r.art);
+    const cell = uvRect(r.art);
+    const [f0, f1] = r.artU ?? [0, 1];
+    const q = { ...cell, u0: cell.u0 + f0 * (cell.u1 - cell.u0), u1: cell.u0 + f1 * (cell.u1 - cell.u0) };
     const p = i * 12;
     const t = i * 8;
     if (along <= 0 || across <= 0) {
