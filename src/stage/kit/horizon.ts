@@ -7,8 +7,9 @@
  *            back R 900 (`ridgeBack` #AFA7C6, h 30-70 m). Profile = a 120-point daily close
  *            series, min-max normalised: `IntroData.ridge` when it is non-empty (the P1
  *            easter egg), RIDGE_SEED here when it is not (P0). PIECEWISE-LINEAR through the
- *            120 closes — the series drawn as a LINE chart — with a torn deckle of <= 0.4 m
- *            along the edge (ERRATA 2026-12-03 18:18). Each ring runs down past the plain to
+ *            120 closes — the series drawn as a LINE chart — and NOTHING ELSE: scissor-cut
+ *            card with the chart's own angular segments, no deckle (ERRATA 2026-12-03 21:27,
+ *            which drops 18:18's torn deckle). Each ring runs down past the plain to
  *            y -RIDGE_SKIRT, so no strip of dome shows between the ground's far edge and the
  *            ridge's foot (see THE WHITE STRIP below)
  * Ridge haze RE-TUNED (ERRATA 18:18, ridge rings only): mix(col, sky.haze, 0.10 x (1 -
@@ -110,48 +111,48 @@ export const RIDGE_HAZE_TARGET: string = SKY.haze;   // `sky.haze` #DCD3E8
 export const RIDGE_SAMPLES = 120;
 
 /**
- * ERRATA 2026-12-03 18:18 (2): the torn-paper deckle along each ridge edge. Amplitude <= 0.4 m
- * (the ruling's ceiling). Polished in Wave 1b-b-r (verifier must-fix + art-direction item 7).
+ * THE SLOPE FLOOR — what replaces the deckle (ERRATA 2026-12-03 21:27).
  *
- * THE TOOTH FLOOR IS 0.38 m, set by the SMALLEST artboard, not the one measured. The ≤ 8 CSS px
- * flat-run row holds only while every vertical step of the edge is at least one DEVICE pixel:
- * a sub-pixel tooth rasterises flat. The back ring (R 900) stands ~1003 m from the K0 eye and
- * K0's horizontal field is fixed (filmGauge 35, f 75), so one metre there is 2.143·W / 1003
- * device px — 2.735 px at 1280 × 800, dpr 1, the worst of the four desktop artboards. A tooth of
- * 0.38 m is 1.04 device px there. The 1b-b floor of 0.24 m was 0.66 px at 1280 and 0.70 px at
- * 1366, and the verifier's 50 %-coverage edge read back flat runs of 11 and 14 CSS px there.
+ * 21:27 drops 18:18's torn deckle: a <= 0.4 m tear at 700–900 m is ~2 CSS px, pinking shears at
+ * dpr 2 and twinkle at dpr 1 under the hero dolly (kitC2's art director: 92 edge-row moves and
+ * 15 sign reversals across 240 columns). The ridges are now scissor-cut card, and the top edge is
+ * the line chart and nothing else. 21:27 keeps the 8 CSS px flat-run rule and moves it onto the
+ * chart's OWN segments, excluding real flat closes (two equal consecutive closes).
  *
- * NOT A ZIGZAG. Strict up/down alternation at a near-constant pitch is pinking shears. A hand
- * tear is irregular, and this edge is irregular in every way the flat-run row allows:
- *   1. EVERY REVERSAL IS A FULL SWING. The edge turns only at a TIP (+0.38–0.40 m) or a BITE
- *      (−0.38–0.40 m), and tips and bites alternate, so every turn spans >= 0.76 m — 2.1 device
- *      px at 1280 × 800, dpr 1 — and no run of rows can join two turns. SEEDED SIGN RUNS
- *      (two bites, or two tips, in a row) were built and measured first, on the art pass's
- *      ask: a same-sign pair turns through the close line with only a 0.38 m swing, and the
- *      verifier's 50 %-coverage edge read back a 12 CSS px flat run on the back ridge at
- *      1440 × 900, dpr 1 (it1-k0-1440d1), against the ruling's 8. So the runs are not built;
- *      what replaces them is (2) and (3).
- *   2. SHOULDERS, and a tear removes paper. Between a tip and a bite the edge may pass
- *      through the close line at a SHOULDER vertex (RIDGE_DECKLE_SHOULDER of the time), which
- *      breaks a straight flank into two pitches. A shoulder sits NEAR its tip (0.35–0.60 m) and
- *      FAR from its bite (0.60–1.00 m), so the fibres that stand above the line are narrow and
- *      the bites below it are broad: about two thirds of the edge's length lies under the
- *      close line (measured by horizon.test.ts), which is how a torn edge reads.
- *   3. SPACING over the full 0.35–1.0 m band, with no two consecutive gaps within 0.1 m of each
- *      other (RIDGE_DECKLE_GAP_SEP_M) AS PLACED, across closes too. The last gap before a close
- *      is the remainder when that is legal, else the segment is scaled (a few %) to land on
- *      the close; a segment whose placed gaps break the band or the separation is redrawn.
+ * A clean straight segment still rasterises in steps. Graded by the 50 %-coverage edge, a
+ * segment of screen slope s holds one row for 1 / s device px, so at dpr 1 (the binding case:
+ * at dpr 2 a run is half as many CSS px) a non-flat segment passes only if s >= 1/8. At an
+ * EXTREMUM the two segments share their top (or bottom) row and the run is up to
+ * 1 / s_left + 1 / s_right. The 1b-b random walk (±3.1 % a day) put 13 of the 14 front segments
+ * in K0's frame under 1/8 (runs of 10–33 px) and one at 0.002 — a 450 px "flat" — once the deckle
+ * stopped hiding them (kitC3/seg-1440.txt). So the P0 series is drawn to a floor instead:
+ *
+ * At K0 a close-to-close segment's screen slope is ~1.05 x |du| on the front ring and ~1.17 x
+ * |du| on the back (du the move as a fraction of the series' range; the ratio holds at every
+ * artboard, and the 16:9 lens scales rise and run alike). The P0 series is built from LEGS, and
+ * its numbers are fractions of the range:
+ *   - every move is >= RIDGE_STEP.min (0.15): a run of <= 1 / (1.05 x 0.15) = 6.3 px anywhere a
+ *     segment continues the same way;
+ *   - a STEEP leg is one move of 0.45–0.68 (a pump or a crash day), a SLOW leg is 2–4 moves whose
+ *     two END moves are >= RIDGE_STEP.slowEnd (0.22), and two slow legs never meet, so every
+ *     extremum has a steep side: 1 / 0.45 + 1 / 0.22 = 6.8, a run of <= 6.5 px at the apex.
+ * horizon.test.ts grades the floor through the K0 camera at all four artboards x dolly 1 / 0.97
+ * (and the 16:9 lens at k 1.095 and 1.155): worst 6.64 px, against 1365 px for the 1b-b walk.
+ * As rendered and graded with the 50 %-coverage edge (kitC3/v3.js), the longest K0 run is 6 CSS px
+ * at dpr 1 and 4.2 at dpr 2 at every artboard. Under the hero dolly (x1.00 -> x0.97) the sub-pixel
+ * edge moves monotonically in every column except the few the dolly carries a peak or a valley
+ * across, or where the hero roll's outline meets the crest (kitC3/dolly3.js; the deckle build
+ * reversed in 103 front and 49 back columns of 1440 x 900).
+ *
+ * `IntroData.ridge` (the P1 easter egg) is drawn as it arrives: real daily closes are not built
+ * to this floor, and nothing here rewrites them.
  */
-export const RIDGE_DECKLE_M = 0.4;
-export const RIDGE_DECKLE_MIN_M = 0.38;
-export const RIDGE_DECKLE_STEP_M: readonly [number, number] = [0.35, 1.0];
-/** No two consecutive deckle gaps closer than this, in metres of arc (before the fit). */
-export const RIDGE_DECKLE_GAP_SEP_M = 0.1;
-/** The chance that a flank between a tip and a bite carries a shoulder on the close line. */
-export const RIDGE_DECKLE_SHOULDER = 0.8;
-/** Gap bands: tip ↔ shoulder (a narrow fibre) and every other neighbour pair (a broad bite). */
-export const RIDGE_DECKLE_NARROW_M: readonly [number, number] = [0.35, 0.6];
-export const RIDGE_DECKLE_WIDE_M: readonly [number, number] = [0.6, 1.0];
+export const RIDGE_STEP = {
+  min: 0.15,
+  slowEnd: 0.22,
+  slow: [0.15, 0.26] as const,
+  steep: [0.45, 0.68] as const,
+} as const;
 /**
  * How far below the plain each ring runs. K0 needs 2.7 m (the ray over the ground's far edge
  * at 402 m reaches the R 700 ring at y −2.7); a raised camera needs more —
@@ -162,33 +163,28 @@ export const RIDGE_SKIRT = 200;
 /**
  * The back ring reads the SAME series, rotated by this many closes. One station point reading
  * the same 120 closes twice silhouettes as one ridge with a ledge, and §1.5 asks for two.
- * 54, measured on K0's frame rather than taken as a round third: at the 1b-b shift of 40 the
- * front ridge's top edge met the sky in 0 columns of the K0 frame (the back ring stood above
- * it everywhere), so §1.8's new "ridgeFront vs the sky directly above it" row had no pixels to
- * grade. At 54 (with the front ring at RIDGE_FRONT_SHIFT 34) the front ring crests the back
- * at the left of the frame (CSS x 0 → 326 at 1440 × 900, where the silos leave it bare) and the
- * back ring rises behind it from there to the right edge, so both silhouettes meet the sky.
+ *
+ * Both shifts were re-picked for ERRATA 2026-12-03 21:27's series. The 1b-b pair (front 34,
+ * back 54) put the back ring above the front crest across the whole K0 frame: the front ridge
+ * met the sky in 0 columns, so §1.8's "ridgeFront vs the sky directly above it" row had no
+ * pixels. Every (front, back) pair, 14 280 of them, was projected through K0 at 1280 × 800,
+ * 1366 × 768, 1440 × 900 and 1920 × 1080, at dolly 1 and 0.97, with the 16:9 hero lens at
+ * k 1.095 and at ERRATA 21:16's 1.155 (kitC3/zz-shift). (54, 99) keeps the front crest above
+ * the back ring in >= 336 columns of every one of those frames, in two separate stretches, and
+ * never lets the two crests run within 3 px of each other for more than 9 px (a tangent pair
+ * reads as one ridge). Of the eleven pairs that cleared 300 columns, 12 px and 2–4 stretches,
+ * four were rendered at 1440 × 900 and graded as drawn; (54, 99) shows the most ridge (the 4a
+ * diff 18.49 % of the hero hole, against 14.52 / 15.68 / 14.64 %) and holds the K0 census at
+ * ink 20.73 / mid 18.34 / paper 60.93 %, sky over ridgeFront dL* 6.43, sky / ridgeBack 1.569.
  */
-export const RIDGE_BACK_SHIFT = 54;
+export const RIDGE_BACK_SHIFT = 99;
 /**
- * The front ring reads the series rotated by this many closes too. At 0 the K0 hole held a
- * close-to-close run on the front crest within ±1.5° of level for 141 CSS px (1920 × 1080,
- * dolly 0.97: closes 57→58 at 1.42°), and a run that long reads as a ruled line, not a ridge.
- * Every shift 0–119 was projected through K0 at 1280 × 800, 1366 × 768, 1440 × 900 and
- * 1920 × 1080, at dolly 1 and 0.97, with the printer's span taken out of each run; 24 shifts
- * leave no close-to-close run over 120 CSS px within ±1.5° of level, 18 of them no level run
- * at all. Among those 18, 34 was chosen on the rendered frame, not the model alone:
- *   - it is level-free as DRAWN: the de-deckled crest (median over 21 CSS px) never stays in
- *     a 3.14 px band (120 px × tan 1.5°) for 120 px at any of the four artboards at dpr 1
- *     (tightest 4.21 / 4.00 / 4.00 / 3.48 px at 1280 / 1366 / 1440 / 1920), where shift 0
- *     held such runs at all four and shift 87, clean in the model, held them as drawn;
- *   - it leaves the K0 hero-hole census where shift 0 had it (paper 57.75 vs 57.99 %, mid
- *     20.21 vs 19.96 % at 1920 dpr 1). The model's cleanest shift, 100, moved 1.35–1.46 points
- *     from mid to paper, away from §5.2's paper band, by standing the front ring over the back;
- *   - the front crest still stands above the back ring in >= 288 columns of every frame, so
- *     both silhouettes meet the sky and the "sky above ridgeFront" row keeps its pixels.
+ * The front ring reads the series rotated by this many closes too; see RIDGE_BACK_SHIFT for
+ * the search. The 1b-b reason for a front shift at all, a close-to-close run within ±1.5° of
+ * level long enough to read as a ruled line (141 CSS px at shift 0 on the 1b-b walk), cannot
+ * recur on the 21:27 series at any shift: every segment's screen slope is >= 0.15 (8.5°).
  */
-export const RIDGE_FRONT_SHIFT = 34;
+export const RIDGE_FRONT_SHIFT = 54;
 
 /**
  * §1.5's word is "ring SEGMENT", so the 120 columns span an ARC and not the whole circle.
@@ -240,7 +236,7 @@ export const SILO_TABLE: ReadonlyArray<readonly [number, number]> = [
 /**
  * The roll's two tones (§1.5's "flat two-tone shading", art direction 1b-b-r). The BODY is
  * `stub` #E6E1EC, the paper of every die-cut card in the world; the CAP faces +Z, away from
- * K0's low az −18° sun exactly as the printer's front does, so it takes a paper-family violet
+ * K0's low az −13° sun (ERRATA 21:26) exactly as the printer's front does, so it takes a paper-family violet
  * on the world ink's hue axis (CIELAB L* 78.0, C* 14, h 304°). §1.5's haze at the hero roll's
  * 422.6 m (0.375 toward `sky.hor`) draws them at L* 91.5 and 84.4: both in the paper family,
  * and the cap 4.8 L* off ridgeFront as drawn (79.6).
@@ -346,10 +342,10 @@ export const CLOUD_CURLS: ReadonlyArray<{ end: -1 | 1; deg: number }> = [
  * authored per shipped cloud (CLOUD_CURLS); any other outline takes them from a seeded stream
  * of its own, so the outline before the bend is unchanged either way.
  * It is a bend IN the strip's plane (a silhouette), not a 3D roll or twist, because the
- * brief's "sliver of the lit face" cannot be drawn at K0 by any 8–15° turn: K0's sun (az −18°,
- * el 10°) is behind the clouds (front face · sun = −0.937), and a face must turn >= 69.5° from
- * the strip's front, about any axis, before it is both lit and seen from K0's eye (a sphere
- * sweep of normals at 0.25° × 0.5°, for clouds 1 and 2). A 3D curl of 8–15° would draw in the
+ * brief's "sliver of the lit face" cannot be drawn at K0 by any 8–15° turn: K0's sun (az −13°
+ * since ERRATA 21:26, el 10°) is behind the clouds (front face · sun = −0.960), and a face must
+ * turn >= asin(0.960) = 73.7° from the strip's front before it is lit (at the 1b-b az −18° it
+ * was 69.5°, which a sphere sweep of normals at 0.25° × 0.5° confirmed for clouds 1 and 2). A 3D curl of 8–15° would draw in the
  * same explicit shade as the rest of the strip, i.e. change nothing; the in-plane bend at least
  * gives the torn end the lift of a curling receipt.
  */
@@ -414,23 +410,74 @@ const clamp01 = (x: number): number => (x < 0 ? 0 : x > 1 ? 1 : x);
 /**
  * `kit/horizon.ts`'s seeded fallback series — DESIGN §1.5's P0 ridge.
  *
- * 120 synthetic daily closes, NOT a recorded price history: a geometric random walk with a
- * mild upward drift, from one fixed seed, so the P0 ridge is identical in every still and in
- * every owner's gate. The live SOL-PERP series is the P1 easter egg and arrives as
- * `IntroData.ridge` (§5.8), which `createHorizon` prefers whenever it is non-empty.
+ * 120 synthetic daily closes, NOT a recorded price history, from one fixed seed, so the P0 ridge
+ * is identical in every still and in every owner's gate. The live SOL-PERP series is the P1
+ * easter egg and arrives as `IntroData.ridge` (§5.8), which `createHorizon` prefers whenever it
+ * is non-empty.
  *
- * Raw closes, oldest first, in the same shape §5.8 gives: `normaliseRidge` does the min-max.
+ * Drawn to RIDGE_STEP's slope floor (see there): alternating up and down LEGS, each either STEEP
+ * (one move of 0.45–0.68 of the range: a pump or a crash day) or SLOW (2–4 moves, the two end
+ * moves >= 0.22 and the inner ones 0.15–0.26), with no two slow legs adjacent, so every turn of
+ * the chart has a steep side. Each leg's far end is drawn first, inside the band and leaving the
+ * next leg its minimum room (a peak at >= 0.48, a trough at <= 0.52), then the moves are dealt
+ * from it; a slow leg longer than the room allows becomes a steep one. The unit series is then
+ * written as closes on a 128–196 scale, and `normaliseRidge` gives back exactly the unit series
+ * (both ends are reached), so the floor survives the min-max.
  */
 export const RIDGE_SEED: readonly number[] = (() => {
   const rnd = lcg(HORIZON_SEED);
-  const out: number[] = [];
-  let p = 118;
-  for (let i = 0; i < RIDGE_SAMPLES; i += 1) {
-    // ±3.1 % a day with a +0.22 % drift: a skyline with real runs in it rather than noise.
-    p *= 1 + 0.0022 + (rnd() - 0.5) * 0.062;
-    out.push(p);
+  const { min, slowEnd, slow, steep } = RIDGE_STEP;
+  /** A leg's far end leaves the next leg (the other way) at least this much room. */
+  const NEXT = 0.48;
+  const lowest = (n: number) => (n === 1 ? steep[0] : 2 * slowEnd + (n - 2) * min);
+  const highest = (n: number) => (n === 1 ? steep[1] : n * slow[1]);
+  const moves: number[] = [];
+  let u = 0.5;
+  let dir = rnd() < 0.5 ? 1 : -1;
+  let prevSlow = false;
+  while (moves.length < RIDGE_SAMPLES - 1) {
+    const room = dir > 0 ? 1 - u : u;
+    const need = dir > 0 ? NEXT - u : u - (1 - NEXT);
+    const fits = (n: number) => Math.max(lowest(n), need) <= Math.min(highest(n), room);
+    // A slow leg only after a steep one; 2–4 moves, whichever fit the room.
+    let n = 1;
+    if (!prevSlow && rnd() < 0.68) {
+      const ok = [2, 3, 4].filter(fits);
+      if (ok.length > 0) n = ok[Math.floor(rnd() * ok.length)];
+    }
+    const lo = Math.max(lowest(n), need);
+    const hi = Math.min(highest(n), room);
+    const size = lo + (hi - lo) * rnd();
+    const leg: number[] = [];
+    if (n === 1) leg.push(size);
+    else {
+      for (let k = 0; k < n; k += 1) leg.push(k === 0 || k === n - 1 ? slowEnd : min);
+      let rest = size - lowest(n);
+      for (let pass = 0; pass < 3 * n && rest > 1e-12; pass += 1) {
+        const k = Math.floor(rnd() * n);
+        const add = Math.min(rest, slow[1] - leg[k]) * (0.35 + 0.65 * rnd());
+        leg[k] += add;
+        rest -= add;
+      }
+      for (let k = 0; k < n && rest > 1e-12; k += 1) {
+        const add = Math.min(rest, slow[1] - leg[k]);
+        leg[k] += add;
+        rest -= add;
+      }
+    }
+    for (const m of leg) {
+      if (moves.length >= RIDGE_SAMPLES - 1) break;
+      moves.push(dir * m);
+      u += dir * m;
+    }
+    prevSlow = n > 1;
+    dir = -dir;
   }
-  return out;
+  const unit = [0.5];
+  for (const m of moves) unit.push(unit[unit.length - 1] + m);
+  const lo = Math.min(...unit);
+  const hi = Math.max(...unit);
+  return unit.map((v) => 128 + 68 * ((v - lo) / (hi - lo)));
 })();
 
 /**
@@ -559,119 +606,31 @@ export function closeTheta(i: number, n: number = RIDGE_SAMPLES): number {
 }
 
 export interface RidgeEdge {
-  /** Arc angle of every edge vertex, ascending. */
+  /** Arc angle of every edge vertex, ascending: one vertex per close. */
   theta: number[];
   /** Height of every edge vertex, metres. */
   y: number[];
-  /** The straight line through the closes at that vertex, before the deckle. */
+  /** The straight line through the closes at that vertex — equal to `y`: there is no deckle. */
   line: number[];
-  /** Index into theta/y of close i, for i in 0..n-1. */
+  /** Index into theta/y of close i, for i in 0..n-1 (the identity). */
   closeAt: number[];
 }
 
 /**
  * ONE ridge's top edge: PIECEWISE-LINEAR through its closes — the series as a LINE chart
- * (ERRATA 2026-12-03 18:18), never a step — plus a torn-paper deckle between them.
+ * (ERRATA 2026-12-03 18:18) and nothing else (21:27 drops the deckle). One vertex per close, at
+ * the close's own arc angle and height; between two closes the ring is one flat quad, so the
+ * edge there is the straight chord joining them, which projects to a straight segment.
  *
- * Each close sits exactly on its own vertex (level 0), so the polyline provably passes through
- * all 120 closes; between two closes the vertices lie on the straight segment joining them,
- * each a TIP (+), a BITE (−) or a SHOULDER on the line (0), |offset| in [RIDGE_DECKLE_MIN_M
- * 0.38, RIDGE_DECKLE_M 0.40] m for tips and bites, tips and bites alternating, one vertex every
- * 0.35–1.0 m of arc. See RIDGE_DECKLE_M for why each of those numbers.
- *
- * PURE in (R, heights, seed): the same arguments give the same edge, so a test can check it
- * with no renderer.
+ * PURE in (R, heights): R does not move a vertex (the ring places them) and is kept so a caller
+ * reads which ring an edge belongs to.
  */
-export function ridgeEdge(R: number, heights: readonly number[], seed: number): RidgeEdge {
+export function ridgeEdge(R: number, heights: readonly number[]): RidgeEdge {
+  void R;
   const n = heights.length;
-  const rnd = lcg(seed);
   const theta: number[] = [];
-  const y: number[] = [];
-  const line: number[] = [];
-  const closeAt: number[] = [];
-  // `ext` is the sign of the NEXT extreme; it flips on every tip or bite, never on a shoulder
-  // or a close, so extremes alternate across the whole ring, closes included.
-  let ext = rnd() < 0.5 ? -1 : 1;
-  // A gap drawn from `band` minus the open interval (gp − sep, gp + sep). Total, so it can
-  // never spin: when the band has no room left, the end farthest from `gp` is returned and
-  // the segment's validity check below rejects it.
-  const pick = (band: readonly [number, number], gp: number, sep: number): number => {
-    const [lo, hi] = band;
-    if (gp < 0) return lo + rnd() * (hi - lo);
-    const la = Math.max(0, Math.min(hi, gp - sep) - lo);
-    const bLo = Math.max(lo, gp + sep);
-    const lb = Math.max(0, hi - bLo);
-    if (la + lb <= 0) return Math.abs(lo - gp) > Math.abs(hi - gp) ? lo : hi;
-    const t = rnd() * (la + lb);
-    return t < la ? lo + t : bLo + (t - la);
-  };
-  // A vertex is an extreme (level ±1) or a shoulder (level 0); a close is a shoulder too.
-  const bandOf = (a: number, b: number) =>
-    ((a === 1 && b === 0) || (a === 0 && b === 1) ? RIDGE_DECKLE_NARROW_M : RIDGE_DECKLE_WIDE_M);
-  const sepDraw = RIDGE_DECKLE_GAP_SEP_M * 1.06;   // headroom for the ±4 % fit
-  const eps = 1e-9;
-  let lastG = -1;                                // the previous segment's final gap, as placed
-  for (let i = 0; i < n; i += 1) {
-    const a0 = closeTheta(i, n);
-    closeAt.push(theta.length);
-    theta.push(a0); y.push(heights[i]); line.push(heights[i]);
-    if (i === n - 1) break;
-    const dA = closeTheta(i + 1, n) - a0;
-    const segM = R * dA;                       // metres of arc between the two closes
-    let levels: number[] = [];
-    let placed: number[] = [];
-    // Draw the segment; redraw it (same stream, so still pure) until every PLACED gap is in
-    // [STEP_M] and differs from its neighbour by >= GAP_SEP_M, across the close included.
-    for (let attempt = 0; ; attempt += 1) {
-      const extIn = ext;
-      levels = [];
-      const gaps: number[] = [];
-      let prev = 0;                            // the close is a shoulder
-      let sum = 0;
-      let gp = lastG;
-      for (;;) {
-        const next = prev === 0 || rnd() >= RIDGE_DECKLE_SHOULDER ? ext : 0;
-        const g = pick(bandOf(prev, next), gp, sepDraw);
-        if (sum + g + RIDGE_DECKLE_STEP_M[0] > segM) break;
-        sum += g; gaps.push(g); levels.push(next); gp = g;
-        if (next !== 0) ext = -ext;
-        prev = next;
-      }
-      // The vertex before the next close must be an extreme (the close is a shoulder): a
-      // trailing shoulder becomes the next extreme, which keeps tips and bites alternating.
-      if (levels.length > 0 && levels[levels.length - 1] === 0) { levels[levels.length - 1] = ext; ext = -ext; }
-      // The last gap, to the close: the remainder itself when it is a legal gap (then no fit
-      // at all), otherwise a fresh draw and the rest scaled to land on the close exactly.
-      const band = bandOf(levels.length > 0 ? levels[levels.length - 1] : 0, 0);
-      const rem = segM - sum;
-      const gLast = rem >= band[0] && rem <= band[1] && (gp < 0 || Math.abs(rem - gp) >= sepDraw)
-        ? rem : pick(band, gp, sepDraw);
-      const fit = sum > 0 ? (segM - gLast) / sum : 1;
-      placed = gaps.map((g) => g * fit).concat([gLast]);
-      let ok = true;
-      for (let v = 0; v < placed.length && ok; v += 1) {
-        const g = placed[v];
-        const before = v === 0 ? lastG : placed[v - 1];
-        if (g < RIDGE_DECKLE_STEP_M[0] - eps || g > RIDGE_DECKLE_STEP_M[1] + eps) ok = false;
-        if (before >= 0 && Math.abs(g - before) < RIDGE_DECKLE_GAP_SEP_M - eps) ok = false;
-      }
-      if (ok || attempt >= 63) break;
-      ext = extIn;
-    }
-    lastG = placed[placed.length - 1];
-    let s = 0;
-    for (let v = 0; v < levels.length; v += 1) {
-      s += placed[v];
-      const u = s / segM;
-      const l = heights[i] + (heights[i + 1] - heights[i]) * u;
-      const r = rnd();
-      const mag = RIDGE_DECKLE_MIN_M + r * (RIDGE_DECKLE_M - RIDGE_DECKLE_MIN_M);
-      theta.push(a0 + u * dA);
-      line.push(l);
-      y.push(l + levels[v] * mag);
-    }
-  }
-  return { theta, y, line, closeAt };
+  for (let i = 0; i < n; i += 1) theta.push(closeTheta(i, n));
+  return { theta, y: [...heights], line: [...heights], closeAt: theta.map((_, i) => i) };
 }
 
 /**
@@ -991,7 +950,7 @@ export const createHorizon = ((m: Mats, ridge: number[] | null, seed: number): K
 
   // --- the two ridges -----------------------------------------------------
   // Both rings take the SAME series on their own height bands, each rotated by its own
-  // shift: see RIDGE_FRONT_SHIFT and RIDGE_BACK_SHIFT for why 34 and 54.
+  // shift: see RIDGE_BACK_SHIFT for why 54 and 99.
   const frontH = unit.map((_, i) => {
     const u = unit[(i + RIDGE_FRONT_SHIFT) % RIDGE_SAMPLES];
     return RIDGE.front.lo + (RIDGE.front.hi - RIDGE.front.lo) * u;
@@ -1001,8 +960,8 @@ export const createHorizon = ((m: Mats, ridge: number[] | null, seed: number): K
     return RIDGE.back.lo + (RIDGE.back.hi - RIDGE.back.lo) * u;
   });
   const edges: Record<RidgeId, RidgeEdge> = {
-    front: ridgeEdge(RIDGE.front.R, frontH, HORIZON_SEED ^ 0x0f),
-    back: ridgeEdge(RIDGE.back.R, backH, HORIZON_SEED ^ 0xb0),
+    front: ridgeEdge(RIDGE.front.R, frontH),
+    back: ridgeEdge(RIDGE.back.R, backH),
   };
 
   const ridgeMeshes: THREE.Mesh[] = [];

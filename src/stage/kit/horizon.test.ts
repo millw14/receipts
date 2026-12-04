@@ -9,9 +9,8 @@ import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import {
   CLOUD, CLOUD_CURL, CLOUD_CURLS, CLOUD_DRIFT, CLOUD_SHADE, CLOUD_TABLE, CLOUD_TEAR, CLOUD_WRAP, DAY_T0, DAY_T1, HORIZON_SEED, RIDGE,
-  RIDGE_BACK_SHIFT, RIDGE_DECKLE_GAP_SEP_M, RIDGE_DECKLE_M, RIDGE_DECKLE_MIN_M, RIDGE_DECKLE_STEP_M,
-  RIDGE_FRONT_SHIFT, RIDGE_HAZE_STRENGTH, RIDGE_HAZE_TARGET,
-  RIDGE_SAMPLES, RIDGE_SEED, SPINDLE, SPINDLE_TABLE, SPINDLE_TIP,
+  RIDGE_BACK_SHIFT, RIDGE_FRONT_SHIFT, RIDGE_HAZE_STRENGTH, RIDGE_HAZE_TARGET,
+  RIDGE_SAMPLES, RIDGE_SEED, RIDGE_STEP, SPINDLE, SPINDLE_TABLE, SPINDLE_TIP,
   closeTheta, cloudCurl, cloudOutline, cloudWrapT, cloudX, curlOutline, hazedRidgeColor, normaliseRidge, ridgeContrast,
   ridgeEdge, ridgeHaze, ridgeHazeLaw,
 } from './horizon';
@@ -20,7 +19,8 @@ import {
   CLEARANCE_MIN, IMPRINT_DROPOUT, OUTCOME_INKS, ROAD_COUNT, ROAD_W, TEAR_DEPTH, TEAR_TEETH,
   roadClearance, roadOutline2D, roadRows, roadToWorld, speckleAlpha,
 } from './oldRoads';
-import { FILM_GAUGE, KEYS, upOf } from '../camera/keys';
+import { FILM_GAUGE, KEYS, aspectLens, upOf } from '../camera/keys';
+import { lcg } from '../textures/worley';
 import {
   CROWD_PAIR, CROWD_PAIR_GAP_M, CROWD_YAW_JITTER_DEG, CROWD_Z, CROWD_Z_JITTER, DOLL_A, DOLL_B,
   createCrowd, crowdRows, dollOutline, dollTriangles,
@@ -153,94 +153,149 @@ function lab(hex: string): { L: number; C: number; h: number } {
   return { L, C: Math.hypot(a, b), h: ((Math.atan2(b, a) * 180) / Math.PI + 360) % 360 };
 }
 
-describe('horizon: the ridge edge is a LINE chart with a torn deckle (ERRATA 18:18)', () => {
+/**
+ * The 1b-b P0 series (a geometric random walk, ±3.1 % a day with a +0.22 % drift, from the same
+ * seed), kept HERE as the positive control for the slope floor that replaced it.
+ */
+const WALK_1BB: readonly number[] = (() => {
+  const rnd = lcg(HORIZON_SEED);
+  const out: number[] = [];
+  let p = 118;
+  for (let i = 0; i < RIDGE_SAMPLES; i += 1) {
+    p *= 1 + 0.0022 + (rnd() - 0.5) * 0.062;
+    out.push(p);
+  }
+  return out;
+})();
+
+const ARTBOARDS: Array<[number, number]> = [[1280, 800], [1366, 768], [1440, 900], [1920, 1080]];
+
+/**
+ * K0 at an artboard, dollied toward its look point, through the production aspect lens (the
+ * 16:9 zoom also at ERRATA 21:16's k 1.155 when `k` is given).
+ */
+function k0Cam(w: number, h: number, dolly: number, k?: number): THREE.PerspectiveCamera {
+  const key = KEYS.K0;
+  const cam = new THREE.PerspectiveCamera(50, w / h, 1, 5000);
+  cam.filmGauge = FILM_GAUGE;
+  cam.setFocalLength(key.f);
+  const look = new THREE.Vector3(...key.look);
+  cam.position.copy(new THREE.Vector3(...key.pos).sub(look).multiplyScalar(dolly).add(look));
+  cam.lookAt(look);
+  cam.updateMatrixWorld(true);
+  const lens = aspectLens('K0', w, h);
+  cam.zoom = k !== undefined && lens.zoom !== 1 ? 1 / k : lens.zoom;
+  if (lens.shiftY !== 0) cam.setViewOffset(cam.aspect, 1, 0, lens.shiftY, cam.aspect, 1);
+  cam.updateProjectionMatrix();
+  return cam;
+}
+
+/** Every K0 frame the slope floor is graded in: 4 artboards × dolly 1 / 0.97 (× k 1.155 at 16:9). */
+function k0Frames(): Array<{ w: number; h: number; cam: THREE.PerspectiveCamera }> {
+  const out: Array<{ w: number; h: number; cam: THREE.PerspectiveCamera }> = [];
+  for (const [w, h] of ARTBOARDS) for (const d of [1, 0.97]) {
+    out.push({ w, h, cam: k0Cam(w, h, d) });
+    if (aspectLens('K0', w, h).zoom !== 1) out.push({ w, h, cam: k0Cam(w, h, d, 1.155) });
+  }
+  return out;
+}
+
+/** A ring's closes in CSS px through `cam` (dpr 1: one CSS px is one device px), with view depth. */
+function ringOnScreen(cam: THREE.PerspectiveCamera, w: number, h: number, R: number, ys: readonly number[]): number[][] {
+  return ys.map((y, i) => {
+    const t = closeTheta(i);
+    const v = new THREE.Vector3(R * Math.sin(t), y, R * Math.cos(t));
+    const depth = -v.clone().applyMatrix4(cam.matrixWorldInverse).z;
+    v.project(cam);
+    return [((v.x + 1) / 2) * w, ((1 - v.y) / 2) * h, depth];
+  });
+}
+
+/**
+ * The longest run, in CSS px at dpr 1, that a 50 %-coverage edge can hold on one pixel row along
+ * this polyline inside [0, w]: 1 / slope on a segment that continues the same way, and
+ * 1 / s_left + 1 / s_right at an extremum, where both segments share their top (or bottom) row.
+ * A REAL flat close (two equal consecutive closes) is excluded, as ERRATA 21:27 says.
+ */
+function longestRun(P: readonly number[][], w: number): number {
+  const inFrame = (a: number[], b: number[]) => a[2] > 0 && b[2] > 0
+    && Math.min(w, Math.max(a[0], b[0])) > Math.max(0, Math.min(a[0], b[0]));
+  const run = (a: number[], b: number[]) => Math.abs(b[0] - a[0]) / Math.abs(b[1] - a[1]);
+  let worst = 0;
+  for (let i = 0; i < P.length - 1; i += 1) {
+    const a = P[i]; const b = P[i + 1];
+    if (!inFrame(a, b) || a[1] === b[1]) continue;
+    worst = Math.max(worst, run(a, b));
+    if (i + 2 < P.length) {
+      const c = P[i + 2];
+      const turns = Math.sign(b[1] - a[1]) === -Math.sign(c[1] - b[1]) && c[1] !== b[1];
+      if (turns && inFrame(b, c)) worst = Math.max(worst, run(a, b) + run(b, c));
+    }
+  }
+  return worst;
+}
+
+/** The worst `longestRun` over both rings and every K0 frame, for a series read at the shipped shifts. */
+function worstRidgeRun(series: readonly number[]): number {
+  const unit = normaliseRidge(series);
+  const ring = (id: 'front' | 'back', shift: number) =>
+    unit.map((_, i) => RIDGE[id].lo + (RIDGE[id].hi - RIDGE[id].lo) * unit[(i + shift) % RIDGE_SAMPLES]);
+  let worst = 0;
+  for (const { w, h, cam } of k0Frames()) {
+    worst = Math.max(worst, longestRun(ringOnScreen(cam, w, h, RIDGE.front.R, ring('front', RIDGE_FRONT_SHIFT)), w));
+    worst = Math.max(worst, longestRun(ringOnScreen(cam, w, h, RIDGE.back.R, ring('back', RIDGE_BACK_SHIFT)), w));
+  }
+  return worst;
+}
+
+describe('horizon: the ridge edge is the LINE chart and nothing else (ERRATA 21:27)', () => {
   const unit = normaliseRidge(RIDGE_SEED);
   const heights = unit.map((u) => RIDGE.front.lo + (RIDGE.front.hi - RIDGE.front.lo) * u);
-  const edge = ridgeEdge(RIDGE.front.R, heights, HORIZON_SEED ^ 0x0f);
+  const edge = ridgeEdge(RIDGE.front.R, heights);
 
-  it('passes EXACTLY through all 120 closes, at their own arc angles', () => {
-    expect(edge.closeAt).toHaveLength(RIDGE_SAMPLES);
+  it('is one vertex per close, at the close\'s own arc angle, ON the line: no deckle', () => {
+    expect(edge.theta).toHaveLength(RIDGE_SAMPLES);
+    expect(edge.y).toHaveLength(RIDGE_SAMPLES);
     for (let i = 0; i < RIDGE_SAMPLES; i += 1) {
-      expect(edge.y[edge.closeAt[i]]).toBe(heights[i]);
-      expect(edge.theta[edge.closeAt[i]]).toBe(closeTheta(i));
+      expect(edge.closeAt[i]).toBe(i);
+      expect(edge.theta[i]).toBe(closeTheta(i));
+      expect(edge.y[i]).toBe(heights[i]);
+      expect(edge.line[i]).toBe(heights[i]);
     }
   });
 
-  it('is piecewise-LINEAR between closes, not a step', () => {
-    for (let i = 0; i < RIDGE_SAMPLES - 1; i += 1) {
-      const j0 = edge.closeAt[i];
-      const j1 = edge.closeAt[i + 1];
-      for (let j = j0 + 1; j < j1; j += 1) {
-        const u = (edge.theta[j] - edge.theta[j0]) / (edge.theta[j1] - edge.theta[j0]);
-        expect(edge.line[j]).toBeCloseTo(heights[i] + (heights[i + 1] - heights[i]) * u, 9);
-      }
+  it('builds the P0 series to the slope floor: every move >= RIDGE_STEP.min, every turn has a steep side', () => {
+    const moves = unit.slice(1).map((u, i) => u - unit[i]);
+    for (const m of moves) expect(Math.abs(m)).toBeGreaterThanOrEqual(RIDGE_STEP.min - 1e-12);
+    let turns = 0;
+    for (let i = 1; i < moves.length; i += 1) {
+      if (Math.sign(moves[i]) !== -Math.sign(moves[i - 1])) continue;
+      turns += 1;
+      const apex = 1 / Math.abs(moves[i - 1]) + 1 / Math.abs(moves[i]);
+      expect(apex).toBeLessThanOrEqual(1 / RIDGE_STEP.steep[0] + 1 / RIDGE_STEP.slowEnd + 1e-9);
     }
+    expect(turns).toBeGreaterThan(20);       // a skyline, not a ramp
   });
 
-  it('tips and bites sit 0.38–0.40 m off the line, shoulders ON it, theta ascending', () => {
-    expect(RIDGE_DECKLE_M).toBeLessThanOrEqual(0.4);
-    expect(RIDGE_DECKLE_MIN_M).toBeGreaterThanOrEqual(0.37);
-    const closes = new Set(edge.closeAt);
-    let extremes = 0;
-    let shoulders = 0;
-    for (let j = 0; j < edge.y.length; j += 1) {
-      if (j > 0) expect(edge.theta[j]).toBeGreaterThan(edge.theta[j - 1]);
-      if (closes.has(j)) continue;
-      const off = Math.abs(edge.y[j] - edge.line[j]);
-      if (off < 1e-12) { shoulders += 1; continue; }
-      expect(off).toBeGreaterThanOrEqual(RIDGE_DECKLE_MIN_M - 1e-12);
-      expect(off).toBeLessThanOrEqual(RIDGE_DECKLE_M + 1e-12);
-      extremes += 1;
-    }
-    expect(extremes).toBeGreaterThan(1000);
-    expect(shoulders).toBeGreaterThan(500);
+  it('holds every in-frame segment and apex to <= 8 CSS px a row at dpr 1, both rings, every K0 frame', () => {
+    expect(k0Frames()).toHaveLength(12);
+    expect(worstRidgeRun(RIDGE_SEED)).toBeLessThanOrEqual(8);
   });
 
-  it('turns only through a FULL swing: extremes alternate, every swing >= 2·MIN', () => {
-    const ext = edge.y.map((v, j) => v - edge.line[j]).filter((o) => Math.abs(o) > 1e-12);
-    for (let k = 1; k < ext.length; k += 1) {
-      expect(Math.sign(ext[k])).toBe(-Math.sign(ext[k - 1]));
-      expect(Math.abs(ext[k] - ext[k - 1])).toBeGreaterThanOrEqual(2 * RIDGE_DECKLE_MIN_M - 1e-12);
-    }
+  it('POSITIVE CONTROL: the 1b-b random walk, drawn without its deckle, fails the same 8 px rule', () => {
+    expect(worstRidgeRun(WALK_1BB)).toBeGreaterThan(8);
   });
 
-  it('spaces vertices over the full 0.35–1.0 m band, no two consecutive gaps within 0.1 m', () => {
-    for (const id of ['front', 'back'] as const) {
-      const h = unit.map((u) => RIDGE[id].lo + (RIDGE[id].hi - RIDGE[id].lo) * u);
-      const e = ridgeEdge(RIDGE[id].R, h, HORIZON_SEED ^ (id === 'front' ? 0x0f : 0xb0));
-      const gaps = e.theta.slice(1).map((t, j) => RIDGE[id].R * (t - e.theta[j]));
-      expect(Math.min(...gaps)).toBeGreaterThanOrEqual(RIDGE_DECKLE_STEP_M[0] - 1e-9);
-      expect(Math.max(...gaps)).toBeLessThanOrEqual(RIDGE_DECKLE_STEP_M[1] + 1e-9);
-      // The band is USED, not merely respected: both ends are reached within 2 cm.
-      expect(Math.min(...gaps)).toBeLessThan(RIDGE_DECKLE_STEP_M[0] + 0.02);
-      expect(Math.max(...gaps)).toBeGreaterThan(RIDGE_DECKLE_STEP_M[1] - 0.02);
-      for (let j = 1; j < gaps.length; j += 1) {
-        expect(Math.abs(gaps[j] - gaps[j - 1])).toBeGreaterThanOrEqual(RIDGE_DECKLE_GAP_SEP_M - 1e-9);
-      }
-    }
+  it('POSITIVE CONTROL: the apex rule catches a zigzag whose every segment alone passes', () => {
+    const zig = Array.from({ length: 20 }, (_, i) => [6 * i, i % 2 === 0 ? 100 : 101, 1]);
+    const lone = zig.slice(0, 2);
+    expect(longestRun(lone, 1000)).toBeLessThanOrEqual(8);
+    expect(longestRun(zig, 1000)).toBeGreaterThan(8);
   });
 
-  it('a tear removes paper: well over half of the edge\'s length lies under the line', () => {
-    let below = 0;
-    let all = 0;
-    for (let j = 1; j < edge.y.length; j += 1) {
-      const g = edge.theta[j] - edge.theta[j - 1];
-      const m = (edge.y[j] - edge.line[j] + edge.y[j - 1] - edge.line[j - 1]) / 2;
-      all += g;
-      if (m < -1e-12) below += g; else if (Math.abs(m) <= 1e-12) below += g / 2;
-    }
-    expect(below / all).toBeGreaterThan(0.58);
-  });
-
-  it('POSITIVE CONTROL: a constant-pitch zigzag fails the gap-separation row', () => {
-    const gaps = new Array<number>(50).fill(0.6);
-    const bad = gaps.slice(1).some((g, j) => Math.abs(g - gaps[j]) < RIDGE_DECKLE_GAP_SEP_M);
-    expect(bad).toBe(true);
-  });
-
-  it('is deterministic in its seed and differs across seeds', () => {
-    expect(ridgeEdge(700, heights, 7)).toEqual(ridgeEdge(700, heights, 7));
-    expect(ridgeEdge(700, heights, 7).y).not.toEqual(ridgeEdge(700, heights, 8).y);
+  it('POSITIVE CONTROL: a REAL flat close is excluded, a near-flat one is not', () => {
+    expect(longestRun([[0, 100, 1], [400, 100, 1]], 1000)).toBe(0);
+    expect(longestRun([[0, 100, 1], [400, 101, 1]], 1000)).toBe(400);
   });
 });
 
@@ -258,8 +313,8 @@ describe('horizon: the front ring shift (art direction POLISH "RIDGE_FRONT_SHIFT
     cam.updateProjectionMatrix();
     return cam;
   };
-  const ringH = (band: { lo: number; hi: number }, shift: number): number[] => {
-    const unit = normaliseRidge(RIDGE_SEED);
+  const ringH = (band: { lo: number; hi: number }, shift: number, series: readonly number[] = RIDGE_SEED): number[] => {
+    const unit = normaliseRidge(series);
     return unit.map((_, i) => band.lo + (band.hi - band.lo) * unit[(i + shift) % RIDGE_SAMPLES]);
   };
   const screen = (cam: THREE.PerspectiveCamera, w: number, h: number, R: number, ys: number[]): number[][] =>
@@ -277,11 +332,11 @@ describe('horizon: the front ring shift (art direction POLISH "RIDGE_FRONT_SHIFT
     return [Math.min(...xs), Math.max(...xs)];
   };
   /** Longest in-frame close-to-close front segment within ±1.5° of level, printer span removed. */
-  const longestLevel = (shift: number): number => {
+  const longestLevel = (shift: number, series: readonly number[] = RIDGE_SEED): number => {
     let worst = 0;
     for (const [w, h] of ARTS) for (const d of [1, 0.97]) {
       const cam = k0(w, h, d);
-      const P = screen(cam, w, h, RIDGE.front.R, ringH(RIDGE.front, shift));
+      const P = screen(cam, w, h, RIDGE.front.R, ringH(RIDGE.front, shift, series));
       const [p0, p1] = printerSpan(cam, w);
       for (let i = 0; i < RIDGE_SAMPLES - 1; i += 1) {
         const a = P[i]; const b = P[i + 1];
@@ -323,8 +378,8 @@ describe('horizon: the front ring shift (art direction POLISH "RIDGE_FRONT_SHIFT
     expect(longestLevel(RIDGE_FRONT_SHIFT)).toBeLessThanOrEqual(120);
   });
 
-  it('POSITIVE CONTROL: the unshifted front ring held a 141 px level run', () => {
-    expect(longestLevel(0)).toBeGreaterThan(140);
+  it('POSITIVE CONTROL: the 1b-b walk\'s unshifted front ring held a 141 px level run', () => {
+    expect(longestLevel(0, WALK_1BB)).toBeGreaterThan(140);
   });
 
   it('keeps the front crest above the back ring in >= 280 columns of every K0 frame', () => {

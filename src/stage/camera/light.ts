@@ -20,7 +20,14 @@ import { cubicBezier } from '../timeline/ladder';
 /** DESIGN §1.6's segment. */
 export const DRIFT_T0 = 2.4;
 export const DRIFT_T1 = 34.0;
-export const AZ_0 = -18.0;
+/**
+ * −13, not §1.6's −18: ERRATA 2026-12-03 21:26 lets the azimuth move within ±5° to place the sun
+ * disc, and at −18 the disc was cut by K0's left frame edge at 1280, 1366 and 1440 wide (centre
+ * CSS x 45 of 1440). At −13 it sits wholly inside the frame at all four desktop artboards (left
+ * margin 230–399 CSS px). Changed by kitC3 as the one declared constant; the drift still ends at
+ * AZ_1, and the loader sweep's end (DESIGN §1.6 "az +6° → −18°") must follow it.
+ */
+export const AZ_0 = -13.0;
 export const AZ_1 = -137.0;
 export const ELEV_0 = 10.0;
 export const ELEV_1 = 37.0;
