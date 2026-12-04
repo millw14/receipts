@@ -7,13 +7,15 @@
  * in the shipped InkPaper fragment. `environment: node`: `createPrintBlocksKit` draws on a
  * canvas and is graded in page (`layout()`, the census and the cap-height probe).
  */
+import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { splitDotoNum } from '@/design/DotoNum';
 import { INKPAPER_FRAG } from '../materials/inkpaper.glsl';
+import { createMats } from '../materials/InkPaperMaterial';
 import {
-  ATLAS_COLUMNS, ATLAS_GUTTER, ATLAS_MAX_PX, ATLAS_W, PRINT_INK_NEEDLES, PRINT_W, SPANS,
-  TICK_COUNT, atlasItems, fitLine, fitShared, lineAt, packAtlas, patchPrintInk, rowExtent,
-  rowSpecs, type GateState, type LineSpec, type Measure,
+  ATLAS_COLUMNS, ATLAS_GUTTER, ATLAS_MAX_PX, ATLAS_W, PERF, PRINT_INK_NEEDLES, PRINT_W, SPANS,
+  TICK_COUNT, atlasItems, fitLine, fitShared, lineAt, liveDecal, packAtlas, patchPrintInk,
+  rowExtent, rowSpecs, type GateState, type LineSpec, type Measure,
 } from './printBlocks';
 import { FLAT_Z0, FLAT_Z1, TAPE_HALF } from './tape';
 
@@ -169,5 +171,63 @@ describe('the ink selectors — patched into the shipped InkPaper fragment', () 
   it('POSITIVE CONTROL: a fragment whose needle moved is refused, not half-patched', () => {
     expect(patchPrintInk(INKPAPER_FRAG.replace(PRINT_INK_NEEDLES.cov, 'inkCov = a;'))).toBeNull();
     expect(patchPrintInk(INKPAPER_FRAG + PRINT_INK_NEEDLES.cov)).toBeNull();
+  });
+});
+
+
+describe('printBlocks: the printed perforation (ERRATA 04:41), sized to resolve at the K6 aerial', () => {
+  /**
+   * The K6 aerial's scale on the tape at 1440 × 900, CSS px per metre: kitA4v's `__vis` boxes
+   * put a 7.2 m line at 69 px (483 → 552), and kitA4's polish projected 1.62 px for the 0.17 m
+   * stroke at 13230 (9.5 px/m), projected in page. This pins the world sizes to that scale.
+   */
+  const K6_PX_PER_M = 69 / 7.2;
+
+  it('reaches the art pass\'s floor at K6: stroke ≥ 1.5 CSS px, rings ≥ 3 CSS px across', () => {
+    expect(PERF.stroke * K6_PX_PER_M).toBeGreaterThanOrEqual(1.5);
+    expect(PERF.ringD * K6_PX_PER_M).toBeGreaterThanOrEqual(3);
+    // POSITIVE CONTROL: the kitA4 builder's rule (0.022 m dashes, 0.07 m rings) fails the same floor.
+    expect(0.022 * K6_PX_PER_M).toBeLessThan(1.5);
+    expect(0.07 * K6_PX_PER_M).toBeLessThan(3);
+  });
+
+  it('fills the column with nine whole rings and eight dashes, each dash clear of its rings', () => {
+    expect(PERF.x0 - PERF.ringD / 2).toBeCloseTo(0, 9);
+    expect(PERF.x0 + PERF.periods * PERF.pitch + PERF.ringD / 2).toBeCloseTo(PRINT_W, 9);
+    expect(PERF.gap).toBeGreaterThan(PERF.ringD);
+    expect(PERF.pitch - PERF.gap).toBeGreaterThan(2 * PERF.stroke);
+    expect(PERF.ringD).toBeLessThan(PERF.row);
+  });
+
+  it('puts each perforation row in a gap between blocks, overlapping no other road row', () => {
+    const rows = rowSpecs().filter((r) => r.face === 'road');
+    const perfs = rows.filter((r) => r.block === 'perf');
+    expect(perfs).toHaveLength(4);
+    for (const p of perfs) {
+      expect(p.a1 - p.a0).toBeCloseTo(PERF.row, 9);
+      for (const r of rows) {
+        if (r === p) continue;
+        const overlap = Math.min(p.a1, r.a1) - Math.max(p.a0, r.a0);
+        expect(overlap, `${p.id} vs ${r.id}`).toBeLessThanOrEqual(0);
+      }
+    }
+  });
+});
+
+describe('printBlocks: liveDecal — the material samples the texture its owner redraws', () => {
+  it('re-points uDecalMap at the caller\'s texture; POSITIVE CONTROL: without it the material holds a copy', () => {
+    const tex = new THREE.Texture();
+    tex.name = 'probe';
+    const mat = createMats().make({ lit: 0xffffff, decal: { map: tex, printFront: { value: 1 }, s0: 0, s1: 1 } });
+    const before = mat.uniforms.uDecalMap.value as THREE.Texture;
+    expect(before).not.toBe(tex);
+    const v = before.version;
+    tex.needsUpdate = true;
+    expect(before.version).toBe(v);
+    liveDecal(mat, tex);
+    expect(mat.uniforms.uDecalMap.value).toBe(tex);
+    liveDecal(mat, tex);
+    expect(mat.uniforms.uDecalMap.value).toBe(tex);
+    mat.dispose();
   });
 });

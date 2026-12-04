@@ -239,6 +239,27 @@ export function applyInkSelectors(
   return u;
 }
 
+/**
+ * Re-point a decal material at the caller's OWN texture, so a canvas redraw reaches the GPU.
+ *
+ * `createInkPaperMaterial` builds its uniforms with `THREE.UniformsUtils.merge`, which CLONES
+ * every texture value: the material samples a copy of `decal.map`, and `map.needsUpdate = true`
+ * bumps the original's version, not the copy's. The copy is uploaded once, at its first draw,
+ * and never again — so every redraw after the first frame was invisible: the pad's handwriting
+ * (revealed T 9.4 → 11.4, after the desk's first frame) never appeared on the page, and a live
+ * `setData` never reached the tape. Seen by kitA4's polish on the kitA world: the pad's canvas
+ * held all three handwritten lines while the rendered pad showed only the rules drawn at build.
+ * Filed to `mat` (the clone is in InkPaperMaterial); this is the owner-side fix, idempotent.
+ */
+export function liveDecal(mat: THREE.ShaderMaterial, tex: THREE.Texture): void {
+  const u = mat.uniforms.uDecalMap as { value: THREE.Texture | null } | undefined;
+  if (!u || u.value === tex) return;
+  const copy = u.value;
+  u.value = tex;
+  // The copy shares the canvas (`Source`) and was never uploaded: drop it without touching tex.
+  if (copy && copy !== tex) copy.dispose();
+}
+
 /** A canvas fill that selects ink `k` through `applyInkSelectors`. */
 export const INK_SELECT: Readonly<Record<'r' | 'g' | 'b', string>> = { r: '#ff0000', g: '#00ff00', b: '#0000ff' };
 
@@ -370,6 +391,38 @@ export const STAMP_R = 1.45;
 export const RESULT_LINE_Z: readonly [number, number] = [81.9, 82.9];
 
 /**
+ * The printed perforation (ERRATA 04:41's score line), world metres. Sized for the frame the
+ * art pass grades it at, the K6 aerial at 1440 × 900, where the tape's print column is ~9.6
+ * CSS px per metre (the verifier's `__vis` box of a 7.2 m line: 69 px): the kitA4 rule (0.022 m
+ * dashes, 0.07 m rings) came to 0.2 and 0.7 px there and read as a faint hairline, against the
+ * art pass's ≥ 1.5 px of stroke and ≥ 3 px rings. So the stroke is 0.17 m and the rings 0.38 m
+ * across: 1.6 and 3.6 CSS px at K6. Dash and gap follow the DOM `.perf`'s proportions (a ringed
+ * hole in every gap), with NINE rings — one at each column edge — and eight dashes between.
+ */
+export const PERF = (() => {
+  const ringD = 0.38;
+  const periods = 8;
+  return {
+    /** The dash's stroke across the rule. */
+    stroke: 0.17,
+    /** A ring's outer diameter, and its line. */
+    ringD,
+    ringW: 0.07,
+    /** The clear run each ring sits in. */
+    gap: 0.5,
+    periods,
+    /** The first ring's centre from the column's left edge, and the ring pitch. */
+    x0: ringD / 2,
+    pitch: (PRINT_W - ringD) / periods,
+    /** The rule's ink coverage (the DOM draws it in `--r-rule`, lighter than text) and the hole's. */
+    ruleCov: 0.8,
+    holeCov: 0.2,
+    /** The row's depth along the tape: the ring plus a margin. */
+    row: 0.5,
+  } as const;
+})();
+
+/**
  * §1.4's table, row by row. Pure: the world positions every test and `layout()` read.
  *
  * Bands along z leave each line its own ruled row, and the separators (`perf.*`) sit in the
@@ -393,25 +446,28 @@ export function rowSpecs(): RowSpec[] {
   // B1, two lines inside z 4 .. 7, both behind the front's 6.0 hold.
   road('b1.0', 'b1', 4.15, 4.95, ROW_PPM, { kind: 'front' });
   road('b1.1', 'b1', 5.1, 5.9, ROW_PPM, { kind: 'front' });
-  road('perf.1', 'perf', 6.4, 6.6, ROW_PPM, { kind: 'front' }, 'perf');
+  const perf = (id: string, zc: number, gate: Gate) => road(id, 'perf', zc - PERF.row / 2, zc + PERF.row / 2,
+    ROW_PPM, gate, 'perf');
+  perf('perf.1', 6.7, { kind: 'front' });
   // B2, five lines on a 2 m pitch; each band 1.0 m centred in its pitch.
   for (let i = 0; i < B2_LINES; i += 1) {
     const c = SPANS.b2[0] + B2_PITCH * (i + 0.5);
     road(`b2.${i}`, 'b2', c - 0.5, c + 0.5, ROW_PPM, { kind: 'front' });
   }
   road('note', 'note', 17.4, 18.6, ROW_PPM, { kind: 'front' });
-  road('perf.2', 'perf', 20.0, 20.2, ROW_PPM, { kind: 'front' }, 'perf');
+  perf('perf.2', 20.1, { kind: 'front' });
   road('barcode', 'barcode', 21.6, 24.45, 88, { kind: 'front' });
   // Past the clamp: the stamp's imprint, the plumb's ENTRY, the candles' ticks, the result.
   road('imprint', 'imprint', 25.2, 26.8, ROW_PPM, { kind: 'stamp', block: 'imprint', k0: 0, k1: 1 });
-  road('perf.3', 'perf', 27.6, 27.8, ROW_PPM, { kind: 'wipe', block: 'entry', k0: 0, k1: 0.5 }, 'perf');
+  perf('perf.3', 27.7, { kind: 'wipe', block: 'entry', k0: 0, k1: 0.5 });
   road('entry', 'entry', 28.3, 29.3, ROW_PPM, { kind: 'wipe', block: 'entry', k0: 0, k1: 1 });
   for (let i = 0; i < TICK_COUNT; i += 1) {
     const zc = candleZ(i * TICK_EVERY);
     road(`tick.${i}`, 'ticks', zc - TICK_L / 2, zc + TICK_L / 2, 90,
       { kind: 'wipe', block: 'ticks', k0: 0, k1: 1, tick: i }, `tick.${i}`, TICK_X0, TICK_X0 + TICK_W);
   }
-  road('perf.4', 'perf', 77.4, 77.6, ROW_PPM, { kind: 'wipe', block: 'result', k0: 0, k1: 0.25 }, 'perf');
+  // Past candle 39's footprint (z 76.4 .. 77.4) and short of the stamp's cell (78.25).
+  perf('perf.4', 77.75, { kind: 'wipe', block: 'result', k0: 0, k1: 0.25 });
   road('result.0', 'result', RESULT_LINE_Z[0], RESULT_LINE_Z[1], ROW_PPM,
     { kind: 'wipe', block: 'result', k0: 0, k1: RESULT_LINE_K1 });
   road('result.1', 'result', STAMP_C.z - STAMP_R - 0.05, STAMP_C.z + STAMP_R + 0.05, 100,
@@ -798,25 +854,40 @@ export function createPrintBlocksKit(
   });
 
   /**
-   * A printed perforation: the DOM's `.perf` (a dashed rule with punched holes) at world scale —
-   * dash and gap 0.10 m, holes every 0.20 m, ringed. ERRATA 04:41's score line on the tape.
+   * A printed perforation: the DOM's `.perf` (a dashed rule with a punched, ringed hole every
+   * period, the hole a shade of paper-lo) at world scale — ERRATA 04:41's score line on the tape,
+   * sized by `PERF` so it RESOLVES where the art pass grades it (see there).
    */
   const drawPerf = () => inCell('perf', (w, h) => {
     const ppm = w / PRINT_W;
     const y = h / 2;
-    ctx.lineWidth = Math.max(0.022 * ppm, 1);
-    ctx.setLineDash([0.1 * ppm, 0.1 * ppm]);
+    const ringR = (PERF.ringD - PERF.ringW) / 2;
+    // The dashes, between the rings, butt-capped (the DOM's rule is a square-ended gradient).
+    ctx.globalAlpha = PERF.ruleCov;
+    ctx.lineWidth = PERF.stroke * ppm;
+    ctx.lineCap = 'butt';
     ctx.beginPath();
-    ctx.moveTo(0, y);
-    ctx.lineTo(w, y);
+    for (let k = 0; k < PERF.periods; k += 1) {
+      const xa = (PERF.x0 + k * PERF.pitch + PERF.gap / 2) * ppm;
+      const xb = (PERF.x0 + (k + 1) * PERF.pitch - PERF.gap / 2) * ppm;
+      ctx.moveTo(xa, y);
+      ctx.lineTo(xb, y);
+    }
     ctx.stroke();
-    ctx.setLineDash([]);
-    ctx.lineWidth = Math.max(0.014 * ppm, 1);
-    for (let x = 0.15 * ppm; x < w; x += 0.2 * ppm) {
+    // The holes: a paper-lo disc ringed in ink, one on every period boundary, both ends included.
+    for (let k = 0; k <= PERF.periods; k += 1) {
+      const x = (PERF.x0 + k * PERF.pitch) * ppm;
+      ctx.globalAlpha = PERF.holeCov;
       ctx.beginPath();
-      ctx.arc(x, y, 0.035 * ppm, 0, Math.PI * 2);
+      ctx.arc(x, y, ringR * ppm, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.globalAlpha = 1;
+      ctx.lineWidth = PERF.ringW * ppm;
+      ctx.beginPath();
+      ctx.arc(x, y, ringR * ppm, 0, Math.PI * 2);
       ctx.stroke();
     }
+    ctx.globalAlpha = 1;
   });
 
   const drawB1 = (dd: IntroData) => {
@@ -1059,6 +1130,7 @@ export function createPrintBlocksKit(
     // lit at every T) `back` is 0 and the glow is inert, so one material serves both faces.
     glow: true,
   });
+  liveDecal(mat, tex);
   const inkU = applyInkSelectors(mat, { r: INK_HEX.green, g: INK_HEX.violet, b: INK_HEX.print });
   for (const [key, u] of [['imprint', inkU.uDisA], ['result.1', inkU.uDisB]] as const) {
     const q = uvRect(key);

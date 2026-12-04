@@ -17,11 +17,15 @@
  */
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
+import { afterAll, beforeAll } from 'vitest';
 import { THRESHOLD_PROP_DEG } from '../materials/EdgeLines';
+import { createMats } from '../materials/InkPaperMaterial';
 import {
   BEVEL, DESK_C, HANDL_REST, LEG, LEG_FOOT_DZ, LEG_TOP_DZ, LEG_TOP_Y, LEG_XS, MUG_BAND, MUG_C,
-  MUG_GRAB, MUG_GRIP, MUG_H, MUG_R, MUG_RELEASE, MUG_YAW, STRETCHER_Y, TOP_D, TOP_T, TOP_W,
-  TOP_Y, TRESTLE_LEGS, buildDeskFurniture, buildMugGeometry, mugHold,
+  MUG_GRAB, MUG_GRIP, MUG_H, MUG_R, MUG_RELEASE, MUG_YAW, PAD_C, PAD_CAP, PAD_HEAD, PAD_L,
+  PAD_LINES_V, PAD_T, PAD_TOP_Y, PAD_W, PAD_YAW, PHONE_C, PHONE_L, PHONE_W, PHONE_YAW, SHEET,
+  STRETCHER_Y, TOP_D, TOP_T, TOP_W, TOP_Y, TRESTLE_LEGS, buildDeskFurniture, buildMugGeometry,
+  buildPaperGeometry, createDeskKit, mugHold, sheetBox,
 } from './desk';
 
 const EPS = 1e-6;
@@ -299,5 +303,176 @@ describe('the mug — ERRATA 04:38 (b): its own mesh, so the sip lifts it', () =
     expect(mugHold(MUG_RELEASE[1] + 0.01)).toBe(0);
     expect(mugHold((MUG_GRAB[0] + MUG_GRAB[1]) / 2)).toBeCloseTo(0.5, 9);
     expect(MUG_GRAB[1]).toBeLessThan(MUG_RELEASE[0]);
+  });
+});
+
+
+// ---------------------------------------------------------------------------
+// kitA4 polish: the paper props print on their own top faces, from ONE sheet canvas
+// ---------------------------------------------------------------------------
+
+/** The texel a UV samples, in sheet canvas px (x, row). CanvasTexture flips Y. */
+const texel = (u: number, v: number) => [u * SHEET.w, (1 - v) * SHEET.h] as const;
+
+describe('the paper sheet — the pad page and the phone screen on the bodies\' top faces', () => {
+  it('keeps the two cells and the bare texel apart inside the canvas', () => {
+    const { pad, screen, bare } = SHEET;
+    expect(pad.x + pad.w).toBeLessThanOrEqual(screen.x - 8);
+    expect(screen.x + screen.w).toBeLessThanOrEqual(SHEET.w);
+    expect(Math.max(pad.y + pad.h, screen.y + screen.h)).toBeLessThanOrEqual(SHEET.h);
+    const inside = (r: { x: number; y: number; w: number; h: number }) =>
+      bare.x >= r.x - 8 && bare.x <= r.x + r.w + 8 && bare.y >= r.y - 8 && bare.y <= r.y + r.h + 8;
+    expect(inside(pad) || inside(screen)).toBe(false);
+    // The screen cell keeps the phone's aspect: square texels within 1 %.
+    expect((screen.w / PHONE_W) / (screen.h / PHONE_L)).toBeCloseTo(1, 2);
+  });
+
+  it('maps a top face exactly as the old ink quads did: canvas x 0 at −X, canvas row 0 at −Z', () => {
+    const g = sheetBox(PAD_W, PAD_T, PAD_L, SHEET.pad);
+    const p = g.getAttribute('position');
+    const n = g.getAttribute('normal');
+    const uv = g.getAttribute('uv');
+    let tops = 0;
+    for (let i = 0; i < p.count; i += 1) {
+      if (n.getY(i) < 0.5) continue;
+      tops += 1;
+      expect(p.getY(i)).toBeCloseTo(0, 7);
+      const [x, row] = texel(uv.getX(i), uv.getY(i));
+      expect(x).toBeCloseTo(p.getX(i) < 0 ? SHEET.pad.x : SHEET.pad.x + SHEET.pad.w, 3);
+      expect(row).toBeCloseTo(p.getZ(i) < 0 ? SHEET.pad.y : SHEET.pad.y + SHEET.pad.h, 3);
+    }
+    expect(tops).toBe(6);
+    g.dispose();
+  });
+
+  it('gives every face but the two tops the bare texel; POSITIVE CONTROL: with no cell, the top is bare too', () => {
+    const g = buildPaperGeometry();
+    const n = g.getAttribute('normal');
+    const uv = g.getAttribute('uv');
+    let bare = 0;
+    let printed = 0;
+    for (let i = 0; i < n.count; i += 1) {
+      const [x, row] = texel(uv.getX(i), uv.getY(i));
+      const isBare = Math.abs(x - SHEET.bare.x - 0.5) < 1e-3 && Math.abs(row - SHEET.bare.y - 0.5) < 1e-3;
+      if (n.getY(i) > 0.5) { expect(isBare).toBe(false); printed += 1; } else { expect(isBare).toBe(true); bare += 1; }
+    }
+    expect(printed).toBe(12);
+    expect(bare).toBe(60);
+    const ctl = sheetBox(PAD_W, PAD_T, PAD_L, null);
+    const cu = ctl.getAttribute('uv');
+    for (let i = 0; i < cu.count; i += 1) {
+      const [x, row] = texel(cu.getX(i), cu.getY(i));
+      expect(Math.abs(x - SHEET.bare.x - 0.5) < 1e-3 && Math.abs(row - SHEET.bare.y - 0.5) < 1e-3).toBe(true);
+    }
+    ctl.dispose();
+    g.dispose();
+  });
+
+  it('puts the pad\'s top face ON PAD_TOP_Y, the plane the pen rides (§2.6), and the phone\'s on PHONE_C.y', () => {
+    const g = buildPaperGeometry();
+    const p = g.getAttribute('position');
+    const n = g.getAttribute('normal');
+    const padTop: number[] = [];
+    const phoneTop: number[] = [];
+    for (let i = 0; i < p.count; i += 1) {
+      if (n.getY(i) < 0.5) continue;
+      (Math.hypot(p.getX(i) - PAD_C.x, p.getZ(i) - PAD_C.z) < 0.25 ? padTop : phoneTop).push(p.getY(i));
+    }
+    expect(padTop).toHaveLength(6);
+    expect(phoneTop).toHaveLength(6);
+    for (const y of padTop) expect(y).toBeCloseTo(PAD_TOP_Y, 6);
+    for (const y of phoneTop) expect(y).toBeCloseTo(PHONE_C.y, 6);
+    // The bodies keep their §1.3 footprints and yaws: the pad's corner sits where the yawed
+    // 0.21 × 0.30 rectangle puts it.
+    const corner = new THREE.Vector3(-PAD_W / 2, 0, PAD_L / 2).applyAxisAngle(new THREE.Vector3(0, 1, 0), PAD_YAW)
+      .add(new THREE.Vector3(PAD_C.x, PAD_TOP_Y, PAD_C.z));
+    let best = Infinity;
+    for (let i = 0; i < p.count; i += 1) {
+      best = Math.min(best, Math.hypot(p.getX(i) - corner.x, p.getY(i) - corner.y, p.getZ(i) - corner.z));
+    }
+    expect(best).toBeLessThan(1e-6);
+    void PHONE_YAW;
+    g.dispose();
+  });
+
+  it('prints the pad\'s head (binding, stubs, score line) above the first written line\'s cap', () => {
+    const scoreBottom = PAD_HEAD.score + 0.002;
+    expect(PAD_HEAD.binding + PAD_HEAD.stub).toBeLessThan(PAD_HEAD.score - 0.001);
+    expect(scoreBottom).toBeLessThan(PAD_LINES_V[0] - PAD_CAP);
+  });
+});
+
+/**
+ * A 2D context that records nothing and measures a fixed advance, so `createDeskKit` can run
+ * under vitest's `node` environment and the shipped scene graph can be counted.
+ */
+function fakeDocument() {
+  const ctx = new Proxy({} as Record<string, unknown>, {
+    get(t, k) {
+      if (k in t) return t[k as string];
+      if (k === 'measureText') return (s: string) => ({ width: 10 * String(s).length, actualBoundingBoxAscent: 7 });
+      if (k === 'getImageData') return () => ({ data: new Uint8ClampedArray(4) });
+      return () => undefined;
+    },
+    set(t, k, v) { t[k as string] = v; return true; },
+  });
+  return {
+    createElement: () => ({ width: 0, height: 0, getContext: () => ctx, style: {} }),
+    documentElement: {},
+  };
+}
+
+describe('the desk set — DESIGN §9.3\'s budget of six main-pass draws', () => {
+  const g = globalThis as Record<string, unknown>;
+  let keepDoc: unknown;
+  let keepGCS: unknown;
+  beforeAll(() => {
+    keepDoc = g.document;
+    keepGCS = g.getComputedStyle;
+    g.document = fakeDocument();
+    g.getComputedStyle = () => ({ getPropertyValue: () => '' });
+  });
+  afterAll(() => {
+    g.document = keepDoc;
+    g.getComputedStyle = keepGCS;
+  });
+
+  /** Every object the renderer issues a draw for: meshes, and the outlines (LineSegments2 is a mesh). */
+  const draws = (root: THREE.Object3D) => {
+    const out: string[] = [];
+    root.traverse((o) => {
+      if ((o as THREE.Mesh).isMesh || (o as THREE.Line).isLine || (o as THREE.Points).isPoints) out.push(o.name || o.type);
+    });
+    return out;
+  };
+
+  it('issues FIVE: furniture, paper (page and screen printed on it), the merged outline, the mug and its outline', () => {
+    const desk = createDeskKit(createMats());
+    const d = draws(desk.root);
+    expect(d).toHaveLength(5);
+    expect(d.filter((x) => x === 'desk.furniture' || x === 'desk.paper' || x === 'desk.mugBody')).toHaveLength(3);
+    // POSITIVE CONTROL: the counter sees a sixth draw when one is added.
+    desk.root.add(new THREE.Mesh(new THREE.PlaneGeometry(), new THREE.MeshBasicMaterial()));
+    expect(draws(desk.root)).toHaveLength(6);
+    desk.dispose();
+  });
+
+  it('samples the texture it redraws: a pad reveal bumps the version of the texture the material holds', () => {
+    const desk = createDeskKit(createMats());
+    const paper = desk.root.getObjectByName('desk.paper') as THREE.Mesh;
+    const mat = paper.material as THREE.ShaderMaterial;
+    const tex = mat.uniforms.uDecalMap.value as THREE.Texture;
+    expect(tex.name).toBe('desk.sheet');
+    const v0 = tex.version;
+    desk.pad.reveal(0, 0.5);
+    expect(tex.version).toBeGreaterThan(v0);
+    // POSITIVE CONTROL: the clone `UniformsUtils.merge` makes of a texture does NOT move with it,
+    // which is what the material sampled before `liveDecal` — so this test can fail.
+    const copy = THREE.UniformsUtils.clone({ m: { value: tex } }).m.value as THREE.Texture;
+    const c0 = copy.version;
+    desk.pad.reveal(0, 1);
+    expect(copy.version).toBe(c0);
+    expect(tex.version).toBeGreaterThan(v0 + 1);
+    desk.dispose();
   });
 });
