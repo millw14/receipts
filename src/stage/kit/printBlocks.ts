@@ -203,7 +203,8 @@ const PRINT_INK_COV = `float rcptW = texture2D( uWorleyTex, fract( vWorld.xz * 0
   inkCov = a * fed * rcptDissolve( vDecalUv, uDisA, uDisAk, rcptW ) * rcptDissolve( vDecalUv, uDisB, uDisBk, rcptW );
   float rcptNdv = abs( dot( N, normalize( cameraPosition - vWorld ) ) );
   bool rcptBar = vDecalUv.x >= uGrazeRect.x && vDecalUv.x <= uGrazeRect.z && vDecalUv.y >= uGrazeRect.y && vDecalUv.y <= uGrazeRect.w;
-  inkCov *= rcptGraze( rcptNdv, rcptBar ? uGrazeBar : uGraze );`;
+  bool rcptImp = vDecalUv.x >= uDisA.x && vDecalUv.x <= uDisA.z && vDecalUv.y >= uDisA.y && vDecalUv.y <= uDisA.w;
+  inkCov *= rcptImp ? 1.0 : rcptGraze( rcptNdv, rcptBar ? uGrazeBar : uGraze );`;
 
 /**
  * The grazing sheen (ERRATA 2026-12-04 22:20 item 5). Thermal paper's top coat is glossy: seen
@@ -220,6 +221,12 @@ const PRINT_INK_COV = `float rcptW = texture2D( uWorleyTex, fract( vWorld.xz * 0
  * one nobody reads) takes the sheen from 0.25 down. `g` = (|n·v| where the fade is deepest,
  * |n·v| where it ends, the coverage kept at the deepest). Default (0, 1, 1) and an empty rect:
  * 1 everywhere, so only `createPrintBlocksKit` opts in. `rcptGraze` sits with `rcptDissolve`.
+ *
+ * THE IMPRINT IS EXEMPT (kitA6 polish r1): inside `uDisA` (the stamp's imprint cell, the same rect
+ * its dissolve reads) the sheen is 1. The slam's ON RECORD imprint is ERRATA 22:20's K2 payoff,
+ * and it sits at |n·v| 0.059 at the K2 holds (V 5.9–6.9), where `all` kept 0.73 of its violet
+ * (verifier A/B at 1440 V 7.45: 517 → 148 violet px). A stamp is pressed into the coat, not
+ * printed under it, so it does not take the gloss either.
  */
 export const PRINT_GRAZE = {
   all: { deep: 0.03, end: 0.09, keep: 0.5 },

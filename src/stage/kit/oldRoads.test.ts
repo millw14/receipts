@@ -11,8 +11,9 @@ import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import {
   COLUMN_CAP_MAX_M, COLUMN_LEN_SHARE, COLUMN_LETTER_GAP, COLUMN_WORD_GAP, GLYPH_TURN, IMPRINT_ACROSS, IMPRINT_RULE_INSET_M,
-  IMPRINT_RULE_M, type StampLayout,
-  columnCaps, columnFit, columnGlyphs, mobileArtboard, roadRows, roadToWorld, stampHalfLength,
+  IMPRINT_RULE_M, STAMP_HALF_SHARE, type StampLayout,
+  columnBox, columnCaps, columnFit, columnGlyphs, columnSetCap, mobileArtboard, roadRows, roadToWorld, speckleCell,
+  stampHalfLength,
 } from './oldRoads';
 import { FILM_GAUGE, KEYS, upOf } from '../camera/keys';
 
@@ -130,16 +131,29 @@ describe('oldRoads: the column\'s size (ERRATA 2026-12-04 22:20 item 4)', () => 
     expect(columnCaps('ON RECORD')).toBeCloseTo(8 + 6 * COLUMN_LETTER_GAP + COLUMN_WORD_GAP, 12);
   });
 
-  it('is never squashed: every road\'s column, rule included, is inside stampHalfLength\'s 34 % and the tape\'s 6 m', () => {
+  it('is never squashed: every road\'s column, rule included, is inside its half-length cap (40 %) and the tape\'s 6 m', () => {
+    const cap = columnSetCap(roadRows(), GLYPH_W);
     for (const r of roadRows()) {
-      const f = columnFit(r.len, r.label, GLYPH_W);
-      expect(f.lenM, `road ${r.i}`).toBeLessThanOrEqual(2 * 0.34 * r.len * COLUMN_LEN_SHARE + 1e-9);
+      const f = columnBox(r.label, cap, GLYPH_W);
+      expect(f.lenM, `road ${r.i}`).toBeLessThanOrEqual(2 * STAMP_HALF_SHARE.column * r.len * COLUMN_LEN_SHARE + 1e-9);
       expect(f.widthM).toBeLessThanOrEqual(IMPRINT_ACROSS + 1e-9);
       // The cell is lenM × IMPRINT_ACROSS, so the half length the patch is given is lenM / 2, under the cap.
-      const halfL = stampHalfLength(r.len, { w: f.lenM, h: IMPRINT_ACROSS });
+      const halfL = stampHalfLength(r.len, { w: f.lenM, h: IMPRINT_ACROSS }, STAMP_HALF_SHARE.column);
       expect(halfL).toBeCloseTo(f.lenM / 2, 12);
-      expect(halfL).toBeLessThan(0.34 * r.len);
+      expect(halfL).toBeLessThan(STAMP_HALF_SHARE.column * r.len);
+      // ...and a tear's SCORE_END_CLEAR (3 m) of bare tape stays past each end of the stamp.
+      expect(r.len / 2 - halfL, `road ${r.i} end clear`).toBeGreaterThanOrEqual(3);
     }
+  });
+
+  it('POSITIVE CONTROL: the 40 % column would be squashed under the along set\'s 34 % half-length cap', () => {
+    const cap = columnSetCap(roadRows(), GLYPH_W);
+    const squashed = roadRows().filter((r) => {
+      const f = columnBox(r.label, cap, GLYPH_W);
+      return stampHalfLength(r.len, { w: f.lenM, h: IMPRINT_ACROSS }) < f.lenM / 2 - 1e-9;
+    });
+    expect(squashed.length).toBeGreaterThan(0);
+    expect(STAMP_HALF_SHARE.along).toBe(0.34);   // the desktop set's law is unchanged
   });
 
   it('keeps the rule 0.12 m, 0.4 m off the letters, in metres', () => {
@@ -149,18 +163,36 @@ describe('oldRoads: the column\'s size (ERRATA 2026-12-04 22:20 item 4)', () => 
     expect(f.widthM - GLYPH_W * f.capM).toBeCloseTo(2 * b, 12);
   });
 
-  it('reads at M6: every road\'s cap is 2–3 m and >= 5.5 CSS px', () => {
+  it('sets ONE cap for all six (kitA6 polish r1): the largest the tightest road allows, >= 2.6 m and >= 7.4 CSS px at M6 (the road-by-road law\'s smallest was 6.8)', () => {
+    const cap = columnSetCap(roadRows(), GLYPH_W);
+    expect(cap).toBe(Math.min(...roadRows().map((r) => columnFit(r.len, r.label, GLYPH_W).capM)));
+    expect(cap).toBeGreaterThanOrEqual(2.6);
+    expect(cap).toBeLessThanOrEqual(COLUMN_CAP_MAX_M);
     for (const r of roadRows()) {
-      const f = columnFit(r.len, r.label, GLYPH_W);
-      expect(f.capM, `road ${r.i}`).toBeGreaterThanOrEqual(2.0);
-      expect(f.capM).toBeLessThanOrEqual(COLUMN_CAP_MAX_M);
-      expect(f.capM * pxPerM(M6.cam, M6.w, M6.h, r), `road ${r.i} css px`).toBeGreaterThanOrEqual(5.5);
+      expect(columnFit(r.len, r.label, GLYPH_W).capM, `road ${r.i} allows the set's cap`).toBeGreaterThanOrEqual(cap);
+      expect(cap * pxPerM(M6.cam, M6.w, M6.h, r), `road ${r.i} css px`).toBeGreaterThanOrEqual(7.4);
     }
+  });
+
+  it('POSITIVE CONTROL: fitted road by road, the caps would differ by over 10 % (not one set), and the smallest would miss 7.4 px', () => {
+    const caps = roadRows().map((r) => columnFit(r.len, r.label, GLYPH_W).capM);
+    expect(Math.max(...caps) / Math.min(...caps)).toBeGreaterThan(1.1);
+    // The shipped r0 law (34 % half length, 0.22 letter gap, per road): road 1's STOPPED OUT at 2.21 m.
+    const b = IMPRINT_RULE_INSET_M + IMPRINT_RULE_M;
+    const r1 = roadRows()[1];
+    const old = (2 * 0.34 * r1.len * COLUMN_LEN_SHARE - 2 * b) / (10 + 8 * 0.22 + COLUMN_WORD_GAP);
+    expect(old * pxPerM(M6.cam, M6.w, M6.h, r1)).toBeLessThan(7.4);
   });
 
   it('POSITIVE CONTROL: the floor can fail — the same column on a 30 m road', () => {
     const r = roadRows()[1];
-    expect(columnFit(30, r.label, GLYPH_W).capM * pxPerM(M6.cam, M6.w, M6.h, r)).toBeLessThan(5.5);
+    expect(columnFit(30, r.label, GLYPH_W).capM * pxPerM(M6.cam, M6.w, M6.h, r)).toBeLessThan(7.4);
+  });
+
+  it('cuts the speckle at a third of the stem, as the along set\'s 10 px is to its ~30-texel stems', () => {
+    expect(speckleCell(30)).toBe(10);
+    expect(speckleCell(9.3)).toBeCloseTo(3.1, 12);
+    expect(speckleCell(4)).toBe(3);   // floor: the noise's own octave is cell / 2
   });
 
   it('defaults to the desktop artboard with no window (SSR, vitest)', () => {

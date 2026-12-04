@@ -43,9 +43,11 @@
  * turned 90° instead and the letters are stacked down the tape (`'column'`): each one reads
  * upright at M6 and the label reads top to bottom, as a sign on a pole does. Turning the whole
  * word 90° instead (two lines ACROSS the tape) was built and shot first, at 390 × 844 dpr 2:
- * across 8 m the width sizes the letters, and at M6 they read as smudges. The column's caps
- * are 2.2–3 m (`columnFit`). Only the atlas changes — the shader, its cell mapping and the
- * desktop atlas are untouched.
+ * across 8 m the width sizes the letters, and at M6 they read as smudges. All six columns share
+ * ONE cap, 2.76 m (`columnSetCap`; kitA6 polish r1 — fitted road by road they ran 2.2–3 m and
+ * did not read as one set), may run to 80 % of their tape (STAMP_HALF_SHARE.column), and take
+ * the speckle at their own stem's scale (`speckleCell`). Only the atlas and the stamp's half
+ * length change — the shader, its cell mapping and the desktop atlas are untouched.
  *
  * GRAZING VIEWS (item 5): the atlas goes through `filterDecal` (mipmaps, trilinear, the
  * renderer's maximum anisotropy), the build path every decal this lane owns now shares.
@@ -229,12 +231,22 @@ export const GLYPH_TURN: Record<StampLayout, number> = {
   column: -Math.PI / 2,
 };
 
-/** Column: the gap between two letters of a word, and between two words, in cap heights. */
-export const COLUMN_LETTER_GAP = 0.22;
+/**
+ * Column: the gap between two letters of a word, and between two words, in cap heights. kitA6
+ * polish r1: 0.22 → 0.14. At 0.22 a stencil cap (its own bridges already split it) and the gap
+ * under it read as dotted vertical signage at M6, not as one word.
+ */
+export const COLUMN_LETTER_GAP = 0.14;
 export const COLUMN_WORD_GAP = 0.9;
-/** Column: no cap taller than this, metres, so the long roads' stamps stay one family with the short. */
-export const COLUMN_CAP_MAX_M = 3;
-/** Column: the stamp's length, rule included, as a share of stampHalfLength's 34 % cap, so it is never squashed. */
+/** Column: no cap taller than this, metres (a ceiling only; the set's cap is `columnSetCap`). */
+export const COLUMN_CAP_MAX_M = 3.2;
+/**
+ * The stamp's half length, as a share of its road (`stampHalfLength`). The along set keeps
+ * 0.34. A column is a word stood on end, so its length is its size: kitA6 polish r1 lets it
+ * run to 0.40 (80 % of the tape, a tear's 3 m and more clear at each end of the shortest road).
+ */
+export const STAMP_HALF_SHARE: Record<StampLayout, number> = { along: 0.34, column: 0.4 };
+/** Column: the stamp's length, rule included, as a share of its half-length cap, so it is never squashed. */
 export const COLUMN_LEN_SHARE = 0.95;
 
 /** A column stamp's rows: one letter each, `null` for the gap between two words. */
@@ -257,16 +269,30 @@ export function columnCaps(label: OutcomeLabel): number {
 /**
  * The column's size on a road `len` long whose widest glyph is `glyphW` cap heights wide: the
  * tallest cap at which the stamp (rule and inset included) is no longer than
- * COLUMN_LEN_SHARE of stampHalfLength's 0.68·len, no wider than IMPRINT_ACROSS, and no taller
- * than COLUMN_CAP_MAX_M. Pure; metres.
+ * COLUMN_LEN_SHARE of stampHalfLength's 2·STAMP_HALF_SHARE.column·len, no wider than
+ * IMPRINT_ACROSS, and no taller than COLUMN_CAP_MAX_M. Pure; metres.
  */
 export function columnFit(len: number, label: OutcomeLabel, glyphW: number): { capM: number; lenM: number; widthM: number } {
   const b = IMPRINT_RULE_INSET_M + IMPRINT_RULE_M;
-  const caps = columnCaps(label);
-  const byLen = (2 * 0.34 * len * COLUMN_LEN_SHARE - 2 * b) / caps;
+  const byLen = (2 * STAMP_HALF_SHARE.column * len * COLUMN_LEN_SHARE - 2 * b) / columnCaps(label);
   const byWidth = (IMPRINT_ACROSS - 2 * b) / glyphW;
-  const capM = Math.min(COLUMN_CAP_MAX_M, byLen, byWidth);
-  return { capM, lenM: caps * capM + 2 * b, widthM: glyphW * capM + 2 * b };
+  return columnBox(label, Math.min(COLUMN_CAP_MAX_M, byLen, byWidth), glyphW);
+}
+
+/** A column set at cap `capM`: its length down the road and its width across, rule included. Metres. */
+export function columnBox(label: OutcomeLabel, capM: number, glyphW: number): { capM: number; lenM: number; widthM: number } {
+  const b = IMPRINT_RULE_INSET_M + IMPRINT_RULE_M;
+  return { capM, lenM: columnCaps(label) * capM + 2 * b, widthM: glyphW * capM + 2 * b };
+}
+
+/**
+ * ONE cap for the whole column set (kitA6 polish r1): the largest every road allows, i.e. the
+ * smallest `columnFit`. Fitted road by road the caps ran 2.2–3 m, so the 89 m TARGET HIT's
+ * letters stood a third taller than the 45 m STOPPED OUT's and the six did not read as one set
+ * of rubber stamps. Pure; metres.
+ */
+export function columnSetCap(rows: ReadonlyArray<{ label: OutcomeLabel; len: number }>, glyphW: number): number {
+  return Math.min(...rows.map((r) => columnFit(r.len, r.label, glyphW).capM));
 }
 
 /**
@@ -370,15 +396,13 @@ export function drawImprintAtlas(
   const c = Math.cos(a); const sn = Math.abs(Math.sin(a));
   const b = IMPRINT_RULE_INSET_M + IMPRINT_RULE_M;
 
+  if (layout === 'column') return drawColumnAtlas(ctx, rows, cw, ch);
+
   const cells: AtlasCell[] = [];
   rows.forEach((r, i) => {
     const cx = (i % ATLAS_COLS) * cw + cw / 2;
     const cy = Math.floor(i / ATLAS_COLS) * ch + ch / 2;
     const text = r.label;
-    if (layout === 'column') {
-      cells.push(drawColumnStamp(ctx, i, cx, cy, cw, ch, r.label, r.len ?? ROAD_L0_ATLAS));
-      return;
-    }
 
     // Measure at 100 px; every extent scales linearly with the size.
     ctx.font = canvasFont('stencil', 800, 100);
@@ -443,66 +467,96 @@ export function drawImprintAtlas(
 const ROAD_L0_ATLAS = 90;
 
 /**
- * One column stamp in its cell: the letters turned GLYPH_TURN.column and stacked along the
- * cell's u (which the patch lays down the road), inside one rule. The cell box spans
- * IMPRINT_ACROSS·k px in v, exactly as an along stamp's does, so the shader's mapping is the
- * same; the rule hugs the letters inside it.
+ * The column set: every stamp's letters turned GLYPH_TURN.column and stacked along its cell's u
+ * (which the patch lays down the road), inside one rule. Each cell box spans IMPRINT_ACROSS·k px
+ * in v, exactly as an along stamp's does, so the shader's mapping is the same; the rule hugs the
+ * letters inside it.
+ *
+ * kitA6 polish r1, so the six read as ONE set: one cap height for all six (`columnSetCap`), and
+ * one px-per-metre `k` for all six cells, so every letter is the same texels; and the speckle
+ * is cut at the glyph-stroke scale `speckleAlpha` documents (its cell a third of a stem), which
+ * the along set's fixed 10 px meets and the column's narrower stems did not — 10 px holes in a
+ * column stem broke its D into an O at M6.
  */
-function drawColumnStamp(
-  ctx: CanvasRenderingContext2D, i: number, cx: number, cy: number, cw: number, ch: number,
-  label: OutcomeLabel, len: number,
-): AtlasCell {
-  const glyphs = columnGlyphs(label);
+function drawColumnAtlas(
+  ctx: CanvasRenderingContext2D,
+  rows: ReadonlyArray<{ label: OutcomeLabel; len?: number }>,
+  cw: number, ch: number,
+): AtlasCell[] {
   ctx.font = canvasFont('stencil', 800, 100);
-  const ms = glyphs.map((g) => (g === null ? null : ctx.measureText(g)));
-  const cap100 = Math.max(...ms.map((m) => (m ? m.actualBoundingBoxAscent + m.actualBoundingBoxDescent : 0)));
-  const w100 = Math.max(...ms.map((m) => (m ? m.actualBoundingBoxLeft + m.actualBoundingBoxRight : 0)));
-  const fit = columnFit(len, label, w100 / cap100);
-  // px per metre: the column's length fills the cell's width, IMPRINT_ACROSS its height, 8 px spare.
-  const k = Math.min((cw - 16) / fit.lenM, (ch - 16) / IMPRINT_ACROSS);
-  const capPx = fit.capM * k;
+  const letters = [...new Set(rows.flatMap((r) => columnGlyphs(r.label)).filter((g): g is string => g !== null))];
+  const ms = letters.map((g) => ctx.measureText(g));
+  const cap100 = Math.max(...ms.map((m) => m.actualBoundingBoxAscent + m.actualBoundingBoxDescent));
+  const w100 = Math.max(...ms.map((m) => m.actualBoundingBoxLeft + m.actualBoundingBoxRight));
+  const iM = ctx.measureText('I');
+  const stem100 = iM.actualBoundingBoxLeft + iM.actualBoundingBoxRight;
+  const glyphW = w100 / cap100;
+  const set = rows.map((r) => ({ label: r.label, len: r.len ?? ROAD_L0_ATLAS }));
+  const capM = columnSetCap(set, glyphW);
+  const boxes = set.map((r) => columnBox(r.label, capM, glyphW));
+  // px per metre: the longest column fills its cell's width, IMPRINT_ACROSS the height, 8 px spare.
+  const k = Math.min(...boxes.map((bx) => (cw - 16) / bx.lenM), (ch - 16) / IMPRINT_ACROSS);
+  const capPx = capM * k;
   const size = (100 * capPx) / cap100;
-
-  ctx.save();
-  ctx.translate(cx, cy);
-  ctx.fillStyle = '#FFFFFF';
-  ctx.strokeStyle = '#FFFFFF';
-  ctx.font = canvasFont('stencil', 800, size);
-  ctx.textAlign = 'left';
-  ctx.textBaseline = 'alphabetic';
-  const colPx = columnCaps(label) * capPx;
-  let x = -colPx / 2;
-  let prevLetter = false;
-  for (const g of glyphs) {
-    if (g === null) { x += COLUMN_WORD_GAP * capPx; prevLetter = false; continue; }
-    if (prevLetter) x += COLUMN_LETTER_GAP * capPx;
-    const m = ctx.measureText(g);
-    ctx.save();
-    ctx.translate(x + capPx / 2, 0);
-    ctx.rotate(GLYPH_TURN.column);
-    // Ink box centred across the column; every cap on one baseline, the cap centred on the row.
-    ctx.fillText(g, -(m.actualBoundingBoxLeft + m.actualBoundingBoxRight) / 2 + m.actualBoundingBoxLeft, capPx / 2);
-    ctx.restore();
-    x += capPx;
-    prevLetter = true;
-  }
-  // The rule, centred on its stroke, its OUTER edge b·k off the letters.
   const off = (IMPRINT_RULE_INSET_M + IMPRINT_RULE_M / 2) * k;
   const wPx = (w100 * size) / 100;
-  ctx.lineWidth = IMPRINT_RULE_M * k;
-  ctx.strokeRect(-colPx / 2 - off, -wPx / 2 - off, colPx + 2 * off, wPx + 2 * off);
-  ctx.restore();
 
-  const halfU = (fit.lenM * k) / 2 + 2;
-  const halfV = (IMPRINT_ACROSS * k) / 2 + 2;
-  const x0 = cx - halfU; const x1 = cx + halfU;
-  const y0 = cy - halfV; const y1 = cy + halfV;
-  return {
-    i,
-    u0: x0 / ATLAS_W, v0: 1 - y1 / ATLAS_H, u1: x1 / ATLAS_W, v1: 1 - y0 / ATLAS_H,
-    px: { x: x0, y: y0, w: x1 - x0, h: y1 - y0 },
-    capM: fit.capM,
-  };
+  const cells = rows.map((r, i): AtlasCell => {
+    const cx = (i % ATLAS_COLS) * cw + cw / 2;
+    const cy = Math.floor(i / ATLAS_COLS) * ch + ch / 2;
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.fillStyle = '#FFFFFF';
+    ctx.strokeStyle = '#FFFFFF';
+    ctx.font = canvasFont('stencil', 800, size);
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'alphabetic';
+    const colPx = columnCaps(r.label) * capPx;
+    let x = -colPx / 2;
+    let prevLetter = false;
+    for (const g of columnGlyphs(r.label)) {
+      if (g === null) { x += COLUMN_WORD_GAP * capPx; prevLetter = false; continue; }
+      if (prevLetter) x += COLUMN_LETTER_GAP * capPx;
+      const m = ctx.measureText(g);
+      ctx.save();
+      ctx.translate(x + capPx / 2, 0);
+      ctx.rotate(GLYPH_TURN.column);
+      // Ink box centred across the column; every cap on one baseline, the cap centred on the row.
+      ctx.fillText(g, -(m.actualBoundingBoxLeft + m.actualBoundingBoxRight) / 2 + m.actualBoundingBoxLeft, capPx / 2);
+      ctx.restore();
+      x += capPx;
+      prevLetter = true;
+    }
+    // The rule, centred on its stroke, its OUTER edge b·k off the letters.
+    ctx.lineWidth = IMPRINT_RULE_M * k;
+    ctx.strokeRect(-colPx / 2 - off, -wPx / 2 - off, colPx + 2 * off, wPx + 2 * off);
+    ctx.restore();
+
+    const halfU = (boxes[i].lenM * k) / 2 + 2;
+    const halfV = (IMPRINT_ACROSS * k) / 2 + 2;
+    const x0 = cx - halfU; const x1 = cx + halfU;
+    const y0 = cy - halfV; const y1 = cy + halfV;
+    return {
+      i,
+      u0: x0 / ATLAS_W, v0: 1 - y1 / ATLAS_H, u1: x1 / ATLAS_W, v1: 1 - y0 / ATLAS_H,
+      px: { x: x0, y: y0, w: x1 - x0, h: y1 - y0 },
+      capM,
+    };
+  });
+
+  const img = ctx.getImageData(0, 0, ATLAS_W, ATLAS_H);
+  speckleAlpha(img.data, ATLAS_W, ATLAS_H, OLD_ROADS_SEED, IMPRINT_DROPOUT, speckleCell((stem100 * size) / 100));
+  ctx.putImageData(img, 0, 0);
+  return cells;
+}
+
+/**
+ * `speckleAlpha`'s noise cell for a stem `stemPx` texels wide: a third of it, as the along
+ * set's 10 px is a third of its ~30-texel stems. Never under 3 px (the noise's own octave is
+ * cell / 2).
+ */
+export function speckleCell(stemPx: number): number {
+  return Math.max(3, stemPx / 3);
 }
 
 // ---------------------------------------------------------------------------
@@ -554,9 +608,12 @@ export function scoreLinesAt(len: number, stampHalfL: number): number[] {
   return out;
 }
 
-/** The stamp's half length along its road, from its atlas cell: never stretched, never over 34 % of the tape. */
-export function stampHalfLength(len: number, cellPx: { w: number; h: number }): number {
-  return Math.min((IMPRINT_ACROSS / 2) * (cellPx.w / cellPx.h), len * 0.34);
+/**
+ * The stamp's half length along its road, from its atlas cell: never stretched, never over
+ * `share` of the tape (STAMP_HALF_SHARE: 34 % for the along set, 40 % for the column set).
+ */
+export function stampHalfLength(len: number, cellPx: { w: number; h: number }, share: number = STAMP_HALF_SHARE.along): number {
+  return Math.min((IMPRINT_ACROSS / 2) * (cellPx.w / cellPx.h), len * share);
 }
 
 /** The road's one outline at ROAD_L0, triangulated: (dx, 0, dz), +Y up. Pure, so vitest reads it. */
@@ -774,7 +831,7 @@ export const createOldRoads = ((m: Mats, seed: number, opts: OldRoadsOpts = {}):
   const writeCells = () => {
     for (const r of rows) {
       const c = cells[r.i];
-      aRoad.setXY(r.i, r.len, stampHalfLength(r.len, c.px));
+      aRoad.setXY(r.i, r.len, stampHalfLength(r.len, c.px, STAMP_HALF_SHARE[layout]));
       aCell.setXYZW(r.i, c.u0, c.v0, c.u1, c.v1);
     }
     aRoad.needsUpdate = true;
@@ -834,7 +891,7 @@ export const createOldRoads = ((m: Mats, seed: number, opts: OldRoadsOpts = {}):
       minClearance: Math.min(...rows.map((r) => r.clearance)),
       layout,
       capM: cells.map((c) => c.capM),
-      stampHalfL: rows.map((r) => stampHalfLength(r.len, cells[r.i].px)),
+      stampHalfL: rows.map((r) => stampHalfLength(r.len, cells[r.i].px, STAMP_HALF_SHARE[layout])),
     }),
     dispose() {
       geo.dispose();

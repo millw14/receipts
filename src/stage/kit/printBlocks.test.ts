@@ -201,7 +201,8 @@ describe('the grazing sheen (ERRATA 2026-12-04 22:20 item 5)', () => {
     const out = patchPrintInk(INKPAPER_FRAG)!;
     for (const u of ['uniform vec3 uGraze;', 'uniform vec3 uGrazeBar;', 'uniform vec4 uGrazeRect;']) expect(out).toContain(u);
     expect(out).toContain('return mix( g.z, 1.0, smoothstep( g.x, g.y, ndv ) );');
-    const graze = out.indexOf('inkCov *= rcptGraze( rcptNdv, rcptBar ? uGrazeBar : uGraze );');
+    const graze = out.indexOf('inkCov *= rcptImp ? 1.0 : rcptGraze( rcptNdv, rcptBar ? uGrazeBar : uGraze );');
+    expect(graze).toBeGreaterThan(-1);
     expect(graze).toBeGreaterThan(out.indexOf('rcptDissolve( vDecalUv, uDisB'));
     expect(graze).toBeLessThan(out.indexOf('lit_lin = mix( lit_lin, rcptInk, inkCov );'));
     expect(out).toContain('float rcptNdv = abs( dot( N, normalize( cameraPosition - vWorld ) ) );');
@@ -235,6 +236,28 @@ describe('the grazing sheen (ERRATA 2026-12-04 22:20 item 5)', () => {
   it('POSITIVE CONTROL: one law for every row cannot do both — the barcode\'s law would fade K2\'s words', () => {
     expect(Math.min(...K2_WORDS.map((ndv) => grazeKeep(ndv, PRINT_GRAZE.barcode)))).toBeLessThan(0.9);
     expect(Math.max(...HATCH.map((ndv) => grazeKeep(ndv, PRINT_GRAZE.all)))).toBe(1);   // ...and the words' law leaves the phone's barcode black
+  });
+
+  // |n·v| at the blocks.imprint anchor (verifier, kitA6 r1): the K2 holds V 5.9–6.9, and V 7.45.
+  const K2_IMPRINT = [0.0587, 0.0608];
+
+  it('exempts the stamp\'s imprint cell (uDisA, the rect its dissolve reads) from the sheen: K2\'s payoff keeps full ink', () => {
+    const out = patchPrintInk(INKPAPER_FRAG)!;
+    const imp = out.indexOf('bool rcptImp = vDecalUv.x >= uDisA.x && vDecalUv.x <= uDisA.z && vDecalUv.y >= uDisA.y && vDecalUv.y <= uDisA.w;');
+    expect(imp).toBeGreaterThan(out.indexOf('uniform vec4 uDisA;'));
+    const graze = out.indexOf('inkCov *= rcptImp ? 1.0 : rcptGraze( rcptNdv, rcptBar ? uGrazeBar : uGraze );');
+    expect(graze).toBeGreaterThan(imp);
+    // The exemption reads the dissolve's own rect, so the imprint keeps its specks-to-solid arrival.
+    expect(out.indexOf('rcptDissolve( vDecalUv, uDisA, uDisAk, rcptW )')).toBeLessThan(graze);
+    // ...and that cell is not the barcode's, so the barcode keeps its sheen.
+    const { rects } = packAtlas(atlasItems(rowSpecs()));
+    const a = rects.imprint;
+    const b = rects.barcode;
+    expect(a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y).toBe(true);
+  });
+
+  it('POSITIVE CONTROL: without the exemption, the every-row law would take over a quarter of the imprint\'s ink at K2', () => {
+    for (const ndv of K2_IMPRINT) expect(grazeKeep(ndv, PRINT_GRAZE.all), String(ndv)).toBeLessThan(0.8);
   });
 });
 
