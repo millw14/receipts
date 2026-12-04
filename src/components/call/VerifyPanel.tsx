@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode, type Ref } from "react";
 import { useNavClick } from "@/components/ui/useNavClick";
 import { DotoNum } from "@/design/DotoNum";
 import { Glyph } from "@/design/glyphs/Glyph";
@@ -20,7 +20,18 @@ import { s } from "./styles";
 // written on in --r-violet; a mismatch is a --r-graphite cross; a check still
 // waiting on data is an empty ring.
 
-function Check({ ok, title, children }: { ok: boolean | null; title: string; children: ReactNode }) {
+function Check({
+  ok,
+  title,
+  bodyRef,
+  children,
+}: {
+  ok: boolean | null;
+  title: string;
+  /** Set when the sentence can be handed focus (see `useRetryFocus`). */
+  bodyRef?: Ref<HTMLDivElement>;
+  children: ReactNode;
+}) {
   const k = ok == null ? "-" : ok ? "1" : "0";
   const word = ok == null ? "pending" : ok ? "passes" : "fails";
   return (
@@ -41,7 +52,9 @@ function Check({ ok, title, children }: { ok: boolean | null; title: string; chi
             {word}
           </span>
         </div>
-        <div className={s.checkBody}>{children}</div>
+        <div className={s.checkBody} ref={bodyRef} tabIndex={bodyRef ? -1 : undefined}>
+          {children}
+        </div>
       </div>
     </li>
   );
@@ -96,10 +109,40 @@ function useStampCandle(call: CallView, bars: Bar[], timeframe: BarTimeframe | u
   );
   const [retrying, setRetrying] = useState(false);
   const retry = () => {
+    if (retrying) return;
     setRetrying(true);
     void Promise.resolve(refresh()).finally(() => setRetrying(false));
   };
-  return { state: entryCandle({ stampMs: t0, now, detail, fetched: { data, error, busy: retrying } }), minute: m, retry };
+  return {
+    state: entryCandle({ stampMs: t0, now, detail, fetched: { data, error, busy: retrying } }),
+    minute: m,
+    retry,
+    retrying,
+  };
+}
+
+/**
+ * Keyboard focus through a Retry (app7 polish 2). The Retry stays mounted while its read is in
+ * flight, so focus stays on it and a failed read hands the same button back. A read that lands
+ * takes the button away; focus then moves to the check's sentence, which now says what was read,
+ * instead of dropping to the page.
+ */
+function useRetryFocus(landed: boolean) {
+  const retryRef = useRef<HTMLSpanElement>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const held = useRef(false);
+  const markRetry = () => {
+    held.current = !!retryRef.current?.contains(document.activeElement);
+  };
+  useEffect(() => {
+    if (!landed || !held.current) return;
+    held.current = false;
+    // Only focus the button's unmount dropped: never take it from where the reader has moved it.
+    const active = document.activeElement;
+    if (active && active !== document.body) return;
+    bodyRef.current?.focus({ preventScroll: true });
+  }, [landed]);
+  return { retryRef, bodyRef, markRetry };
 }
 
 export function VerifyPanel({
@@ -119,6 +162,7 @@ export function VerifyPanel({
   const sorted = [...bars].sort((a, b) => a.t - b.t);
   const stamp = useStampCandle(call, sorted, timeframe, now);
   const entryBar = stamp.state.kind === "bar" ? stamp.state.bar : null;
+  const { retryRef, bodyRef, markRetry } = useRetryFocus(entryBar != null);
   const entryInBar = call.entry != null && entryBar ? entryInCandle(call.entry, entryBar) : null;
 
   let touch: { bar: Bar; level: number; kind: "target" | "stop" } | null = null;
@@ -157,7 +201,7 @@ export function VerifyPanel({
           </PaperLink>
         </span>
       </Check>
-      <Check ok={entryInBar} title="Entry matches Phoenix’s mark at that minute">
+      <Check ok={entryInBar} title="Entry matches Phoenix’s mark at that minute" bodyRef={bodyRef}>
         {call.entry == null ? (
           "Entry is still being priced."
         ) : entryBar ? (
@@ -179,15 +223,35 @@ export function VerifyPanel({
           </>
         ) : stamp.state.kind === "waiting" ? (
           "Waiting for the first one-minute candle to close."
-        ) : stamp.state.kind === "reading" ? (
+        ) : stamp.state.kind === "reading" && !stamp.retrying ? (
           <>
             Reading the <NumText text={hhmm(stamp.minute)} size={12.5} /> UTC one-minute candle…
           </>
         ) : (
+          // One branch for "could not read" and for the read its Retry started, so the button is
+          // the same element throughout and keeps keyboard focus (a click on it is a no-op until
+          // the read answers).
           <>
-            Couldn’t read Phoenix’s <NumText text={hhmm(stamp.minute)} size={12.5} /> UTC candle.
-            <span className={s.checkRetry}>
-              <PaperButton label="Retry" icon="arrow-hook" variant="secondary" scale="app" onClick={stamp.retry} />
+            {stamp.retrying ? (
+              <>
+                Reading the <NumText text={hhmm(stamp.minute)} size={12.5} /> UTC one-minute candle…
+              </>
+            ) : (
+              <>
+                Couldn’t read Phoenix’s <NumText text={hhmm(stamp.minute)} size={12.5} /> UTC candle.
+              </>
+            )}
+            <span className={s.checkRetry} ref={retryRef} aria-busy={stamp.retrying || undefined}>
+              <PaperButton
+                label="Retry"
+                icon="arrow-hook"
+                variant="secondary"
+                scale="app"
+                onClick={() => {
+                  markRetry();
+                  stamp.retry();
+                }}
+              />
             </span>
           </>
         )}
