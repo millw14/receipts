@@ -388,11 +388,18 @@ const glyphCount = (s: string) => [...s].length;
 // the band
 // ---------------------------------------------------------------------------
 
-export function MobileBand({ beat, trigger, openAt, yieldAt }: MobileBandProps) {
-  const root = useRef<HTMLElement | null>(null);
-  const reduced = useReducedMotion();
-  const uid = useId().replace(/:/g, '');
-  const key = typeof trigger === 'string' ? trigger : trigger.join(',');
+/**
+ * Open and close a band from the Director's frames: `data-open` on chapter enter (and, with
+ * `openAt`, inside it), `inert` while closed. `fit`: the band joins the shared serrated edge
+ * (`--mb-fit`, fitBands above).
+ */
+function useBandToggle(
+  root: { readonly current: HTMLElement | null },
+  key: string,
+  openAt: MobileBandProps['openAt'],
+  yieldAt: MobileBandProps['yieldAt'],
+  fit: boolean,
+): void {
   const when = useRef(openAt);
   const yields = useRef(yieldAt);
   useEffect(() => { when.current = openAt; yields.current = yieldAt; });
@@ -426,9 +433,17 @@ export function MobileBand({ beat, trigger, openAt, yieldAt }: MobileBandProps) 
       if (want === isOpen) return;
       if (want) open(); else close(inside && !!yields.current?.(s.chapter, s.p));
     });
-    const unfit = watchFit(el);
+    const unfit = fit ? watchFit(el) : () => {};
     return () => { off(); unfit(); close(); };
-  }, [key]);
+  }, [root, key, fit]);
+}
+
+export function MobileBand({ beat, trigger, openAt, yieldAt }: MobileBandProps) {
+  const root = useRef<HTMLElement | null>(null);
+  const reduced = useReducedMotion();
+  const uid = useId().replace(/:/g, '');
+  const key = typeof trigger === 'string' ? trigger : trigger.join(',');
+  useBandToggle(root, key, openAt, yieldAt, true);
 
   const eyebrow = beat.eyebrow.replace(CIRCLED, '');
   const [l1, l2] = beat.title;
@@ -518,6 +533,78 @@ export function MobileBand({ beat, trigger, openAt, yieldAt }: MobileBandProps) 
               </Hand>
             ) : null}
           </div>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+/** §4.10's swatch inks, the four stamp tones in AERIAL.outcomes' order. */
+const AERIAL_TONE: Record<string, string> = {
+  long: 'var(--r-stamp-long)',
+  short: 'var(--r-stamp-short)',
+  void: 'var(--r-stamp-void)',
+  violet: 'var(--r-stamp-violet)',
+};
+
+/**
+ * THE AERIAL'S BAND (ERRATA 2026-12-04 19:45, "Mobile bands": every chapter that has copy on
+ * desktop shows it in the MobileBand; 6h's copy is §4.10's caption). The same paper, serrated
+ * edge, printer reveal and Director toggle as a beat's band, carrying the caption's three lines
+ * as the desktop card prints them: line 1 in Doto at the caption role (§9.1's `--r-fs-caption`,
+ * burning in like a band title, wrapped and balanced where a phone is too narrow for it), the
+ * four outcomes after their stamp-ink swatches, and the illustrative note in `--r-ink-3`. No
+ * eyebrow, no CTA and no note: the caption has none on desktop, and nothing may be invented
+ * outside §4 (ERRATA 2026-12-03 19:03). It takes its own natural height, not the beats' shared
+ * edge (`--mb-fit`): the crane before it has no band, so no edge is shared, and the aerial is the
+ * shot that most needs the hole — every px of band is road the camera cannot show.
+ */
+export function MobileAerialBand({ trigger, roadsCut = false }: { trigger: ChapterId | readonly ChapterId[]; roadsCut?: boolean }) {
+  const root = useRef<HTMLElement | null>(null);
+  const reduced = useReducedMotion();
+  const uid = useId().replace(/:/g, '');
+  const key = typeof trigger === 'string' ? trigger : trigger.join(',');
+  useBandToggle(root, key, undefined, undefined, false);
+  const line1 = roadsCut ? AERIAL.line1Cut : AERIAL.line1;
+  const body = line1.endsWith('.') ? line1.slice(0, -1) : line1;
+  const titleId = `mb-${uid}-t`;
+  return (
+    <section
+      ref={root}
+      className="mb mb-aerial"
+      data-r-mobile-band=""
+      data-beat="aerial"
+      data-trigger={key}
+      data-open="0"
+      data-motion={reduced ? 'reduced' : 'full'}
+      aria-labelledby={titleId}
+      inert
+    >
+      <style href="rcpt-mobile-band" precedence="medium">{BAND_CSS}</style>
+      <Serration id={`mb-${uid}-s`} />
+      <div className="mb-sheet">
+        <div className="mb-col">
+          <h2 className="mb-title mb-ac1" id={titleId}>
+            <span className="mb-sr">{line1}</span>
+            <span className="mb-tl" aria-hidden="true">
+              <Burn size={20} burn={false} delay={0.1}>{body}</Burn>
+              {body !== line1 ? (
+                <span
+                  className="r-dp"
+                  style={{ '--dp-d': `${(0.1 + [...body].length * STAGGER.glyphBurn).toFixed(2)}s` } as CSSProperties}
+                />
+              ) : null}
+            </span>
+          </h2>
+          <p className="mb-ac2">
+            {AERIAL.outcomes.map((o) => (
+              <span key={o.label} className="mb-ac-o">
+                <span className="mb-ac-sw" aria-hidden="true" style={{ '--mb-sw': AERIAL_TONE[o.tone] } as CSSProperties} />
+                {o.label}
+              </span>
+            ))}
+          </p>
+          <p className="mb-ac3">{AERIAL.line3}</p>
         </div>
       </div>
     </section>
@@ -1018,6 +1105,48 @@ const BAND_CSS = `
 .mb-signed { right: var(--s3); top: 50%; translate: 0 -50%; }
 .mb-copied { right: var(--s3); top: var(--s2); }
 
+/* ---- the aerial's band (MobileAerialBand): §4.10's caption on the band's paper --------- */
+.mb-aerial .mb-sheet { min-height: 0; }
+.mb-title.mb-ac1 {
+  font-size: var(--r-fs-caption);
+  line-height: 1.2;
+  text-wrap: balance;
+}
+.mb-aerial .mb-tl { white-space: normal; }
+.mb-ac2, .mb-ac3 {
+  margin: 0;
+  font-family: var(--r-ff-mono), ui-monospace, monospace;
+  font-size: var(--r-fs-label);
+  line-height: 1.5;
+}
+.mb-ac2 {
+  margin-top: var(--s3);
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: var(--s3);
+  row-gap: 2px;
+  letter-spacing: 0.05em;
+  color: var(--r-ink);
+}
+.mb-ac-o { display: inline-flex; align-items: center; gap: calc(6 * var(--r-um)); white-space: nowrap; }
+.mb-ac-sw {
+  flex: none;
+  width: max(calc(10 * var(--r-um)), 8px);
+  height: max(calc(10 * var(--r-um)), 8px);
+  background: var(--mb-sw);
+  border-radius: 1px;
+  rotate: -4deg;
+}
+/* pretty, as the desktop card sets it: no one-word last line */
+.mb-ac3 { margin-top: var(--s2); letter-spacing: 0.03em; color: var(--r-ink-3); text-wrap: pretty; }
+/* The two label lines type on after the title, the receipt line's stepped wipe (§5.5). */
+.mb-aerial .mb-ac2, .mb-aerial .mb-ac3 { clip-path: inset(-20% 100% -20% 0); transition: clip-path 0.2s var(--r-ease-pen) 0.15s; }
+.mb-aerial[data-open="1"] .mb-ac2 { clip-path: inset(-20% -2px -20% 0); transition: clip-path 0.36s steps(24, end) ${RCPT_AT_S}s; }
+.mb-aerial[data-open="1"] .mb-ac3 { clip-path: inset(-20% -2px -20% 0); transition: clip-path 0.36s steps(24, end) ${(RCPT_AT_S + 0.3).toFixed(2)}s; }
+.mb-aerial[data-motion="reduced"] .mb-ac2, .mb-aerial[data-motion="reduced"] .mb-ac3 { clip-path: none; }
+@media (orientation: landscape) and (max-height: 500px) {
+  .mb-aerial .mb-col { display: flex; }
+}
 
 /* ---- the reveal: closed state, with the CLOSING transitions ------------------------- */
 .mb[data-open="0"] .r-burn-g { font-weight: 120; color: var(--r-preheat); }

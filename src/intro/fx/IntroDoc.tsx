@@ -303,6 +303,9 @@ export const DOC_CSS = `
   padding:12px 16px;background:var(--r-paper-hi);color:var(--r-ink);border:1px solid var(--r-ink);box-shadow:3px 3px 0 rgb(34 29 43 / .12);
   font-family:var(--r-ff-mono),ui-monospace,monospace;font-size:13px;letter-spacing:.08em;text-transform:uppercase;text-decoration:none;
   outline:2px solid var(--r-ink);outline-offset:2px;pointer-events:auto}
+/* Below 1240 the open band is the hole's bottom inset (--r-win-b) and prints the same CTA at its
+   own bottom-left: the focused pill rides 12 px above the band's edge instead of over its button. */
+@media (max-width:1239.98px){.r-doc-cta a:focus-visible{bottom:calc(var(--r-win-b, 0px) + 12px)}}
 
 /* ---- the stills path (§9.2) ---- */
 .r-rd-layer{position:fixed;inset:0;z-index:12;pointer-events:none;opacity:0;transition:opacity .15s linear}

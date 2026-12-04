@@ -756,6 +756,9 @@ button.r-link[aria-expanded="true"] .r-navcard-chev { transform: rotate(180deg);
     cursor: pointer;
   }
   .r-navcard-menu:focus-visible { outline: 2px solid var(--r-ink); outline-offset: -4px; }
+  /* The brand and the CTA are 44 px targets in a 48 px strip, 2 px from its top: a ring set 2 px
+     OUTSIDE them lost its top edge to the viewport (y −2). Inset, as the Menu's is. */
+  .r-navcard-brand:focus-visible, .r-navcard-cta .btn:focus-visible { outline-offset: -2px; }
 
   /* The fed-down menu panel: the five chapter rows, then PROOFS · LEADERBOARD · FAQ, eight 48 px
      rows on one grid, numerals and link labels on one left edge. */

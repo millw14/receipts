@@ -92,7 +92,7 @@ describe('the hand-off sheet — Connect frame and /app\'s slot line', () => {
   it('draws /app\'s Connect frame beside Post a call, 12 px apart', () => {
     expect(tsx).toContain('const CONNECT_W = 147.53;');
     expect(tsx).toContain('.r-ho-ctas{display:flex;align-items:center;gap:12px}');
-    expect(tsx).toMatch(/<span className="r-ho-conn" \/>\s*<span className="r-ho-cta" \/>/);
+    expect(tsx).toMatch(/<span className="r-ho-conn"><PaperButton label=\{APP_CTA\.connect\} icon="wallet" variant="secondary" scale="app" \/><\/span>\s*<PaperButton label=\{APP_CTA\.post\} href="\/new" scale="app" className="r-ho-cta" \/>/);
   });
   it('puts the slot where /app\'s tape does at each measured wrap', () => {
     const tiers: Array<[string, string]> = [

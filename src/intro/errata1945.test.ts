@@ -41,15 +41,17 @@ describe('ERRATA 19:45 — reduced 7b: the panel yields over the tape\'s own spa
 
 describe('ERRATA 19:45 — desktop 7b: the manifesto clears the swing and the tape', () => {
   const mf = read('intro', 'ManifestoTape.tsx');
-  it('sets text rows 2.5em in from each side on desktop, the full print width on a phone', () => {
-    expect(mf).toContain("className={`r-mf-row${r.lead ? ' r-mf-lead' : ' r-mf-text'}`}");
+  it('sets text rows at least 2.5em in from each side on desktop, the full print width on a phone', () => {
+    expect(mf).toContain('<p key={i} className="r-mf-row r-mf-text">');
+    expect(mf).toContain('<p key={i} className="r-mf-row r-mf-lead">');
     expect(mf).toContain('.r-mf-print { --m-swing: 2.5em; }');
-    expect(mf).toContain('.r-mf-text { padding-inline: var(--m-swing); }');
+    expect(mf).toContain('.r-mf-text { padding-inline: max(var(--m-swing), var(--m-swing-row, 0px)); }');
     expect(mf).toContain('.r-mf-print { --m-swing: 0px; }');
   });
   it('keeps the leader and signing block whole, clear of the swing on its right', () => {
     expect(mf).toMatch(/\.r-mf-lead, \.r-mf-sig \{[^}]*white-space: pre;/);
-    expect(mf).toContain('margin-left: max(0px, min((100% - var(--m-lead-w)) / 2, 100% - var(--m-lead-w) - var(--m-swing)));');
+    expect(mf).toContain('margin-left: max(0px, min((100% - var(--m-lead-w)) / 2, 100% - var(--m-lead-w) - var(--m-sw)));');
+    expect(mf).toContain('--m-sw: max(var(--m-swing), var(--m-swing-lead, 0px));');
   });
 });
 
