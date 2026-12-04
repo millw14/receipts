@@ -1139,6 +1139,12 @@
   transition: clip-path var(--r-hand-dur, 0.6s) var(--r-ease-pen);
 }
 .r-hand[data-revealed="1"] .r-hand-wipe { clip-path: inset(0 0 0 0); }
+/* THE PEN TIP HAS NO REST STATE (ERRATA 2026-12-04 03:55). Its opacity is 0 in
+   every state, and the only thing that ever raises it is ONE animation pair that
+   starts with the write: on for `--r-hand-dur`, a 0.2 s fade, gone. No JS timer
+   holds it up or takes it down. `data-pen` is set only when `Hand` runs the
+   write itself; a hand whose wipe is driven from outside (`reveal={false}`)
+   draws no tip unless its owner styles one. */
 .r-hand-tip {
   position: absolute;
   top: 55%;
@@ -1148,16 +1154,20 @@
   border-radius: 999px;
   background: currentColor;
   opacity: 0;
-  transition:
-    left var(--r-hand-dur, 0.6s) var(--r-ease-pen),
-    opacity 0.2s linear;
+  transition: left var(--r-hand-dur, 0.6s) var(--r-ease-pen);
 }
 .r-hand[data-revealed="1"] .r-hand-tip { left: 100%; }
-.r-hand[data-writing="1"] .r-hand-tip { opacity: 1; }
-.r-hand[data-revealed="1"]:not([data-writing="1"]) .r-hand-tip { opacity: 0; }
+.r-hand[data-pen="1"][data-revealed="1"] .r-hand-tip {
+  animation:
+    r-hand-tip-on var(--r-hand-dur, 0.6s) linear 0s 1,
+    r-hand-tip-off 0.2s linear var(--r-hand-dur, 0.6s) 1;
+}
+@keyframes r-hand-tip-on { from, to { opacity: 1; } }
+@keyframes r-hand-tip-off { from { opacity: 1; } to { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) {
   .r-hand-wipe,
   .r-hand-tip { transition-duration: 0.01ms; }
+  .r-hand[data-pen="1"][data-revealed="1"] .r-hand-tip { animation: none; }
 }
 
 /* Burn (§5.6 item 3), for Doto text that is not a number. `DotoNum` burns its

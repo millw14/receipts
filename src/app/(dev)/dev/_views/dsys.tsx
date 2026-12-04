@@ -30,7 +30,7 @@
  *   window.__dsysSig()     the §6.1 house signature of all 18 UI marks
  *   window.__dsysGlyphs    {name, drawMs}[], measured on `playState === 'finished'`
  *   window.__dsysFonts()   the family census the accept computes
- *   window.__dsysStampSub() the stamp sub-line's measured 4px baseline offset
+ *   window.__dsysStampSub() the stamp sub-line's offset below the stamp: expected 11px
  *   window.__dsysGrain()   the grain tile's measured mean and sigma
  *   window.__dsysAbsent() accept (7): the absent / present pair, measured
  *   window.__dsysDash()   the digit advance, Doto's seven dot ROWS (at two ems, so
@@ -713,11 +713,19 @@ export default function DsysView() {
       if (!stamp || !sub) return null;
       const cs = getComputedStyle(sub);
       const sc = getComputedStyle(stamp);
+      // Local (untransformed) space: offsetTop/offsetHeight ignore the host's
+      // rotate. The sub-line's CAPS clear the stamp's border box by 4px
+      // (`margin-top: calc(4px + 1cap - 1lh)`, ERRATA 2026-12-03 19:00), so its
+      // line box ends 4px + 1cap below the stamp's: 4 + 7.19 = 11px at 9px
+      // Martian. It read 4 when the margin was `calc(4px - 1lh)` and the caps
+      // sat 3px up in the double rule; 11 is the corrected value (og2). The
+      // rect form is also given, and is rotation-inflated by the two AABBs.
+      const baselineBelowRulePx = sub.offsetTop + sub.offsetHeight - (stamp.offsetTop + stamp.offsetHeight);
+      const STAMP_SUB_EXPECTED_PX = 11;
       return {
-        // Local (untransformed) space: offsetTop/offsetHeight ignore the host's
-        // rotate, so this is the 4px §8.0 asks for. The rect form is also given,
-        // and is rotation-inflated by the two AABBs.
-        baselineBelowRulePx: sub.offsetTop + sub.offsetHeight - (stamp.offsetTop + stamp.offsetHeight),
+        baselineBelowRulePx,
+        expectedPx: STAMP_SUB_EXPECTED_PX,
+        ok: Math.abs(baselineBelowRulePx - STAMP_SUB_EXPECTED_PX) <= 0.5,
         rectDeltaPx: sub.getBoundingClientRect().bottom - stamp.getBoundingClientRect().bottom,
         fontSize: cs.fontSize,
         fontFamily: cs.fontFamily.split(",")[0].trim(),

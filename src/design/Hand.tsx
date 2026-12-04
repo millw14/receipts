@@ -21,14 +21,22 @@
  * `clip-path: inset(0 100% 0 0)` -> `inset(0 0 0 0)` at 0.06s PER GLYPH on
  * `pen`, with a 3px ink dot riding the wipe edge that fades 0.2s after the line
  * ends. Marks are `design/glyphs/Glyph.tsx` paths at 120 px/s.
+ *
+ * THE PEN TIP HAS NO REST STATE (ERRATA 2026-12-04 03:55). One timer starts the
+ * write (`data-revealed`); the tip is then ONE CSS animation pair in
+ * `paper.css` — on for the write, a 0.2 s fade, gone — so no JS timer holds it
+ * up or takes it down and it cannot be left resting on the line. It is drawn
+ * only when this component runs the write itself (`data-pen`): a hand whose
+ * write is scroll- or state-driven (`reveal={false}`, the intro's marginalia)
+ * owns its own tip, or has none. Under reduced motion the line is simply there
+ * and the tip never shows (og2, 2026-12-04: the `writing` / `done` timers and
+ * the `data-writing` attribute they drove are gone; the intro had stopped
+ * reading them).
  */
 import { useEffect, useState, type CSSProperties } from "react";
 import "./paper.css";
 
 export type HandVoice = "caller" | "auditor";
-
-/** idle = unwritten, writing = the wipe is running, done = the tip has dropped. */
-type HandPhase = "idle" | "writing" | "done";
 
 /** §6: 0.06 s per glyph, on `pen`. */
 export const HAND_MS_PER_GLYPH = 60;
@@ -37,7 +45,10 @@ export interface HandProps {
   children: string;
   /** `'caller'` is the ballpoint, `'auditor'` the pencil. */
   voice?: HandVoice;
-  /** Run the clip-path write-on. Default true. */
+  /**
+   * Run the clip-path write-on, with the pen tip. Default true. `false` paints
+   * the finished line with no tip, for a caller that drives the wipe itself.
+   */
   reveal?: boolean;
   /** Delay the write-on, in ms. */
   delay?: number;
@@ -51,38 +62,31 @@ export function Hand({ children, voice = "caller", reveal = true, delay = 0, dur
   const dur = durMs ?? glyphs * HAND_MS_PER_GLYPH;
 
   /**
-   * A RUN is one write-on: a given text at a given timing. The phase is
-   * DERIVED from whether the run now mounted is the run the stored mark belongs
-   * to, which is what lets a new text read `idle` without the effect body
-   * resetting it and `reveal: false` read `done` with no state at all. Both
-   * writes sit in setTimeout callbacks, so the effect body calls no setState
-   * (`react-hooks/set-state-in-effect`).
+   * A RUN is one write-on: a given text at a given timing. Whether it has
+   * started is DERIVED from whether the run now mounted is the run the stored
+   * mark belongs to, which is what lets a new text read unwritten without the
+   * effect body resetting it, and `reveal: false` read written with no state at
+   * all. The one write sits in a setTimeout callback, so the effect body calls
+   * no setState (`react-hooks/set-state-in-effect`). Nothing times the END of
+   * the write: the wipe's transition and the tip's animation both run off
+   * `--r-hand-dur` in CSS, and reduced motion shortens them there.
    */
   const run = `${children}\u0000${delay}\u0000${dur}`;
-  const [mark, setMark] = useState<{ run: string; phase: HandPhase } | null>(null);
-  const phase: HandPhase = !reveal ? "done" : mark?.run === run ? mark.phase : "idle";
+  const [started, setStarted] = useState<string | null>(null);
+  const revealed = !reveal || started === run;
 
   useEffect(() => {
     if (!reveal) return;
-    const reduced =
-      typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    const ms = reduced ? 0 : dur;
-    const t = [
-      window.setTimeout(() => setMark({ run, phase: "writing" }), delay),
-      // The pen tip fades 0.2s AFTER the line ends (§6), so `done` is what drops it.
-      window.setTimeout(() => setMark({ run, phase: "done" }), delay + ms + 16),
-    ];
-    return () => {
-      t.forEach((id) => window.clearTimeout(id));
-    };
-  }, [run, reveal, delay, dur]);
+    const t = window.setTimeout(() => setStarted(run), delay);
+    return () => window.clearTimeout(t);
+  }, [run, reveal, delay]);
 
   return (
     <span
       className={className ? `r-hand ${className}` : "r-hand"}
       data-voice={voice}
-      data-revealed={phase === "done" || phase === "writing" ? "1" : undefined}
-      data-writing={phase === "writing" ? "1" : undefined}
+      data-revealed={revealed ? "1" : undefined}
+      data-pen={reveal ? "1" : undefined}
       style={{ "--r-hand-dur": `${dur}ms` } as CSSProperties}
     >
       <span className="r-hand-wipe">{children}</span>

@@ -62,17 +62,39 @@ export const groupSeparator = (size: number): GroupSep => (size >= DOTO_COMMA_MI
 const GROUP_RE = /[,\u2009]/g;
 
 /**
+ * `|n|` at `frac` decimals, with no sign and no grouping, ROUNDED THE WAY THE
+ * TEXT IS: `fmtPrice` / `fmtPct` / `fmtInt` are `Intl.NumberFormat('en-US')`,
+ * which rounds half away from zero on the number's shortest decimal spelling,
+ * while `toFixed` rounds the exact binary double. The two disagree whenever the
+ * double sits just under a half: 99999.995 is 99999.99499999… in binary, so
+ * `toFixed(2)` drew `99999.99` in Doto beside text that read `100,000.00`, and
+ * the OG card printed a different stop from the page it unfurls. Every split
+ * and every grouping decision rounds here, so web, OG and text agree digit for
+ * digit (og2, 2026-12-04).
+ */
+const FIXED = new Map<number, Intl.NumberFormat>();
+export function fixedDigits(n: number, frac: number): string {
+  let f = FIXED.get(frac);
+  if (!f) {
+    f = new Intl.NumberFormat("en-US", { minimumFractionDigits: frac, maximumFractionDigits: frac, useGrouping: false });
+    FIXED.set(frac, f);
+  }
+  return f.format(Math.abs(n));
+}
+
+/**
  * Whether a price, a volume or a count groups its thousands: from 1,000 up, like
- * `en-US` (`fmtPrice`, `fmtInt`), and decided on the value AS IT PRINTS. The
- * callers used to test the raw value, so 999.995 at two decimals rounded up to
- * four digits after the test had said "three": it printed `1000.00` where 1000
- * prints `1,000.00`. Pass the result as `group`; `frac` is the same `frac` the
- * number is split with.
+ * `en-US` (`fmtPrice`, `fmtInt`), and decided on the value AS IT PRINTS — the
+ * rounded value, through the same `fixedDigits` the split uses. The callers used
+ * to test the raw value, so 999.995 at two decimals rounded up to four digits
+ * after the test had said "three": it printed `1000.00` where 1000 prints
+ * `1,000.00`. Pass the result as `group`; `frac` is the same `frac` the number
+ * is split with.
  */
 export function groupsFrom1000(value: number, frac: number): boolean {
   if (!Number.isFinite(value)) return false;
   const digits = Number.isFinite(frac) ? Math.max(0, Math.min(FRAC_MAX, Math.round(frac))) : 0;
-  return Math.abs(Number(value.toFixed(digits))) >= 1000;
+  return Number(fixedDigits(value, digits)) >= 1000;
 }
 
 const DEV = process.env.NODE_ENV !== "production";
@@ -344,13 +366,13 @@ export function splitDotoNum(value: number | string | null, o: SplitOptions = {}
       body = m[3] === undefined ? whole : `${whole}.${m[3]}`;
     } else {
       // An override re-formats through the number, so it rounds, not truncates.
-      body = Math.abs(Number(bare.replace(MINUS, "-"))).toFixed(frac);
+      body = fixedDigits(Number(bare.replace(MINUS, "-")), frac);
     }
   } else {
     const n = o.pct ? value * 100 : value;
     if (!Number.isFinite(n)) throw new Error(`splitDotoNum: value must be finite, got ${String(value)}`);
     negative = n < 0;
-    body = Math.abs(n).toFixed(frac);
+    body = fixedDigits(n, frac);
   }
 
   const dot = body.indexOf(".");

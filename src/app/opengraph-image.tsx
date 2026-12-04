@@ -1,6 +1,7 @@
 import { ImageResponse } from "next/og";
 import { connection } from "next/server";
 import { ogFonts } from "@/components/og/fonts";
+import { siteHost } from "@/components/og/host";
 import { HomeCard } from "@/components/og/ReceiptCard";
 import { specimen } from "@/components/receipt/model";
 
@@ -21,8 +22,7 @@ export default async function Image() {
     exitPrice: s.tp,
     returnPct: s.entry && s.tp ? ((s.tp - s.entry) / s.entry) * 100 : null,
   };
-  const host = new URL(process.env.NEXT_PUBLIC_SITE_URL ?? "http://localhost:3000").host;
-  return new ImageResponse(<HomeCard sample={sample} host={host} />, {
+  return new ImageResponse(<HomeCard sample={sample} host={siteHost()} />, {
     ...size,
     fonts: await ogFonts(),
     headers: { "cache-control": "public, max-age=3600, s-maxage=86400" },
