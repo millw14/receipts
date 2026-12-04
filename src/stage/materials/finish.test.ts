@@ -18,7 +18,8 @@ import { silhouetteMaterial } from './Silhouette';
 describe('the sheet grain (ERRATA 01:12)', () => {
   it('leaves ERRATA 01:17 (3) alone: the world grain still fades 6 -> 14', () => {
     expect([GRAIN_GRAZE_START, GRAIN_GRAZE_END]).toEqual([6, 14]);
-    expect(GRAIN_SHEET).toBe(1.27);
+    // 1.45 since the hex re-tiling (mat4 polish 3): the K1 desk top back inside 21:25's 3.2-4.8.
+    expect(GRAIN_SHEET).toBe(1.45);
   });
 
   it('is the complement of the world grain\'s fade', () => {

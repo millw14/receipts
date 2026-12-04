@@ -412,10 +412,19 @@ export const GRAIN_COMP_SQUEEZE_MAX = 6;
  * one, and the mip chain takes a little more from a tile read off-axis); at 1.18, 3.46 and
  * 3.10 — the tape level with the lab tapeFace's 3.50, the desk top still under the row,
  * because it sits in the crossfade (squeeze 6–14) where the world grain has already lost
- * sigma to the squeeze before its fade is done. 1.27 brings that dip inside the row: 3.67 and
+ * sigma to the squeeze before its fade is done. 1.27 brought that dip inside the row: 3.67 and
  * 3.29, with K0's heroHole census at 21.1 / 15.9 / 63.1.
+ *
+ * 1.45 SINCE THE HEX RE-TILING (mat4 polish 3). Blending three hex taps per bucket costs the
+ * stretched taps more sigma off-axis than on: at 1.27 the lying tape held 3.67 but the desk top
+ * fell to 3.12 on the rect above, and to 2 of its 7 clean 80 x 24 cells inside the row (median
+ * 3.08; world=road scroll 3240, cells in [600,1120,1500,1240] with no ink and L* range < 34).
+ * Measured at 1.40: desk 3.38, cells 7 of 7 at 3.28–3.53, tape 3.97. At 1.45: desk cells 7 of 7
+ * at 3.37–3.63 (median 3.39), tape 4.09, K4's ground 3.90 with its row-mean sd 0.23 and no long
+ * lag over 0.017, census on /?shot=1 21.05 / 15.71 / 63.23 at 1440 and 20.76 / 15.89 / 63.36 at
+ * 1920. A facing surface (the lab's tapeFace, M0's near road) does not read it, so those hold.
  */
-export const GRAIN_SHEET = 1.27;
+export const GRAIN_SHEET = 1.45;
 
 /**
  * Sheet grain: the direction bucket's width at stretch 1, in radians — a bucket at stretch 2^k
