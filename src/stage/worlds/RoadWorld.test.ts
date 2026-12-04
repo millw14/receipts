@@ -7,10 +7,11 @@ import { KEYS } from '@/stage/camera/keys';
 import { AUDITOR } from '@/stage/figure';
 import { createMats } from '@/stage/materials/InkPaperMaterial';
 import { printFrontAt } from '@/stage/kit/tape';
+import { CUT_CLOSE_P, CUT_OPEN_P, createLadder } from '@/stage/timeline/ladder';
 import { ANCHOR_ALIASES } from '@/stage/types';
 import {
-  AUDITOR_PHONE_LIT, BOARD_DRAW_T, FADE, FLAT_FADE_T, GATE_DRAW_T, IMPRINT_T, buildAuditorPhone, drawnFlat, flatFade,
-  groundFade, raises,
+  AUDITOR_PHONE_LIT, BOARD_DRAW_T, FADE, FLAT_FADE_T, GATE_DRAW_T, IMPRINT_T, KITA_IMPRINT_HELD, SPENT_T,
+  buildAuditorPhone, drawnFlat, flatFade, groundFade, raises,
 } from './RoadWorld';
 
 /** CIE L* of an sRGB hex. */
@@ -118,6 +119,25 @@ describe('visibility rules', () => {
 
   it('the imprint ramps over the slam, contact at 18.9', () => {
     expect(IMPRINT_T).toEqual([18.9, 19.4]);
+  });
+
+  it('kitA\'s imprint cell is held off: the stamp kit prints the K2 imprint (ERRATA 2026-12-04 22:20)', () => {
+    expect(KITA_IMPRINT_HELD).toBe(0);
+  });
+
+  it('the spent props fold while 7c closes and are gone before it opens, on both artboards', () => {
+    for (const mode of ['desktop', 'mobile'] as const) {
+      const c = createLadder(mode).chapters.find((ch) => ch.id === '7c')!;
+      const len = c.t1 - c.t0;
+      // the fold starts with the cut, not before: K6's hold never sees a candle sink
+      expect(SPENT_T[0], mode).toBe(c.t0);
+      // flat (out of the draw) inside the shut window, before it opens on K7
+      expect(SPENT_T[1], mode).toBeGreaterThanOrEqual(c.t0 + CUT_CLOSE_P * len);
+      expect(SPENT_T[1], mode).toBeLessThan(c.t0 + CUT_OPEN_P * len);
+    }
+    // Positive control: a fold that ran the whole cut would still be standing as the window opens.
+    const c = createLadder('desktop').chapters.find((ch) => ch.id === '7c')!;
+    expect(c.t1).toBeGreaterThan(c.t0 + CUT_OPEN_P * (c.t1 - c.t0));
   });
 });
 

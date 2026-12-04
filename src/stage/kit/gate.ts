@@ -49,7 +49,7 @@ import { OUTLINE_HEX, THRESHOLD_PROP_DEG, WIDTH, outlineMaterial } from '../mate
 import type { LineMaterial } from '../materials/lines/LineMaterial';
 import { LineSegments2 } from '../materials/lines/LineSegments2';
 import { LineSegmentsGeometry } from '../materials/lines/LineSegmentsGeometry';
-import { PRINT_INK, canvasFont, ensureCanvasFonts } from '../textures/canvasText';
+import { PRINT_INK, ensureCanvasFonts } from '../textures/canvasText';
 import type { CreateGate, GateProp, Mats } from '../types';
 
 /** DESIGN §1.3: legs 0.7 × 15.0 × 0.7 at x ±6.9; beam 14.8 × 0.9 × 0.9 at y 15.0–15.9. */
@@ -66,6 +66,66 @@ export const CARD_T = 0.04;
 export const COUNTER_W = 2.4;
 export const COUNTER_H = 1.4;
 export const COUNTER_Y = 6.7;
+/**
+ * THE COUNTER PRINTS IN PAPER DOTS (ERRATA 2026-12-04 22:20, "slot counter at K2/K3: prints its
+ * digits in paper dots … never a blank violet box"). The plate's face is a `printInk` display
+ * window, the board's own face, and the digits are the board's 5 × 7 dot table in paper. The
+ * dots are composited AFTER the shade law (`patchCounterDots`): at K2 the plate's +Z face is
+ * turned from the sun and the law shades it to world violet, which is what swallowed the old
+ * `printInk` digits; a display's dots read on either side of the terminator, the board's do too.
+ */
+export const COUNTER_WINDOW_W = 2.2;
+export const COUNTER_WINDOW_H = 1.2;
+/** The counter's canvas: the window at 120 px/m, so a dot is round. */
+export const COUNTER_PX_PER_M = 120;
+/** The paper the dots print in: the tape's lit paper (§1.8 `tape.lit`). */
+export const COUNTER_DOT_HEX = '#F3F0E8';
+/**
+ * The 5 × 7 dot digits — the board's table (board.ts spreads these into its `FONT`), here so the
+ * gate can print them without importing the board (which imports this file).
+ */
+export const DOT_DIGITS: Readonly<Record<string, readonly string[]>> = {
+  '0': ['.###.', '#...#', '#..##', '#.#.#', '##..#', '#...#', '.###.'],
+  '1': ['..#..', '.##..', '..#..', '..#..', '..#..', '..#..', '.###.'],
+  '2': ['.###.', '#...#', '....#', '...#.', '..#..', '.#...', '#####'],
+  '3': ['####.', '....#', '....#', '.###.', '....#', '....#', '####.'],
+  '4': ['#...#', '#...#', '#...#', '#####', '....#', '....#', '....#'],
+  '5': ['#####', '#....', '#....', '####.', '....#', '....#', '####.'],
+  '6': ['..##.', '.#...', '#....', '####.', '#...#', '#...#', '.###.'],
+  '7': ['#####', '....#', '...#.', '..#..', '.#...', '.#...', '.#...'],
+  '8': ['.###.', '#...#', '#...#', '.###.', '#...#', '#...#', '.###.'],
+  '9': ['.###.', '#...#', '#...#', '.####', '....#', '...#.', '.##..'],
+  '-': ['.....', '.....', '.....', '.###.', '.....', '.....', '.....'],
+};
+/** The three digits the counter prints for `slot`: its last three, or §5.8's absent dashes. */
+export function counterDigits(slot: number): string {
+  if (!Number.isFinite(slot) || slot <= 0) return '---';
+  return String(Math.floor(slot)).padStart(3, '0').slice(-3);
+}
+/**
+ * How far the flip carries the digits, in dot rows: 9 clears the 7-row glyph out of the window
+ * (its top row starts 2.4 rows down), so mid-flip the window is briefly empty, as a turning flap is.
+ */
+export const COUNTER_FLIP_ROWS = 9;
+/**
+ * The flip's offset in dot rows at progress k (`drawFlap`): 0 at both ends, +9 (out of the
+ * bottom) just before 0.5, −9 (above the window) just after it.
+ */
+export function counterSlideRows(k: number): number {
+  const v = THREE.MathUtils.clamp(Number.isFinite(k) ? k : 1, 0, 1);
+  const rows = v < 0.5 ? Math.round(v * 2 * COUNTER_FLIP_ROWS) : -Math.round((1 - v) * 2 * COUNTER_FLIP_ROWS);
+  return rows === 0 ? 0 : rows;      // never −0
+}
+/** The one line of the InkPaper fragment the counter's dots are composited in front of. */
+export const COUNTER_DOT_NEEDLE = 'gl_FragColor = vec4(max(color, 0.0), 1.0);';
+/** The decal's coverage, composited as paper after the law; `null` if the needle moved. */
+export function patchCounterDots(frag: string): string | null {
+  const i = frag.indexOf(COUNTER_DOT_NEEDLE);
+  if (i < 0 || frag.indexOf(COUNTER_DOT_NEEDLE, i + 1) >= 0) return null;
+  return frag
+    .replace('void main() {', 'uniform vec3 uCounterDot;\nvoid main() {')
+    .replace(COUNTER_DOT_NEEDLE, `color = mix(color, uCounterDot, inkCov);\n  ${COUNTER_DOT_NEEDLE}`);
+}
 /** The glue tab each leg stands on: 0.5 m out onto the road, tapering from the leg's 0.7 to 0.42. */
 export const TAB_D = 0.5;
 export const TAB_TIP = 0.42;
@@ -349,6 +409,10 @@ export interface KitBGateProp extends GateProp {
    */
   setFade(k: number): void;
   readonly fade: number;
+  /** The digits the counter holds (the slot's last three, `---` when absent); no flip. */
+  setSlot(slot: number): void;
+  /** What the counter prints, for the acceptance read-out. */
+  counter(): { digits: string; k: number; dotsPatched: boolean | null };
   /** What `setRaise` last applied, for the acceptance read-out. */
   state(): {
     raise: number; flat: boolean; solidVisible: boolean; cardVisible: boolean; castsShadow: boolean; hingeDeg: number;
@@ -374,11 +438,14 @@ export const createGate = ((m: Mats): KitBGateProp => {
 
   // ---- P1: the split-flap slot counter's canvas ----------------------------------------
   const flap = document.createElement('canvas');
-  flap.width = 256;
-  flap.height = 128;
+  flap.width = Math.round(COUNTER_WINDOW_W * COUNTER_PX_PER_M);
+  flap.height = Math.round(COUNTER_WINDOW_H * COUNTER_PX_PER_M);
   const flapTex = new THREE.CanvasTexture(flap);
   flapTex.name = 'gate.counter';
   flapTex.colorSpace = THREE.SRGBColorSpace;
+  flapTex.generateMipmaps = true;
+  flapTex.minFilter = THREE.LinearMipmapLinearFilter;
+  flapTex.anisotropy = 8;
   const flapFront = { value: 1 };
   /** A texel in the canvas corner that `drawFlap` never inks: every non-plate face reads it. */
   const BLANK_UV: [number, number] = [2.5 / flap.width, 1 - 2.5 / flap.height];
@@ -393,16 +460,28 @@ export const createGate = ((m: Mats): KitBGateProp => {
     decal: { map: flapTex, printFront: flapFront, s0: -1, s1: 0 },
   });
   solidMat.vertexColors = true;
+  // `m.make` clones the decal map into its uniforms: sample OUR texture so every redraw (the
+  // fonts, the data, the flip) reaches the GPU (printBlocks.ts `liveDecal`, inlined: board.ts
+  // imports this file, and printBlocks is kitA's).
+  {
+    const u = solidMat.uniforms.uDecalMap as { value: THREE.Texture | null } | undefined;
+    if (u && u.value !== flapTex) { const copy = u.value; u.value = flapTex; if (copy && copy !== flapTex) copy.dispose(); }
+  }
+  solidMat.uniforms.uCounterDot = { value: new THREE.Color(COUNTER_DOT_HEX) };
+  let dotsPatched: boolean | null = null;
+  solidMat.onBeforeCompile = (shader) => {
+    const next = patchCounterDots(shader.fragmentShader);
+    dotsPatched = next !== null;
+    if (next !== null) shader.fragmentShader = next;
+  };
+  solidMat.customProgramCacheKey = () => 'rcpt-gate-counter-dots';
 
   const legGeo = new THREE.BoxGeometry(LEG_W, LEG_H, LEG_W);
   const beamGeo = new THREE.BoxGeometry(BEAM_W, BEAM_H, BEAM_D);
   const plateGeo = new THREE.BoxGeometry(COUNTER_W, COUNTER_H, 0.08);
-  // Only the plate's +Z face (BoxGeometry group 4, vertices 16..19) keeps its uv; the others
-  // are pointed at the blank texel so the digits print on the face and nowhere else.
-  {
-    const u = plateGeo.attributes.uv;
-    for (let i = 0; i < u.count; i += 1) if (i < 16 || i > 19) u.setXY(i, BLANK_UV[0], BLANK_UV[1]);
-  }
+  // The display window on the plate's +Z face: `printInk`, the only part that keeps its uv, so
+  // the dots print in it and nowhere else.
+  const windowGeo = new THREE.PlaneGeometry(COUNTER_WINDOW_W, COUNTER_WINDOW_H);
   const tabGeo = tabGeometry(LEG_W, TAB_TIP, TAB_D, TAB_T);
   const plateAt: [number, number, number] = [-LEG_X, COUNTER_Y, LEG_W / 2 + 0.04];
   const solidGeo = mergeParts([
@@ -411,7 +490,8 @@ export const createGate = ((m: Mats): KitBGateProp => {
     { geo: beamGeo, at: at(0, LEG_H + BEAM_H / 2, 0), color: SOLID_LIT },
     { geo: tabGeo, at: at(-LEG_X, 0, LEG_W / 2), color: SOLID_LIT },
     { geo: tabGeo, at: at(LEG_X, 0, LEG_W / 2), color: SOLID_LIT },
-    { geo: plateGeo, at: at(...plateAt), color: CARD_LIT, keepUv: true },
+    { geo: plateGeo, at: at(...plateAt), color: CARD_LIT },
+    { geo: windowGeo, at: at(plateAt[0], plateAt[1], plateAt[2] + 0.04 + 0.004), color: PRINT_INK, keepUv: true },
   ], BLANK_UV);
   const solid = new THREE.Mesh(solidGeo, solidMat);
   solid.name = 'gate.solid';
@@ -483,26 +563,45 @@ export const createGate = ((m: Mats): KitBGateProp => {
   const cardLines = CL.build('gate.outline.card', cardLineMat);
   hinge.add(cardLines);
 
-  let counterDigits = '000';
+  let digits = '---';
   let counterK = 1;
 
+  /**
+   * Three 5 × 7 digits in paper dots, centred in the window. THE FLIP RESTS AT BOTH ENDS: k 0 and
+   * k 1 are the digits in place, and between them the flap turns — the digits drop out of the
+   * bottom by k 0.5 and the next ones drop in from the top, a dot row at a time (the window clips
+   * them). It used to land only at k 1, so `cam`'s T 24.6 re-flip, primed to its k 0 by the
+   * timeline's rewind, held the window BLANK through K2 (T < 24.6): the blank violet box of
+   * ERRATA 2026-12-04 22:20.
+   */
   function drawFlap(): void {
     const ctx = flap.getContext('2d');
     if (!ctx) return;
-    ctx.clearRect(0, 0, flap.width, flap.height);
-    ctx.fillStyle = PRINT_INK;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.font = canvasFont('mono', 600, 48);
-    // The flap's travel: the digits slide in from above and land as `k` reaches 1.
-    const slide = (1 - THREE.MathUtils.clamp(counterK, 0, 1)) * (flap.height * 0.5);
-    ctx.fillText(counterDigits, flap.width / 2, flap.height / 2 - slide);
-    ctx.strokeStyle = PRINT_INK;
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(8, flap.height / 2);
-    ctx.lineTo(flap.width - 8, flap.height / 2);
-    ctx.stroke();
+    const W = flap.width;
+    const H = flap.height;
+    ctx.clearRect(0, 0, W, H);
+    const n = digits.length;
+    const units = n * 6 - 1;                         // 5 columns + 1 space per glyph
+    const pitch = Math.min((W * 0.86) / units, (H * 0.8) / 7);
+    const r = pitch * 0.42;
+    const x0 = (W - units * pitch) / 2 + pitch / 2;
+    const y0 = (H - 7 * pitch) / 2 + pitch / 2;
+    const slide = counterSlideRows(counterK) * pitch;
+    ctx.fillStyle = '#ffffff';
+    for (let g = 0; g < n; g += 1) {
+      const rows = DOT_DIGITS[digits[g]];
+      if (!rows) continue;
+      for (let ry = 0; ry < 7; ry += 1) {
+        for (let cx = 0; cx < 5; cx += 1) {
+          if (rows[ry][cx] !== '#') continue;
+          const y = y0 + ry * pitch + slide;
+          if (y < -r || y > H + r) continue;
+          ctx.beginPath();
+          ctx.arc(x0 + (g * 6 + cx) * pitch, y, r, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    }
     flapTex.needsUpdate = true;
   }
   drawFlap();
@@ -550,13 +649,28 @@ export const createGate = ((m: Mats): KitBGateProp => {
       cardLineMat.uniforms.uFade.value = fade;
     },
     get fade() { return fade; },
+    /**
+     * `slot > 0` sets the digits and flips them in by k. **`slot ≤ 0` keeps the digits and only
+     * flips**: `cam`'s chapters.ts re-flips the counter at T 24.6–24.9 with `setCounter(0, k)`
+     * ("the gate's counter follows the board's digits"), which used to print `000` at K3. The
+     * digits come from the data (`setSlot`); §5.8's absent slot prints dashes.
+     */
     setCounter(slot: number, k: number) {
-      const next = String(Math.max(0, Math.floor(slot))).padStart(3, '0').slice(-3);
-      counterK = k;
-      if (next !== counterDigits || k < 1) {
-        counterDigits = next;
-        drawFlap();
-      }
+      const next = slot > 0 ? counterDigits(slot) : digits;
+      const kk = Number.isFinite(k) ? k : 1;
+      if (next === digits && kk === counterK) return;
+      digits = next;
+      counterK = kk;
+      drawFlap();
+    },
+    setSlot(slot: number) {
+      const next = counterDigits(slot);
+      if (next === digits) return;
+      digits = next;
+      drawFlap();
+    },
+    counter() {
+      return { digits, k: counterK, dotsPatched };
     },
     state() {
       return {
@@ -571,7 +685,7 @@ export const createGate = ((m: Mats): KitBGateProp => {
       };
     },
     dispose() {
-      for (const g of [legGeo, beamGeo, plateGeo, tabGeo, solidGeo, cardLegGeo, cardBeamGeo, cardGeo]) g.dispose();
+      for (const g of [legGeo, beamGeo, plateGeo, windowGeo, tabGeo, solidGeo, cardLegGeo, cardBeamGeo, cardGeo]) g.dispose();
       solidLines.geometry.dispose();
       cardLines.geometry.dispose();
       cardMat.dispose();

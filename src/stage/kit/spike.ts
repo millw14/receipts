@@ -511,6 +511,34 @@ export function splitName(n: string): [string, string] {
   return best;
 }
 
+/**
+ * THE VISIBLE LINE TELLS THE SLIPS APART (ERRATA 2026-12-04 22:20, K7 slips: "no two visible
+ * slip lines read the same at 1440 and 1920 V 17.0"). In the stack each slip covers the one below
+ * it down to its front strip, so a slip shows its SECOND line only — and `splitName`'s balanced
+ * split put `wrong_owner`, `wrong_size`, `unsigned`, `frame`, `header`, `ok` and `write_far` on
+ * two slips each (init_* / post_*, read_* / mem_*): the closing image read as a copy-paste bug.
+ *
+ * So the second line always carries the theorem's FAMILY — its first word — then `·`, then as
+ * much of the rest as fits `SLIP_LINE_CHARS`; leading words that do not fit move up to line 1.
+ * `init_rejects_wrong_owner` is `rejects` over `init·wrong_owner`; `post_rejects_wrong_owner`
+ * is `rejects` over `post·wrong_owner`; `post_stamps_clock` is one line, `post·stamps_clock`.
+ *
+ * 18 is the narrowest budget every name fits: `post·uninitialized` and `post·not_authority` are
+ * 18. The mono face is monospaced, so characters are width.
+ */
+export const SLIP_LINE_CHARS = 18;
+export const SLIP_FAMILY_SEP = '\u00b7';
+export function slipLines(n: string): [string, string] {
+  const words = n.split('_').filter((w) => w !== '');
+  if (words.length < 2) return ['', n];
+  const family = words[0];
+  let k = 1;
+  // move words to line 1 while the visible line is over budget and one word would remain
+  while (k < words.length - 1 && family.length + 1 + words.slice(k).join('_').length > SLIP_LINE_CHARS) k += 1;
+  const top = words.slice(1, k).join('_');
+  return [top, `${family}${SLIP_FAMILY_SEP}${words.slice(k).join('_')}`];
+}
+
 function createAtlas(): Atlas {
   const canvas = document.createElement('canvas');
   canvas.width = ATLAS_W;
@@ -540,16 +568,17 @@ function createAtlas(): Atlas {
        * A SMALL RECEIPT, drawn in slip metres at `PX_PER_M_X` and stretched to the cell's
        * `PX_PER_M_Z` down, so the print is square on the slip. Top (the raised back edge) to
        * bottom (the low front): three rows of small print as ink bars, a dashed rule, the
-       * theorem's name in two lines of mono (split where the two lines balance, which halves
-       * the longest line and so roughly doubles the type), a solid foot rule — and below it
-       * the torn edge, which is geometry.
+       * theorem's name in one or two lines of mono (`slipLines`: the lower, visible line is
+       * `family·rest` and is unique per slip), a solid foot rule — and below it the torn
+       * edge, which is geometry.
        *
        * NO WORDS BUT THE NAME. The rows are drawn bars, not text: DESIGN §4.11 gives the slip
        * its name and §9.1 (ERRATA 19:03) forbids copy outside §4, so the small print is
        * texture. The names themselves are carried as real text by the PROOFS ply (§4.11); the
        * slip's job is to READ as a printed receipt at 40–140 px, not to be read.
        */
-      const lines = names.map(splitName);
+      // [line 1, line 2]: line 2 is the one the stack shows (`slipLines`).
+      const lines = names.map(slipLines);
       const W = SLIP_W * PX_PER_M_X;            // 341, in drawing px
       const H = SLIP_D * PX_PER_M_X;            // 182, in drawing px
       const mx = 0.16 * PX_PER_M_X;             // side margin
@@ -601,9 +630,8 @@ function createAtlas(): Atlas {
         // the name, two lines, then the foot rule above the tear
         const foot = H - TEAR_DEPTH * PX_PER_M_X - 10;
         const base2 = foot - px * 0.32;
-        const base1 = b !== '' ? base2 - lead : base2;
-        ctx.fillText(a, mx, base1);
-        if (b !== '') ctx.fillText(b, mx, base2);
+        if (a !== '') ctx.fillText(a, mx, base2 - lead);
+        ctx.fillText(b, mx, base2);
         ctx.fillRect(mx, foot, area, 2.4);
         ctx.restore();
       });

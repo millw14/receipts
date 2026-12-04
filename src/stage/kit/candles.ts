@@ -115,8 +115,10 @@ export const DITHER_COARSE_DPR = 1.25;
 // ---------------------------------------------------------------------------------------
 
 /**
- * The per-instance attribute the line path reads: x 1 on a LINE instance (0 on a solid), y 1
- * when that line is dashed by the material's `uKbDash`.
+ * The per-instance attribute the line path reads: x ≥ 1 on a LINE instance (0 on a solid), y 1
+ * when that line is dashed by the material's `uKbDash`. x is also the line's WIDTH SCALE over the
+ * material's `uKbLineWidth` (1 for every line before kitB6): the finish tapes' poles carry the
+ * 1.5 px plumb outline (ERRATA 2026-12-04 22:20) inside a draw whose caps are 1.1 px.
  */
 export const INSTANCE_LINE_ATTRIBUTE = 'instanceLine';
 /** The define the patch keys on, so the variant registry counts it as its own program. */
@@ -187,11 +189,12 @@ const INK_LINE_VERT_BODY = /* glsl */ `
       bool atEnd = position.y > 0.5;
       if ( position.x < 0.0 ) off = - off;
       off += atEnd ? dir : - dir;                  // square caps, half a width past each end
-      off *= uKbLineWidth / uKbRes.y;
+      float kbW = uKbLineWidth * max( instanceLine.x, 1.0 );
+      off *= kbW / uKbRes.y;
       vec4 clip = atEnd ? ce : cs;
       clip.xy += off * clip.w;
       if ( projectionMatrix[ 2 ][ 3 ] == - 1.0 ) {
-        float pull = 1.0 - uKbLinePull * uKbLineWidth / ( projectionMatrix[ 1 ][ 1 ] * uKbRes.y );
+        float pull = 1.0 - uKbLinePull * kbW / ( projectionMatrix[ 1 ][ 1 ] * uKbRes.y );
         clip.xy *= pull;
         clip.z = ( clip.z - projectionMatrix[ 3 ][ 2 ] ) * pull + projectionMatrix[ 3 ][ 2 ];
         clip.w *= pull;
@@ -285,10 +288,10 @@ function lineAttr(mesh: THREE.InstancedMesh): THREE.InstancedBufferAttribute {
   return a;
 }
 
-/** Mark instance `i` a line (dashed or not) or a solid. */
-export function setLineFlag(mesh: THREE.InstancedMesh, i: number, line: boolean, dashed = false): void {
+/** Mark instance `i` a line (dashed or not, `widthScale` × the material's width) or a solid. */
+export function setLineFlag(mesh: THREE.InstancedMesh, i: number, line: boolean, dashed = false, widthScale = 1): void {
   const a = lineAttr(mesh);
-  a.setXY(i, line ? 1 : 0, line && dashed ? 1 : 0);
+  a.setXY(i, line ? Math.max(1, widthScale) : 0, line && dashed ? 1 : 0);
   a.needsUpdate = true;
 }
 
@@ -368,8 +371,14 @@ export interface KitBCandlesProp extends CandlesProp {
     lowY: number; highY: number; bodyLo: number; bodyHi: number; pop: number;
   }>;
   /** `draws` counts this prop's own draw objects: ONE instanced mesh, fills and lines in it. */
+  /**
+   * ERRATA 2026-12-04 22:20 (spent props at the close): the post-exit candles (32–39, the dithered
+   * ones) fold back down into their own lows as k runs 0 → 1, and at 1 they are out of `count`.
+   * The world drives it over the 7c cut's closing window, so they are gone by its shut frame.
+   */
+  setSpent(k: number): void;
   state(): {
-    T: number; outcomeInk: number; popped: number; draws: number; triangles: number;
+    T: number; outcomeInk: number; spent: number; popped: number; draws: number; triangles: number;
     instances: number; lineInstances: number; patched: boolean;
   };
 }
@@ -513,6 +522,7 @@ export const createCandles = ((m: Mats, s: StoryValues): KitBCandlesProp => {
   const _s = new THREE.Vector3();
   let poseT = -1;
   let popped = 0;
+  let spentK = 0;
 
   function popOf(r: Row, T: number): number {
     const t0 = POP_T0 + POP_STAGGER * r.i;
@@ -528,9 +538,13 @@ export const createCandles = ((m: Mats, s: StoryValues): KitBCandlesProp => {
     poseT = T;
     popped = 0;
     _q.identity();
+    // ERRATA 2026-12-04 22:20: the post-exit candles fold back into their lows (`setSpent`).
+    const fold = 1 - spentK * spentK * (3 - 2 * spentK);
 
     rows.forEach((r, n) => {
-      const g = popOf(r, T);
+      // By index, not by `post`: the folded rows must stay the TAIL of the layout, or `count`
+      // (a prefix) would cut a standing candle instead of a folded one.
+      const g = r.i > FIRST_TOUCH ? popOf(r, T) * fold : popOf(r, T);
       r.pop = g;
       const base = n * PER_CANDLE;
 
@@ -595,6 +609,12 @@ export const createCandles = ((m: Mats, s: StoryValues): KitBCandlesProp => {
       if (T === poseT) return;
       apply(T);
     },
+    setSpent(k: number) {
+      const v = THREE.MathUtils.clamp(Number.isFinite(k) ? k : 0, 0, 1);
+      if (v === spentK) return;
+      spentK = v;
+      apply(poseT);
+    },
     setOutcomeInk(k: number) {
       const v = THREE.MathUtils.clamp(k, 0, 1);
       if (v === outcomeInk) return;
@@ -611,6 +631,7 @@ export const createCandles = ((m: Mats, s: StoryValues): KitBCandlesProp => {
       return {
         T: poseT,
         outcomeInk,
+        spent: spentK,
         popped,
         draws: fills.visible ? 1 : 0,
         triangles: fills.count * 12,

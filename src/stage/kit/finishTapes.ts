@@ -72,6 +72,7 @@ import * as THREE from 'three';
 import { EASE } from '../../design/tokens';
 import { BITE, GRAIN, setInstanceInk, shadeOf } from '../materials/InkPaperMaterial';
 import { OUTLINE_HEX, WIDTH } from '../materials/EdgeLines';
+import { PRINTER_LIT } from './printer';
 import {
   GREEN, RED, STAND_IN, candleZ, inkLineMaterial, setLawShade, setLineAt, setLineFlag, unitInkBox,
   type OutcomeInk,
@@ -153,7 +154,26 @@ export const HANG_OFFSET = POLE_R + RIBBON_H / 2;
 /** The ribbon's thickness across the road: a 2 cm paper band seen edge-on. */
 const RIBBON_T = 0.02;
 
-const POLE_LIT = '#D8D3CC';
+/**
+ * THE POLES ARE PRINTER STOCK WITH THE PLUMB'S OUTLINE (ERRATA 2026-12-04 22:20: "while visible,
+ * the poles carry the 1.5 px outline and the printer material"; outline-less they read as a
+ * second spike). The printer body's paper (`PRINTER_LIT` #D8D3CC under the structure bite and the
+ * clean grain, `printer.ts`'s `bodyMat`), and each post's eight edges — four uprights and the top
+ * square — as line instances at `WIDTH.plumb`, 1.5 px, in the same one draw.
+ */
+export const POLE_LIT = PRINTER_LIT;
+export const POLE_LINE_PX = WIDTH.plumb;
+/** Line instances per pole: four uprights, four top edges. */
+export const POLE_EDGES = 8;
+/**
+ * ERRATA 2026-12-04 22:20 (spent props at the close): the poles, both ribbons and the fallen
+ * target halves fold flat over the 7c cut's closing window, as the gate and board fold at 4c.
+ * `setSpent(k)` scales the whole rig's height by 1 − smoothstep(k); at 1 it is not drawn.
+ */
+export function spentFold(k: number): number {
+  const v = THREE.MathUtils.clamp(k, 0, 1);
+  return 1 - v * v * (3 - 2 * v);
+}
 
 /** A cubic-bezier ease, by bisection on x (candles.ts's, at 20 steps). */
 function bezier(p: readonly number[], t: number): number {
@@ -237,8 +257,10 @@ export interface KitBFinishTapesProp extends FinishTapesProp {
    * authored in: x ±0.01, y ±0.06, z 0 (hinge) → 1 (free end). For the dev world's crossing test.
    */
   targetHalves(): Array<{ name: string; matrix: THREE.Matrix4 }>;
+  /** ERRATA 2026-12-04 22:20: fold the spent rig flat, 0 → 1 (`spentFold`); at 1 nothing draws. */
+  setSpent(k: number): void;
   state(): {
-    raise: number; snap: number;
+    raise: number; snap: number; spent: number;
     targetY: number; stopY: number;
     flash: number;
     halves: Array<{
@@ -255,7 +277,8 @@ const N_POLES = 4;
 const I_HALF0 = 4;             // four target halves: L near, L far, R near, R far
 const I_STOP0 = 8;             // two stop ribbons: L, R
 const I_CAP0 = 10;             // 24 cap edges: L near hinge, L near free, L far hinge, L far free, stop L both
-const N_INSTANCES = I_CAP0 + 24;
+const I_POLE_LINE0 = I_CAP0 + 24; // 32 pole edges: 8 per pole
+const N_INSTANCES = I_POLE_LINE0 + N_POLES * POLE_EDGES;
 
 /** A pole's square section: the r 0.12 as half-width. */
 const POLE_SIDE = 2 * POLE_R;
@@ -322,9 +345,13 @@ export const createFinishTapes = ((m: Mats): KitBFinishTapesProp => {
     setInstanceInk(mesh, i, { lit: ink.lit, shade: ink.shade });
     setLineFlag(mesh, i, false);
   }
-  for (let i = I_CAP0; i < N_INSTANCES; i += 1) {
+  for (let i = I_CAP0; i < I_POLE_LINE0; i += 1) {
     setInstanceInk(mesh, i, { lit: OUTLINE_HEX, shade: OUTLINE_HEX });
     setLineFlag(mesh, i, true);
+  }
+  for (let i = I_POLE_LINE0; i < N_INSTANCES; i += 1) {
+    setInstanceInk(mesh, i, { lit: OUTLINE_HEX, shade: OUTLINE_HEX });
+    setLineFlag(mesh, i, true, false, POLE_LINE_PX / WIDTH.prop);
   }
 
   const POLE_AT: Array<[number, number]> = [[-POLE_X, Z0], [POLE_X, Z0], [-POLE_X, Z1], [POLE_X, Z1]];
@@ -397,6 +424,7 @@ export const createFinishTapes = ((m: Mats): KitBFinishTapesProp => {
   // ---- state --------------------------------------------------------------------------------
   let raise = 0;
   let snap = 0;
+  let spent = 0;
   let flashNow = -1;
   const _mat4 = new THREE.Matrix4();
   const _piece = new THREE.Matrix4();
@@ -438,15 +466,27 @@ export const createFinishTapes = ((m: Mats): KitBFinishTapesProp => {
   }
 
   function apply(): void {
-    const k = THREE.MathUtils.clamp(raise, 0, 1);
+    const k = THREE.MathUtils.clamp(raise, 0, 1) * spentFold(spent);
     const sn = THREE.MathUtils.clamp(snap, 0, 1);
     mesh.visible = k > 0;
 
     // The poles rise with the ribbons, to the TARGET height: one pole carries both levels.
+    const top = Math.max(TARGET_Y * k, 1e-4);
     POLE_AT.forEach(([x, z], i) => {
       _p.set(x, 0, z);
-      _s.set(POLE_SIDE, Math.max(TARGET_Y * k, 1e-4), POLE_SIDE);
+      _s.set(POLE_SIDE, top, POLE_SIDE);
       mesh.setMatrixAt(i, _mat4.compose(_p, _q, _s));
+      // Its eight edges, on the 22.5°-turned square's corners (the unit box is ±0.5 in x, z).
+      const corners: Array<[number, number]> = [[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]].map(([a, b]) => {
+        _a.set(a * POLE_SIDE, 0, b * POLE_SIDE).applyQuaternion(_q);
+        return [x + _a.x, z + _a.z];
+      });
+      corners.forEach(([cx, cz], e) => {
+        const [nx, nz] = corners[(e + 1) % 4];
+        const base = I_POLE_LINE0 + i * POLE_EDGES;
+        setLineAt(mesh, base + e, cx, 0, cz, cx, top, cz);
+        setLineAt(mesh, base + 4 + e, cx, top, cz, nx, top, nz);
+      });
     });
 
     // The stop ribbons just rise to y 3.4, box and caps together on one hinge.
@@ -498,6 +538,12 @@ export const createFinishTapes = ((m: Mats): KitBFinishTapesProp => {
       snap = THREE.MathUtils.clamp(k, 0, 1);
       apply();
     },
+    setSpent(k: number) {
+      const v = THREE.MathUtils.clamp(Number.isFinite(k) ? k : 0, 0, 1);
+      if (v === spent) return;
+      spent = v;
+      apply();
+    },
     /** DESIGN §4.8: "Ribbons show outcome ink only from beat 4". */
     setOutcomeInk(k: number) {
       const v = THREE.MathUtils.clamp(k, 0, 1);
@@ -517,6 +563,7 @@ export const createFinishTapes = ((m: Mats): KitBFinishTapesProp => {
       return {
         raise,
         snap,
+        spent,
         targetY: halves[0].hinge.position.y,
         stopY: stopHinges[0].position.y,
         flash: Math.max(flashNow, 0),

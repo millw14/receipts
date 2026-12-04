@@ -63,7 +63,7 @@ import * as THREE from 'three';
 import { BITE, GRAIN, createInkPaperMaterial } from '../materials/InkPaperMaterial';
 import type { BoardProp, CreateBoard, IntroData, Mats } from '../types';
 import { EXAMPLE_MARK_LINE, isExampleData } from './example';
-import { PaperLines, at, fadingPaperLineMaterial, mergeParts, tabGeometry, tabLines, TAB_T } from './gate';
+import { DOT_DIGITS, PaperLines, at, fadingPaperLineMaterial, mergeParts, tabGeometry, tabLines, TAB_T } from './gate';
 
 export const BOARD_Z = 28.8;
 export const PANEL_W = 9.0;
@@ -138,17 +138,8 @@ const FONT: Record<string, readonly string[]> = {
   X: ['#...#', '#...#', '.#.#.', '..#..', '.#.#.', '#...#', '#...#'],
   // ERRATA 2026-12-04 18:15's `EXAMPLE · ENTRY MARK` is the only row with a Y.
   Y: ['#...#', '#...#', '.#.#.', '..#..', '..#..', '..#..', '..#..'],
-  '0': ['.###.', '#...#', '#..##', '#.#.#', '##..#', '#...#', '.###.'],
-  '1': ['..#..', '.##..', '..#..', '..#..', '..#..', '..#..', '.###.'],
-  '2': ['.###.', '#...#', '....#', '...#.', '..#..', '.#...', '#####'],
-  '3': ['####.', '....#', '....#', '.###.', '....#', '....#', '####.'],
-  '4': ['#...#', '#...#', '#...#', '#####', '....#', '....#', '....#'],
-  '5': ['#####', '#....', '#....', '####.', '....#', '....#', '####.'],
-  '6': ['..##.', '.#...', '#....', '####.', '#...#', '#...#', '.###.'],
-  '7': ['#####', '....#', '...#.', '..#..', '.#...', '.#...', '.#...'],
-  '8': ['.###.', '#...#', '#...#', '.###.', '#...#', '#...#', '.###.'],
-  '9': ['.###.', '#...#', '#...#', '.####', '....#', '...#.', '.##..'],
-  '-': ['.....', '.....', '.....', '.###.', '.....', '.....', '.....'],
+  // The digits and the hyphen are the gate counter's table (gate.ts `DOT_DIGITS`): one source.
+  ...DOT_DIGITS,
   // DESIGN §1.3: `.` is ONE dot at column 3, row 7.
   '.': ['.....', '.....', '.....', '.....', '.....', '.....', '..#..'],
   // DESIGN §1.3: `:` is dots at column 3, rows 3 and 6.

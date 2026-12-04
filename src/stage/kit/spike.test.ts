@@ -25,7 +25,7 @@ import {
   BASE_H, BASE_R, SLIPS_CAST_SHADOW, SLIP_COUNT, SLIP_CZ, SLIP_D, SLIP_LOCAL, SLIP_REST_YAW, SLIP_T, SLIP_TOP_ARM,
   SLIP_TOP_INDEX, SLIP_TOP_LOCAL, SLIP_TOP_OFFSET, SLIP_TOP_REST, SLIP_W, SLIP_YAW_DEG,
   SLIP_YAW_JITTER_DEG, SPIKE_AT, TEAR_DEPTH, slipCz, slipLeanDeg, slipPitch, slipY,
-  UNDERSIDE_NORMAL_Y, splitName,
+  UNDERSIDE_NORMAL_Y, splitName, SLIP_FAMILY_SEP, SLIP_LINE_CHARS, SPIKE_SLIP_NAMES, slipLines,
 } from './spike';
 
 const TOP = SLIP_COUNT - 1;
@@ -321,5 +321,40 @@ describe('the slip underside and the stack shadow (kitB4 polish 2, the verifier 
 
   it('the slips cast no shadow; the pin and base still do (they are not the slip mesh)', () => {
     expect(SLIPS_CAST_SHADOW).toBe(false);
+  });
+});
+
+describe('no two visible slip lines read the same (ERRATA 2026-12-04 22:20, K7 slips)', () => {
+  it('every slip\'s visible line is its own, carries its family, and fits the line', () => {
+    expect(SPIKE_SLIP_NAMES).toHaveLength(SLIP_COUNT);
+    const seen = new Map<string, string>();
+    for (const n of SPIKE_SLIP_NAMES) {
+      const [top, bottom] = slipLines(n);
+      expect(seen.get(bottom), `${n} reads the same as ${seen.get(bottom)}`).toBeUndefined();
+      seen.set(bottom, n);
+      expect(bottom.startsWith(`${n.split('_')[0]}${SLIP_FAMILY_SEP}`), n).toBe(true);
+      expect(bottom.length, n).toBeLessThanOrEqual(SLIP_LINE_CHARS);
+      // nothing dropped: the two lines are the name's words, in order
+      const words = n.split('_');
+      expect([words[0], ...(top ? top.split('_') : []), ...bottom.slice(words[0].length + 1).split('_')]).toEqual(words);
+    }
+    // the top slip shows both lines; both pairs are unique too
+    expect(new Set(SPIKE_SLIP_NAMES.map((n) => slipLines(n).join('/'))).size).toBe(SLIP_COUNT);
+  });
+
+  it('the pairs that collided now differ on the line that shows', () => {
+    expect(slipLines('init_rejects_wrong_owner')).toEqual(['rejects', 'init\u00b7wrong_owner']);
+    expect(slipLines('post_rejects_wrong_owner')).toEqual(['rejects', 'post\u00b7wrong_owner']);
+    expect(slipLines('post_stamps_clock')).toEqual(['', 'post\u00b7stamps_clock']);
+    expect(slipLines('post_rejects_uninitialized')).toEqual(['rejects', 'post\u00b7uninitialized']);
+    expect(slipLines('read_write_far')[1]).not.toBe(slipLines('mem_write_far')[1]);
+  });
+
+  it('positive control: the balanced split it replaced DID repeat visible lines', () => {
+    const second = SPIKE_SLIP_NAMES.map((n) => splitName(n)[1]);
+    const dupes = second.filter((b, i) => second.indexOf(b) !== i);
+    expect(dupes.length).toBeGreaterThanOrEqual(7);
+    expect(dupes).toContain('wrong_owner');
+    expect(dupes).toContain('ok');
   });
 });
