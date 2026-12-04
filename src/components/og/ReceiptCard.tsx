@@ -125,8 +125,19 @@ const DOTO_BASELINE_EM = 0.85;
 const MONO_BASELINE_EM = 0.9;
 const DOTO_ROW_EM = 0.05 - DOT_EM / 2;
 const UNIT_EM = 0.62;
+/** Martian Mono's advance: 0.7 em for every glyph (MartianMono-500.ttf hmtx, 700 / 1000). */
+const MONO_ADV_EM = 0.7;
 /** px from a `lineHeight: 1` box's bottom up to its (rounded) baseline. */
 const baselineUp = (size: number, em: number) => size - Math.round(em * size);
+/**
+ * The largest Martian size, ≤ `max` and in half pixels, at which a one-line run
+ * of `chars` glyphs tracked `trackEm` fits `width`. The fine print on the slips
+ * (a link, a host) is set with it, so a long deploy host shrinks the line
+ * instead of wrapping it under the band or into its neighbour.
+ */
+export function monoFit(chars: number, width: number, max: number, trackEm: number): number {
+  return Math.min(max, Math.floor((2 * width) / (Math.max(chars, 1) * (MONO_ADV_EM + trackEm))) / 2);
+}
 
 /** The substituted point: one Doto dot whose bottom edge is the digits' bottom dot row. */
 function DecimalPoint({ size, color }: { size: number; color: string }) {
@@ -329,6 +340,23 @@ function angleOf(seed: string | null) {
   return Math.round((-8 + (h % 1201) / 100) * 100) / 100;
 }
 
+/*
+ * How wide a StampBox prints, so the call card can keep its return clear of
+ * the stamp. Big Shoulders Stencil 800's advances (BigShouldersStencil-800.ttf
+ * hmtx, rounded up): the space .218, I .241, L .398, F .421, T .421, Z .415,
+ * E .428, N .597, M .809, W .838 em, and every other cap ≤ .51 em.
+ */
+const STENCIL_EM: Record<string, number> = { " ": 0.22, I: 0.25, L: 0.4, F: 0.43, T: 0.43, Z: 0.42, E: 0.43, N: 0.6, M: 0.81, W: 0.84 };
+/** The StampBox's footprint across the row: its box (rules, padding, tracked caps) turned by `rotate`. */
+export function stampSpan(text: string, size: number, rotate: number): number {
+  const frame = 2 * (Math.max(3, size / 12) + 3 + 1.5);
+  const caps = [...text].reduce((em, c) => em + (STENCIL_EM[c] ?? 0.51) + 0.04, 0);
+  const w = (caps + 0.6) * size + frame;
+  const h = 1.24 * size + frame;
+  const a = (Math.abs(rotate) * Math.PI) / 180;
+  return w * Math.cos(a) + h * Math.sin(a);
+}
+
 /** Stencil caps in a double rule (an outer 4 px and an inner 1.5 px line, 3 px apart). */
 function StampBox({ text, ink, size, rotate, sub }: { text: string; ink: string; size: number; rotate: number; sub?: ReactNode }) {
   return (
@@ -484,8 +512,13 @@ function SideTag({ dir, size = 14 }: { dir: Dir; size?: number }) {
 function Paper({ d, host, overprint, w = 372, h = 600 }: { d: PaperData; host: string; overprint?: string; w?: number; h?: number }) {
   const settled = isSettled(d.status);
   const at = settled ? d.exitPrice : d.markPrice;
+  const retRuns = pctRuns(d.returnPct, RETURN_PX);
+  const room = w - 56 - runsWidth(retRuns, RETURN_PX);
+  const beside = room >= DEMO_BESIDE_MIN;
+  const link = slipLink(host, d.id, w - 56);
   return (
     <Slip w={w} h={h}>
+      {overprint && !beside ? <HeadOverprint text={overprint} slipW={w} /> : null}
       <div
         style={{
           position: "absolute",
@@ -543,15 +576,32 @@ function Paper({ d, host, overprint, w = 372, h = 600 }: { d: PaperData; host: s
           {`RETURN · UNLEVERED · ${settled ? "FINAL" : "LIVE"}`}
         </span>
         <div style={{ position: "relative", display: "flex", marginTop: 8 }}>
-          <Num runs={pctRuns(d.returnPct, RETURN_PX)} size={RETURN_PX} color={outcome(d.returnPct)} />
-          {overprint ? <ReturnOverprint text={overprint} room={w - 56 - runsWidth(pctRuns(d.returnPct, RETURN_PX), RETURN_PX)} /> : null}
+          <Num runs={retRuns} size={RETURN_PX} color={outcome(d.returnPct)} />
+          {overprint && beside ? <ReturnOverprint text={overprint} room={room} /> : null}
         </div>
-        <span style={{ marginTop: 14, fontSize: 12, letterSpacing: 1.2, color: T.ink2 }}>
-          {d.id ? `${host}/c/${d.id}` : host}
+        <span style={{ marginTop: 14, fontSize: link.size, letterSpacing: 0.1 * link.size, color: T.ink2, whiteSpace: "nowrap" }}>
+          {link.text}
         </span>
       </div>
     </Slip>
   );
+}
+
+/*
+ * The slip's last line, `host/c/<id>`, on ONE line: the slip's foot runs under
+ * the band, so a wrapped second line would print beneath it. Martian 12 tracked
+ * 0.1 em fits a 17-character host with a 12-character id; a longer deploy host
+ * steps the line down to fit, to 8 px, and past that the line prints the path
+ * alone.
+ */
+const LINK_PX = 12;
+const LINK_MIN_PX = 8;
+export function slipLink(host: string, id: string | null, width: number): { text: string; size: number } {
+  const full = id ? `${host}/c/${id}` : host;
+  const size = monoFit(full.length, width, LINK_PX, 0.1);
+  if (size >= LINK_MIN_PX || !id) return { text: full, size: Math.max(size, LINK_MIN_PX) };
+  const path = `/c/${id}`;
+  return { text: path, size: monoFit(path.length, width, LINK_PX, 0.1) };
 }
 
 /*
@@ -560,13 +610,14 @@ function Paper({ d, host, overprint, w = 372, h = 600 }: { d: PaperData; host: s
  * level label, so the card strikes it where the receipt prints nothing: the
  * blank paper right of the return, between the RETURN line and the link — the
  * place a clerk stamps a slip, beside its total. It holds ≥ 6 px clear of every
- * glyph (og2 measures the two renders, demo and not, at 1200 × 630) and only
- * steps down in size when a very wide return leaves it less room.
+ * glyph (og2 measures the two renders, demo and not, at 1200 × 630), steps down
+ * in size when a wide return leaves it less room, and moves to the head's
+ * corner when even its smallest size would not clear the `%`.
  */
 const RETURN_PX = 40;
 const DEMO_PX = 26;
 const DEMO_MIN_PX = 18;
-/** Width of a numeral's runs in px (Doto 0.6 em a cell; Martian's unit at 0.62 em, 0.6 em a cell, plus its 0.08 em gap). */
+/** Width of a numeral's runs in px (Doto 0.6 em a cell; Martian's unit at 0.62 em, 0.7 em a cell, plus its 0.08 em gap). */
 function runsWidth(runs: DotoRun[], size: number): number {
   return runs.reduce(
     (w, r) =>
@@ -574,23 +625,41 @@ function runsWidth(runs: DotoRun[], size: number): number {
       (r.t === "dp"
         ? Math.round((DOT_EM + 0.2) * size)
         : r.t === "mono"
-          ? (0.08 + UNIT_EM * 0.6 * r.s.length) * size
+          ? (0.08 + UNIT_EM * MONO_ADV_EM * r.s.length) * size
           : r.t === "dash"
             ? 0.6 * size
             : 0.6 * r.s.length * size),
     0,
   );
 }
+/*
+ * Beside the return the struck box is 3.6 em wide at −8°, with 18 px of paper
+ * kept between it and the numeral. A return of five integer digits or more
+ * (±10,000 %, a hundredfold unlevered move) leaves less room than the smallest
+ * legible DEMO needs, and clamping it in would strike the `%`; that slip takes
+ * the strike in the head's top-right corner instead (`HeadOverprint`).
+ */
+const DEMO_BESIDE_MIN = 18 + 3.6 * DEMO_MIN_PX;
 function ReturnOverprint({ text, room }: { text: string; room: number }) {
-  // The struck box is about 3.4 em wide for four letters at −8°; keep 18 px
-  // of paper between it and the numeral.
-  const size = Math.max(DEMO_MIN_PX, Math.min(DEMO_PX, Math.floor((room - 18) / 3.4)));
+  const size = Math.max(DEMO_MIN_PX, Math.min(DEMO_PX, Math.floor((room - 18) / 3.6)));
   const width = Math.round(size * 3.6);
   return (
     <div style={{ position: "absolute", right: 4, top: 1, width, height: RETURN_PX, display: "flex" }}>
       <Overprint text={text} size={size} top={0} left={0} width={width} rotate={-8} />
     </div>
   );
+}
+/*
+ * The head's corner: right of the logo and the RECEIPTS wordmark, above the
+ * TRADE CALL line, where the slip prints nothing — the corner a clerk stamps
+ * when the total leaves no room. Placed in slip coordinates and measured on
+ * the render (demo against no demo): 16 px clear of the wordmark's S, about
+ * 10 px under the cutter teeth and 14 px in from the slip's right edge.
+ */
+const HEAD_DEMO_PX = 22;
+function HeadOverprint({ text, slipW }: { text: string; slipW: number }) {
+  const width = Math.round(HEAD_DEMO_PX * 3.6);
+  return <Overprint text={text} size={HEAD_DEMO_PX} top={21} left={slipW - width - 16} width={width} rotate={-8} />;
 }
 
 /* ── the cards ───────────────────────────────────────────────────────────── */
@@ -628,6 +697,28 @@ export function levelSize(values: readonly (number | null | undefined)[]): numbe
   return Math.max(LEVEL_MIN_PX, Math.min(LEVEL_MAX_PX, fit));
 }
 
+/*
+ * The return prints at Doto 96 (§8.3) and shares its row with the status
+ * stamp. A return of three integer digits or more crowds the stamp against the
+ * card's right edge (at +1,526.02 % it was cut at x 1200), so the figure steps
+ * down until it clears the turned stamp by 18 px; the stamp keeps its 40 px.
+ * Every one- and two-digit return beside TARGET HIT, ON RECORD or EXPIRED
+ * stays at 96 (`layout.test.ts`).
+ */
+export const RET_MAX_PX = 96;
+const RET_MIN_PX = 48;
+const STAMP_PX = 40;
+const STAMP_GAP = 18;
+const STAMP_MARGIN = 6;
+export function returnSize(ret: number | null, stamp: { text: string; rotate: number } | null): number {
+  const room = LEVEL_COL - (stamp ? STAMP_MARGIN + STAMP_GAP + stampSpan(stamp.text, STAMP_PX, stamp.rotate) : 0);
+  const em = runsWidth(pctRuns(ret, RET_MAX_PX), RET_MAX_PX) / RET_MAX_PX;
+  let size = Math.max(RET_MIN_PX, Math.min(RET_MAX_PX, Math.floor(room / em)));
+  // the point's box rounds to whole pixels at each size: settle the last pixel
+  while (size > RET_MIN_PX && runsWidth(pctRuns(ret, size), size) > room) size--;
+  return size;
+}
+
 /** Call card: the receipt at −2° on the left; market, side, PnL and stamp on the right; the violet band. */
 export function ReceiptCard({ call, caller, host }: { call: CallView; caller: CallerStats | null; host: string }) {
   const settled = isSettled(call.status);
@@ -642,6 +733,8 @@ export function ReceiptCard({ call, caller, host }: { call: CallView; caller: Ca
     ["STOP", call.sl],
   ] as const;
   const lvlSize = levelSize(levels.map(([, v]) => v));
+  const stampTurn = angleOf(call.id);
+  const retSize = returnSize(ret, stamp ? { text: stamp.text, rotate: stampTurn } : null);
 
   return (
     <Frame>
@@ -662,12 +755,12 @@ export function ReceiptCard({ call, caller, host }: { call: CallView; caller: Ca
               {`${settled ? "FINAL" : call.status === "pending" ? "PRICING" : "LIVE"} · UNLEVERED`}
             </span>
             <div style={{ display: "flex", marginTop: 10 }}>
-              <Num runs={pctRuns(ret, 96)} size={96} color={outcome(ret)} />
+              <Num runs={pctRuns(ret, retSize)} size={retSize} color={outcome(ret)} />
             </div>
           </div>
           {stamp ? (
-            <div style={{ display: "flex", marginBottom: 14, marginRight: 6 }}>
-              <StampBox text={stamp.text} ink={stamp.ink} size={40} rotate={angleOf(call.id)} />
+            <div style={{ display: "flex", marginBottom: 14, marginRight: STAMP_MARGIN }}>
+              <StampBox text={stamp.text} ink={stamp.ink} size={STAMP_PX} rotate={stampTurn} />
             </div>
           ) : null}
         </div>
@@ -920,6 +1013,12 @@ export function NotFoundCard({ host }: { host: string }) {
   const W = 540;
   const H = 476;
   const blank = (w: string) => <div style={{ display: "flex", height: 10, width: w, background: T.paperLo }} />;
+  // The footer's two halves share one line with ≥ 24 px between them: Martian
+  // 14 tracked 1.6 px, stepped down (tracking with it) for a long deploy host.
+  const back = "BACK TO THE TAPE";
+  const where = `${host}/app`;
+  const track = 1.6 / 14;
+  const foot = monoFit(back.length + where.length, W - 80 - 24, 14, track);
   return (
     <Frame>
       <div style={{ position: "absolute", left: 330, top: 40, display: "flex", transform: "rotate(-2deg)" }}>
@@ -959,9 +1058,18 @@ export function NotFoundCard({ host }: { host: string }) {
             </div>
             <div style={{ display: "flex", flexGrow: 1 }} />
             <Rule double />
-            <div style={{ display: "flex", justifyContent: "space-between", fontSize: 14, letterSpacing: 1.6, color: T.ink2 }}>
-              <span>BACK TO THE TAPE</span>
-              <span>{`${host}/app`}</span>
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                fontSize: foot,
+                letterSpacing: track * foot,
+                color: T.ink2,
+                whiteSpace: "nowrap",
+              }}
+            >
+              <span>{back}</span>
+              <span>{where}</span>
             </div>
           </div>
           <div style={{ position: "absolute", left: 0, top: 172, width: W, display: "flex", justifyContent: "center" }}>
