@@ -100,6 +100,22 @@ export const STIPPLE_FRINGE_CSS = 8;
 export const STIPPLE_SPRAY_LO = 0.349;
 
 /**
+ * Stipple: how fast the dots thin out away from the cut — the fringe weight is raised to this
+ * power before it is mapped into the spray's range (ERRATA 2026-12-04 01:18 (a), mat4).
+ *
+ * WHY. With a LINEAR weight the fringe carries about half ink half way out: at K6 and on the
+ * crane, where the ground faces the lens and the fringe is its full 8 CSS px, mat2's fringe.mjs
+ * profile read a mean L* of 52–55 over the first 3 CSS px past the edge against the ground's 74
+ * and the ink's 30 — no cut edge at all, a soft band as wide as the candle shadow it borders.
+ * That is the "violet paint smear" of the road art pass: the accept's tail (≤ 8 CSS px) passed
+ * at 5.5–6.5 while the picture failed. Cubed, the coverage stays near full in the first pixel
+ * (so the cut reads as a torn, inked lip) and is down to a few stray dots from the middle of the
+ * fringe out; the fringe's reach, STIPPLE_FRINGE_CSS, is unchanged, so 21:24 (c) still holds.
+ * 1 restores the linear spray.
+ */
+export const STIPPLE_FALLOFF = 3;
+
+/**
  * Stipple: the GRAZING FADE of the spray, as the squeeze 1 / |N·V| over which it fades toward
  * 1 — toward no dots, the plain cut edge (ERRATA 21:24 (d), licensed). Object-space dots on a
  * receiver seen at 10:1 and more are 1.75 CSS px wide and a sixth of a pixel tall: they can only
@@ -353,6 +369,37 @@ export const GRAIN_GRAZE_END = 14;
 export const GRAIN_COMP_SQUEEZE_MAX = 6;
 
 /**
+ * Grain: the SHEET GRAIN — what a grazing surface draws where the world grain has faded
+ * (ERRATA 2026-12-04 01:12, "the flat tape keeps its paper grain"; mat4). 1 = at the world
+ * grain's own sigma, 0 = off (the 1b-d build: a grazing surface is flat colour).
+ *
+ * THE PROBLEM IT ANSWERS. GRAIN_GRAZE's note above ends "the fix belongs in the grain model":
+ * a world-stuck tile cannot be isotropic on screen past a few cells of squeeze, so the fade
+ * takes it away, and at K0 EVERYTHING flat is past it — the lens is 2.7 m up with the frame's
+ * bottom edge 4.8° under the horizon, so the nearest ground pixel is already squeezed 11.9:1.
+ * The whole road tape and the ground drew as flat cream and flat grey (01:12's "flat cream").
+ *
+ * WHAT IT IS. The same grain tile, read on the SPHERE OF DIRECTIONS around the lens instead of
+ * on the surface: coordinate normalize(vWorld - cameraPosition), triplanar on that direction,
+ * one tile a fixed angle (0.012 rad x 2^floor(log2(F_REF / focal)), 37 CSS px at the start of
+ * a lens octave — the world grain's own size on screen), two octaves crossfaded like the world
+ * grain's and normalised by the same footprint model at squeeze 1. It is mixed in by
+ * sqrt(1 - graze^2), the complement of the world grain's fade for two independent fields, so
+ * sigma is the material's uGrainK at every tilt and a FACING surface (squeeze under 6, graze
+ * exactly 1) does not read it at all: its pixels are the 1b-d build's, bit for bit.
+ *
+ * WHAT IT COSTS, STATED PLAINLY. A direction from the lens is a property of the world point AND
+ * the lens position. Pan, tilt and roll leave it alone (the grain turns with the world); a
+ * zoom crossfades octaves, as depth does for the world grain; but a TRANSLATION of the camera
+ * slides a grazing surface under its grain by exactly its own image motion — on those pixels it
+ * behaves as the DOM's grain does (src/design/grain.ts is a fixed full-viewport tile), which is
+ * also why 04:41's "one paper finish" is closer with it than without. §1.7's "world-space"
+ * therefore holds for surfaces squeezed under 6:1 and is traded for an isotropic tooth past
+ * 14:1, crossfaded between. If the orchestrator rules that trade the wrong way, set this to 0.
+ */
+export const GRAIN_SHEET = 1;
+
+/**
  * Grain: the FOOTPRINT MODEL — what keeps §1.8's "σ ≈ 4 on paper" true of paper seen at 12°,
  * at DPR 1, at 1920, and mid-octave, not only of the one surface GRAIN_AMP was measured on.
  *
@@ -544,6 +591,16 @@ uniform float uStipple;          // global gate: 0 on the Low and Mobile tiers
   uniform float uOutcomeInk;     // 0 before beat 4, 1 from beat 4
 #endif
 
+#ifdef GROUND
+  // The ground variant (GroundMaterial.ts): DESIGN §1.3's dot grid and the fade to groundFar.
+  uniform vec3  uGridTint;       // linear
+  uniform float uGridPitch;      // metres
+  uniform float uGridR;          // metres
+  uniform vec3  uGroundFar;      // linear
+  uniform vec2  uGroundFade;     // start, end: metres ALONG THE GROUND from the point under the lens
+  uniform vec2  uGroundClip;     // start, end: metres of eye distance, the far-plane guard
+#endif
+
 varying vec3 vNView;
 varying vec3 vNWorld;
 varying vec3 vWorld;
@@ -683,15 +740,16 @@ float grainPlane(vec2 q, vec2 gx, vec2 gy, uint salt) {
 // One grain octave: the triplanar blend of (g - 0.5), signed, NOT normalised. The derivatives
 // are taken HERE, in uniform control flow, because the plane reads below are skipped per pixel
 // where their triplanar weight is negligible (a flat face reads one plane, not three).
-float grainOctave(vec3 p, vec3 w, float tile, uint salt) {
-  vec3 q = p / tile;
-  vec3 qx = dFdx(q);
-  vec3 qy = dFdy(q);
+float grainOctaveD(vec3 q, vec3 qx, vec3 qy, vec3 w, uint salt) {
   float g = 0.0;
   if (w.x > 0.002) g += grainPlane(q.zy, qx.zy, qy.zy, salt) * w.x;
   if (w.y > 0.002) g += grainPlane(q.xz, qx.xz, qy.xz, salt + 1u) * w.y;
   if (w.z > 0.002) g += grainPlane(q.xy, qx.xy, qy.xy, salt + 2u) * w.z;
   return g;
+}
+float grainOctave(vec3 p, vec3 w, float tile, uint salt) {
+  vec3 q = p / tile;
+  return grainOctaveD(q, dFdx(q), dFdy(q), w, salt);
 }
 
 // ---------------------------------------------------------------------------
@@ -792,6 +850,20 @@ void main() {
 #ifdef USE_COLOR
   // Per-instance paper. Everything below — decal, outcome ink, the shade law — reads lit_lin.
   lit_lin *= vInstLit;
+#endif
+#ifdef GROUND
+  {
+    // The dot grid darkens lit BEFORE the law runs, so a dot is shaded as ground: it takes the
+    // terminator and every cast shadow like the paper around it.
+    vec2 gq = vWorld.xz / uGridPitch;
+    vec2 gf = (fract(gq + 0.5) - 0.5) * uGridPitch;
+    float gd = length(gf);
+    float gw = max(fwidth(gd), 1e-5);
+    float gdot = 1.0 - smoothstep(uGridR - gw, uGridR + gw, gd);
+    // A dot narrower than about one pixel would shimmer: fade it out instead.
+    gdot *= clamp(uGridR / gw - 0.75, 0.0, 1.0);
+    lit_lin = mix(lit_lin, uGridTint, gdot);
+  }
 #endif
 
   // INK COVERAGE, 0 on bare paper and 1 under solid print. It exists so the backlit glow
@@ -916,7 +988,7 @@ void main() {
       float slope = fp * ${(WORLEY_CELLS / Math.SQRT2).toFixed(6)} * ((1.0 - tt) + 0.5 * tt)
         * inversesqrt((1.0 - tt) * (1.0 - tt) + tt * tt);
       float aa = clamp(0.5 * slope * gz, 0.002, 0.5);
-      float theta = mix(${STIPPLE_SPRAY_LO.toFixed(4)}, 1.0, w);
+      float theta = mix(${STIPPLE_SPRAY_LO.toFixed(4)}, 1.0, pow(w, ${STIPPLE_FALLOFF.toFixed(1)}));
       float ink = (1.0 - smoothstep(theta - aa, theta + aa, sprayG)) * step(0.0001, w);
 
       shadow = c0 * (1.0 - ink);
@@ -987,6 +1059,10 @@ void main() {
   // s = 2^floor(log2 depth) x 0.012 m. vGrainDepth is that depth on the reference lens (see
   // GRAIN_F_REF_CSS), so the blob is the same CSS-px size on every key and artboard.
   if (uGrainK > 0.001) {
+    // The sheet grain's coordinate and its derivatives, taken here in uniform control flow.
+    vec3 sheetDir = normalize(vWorld - cameraPosition);
+    vec3 sheetDx = dFdx(sheetDir);
+    vec3 sheetDy = dFdy(sheetDir);
     float o = log2(max(vGrainDepth, 0.05));
     float lo = floor(o);
     float t = o - lo;
@@ -1016,9 +1092,49 @@ void main() {
     // The grazing fade (GRAIN_GRAZE_START/END): past a 6:1 squeeze the grain can only be
     // drawn as streaks and converging column means, so it is faded rather than drawn wrong.
     float graze = smoothstep(${(1 / GRAIN_GRAZE_END).toFixed(6)}, ${(1 / GRAIN_GRAZE_START).toFixed(6)}, ndv);
-    color *= max(1.0 + ${GRAIN_AMP.toFixed(4)} * uGrainK * graze * (2.0 * g), 0.0);
+
+    // THE SHEET GRAIN (GRAIN_SHEET): what a grazing surface draws INSTEAD of the faded world
+    // grain — the same tile, read on the sphere of directions around the lens, so it is
+    // isotropic on screen whatever the surface's tilt. The two are independent fields, so
+    // sqrt(1 - graze^2) keeps sigma: a facing surface (graze 1) is the world grain alone,
+    // bit for bit, and a surface past the fade is the sheet grain alone at the same sigma.
+    float sheetK = ${GRAIN_SHEET.toFixed(4)} * sqrt(max(1.0 - graze * graze, 0.0));
+    float gAmp = graze;
+    if (sheetK > 0.001) {
+      // The lens octave: the tile is a fixed ANGLE inside an octave of focal length, so the
+      // grain turns with the world when the camera pans and only crossfades when it zooms.
+      float of = log2(max(vGrainDepth / max(vViewDepth, 1e-4), 1e-4));
+      float lf = floor(of);
+      float tf = of - lf;
+      float a0 = ${GRAIN_S0_M.toFixed(4)} * exp2(lf);
+      vec3 wd = triWeights(sheetDir);
+      uint lvf = uint(int(lf) + 96);
+      float m0 = grainOctaveD(sheetDir / a0, sheetDx / a0, sheetDy / a0, wd, lvf * 3u + 1000u);
+      float m1 = grainOctaveD(sheetDir / (2.0 * a0), sheetDx / (2.0 * a0), sheetDy / (2.0 * a0), wd, (lvf + 1u) * 3u + 1000u);
+      float j0 = 1.0 / (${(GRAIN_RHO * GRAIN_BLOB0_CSS).toFixed(6)} * exp2(-tf) * dpr);
+      float j1 = 0.5 * j0;
+      float q0 = 1.0 / ((1.0 + j0) * (1.0 + j0));
+      float q1 = 1.0 / ((1.0 + j1) * (1.0 + j1));
+      float realisedS = length(wd) * sqrt((1.0 - tf) * (1.0 - tf) * q0 + tf * tf * q1);
+      float gs = ((1.0 - tf) * m0 + tf * m1) * ${Math.sqrt(GRAIN_R_REF).toFixed(6)} / max(realisedS, 1e-4);
+      g = graze * g + sheetK * gs;
+      gAmp = 1.0;
+    }
+    // Where the sheet grain is not read this is the 1b-d expression, term for term.
+    color *= max(1.0 + ${GRAIN_AMP.toFixed(4)} * uGrainK * gAmp * (2.0 * g), 0.0);
   }
 
+#ifdef GROUND
+  {
+    // THE FADE RUNS ALONG THE GROUND, from the point under the lens (GROUND_FADE in
+    // GroundMaterial.ts), with the eye-distance guard that keeps the far plane from cutting an
+    // unfaded ground.
+    float along = length(vWorld.xz - cameraPosition.xz);
+    float eye = length(vWorld - cameraPosition);
+    float gfade = max(smoothstep(uGroundFade.x, uGroundFade.y, along), smoothstep(uGroundClip.x, uGroundClip.y, eye));
+    color = mix(color, uGroundFar, gfade);
+  }
+#endif
   gl_FragColor = vec4(max(color, 0.0), 1.0);
 
   #include <tonemapping_fragment>

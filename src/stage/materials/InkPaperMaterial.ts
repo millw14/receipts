@@ -198,7 +198,21 @@ const GLOW = new THREE.Color(TAPE_GLOW_HEX);
  * Defaults are DESIGN §1.7's: `bite` 0.60 (the paper row), terminator 0.105 over 0.020, grain
  * 0.5, stipple on, `receiveShadow` true.
  */
-export const createInkPaperMaterial: CreateInkPaperMaterial = (p: InkPaperParams) => {
+export const createInkPaperMaterial: CreateInkPaperMaterial = (p: InkPaperParams) => createInkPaperVariant(p);
+
+/**
+ * `createInkPaperMaterial` plus a named VARIANT of the same source: extra defines (each one an
+ * `#ifdef` block inside inkpaper.glsl.ts, so the variant is the same law with one more term) and
+ * the uniforms those blocks read. This is how a variant is made WITHOUT `onBeforeCompile` string
+ * patches: the registry below sees its define set, so `inkPaperShaderStats()` counts it honestly
+ * as a second program, and nothing depends on a needle surviving an edit of the shader.
+ *
+ * The one variant today is the ground (GroundMaterial.ts, `GROUND`).
+ */
+export function createInkPaperVariant(
+  p: InkPaperParams,
+  variant: { defines?: Record<string, string>; uniforms?: Record<string, THREE.IUniform> } = {},
+): THREE.ShaderMaterial {
   attachInkTextures();
 
   const decal = p.decal !== undefined;
@@ -210,6 +224,7 @@ export const createInkPaperMaterial: CreateInkPaperMaterial = (p: InkPaperParams
   // Per-instance explicit shade and dither (see `setInstanceInk`). The per-instance LIT colour
   // needs no define of ours: three sets USE_INSTANCING_COLOR from the mesh's `instanceColor`.
   if (p.instanced === true) defines.INSTANCE_INK = '';
+  Object.assign(defines, variant.defines);
 
   const vert = decal ? INKPAPER_VERT_DECAL : INKPAPER_VERT;
   const frag = INKPAPER_FRAG;
@@ -257,6 +272,8 @@ export const createInkPaperMaterial: CreateInkPaperMaterial = (p: InkPaperParams
   uniforms.uCssHeight = grainFrame.uCssHeight;
   if (decal) uniforms.uPrintFront = p.decal!.printFront;
   if (outcome) uniforms.uOutcomeInk = p.outcome!.uOutcomeInk;
+  // A variant's uniforms are the caller's own objects, by reference, like the shared ones.
+  Object.assign(uniforms, variant.uniforms);
 
   const material = new THREE.ShaderMaterial({
     name: 'InkPaper',
@@ -290,7 +307,7 @@ export const createInkPaperMaterial: CreateInkPaperMaterial = (p: InkPaperParams
 
   made.push({ material, vert, frag, defines: JSON.stringify(defines), side: material.side, transparent: false });
   return material;
-};
+}
 
 /**
  * The checkable form of "ONE InkPaper program".
