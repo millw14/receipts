@@ -419,17 +419,22 @@ html[data-r-cut] .r-slit[data-on="1"] { display: flex; }
   background: var(--r-ink);
 }
 /* Mobile: the one HUD tape (right) is nearly as wide as the hole, so no row is shared. The line
-   spans the hole less 8u_m a side and, as the hole shuts, drops from 14u_m under its bottom edge
-   to one row under the tape: the tape hangs 10 px under the top edge and is 28 px tall (below),
-   so 46 px under the shut line is its bottom + 8 px. --r-win-open is 1 until the hole is within
-   72u_m of shut, so the line only moves as the tape arrives. */
+   spans the hole less 8u_m a side and takes the LOWER of two seats: 14u_m under the hole's bottom
+   edge, or one row under the tape. The tape hangs 10 px under the hole's TOP edge and is 28 px
+   tall (below), so its row ends 38 px under that edge and the line's seat is 8 px on, at
+   --r-win-t + 46 px. Both seats are the hole's own edges in px, so the line is 8 px clear of the
+   tape at every hole height: while the hole is taller than 46 px − 14u_m (32 px at 390) the line
+   rides its bottom edge, and under that it rides down with the tape to the shut line, where the
+   two seats are the same 46 px. No ramp to tune. (The drop used to read --r-win-open, whose ramp
+   is 72 DESKTOP u — 14.6 px on a 390 px phone — so the line only began to drop once the hole was
+   under 17 px tall, after the tape had reached the label at about 22 px.) */
 @media (max-width: 1239.98px) {
   .r-slit {
     --u: var(--r-um);
     --r-slit-gap: calc(8 * var(--u));
     left: calc(var(--r-win-l) + 8 * var(--u));
     right: calc(var(--r-win-r) + 8 * var(--u));
-    top: calc(100% - var(--r-win-b) + max(14 * var(--u), (1 - var(--r-win-open, 1)) * 46px));
+    top: max(calc(100% - var(--r-win-b) + 14 * var(--u)), calc(var(--r-win-t) + 46px));
   }
 }
 

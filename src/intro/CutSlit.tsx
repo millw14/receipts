@@ -21,8 +21,10 @@
  * and this line rides its bottom edge up to it, so shut they meet. On the desktop artboard they
  * share one row: the line is inset by each tape's own width (`--r-slit-tl` / `--r-slit-tr`, kept
  * by a ResizeObserver on the two tapes — a layout read when a tape changes size, never per
- * frame). On the mobile artboard the one tape is as wide as the hole, so intro.css drops the line
- * a row below it as the hole shuts (`--r-win-open`).
+ * frame). On the mobile artboard the one tape is as wide as the hole, so intro.css seats the line
+ * at the lower of two places, both the hole's own edges in px: 14u_m under its bottom edge, or
+ * 8 px under the tape that hangs from its top edge. The line is clear of the tape at every hole
+ * height, and shut it sits one row below it.
  *
  * NO PER-FRAME REACT STATE, NO CLOCK. The frame callback writes two things, change-only: `data-on`
  * on the chapter edge, and `--r-slit-p` while a cut is live. intro.css does the rest (the line's

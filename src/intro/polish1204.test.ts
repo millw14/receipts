@@ -5,8 +5,11 @@
  *              and IntroExperience hangs both halves of that document on the one answer
  *   19:04      the mobile aerial caption docks 8 px under the HUD tape (`aerialMobileTop`), and the
  *              tape's px it assumes are the ones intro.css sets
+ *   04:34      the mobile caption's tear goes over that tape: its hole layer is one layer over
+ *              the HUD while the tear runs (`aerialTearing`), on the mobile artboard only
  *   04:33      the slit's line is inset by each HUD tape's width, and its label and its tick are
- *              on separate runs of the line
+ *              on separate runs of the line; on mobile it is seated from the hole's own two edges,
+ *              8 px clear of the tape at every hole height
  *   04:30      the HUD's tag keeps the word LIVE and is ruled off from the LOCKED chip
  *
  * The measured halves are the harness's: Tab × 2, × 6 and × 14 under the loader leave scrollY at
@@ -18,7 +21,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { AERIAL_FEED_LIFT_PCT, AERIAL_HUD_GAP_PX, MOBILE_HUD_PX, aerialFeedLiftPct, aerialMobileTop } from './AerialCaption';
+import { AERIAL_FEED_LIFT_PCT, AERIAL_HUD_GAP_PX, MOBILE_HUD_PX, aerialFeedLiftPct, aerialMobileTop, aerialTearing } from './AerialCaption';
 import { HUD } from './fx/introCopy';
 import { loaderHoldsDoc } from './fx/scroll';
 
@@ -101,6 +104,31 @@ describe('ERRATA 19:04 — the mobile aerial caption docks under the HUD tape, n
   });
 });
 
+describe('ERRATA 04:34 — the mobile caption is torn out OVER the HUD tape it hangs under', () => {
+  it('counts as tearing strictly between rest and hidden', () => {
+    expect(aerialTearing(0)).toBe(false);       // hanging: the hole layer's own z, under the tape
+    expect(aerialTearing(1)).toBe(false);       // ended hidden (autoAlpha 0): nothing left to lift
+    for (const p of [1e-6, 0.39, 0.75, 0.999, 1 - 1e-9]) expect(aerialTearing(p)).toBe(true);
+    // a jump pins the timeline at 0 or 1, never outside it
+    expect(aerialTearing(-0.1)).toBe(false);
+    expect(aerialTearing(1.1)).toBe(false);
+  });
+  it('lifts its own hole layer one layer over the HUD, under the nav card, on the mobile artboard only', () => {
+    const tsx = src('AerialCaption.tsx');
+    expect(tsx).toContain(
+      '@media (max-width: 1239.98px){.r-hole-layer[data-torn="tearing"]{z-index:calc(var(--r-z-hud,14) + 1) !important}}',
+    );
+    // the one rule that names the attribute, so no desktop width ever reads it
+    expect(tsx.match(/\.r-hole-layer\[data-torn/g)).toHaveLength(1);
+    expect(tsx).toContain("if (tearing) layer.dataset.torn = 'tearing'; else delete layer.dataset.torn;");
+    const z = (name: string): number => Number(new RegExp(`--r-z-${name}: (\\d+);`).exec(CSS)?.[1]);
+    expect(z('hud')).toBe(14);
+    expect(z('hud') + 1).toBeLessThan(z('nav'));
+    // HoleLayer is the element that carries the class, with its resting z inline
+    expect(src('Marginalia.tsx')).toMatch(/className="r-hole-layer" style=\{\{[^}]*zIndex: z,/);
+  });
+});
+
 describe('ERRATA 04:33 — the slit line clears the HUD tapes, and its tick clears its label', () => {
   const rule = (sel: string): string => {
     const at = CSS.indexOf(`\n${sel} {`);
@@ -114,11 +142,42 @@ describe('ERRATA 04:33 — the slit line clears the HUD tapes, and its tick clea
     expect(tsx).toContain("SLIT_TAPE_VAR = { L: '--r-slit-tl', R: '--r-slit-tr' }");
     expect(tsx).toContain('new ResizeObserver(');
   });
-  it('drops a row below the one mobile tape as the hole shuts', () => {
+  it('seats the mobile line from the hole\'s own two edges, 8 px clear of the tape at every hole height', () => {
     const m = mobileBlockWith('.r-slit {');
-    expect(m).toMatch(/top: calc\(100% - var\(--r-win-b\) \+ max\([^;]*\(1 - var\(--r-win-open, 1\)\) \* 46px\)\);/);
+    // the lower of: N u_m under the hole's bottom edge, or K px under its top edge
+    const seat = /top: max\(calc\(100% - var\(--r-win-b\) \+ (\d+) \* var\(--u\)\), calc\(var\(--r-win-t\) \+ (\d+)px\)\);/.exec(m);
+    expect(seat).not.toBeNull();
+    const underBottomU = Number(seat?.[1]);
+    const underTopPx = Number(seat?.[2]);
+    expect(underBottomU).toBe(14);
     // 46 px: the tape's 10 px + 28 px, and the 8 px of air the aerial caption keeps under it too.
-    expect(MOBILE_HUD_PX.top + MOBILE_HUD_PX.height + AERIAL_HUD_GAP_PX).toBe(46);
+    expect(underTopPx).toBe(MOBILE_HUD_PX.top + MOBILE_HUD_PX.height + AERIAL_HUD_GAP_PX);
+    expect(underTopPx).toBe(46);
+    // the ramp it used to read is 72 DESKTOP u (14.6 px on a 390 px phone): the mobile seat no longer reads it
+    expect(m.slice(m.indexOf('.r-slit {'), m.indexOf('}', m.indexOf('.r-slit {')))).not.toContain('--r-win-open');
+    // The same arithmetic the stylesheet does, for every hole height on three phone widths and a tablet.
+    for (const vw of [360, 390, 430, 1100]) {
+      const um = vw / 390;
+      for (const shutY of [256, 422]) {
+        let prevTop = Number.NaN;
+        for (let holeH = 400; holeH >= 0; holeH -= 0.5) {
+          const holeTop = shutY - holeH / 2;
+          const holeBottom = shutY + holeH / 2;
+          const tapeBottom = holeTop + MOBILE_HUD_PX.top + MOBILE_HUD_PX.height;
+          const lineTop = Math.max(holeBottom + underBottomU * um, holeTop + underTopPx);
+          expect(lineTop - tapeBottom).toBeGreaterThanOrEqual(AERIAL_HUD_GAP_PX - 1e-9);
+          expect(lineTop).toBeGreaterThanOrEqual(holeBottom + underBottomU * um - 1e-9);
+          // no jump: a 0.5 px change in the hole never moves the line by more than that
+          if (!Number.isNaN(prevTop)) expect(Math.abs(lineTop - prevTop)).toBeLessThanOrEqual(0.5 + 1e-9);
+          prevTop = lineTop;
+        }
+        // shut: one row under the tape, 46 px under the shut line
+        expect(prevTop).toBe(shutY + underTopPx);
+      }
+      // open by more than 46 px − 14 u_m, the line is where it always was: 14 u_m under the bottom edge
+      const holeH = underTopPx - underBottomU * um + 0.01;
+      expect(Math.max(holeH + underBottomU * um, underTopPx)).toBeCloseTo(holeH + underBottomU * um, 9);
+    }
   });
   it('sets the label first and runs the tick on the rule after it', () => {
     const tsx = src('CutSlit.tsx');

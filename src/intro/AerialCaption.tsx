@@ -31,6 +31,17 @@
  * over the road) — and 8 px BELOW THE HUD TAPE, which hangs in the same band (`aerialMobileTop`):
  * one cell below the hole's top put the card's first 22 px under the tape, which is drawn above
  * every card. No per-frame React state.
+ *
+ * THE MOBILE TEAR GOES OVER THE TAPE. Docked 8 px under the HUD tape, the mobile card is tossed UP
+ * through the tape's own row while the hole's top edge carries that tape down: at 390 × 844 the
+ * tape overprinted the card for V 14.12 – 14.23 (the headline's whole first line, at full opacity,
+ * at V 14.18). So while the tear runs — its progress strictly between 0 and 1 — the card's hole
+ * layer is one layer over the HUD, the rule a torn beat card follows (BeatCard's
+ * `[data-torn="tearing"]`); at rest, and once the tear has ended hidden, it is the hole layer's
+ * own z again. The layer keeps its clip, so the card is still cut off at the hole's edges. The
+ * mobile artboard only: the desktop card docks at the hole's bottom-left, far from the tapes, and
+ * is at 44 % and fading by the time the shutting hole brings the left tape to it, so there the
+ * tape stays on top.
  */
 import { useEffect, useMemo, useRef, type CSSProperties, type ReactNode } from 'react';
 import { gsap } from 'gsap';
@@ -41,6 +52,7 @@ import { AERIAL } from './copy';
 import { getDirector } from './director';
 import { feedEase } from './eases';
 import { HoleLayer, chapterIndex, clamp, outRangeOf, useChapterTrack, useDock, useLayoutKey } from './Marginalia';
+import { useFrame } from './useDirector';
 
 export interface AerialCaptionProps {
   /** Cut order #5: the older roads are cut, so line 1 names the scorecard instead. */
@@ -95,6 +107,15 @@ export function aerialFeedLiftPct(mobile: boolean, cardH: number): number {
   return Math.max(AERIAL_FEED_LIFT_PCT, -(AERIAL_HUD_GAP_PX / cardH) * 100);
 }
 
+/**
+ * Is the 7c tear running, from its timeline's progress? False at rest (0: the card hangs) and once
+ * it has ended hidden (1: autoAlpha 0); true for everything between, where the card is loose
+ * paper on its way out and still has ink showing. Pure.
+ */
+export function aerialTearing(progress: number): boolean {
+  return progress > 0 && progress < 1;
+}
+
 const TONE: Record<string, string> = {
   long: 'var(--r-stamp-long)',
   short: 'var(--r-stamp-short)',
@@ -131,6 +152,10 @@ const CSS = `
 /* pretty, not balance: balance evens a 3-line wrap into a narrow column. .03em tracking (the
    label role's .05em less 2/100) lets the 69-glyph line set in two full lines at 420u. */
 .r-ac-l3{margin-top:calc(8 * var(--r-ac-u));color:var(--r-ink-3);letter-spacing:.03em;text-wrap:pretty}
+/* The mobile tear goes over the HUD tape (see the header). The attribute is written on the
+   caption's own hole layer, and only while its tear runs; !important because HoleLayer sets its
+   resting z inline. Still under the nav card (--r-z-nav). */
+@media (max-width: 1239.98px){.r-hole-layer[data-torn="tearing"]{z-index:calc(var(--r-z-hud,14) + 1) !important}}
 `;
 
 /** The print as one paused timeline of duration 1 (its legs drive it; nothing tracks it). */
@@ -216,8 +241,11 @@ export function AerialCaption({ roadsCut = false }: AerialCaptionProps): ReactNo
     };
   }, [layoutKey, line1]);
 
+  const tearTl = useRef<gsap.core.Timeline | null>(null);
+  const lastTearing = useRef<boolean | null>(null);
   const tearRef = useChapterTrack<HTMLDivElement>('7c', outRange, (el) => {
     const tl = gsap.timeline({ paused: true, defaults: { immediateRender: false } });
+    tearTl.current = tl;
     gsap.set(el, { rotate: 0, yPercent: 0, autoAlpha: 1, transformOrigin: '0% 0%' });
     tl.fromTo(el, { rotate: 0, yPercent: 0 }, { rotate: 4, yPercent: -118, duration: 1, ease: 'toss' }, 0);
     // ERRATA 04:34: the tear ENDS HIDDEN. At rot 4°, y −118 % the card is still inside the hole;
@@ -225,6 +253,18 @@ export function AerialCaption({ roadsCut = false }: AerialCaptionProps): ReactNo
     tl.fromTo(el, { autoAlpha: 1 }, { autoAlpha: 0, duration: 0.25, ease: 'none' }, 0.75);
     return tl;
   }, layoutKey);
+  // The torn state, on the caption's own hole layer: read from the tear's progress in the frame
+  // (the Director scrubs the timeline; a jump pins it at 0 or 1), written only when it changes.
+  useFrame(() => {
+    const el = tearRef.current;
+    if (!el) return;
+    const tearing = aerialTearing(tearTl.current?.progress() ?? 0);
+    if (tearing === lastTearing.current) return;
+    const layer = el.closest<HTMLElement>('.r-hole-layer');
+    if (!layer) return;
+    lastTearing.current = tearing;
+    if (tearing) layer.dataset.torn = 'tearing'; else delete layer.dataset.torn;
+  });
 
   return (
     <HoleLayer z={6}>
