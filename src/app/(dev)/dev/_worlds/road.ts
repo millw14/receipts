@@ -1,17 +1,16 @@
 /**
- * src/app/(dev)/dev/_worlds/road.ts — `?world=road`. Owner `core` until `road` lands.
+ * src/app/(dev)/dev/_worlds/road.ts — `?world=road`. Owner `road`.
  *
- * Delegates to `src/stage/stub/world.ts`'s stub RoadWorld: DESIGN §1.3's prop boxes, all seven
- * `ANCHOR_ALIASES`, the two figures at §2.2's rest poses, one fixed sun. That is enough for
- * `?world=road&only=all` to report a non-empty anchor set and for a kit owner to see their
- * prop in place before `road` exists.
- *
- * `road` replaces this file with one that builds the real RoadWorld. The page needs no change.
+ * The real RoadWorld (src/stage/worlds/RoadWorld.ts): every kit except the cut crowd and coins,
+ * both figures on their §2.5 scripts, the drifting sun with the texel-snapped shadow fit, the
+ * print front, the paused world timeline, the two-pass render and all seven anchor aliases.
+ * The stub (`src/stage/stub/world.ts`) stays in the tree for the harnesses that import it.
  */
 import type { World } from '@/stage/types';
-import { createStubRoadWorld } from '@/stage/stub';
+import { createRoadWorld } from '@/stage/worlds/RoadWorld';
 import type { WorldOpts } from './test';
 
 export default function createWorld(opts: WorldOpts): World {
-  return createStubRoadWorld({ tier: opts.tier, mobile: opts.mobile });
+  const shot = typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('shot');
+  return createRoadWorld({ tier: opts.tier, mobile: opts.mobile, shot });
 }

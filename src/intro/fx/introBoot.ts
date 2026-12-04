@@ -1,0 +1,141 @@
+/**
+ * src/intro/fx/introBoot.ts — the intro's once-per-visit client state. Owner `road`.
+ *
+ * Everything the intro decides once, on the client, before its first real render (§4.16):
+ * `history.scrollRestoration = 'manual'`, `--r-vh`, the entry (a known `location.hash`, else
+ * `sessionStorage[RETURN_KEY]`, read ONCE and deleted), the gate verdict, the load registry and
+ * the stage gate the loader waits on.
+ *
+ * WHY A MODULE STORE, READ THROUGH `useSyncExternalStore`. The server render has none of this,
+ * so the first client render must match it (null), and the value arrives on the render after
+ * hydration. `setState` in an effect body is a lint error here (`react-hooks/set-state-in-
+ * effect`, as `(dev)/_lib/useLocation.ts` records), and building the registry or the deferred
+ * in a `useMemo` reads the clock and reassigns a local during render (`purity`,
+ * `immutability`). The visit's state is therefore opened once, outside React, and cached:
+ * `getSnapshot` returns the same object on every call, which `useSyncExternalStore` requires.
+ *
+ * WHY THE CLOSE IS DEFERRED. The entry is read-once (the return flag is deleted on read), so a
+ * StrictMode remount must NOT reopen it. A real unmount (the hand-off to `/app`, a client nav)
+ * closes it on the next task; a StrictMode cleanup is followed by a re-run in the same commit,
+ * which re-holds it first. `Stage.release()` uses the same zero-delay rule for the same reason.
+ */
+import { createLoadRegistry, LOADER_MIN_MS, type StageLoadRegistry } from '@/stage/loadRegistry';
+import { detectMode, prefersReducedMotion, readFlags } from '@/stage/quality';
+import type { Mode } from '@/stage/types';
+import { readGate, type GateVerdict } from '@/intro/gate';
+import { getIntroFeed, subscribeIntro } from '@/intro/useIntroData';
+import { installRvh, readEntry, takeReturnV, type Entry, type Rvh } from '@/intro/fx/scroll';
+
+export interface Deferred {
+  readonly p: Promise<void>;
+  resolve(): void;
+}
+
+export interface IntroEntry {
+  entry: Entry;
+  shot: boolean;
+  mode: Mode;
+  reduced: boolean;
+  search: string;
+  rvh: Rvh;
+  /** The loader's registry: the full form's 1.4 s floor, or the re-entry form's 0.6 s. */
+  registry: StageLoadRegistry;
+  /** Resolved once the stage has booted (or failed to): the loader's exit waits on it. */
+  stageGate: Deferred;
+}
+
+export interface IntroBoot {
+  start: IntroEntry;
+  gate: GateVerdict;
+}
+
+/** §4.16: the re-entry loader is 0.6 s; the registry's floor is the full loader's 1.4 s. */
+export const SHORT_LOADER_MS = 600;
+
+export function deferred(): Deferred {
+  let done: () => void = () => {};
+  const p = new Promise<void>((r) => { done = r; });
+  return { p, resolve: () => done() };
+}
+
+/** Resolves when the intro feed's first poll settles (or after 4.5 s). */
+export function firstPoll(): Promise<void> {
+  return new Promise<void>((resolve) => {
+    const settled = () => getIntroFeed().phase !== 'loading';
+    if (settled()) { resolve(); return; }
+    const timer = window.setTimeout(() => { un(); resolve(); }, 4500);
+    const un = subscribeIntro(() => { if (settled()) { window.clearTimeout(timer); un(); resolve(); } });
+  });
+}
+
+function rejectOnError(p: Promise<void>): Promise<void> {
+  return p.then(() => { if (getIntroFeed().phase === 'error') throw new Error('offline'); });
+}
+
+function session(): Storage | null {
+  try { return window.sessionStorage; } catch { return null; }
+}
+
+/** The short form runs the registry on a clock 0.8 s ahead, leaving a 0.6 s floor. */
+const shortClock = () => Date.now() + (LOADER_MIN_MS - SHORT_LOADER_MS);
+
+let current: IntroBoot | null = null;
+let close: (() => void) | null = null;
+let holders = 0;
+
+function open(): IntroBoot {
+  const prev = history.scrollRestoration;
+  history.scrollRestoration = 'manual';
+  const rvh = installRvh();
+  const search = window.location.search;
+  const flags = readFlags(search);
+  const entry = readEntry(window.location.hash, takeReturnV(session()));
+  // The loader always opens at the top; a re-entry jumps from there behind a shutter.
+  window.scrollTo(0, 0);
+  const short = entry.kind !== 'cold';
+  const registry = short ? createLoadRegistry(shortClock) : createLoadRegistry();
+  const poll = rejectOnError(firstPoll());
+  registry.add('CLOCK', poll);
+  registry.add('MARK', poll);
+  close = () => {
+    rvh.dispose();
+    history.scrollRestoration = prev;
+  };
+  return {
+    gate: readGate(search),
+    start: {
+      entry, shot: flags.shot, mode: detectMode(search), reduced: prefersReducedMotion(), search, rvh,
+      registry, stageGate: deferred(),
+    },
+  };
+}
+
+/** `getSnapshot`: opens the visit on first read, then returns the same object until closed. */
+export function readIntroBoot(): IntroBoot {
+  if (!current) current = open();
+  return current;
+}
+
+/** `getServerSnapshot`: nothing is decided on the server. */
+export function readIntroBootServer(): null {
+  return null;
+}
+
+/** The visit never changes while it is open, so there is nothing to subscribe to. */
+export function subscribeIntroBoot(): () => void {
+  return () => {};
+}
+
+/** Hold the visit open for a mounted root; the returned release closes it on the next task. */
+export function holdIntroBoot(): () => void {
+  holders += 1;
+  return () => {
+    holders -= 1;
+    window.setTimeout(() => {
+      if (holders > 0) return;
+      close?.();
+      close = null;
+      current = null;
+    }, 0);
+  };
+}
