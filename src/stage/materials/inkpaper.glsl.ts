@@ -390,9 +390,9 @@ export const GRAIN_COMP_SQUEEZE_MAX = 6;
  * the world point: its angle, its stretch and its offset are constants. Only the crossfade
  * WEIGHTS read the camera. The pattern therefore travels with the tape under any camera move
  * (§1.7's "world-space"), and what a move changes is which buckets a point is fading between:
- * a slow dissolve, never a slide. Eight single fetches (2 depth octaves x 2 stretches x 2
- * directions); the hex re-tiling is not needed, because a stretched tile repeats every 37 CSS px
- * on screen in both axes — the facing grain's own period — not every 37 / S.
+ * a slow dissolve, never a slide. Eight taps (2 depth octaves x 2 stretches x 2 directions), each
+ * HEX RE-TILED like the world grain (three fetches; see sheetTap for the lattice a plain repeat
+ * drew at K4, K7 and K0), less the taps GRAIN_SHEET_SKIP leaves out.
  *
  * WHAT IT REPLACES. mat4's first build read the tile on the sphere of directions around the
  * lens. That is isotropic too, but it is anchored to the LENS: a camera translation slid every
@@ -424,6 +424,15 @@ export const GRAIN_SHEET = 1.27;
  * 0.5 of its width. Smaller is rounder and dissolves faster under a camera move.
  */
 export const GRAIN_SHEET_BUCKET = 1.0;
+
+/**
+ * Sheet grain: a tap whose weight in the eight-way blend is under this is not read. The blend is
+ * 2 depth octaves x 2 stretches x 2 direction buckets and each tap is hex re-tiled (three
+ * fetches), so the full blend is 24 fetches on every grazing pixel; the weights are products of
+ * three crossfades, and about a third of the taps sit under 0.03 at any one pixel. A tap that
+ * drops out takes at most 3 % of one sigma with it (0.1 L* on paper), inside the grain itself.
+ */
+export const GRAIN_SHEET_SKIP = 0.03;
 
 /**
  * Sheet grain: the FAR FADE, as the squeeze over which it fades to none. Paper tooth belongs to
@@ -794,25 +803,40 @@ float grainOctave(vec3 p, vec3 w, float tile, uint salt) {
 // two direction buckets nearest th, sigma-preserving. Everything but the weight w is a constant
 // of the world point, so the pattern is stuck to the surface.
 // ---------------------------------------------------------------------------
-float sheetTap(vec2 p, vec2 px, vec2 py, float ang, float invTile, float invStretch, vec2 off) {
+//
+// A TAP IS HEX RE-TILED IN ITS OWN STRETCHED COORDINATES (grainPlane, as the world grain is). A
+// plain repeat was tried first, on the argument that a stretched tile repeats every 37 CSS px on
+// screen and not every 37 / S. It does — and one bare period on screen is a lattice: each tile row
+// lies along one screen row wherever the lens looks down the bucket's axis, so K4, K7 and K0 drew
+// a weave with horizontal hairlines (mat4's verifier: autocorrelation 0.12–0.20 at the tile's lag,
+// row means +/-1.7 L* across 800 px). The patches hash the integer vertex of q, and q is a
+// constant of the world point per bucket, so the re-tiled tap is still stuck to the surface.
+// ---------------------------------------------------------------------------
+float sheetTap(vec2 p, vec2 px, vec2 py, float ang, float invTile, float invStretch, uint salt) {
   vec2 along = vec2(cos(ang), sin(ang));
   vec2 across = vec2(-along.y, along.x);
   vec2 q  = vec2(dot(p, across),  dot(p, along)  * invStretch) * invTile;
   vec2 qx = vec2(dot(px, across), dot(px, along) * invStretch) * invTile;
   vec2 qy = vec2(dot(py, across), dot(py, along) * invStretch) * invTile;
-  return textureGrad(uGrainTex, q + off, qx, qy).r - 0.5;
+  return grainPlane(q, qx, qy, salt);
 }
 
-float sheetLevel(vec2 p, vec2 px, vec2 py, float th, float k, float invTile, float salt) {
+float sheetLevel(vec2 p, vec2 px, vec2 py, float th, float k, float invTile, float salt, float wt) {
   float n = ceil(PI * exp2(k) / ${GRAIN_SHEET_BUCKET.toFixed(4)});
   float x = th * n / PI - 0.5;
   float j0 = floor(x);
   float w = x - j0;
   float ja = mod(j0 + n, n);                 // th is an AXIS in [0, pi): bucket -1 is bucket n - 1
   float jb = mod(j0 + 1.0, n);
-  vec2 base = vec2(0.7548777, 0.5698403) * salt;
-  float a = sheetTap(p, px, py, (ja + 0.5) * PI / n, invTile, exp2(-k), fract(base + vec2(0.6180340, 0.4142136) * (ja + 1.0)));
-  float b = sheetTap(p, px, py, (jb + 0.5) * PI / n, invTile, exp2(-k), fract(base + vec2(0.6180340, 0.4142136) * (jb + 1.0)));
+  // One salt per (depth level, stretch level, bucket): 4096 buckets is a stretch of 2^10, past
+  // the far fade. The 2^12 bias keeps the level index positive before the unsigned arithmetic.
+  uint base = uint(int(salt) + 4096) * 4096u;
+  // A tap that would reach the blend at under GRAIN_SHEET_SKIP of it is not read (wt is this
+  // level's own weight in the four-level blend): three fetches saved, a third of the time.
+  float a = 0.0;
+  float b = 0.0;
+  if (wt * (1.0 - w) >= ${GRAIN_SHEET_SKIP.toFixed(4)}) a = sheetTap(p, px, py, (ja + 0.5) * PI / n, invTile, exp2(-k), base + uint(ja));
+  if (wt * w >= ${GRAIN_SHEET_SKIP.toFixed(4)})         b = sheetTap(p, px, py, (jb + 0.5) * PI / n, invTile, exp2(-k), base + uint(jb));
   return ((1.0 - w) * a + w * b) * inversesqrt((1.0 - w) * (1.0 - w) + w * w);
 }
 
@@ -1186,19 +1210,19 @@ void main() {
       float inv0 = 1.0 / s0;
       float inv1 = 0.5 * inv0;
       // Salts follow the depth level (lo, lo + 1) and the stretch level, like the world grain's.
-      float m00 = sheetLevel(sp, sx, sy, th, kk,       inv0, lo * 7.0 + kk);
-      float m01 = sheetLevel(sp, sx, sy, th, kk + 1.0, inv0, lo * 7.0 + kk + 1.0);
-      float m10 = sheetLevel(sp, sx, sy, th, kk,       inv1, (lo + 1.0) * 7.0 + kk);
-      float m11 = sheetLevel(sp, sx, sy, th, kk + 1.0, inv1, (lo + 1.0) * 7.0 + kk + 1.0);
+      float a00 = (1.0 - t) * (1.0 - tk);
+      float a01 = (1.0 - t) * tk;
+      float a10 = t * (1.0 - tk);
+      float a11 = t * tk;
+      float m00 = sheetLevel(sp, sx, sy, th, kk,       inv0, lo * 7.0 + kk,               a00);
+      float m01 = sheetLevel(sp, sx, sy, th, kk + 1.0, inv0, lo * 7.0 + kk + 1.0,         a01);
+      float m10 = sheetLevel(sp, sx, sy, th, kk,       inv1, (lo + 1.0) * 7.0 + kk,       a10);
+      float m11 = sheetLevel(sp, sx, sy, th, kk + 1.0, inv1, (lo + 1.0) * 7.0 + kk + 1.0, a11);
       // The footprint model again, with each level's own residual squeeze.
       float q00 = 1.0 / ((1.0 + k0) * (1.0 + k0 * e0));
       float q01 = 1.0 / ((1.0 + k0) * (1.0 + k0 * e1));
       float q10 = 1.0 / ((1.0 + k1) * (1.0 + k1 * e0));
       float q11 = 1.0 / ((1.0 + k1) * (1.0 + k1 * e1));
-      float a00 = (1.0 - t) * (1.0 - tk);
-      float a01 = (1.0 - t) * tk;
-      float a10 = t * (1.0 - tk);
-      float a11 = t * tk;
       float realisedS = sqrt(a00 * a00 * q00 + a01 * a01 * q01 + a10 * a10 * q10 + a11 * a11 * q11);
       float gs = (a00 * m00 + a01 * m01 + a10 * m10 + a11 * m11) * ${Math.sqrt(GRAIN_R_REF).toFixed(6)} / max(realisedS, 1e-4);
       g = graze * g + sheetK * gs;
