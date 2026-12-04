@@ -162,7 +162,10 @@ const CSS = `
   mask:conic-gradient(from -45deg at bottom,#0000,#000 1deg 89deg,#0000 90deg) bottom/calc(8 * var(--r-u)) 100% repeat-x}
 .r-bc[data-side="L"] .r-bc-stub{left:calc(40 * var(--r-pu))}
 .r-bc[data-side="R"] .r-bc-stub{right:calc(40 * var(--r-pu))}
-.r-bc-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+/* The title read aloud: clipped to nothing, laid out from its card's top-left at the card's width
+   and wrapped. A 1 px nowrap box ran "Priced at the mark." out to x 1565 on a 1440 screen (3b,
+   textR); every glyph box of it is now on screen (as the bands', ERRATA 2026-12-04 19:45). */
+.r-bc-sr{position:absolute;left:0;top:0;width:100%;height:1px;margin:0;overflow:hidden;clip-path:inset(50%);white-space:normal}
 @media (max-width: 1239.98px){.r-bc{display:none}}
 `;
 

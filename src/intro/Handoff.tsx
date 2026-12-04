@@ -116,6 +116,7 @@ const CONNECT_W = 147.53;
 
 const SHEET_CSS = `
 .r-ho-sheet{position:fixed;inset:0;z-index:4;visibility:hidden;overflow:hidden;will-change:transform;color:var(--r-ink);background-color:var(--r-paper);background-image:var(--r-dot-grid);background-size:16px 16px;background-position:0 0;box-shadow:0 4px 0 rgb(34 29 43 / .10)}
+.r-ho-sheet[data-landed]{will-change:auto}
 .r-ho-sheet::after{content:"";position:absolute;inset:0;z-index:2;pointer-events:none;background-image:var(--ho-grain,none);background-repeat:repeat;background-position:0 0}
 .r-ho-nav{position:relative;z-index:1;height:var(--ho-h);background:var(--r-paper-hi);filter:drop-shadow(0 3px 0 rgb(34 29 43 / .08))}
 .r-ho-nav::after{content:"";position:absolute;left:0;right:0;top:100%;height:var(--ho-tooth-d);background:var(--r-paper-hi);-webkit-mask:var(--r-teeth-down) 0 0 / var(--ho-tooth-p) 100% repeat-x;mask:var(--r-teeth-down) 0 0 / var(--ho-tooth-p) 100% repeat-x}
@@ -219,7 +220,19 @@ export function Handoff({ from, engine, reduced, readV, onTeardown }: HandoffPro
       const grain = grainTile();
       if (grain) sheet.style.setProperty('--ho-grain', `url(${grain})`);
       tl.set(sheet, { visibility: 'visible' }, T.feed);
-      tl.fromTo(sheet, { yPercent: -100 }, { yPercent: 0, duration: HANDOFF_FEED_S, ease: easeOf('feed12') }, T.feed);
+      tl.fromTo(sheet, { yPercent: -100 }, {
+        yPercent: 0,
+        duration: HANDOFF_FEED_S,
+        ease: easeOf('feed12'),
+        // Landed: the sheet leaves its compositor layer and paints as /app paints (ERRATA
+        // 2026-12-04 19:45). Kept on a `will-change: transform` layer at translate 0, its strip
+        // rasterised softer than /app's at dpr 1 (1440 × 900 @1: 6.2 % of the nav band's pixels
+        // differed, the wordmark 11.1 %), so the frames sharpened at the swap.
+        onComplete: () => {
+          gsap.set(sheet, { clearProps: 'transform' });
+          sheet.setAttribute('data-landed', '');
+        },
+      }, T.feed);
     }
     if (slit) tl.set(slit, { opacity: 0 }, T.push);
     // 1.22: the sheet covers the viewport; the flags, then the push.

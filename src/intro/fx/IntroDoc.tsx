@@ -283,6 +283,13 @@ export function stillsDocText(values: BeatValues): string[] {
 // CSS (one block for both forms)
 // ---------------------------------------------------------------------------
 
+/**
+ * The document's hidden copy is clipped to nothing (clip-path inset 50 %, 1 px tall) but its text
+ * still LAYS OUT: a 1 px-wide nowrap box at margin −1 px put its glyph boxes at x −1 and far past
+ * the right edge on a phone. It hangs from its section's top-left at the section's width and
+ * wraps, so every glyph box of a hidden line sits inside the screen (ERRATA 2026-12-04 19:45,
+ * mobile bands: no DOM text glyph outside the viewport at 360).
+ */
 export const DOC_CSS = `
 .r-skip{position:fixed;left:16px;top:12px;z-index:90;padding:10px 14px;background:var(--r-paper-hi);color:var(--r-ink);
   font-family:var(--r-ff-mono),ui-monospace,monospace;font-size:13px;letter-spacing:.06em;text-transform:uppercase;
@@ -290,9 +297,9 @@ export const DOC_CSS = `
   transform:translateY(calc(-100% - 24px))}
 .r-skip:focus,.r-skip:focus-visible{transform:none;outline:2px solid var(--r-ink);outline-offset:2px}
 .r-doc{position:relative;height:0;overflow:visible}
-.r-doc-sr,.r-doc-cta a{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0}
+.r-doc-sr,.r-doc-cta a{position:absolute;left:0;top:0;width:100%;height:1px;margin:0;padding:0;overflow:hidden;clip-path:inset(50%);white-space:normal;border:0}
 .r-doc-cta{margin:0}
-.r-doc-cta a:focus-visible{position:fixed;left:24px;bottom:24px;width:auto;height:auto;margin:0;clip-path:none;overflow:visible;z-index:40;
+.r-doc-cta a:focus-visible{position:fixed;left:24px;top:auto;bottom:24px;width:auto;height:auto;white-space:nowrap;margin:0;clip-path:none;overflow:visible;z-index:40;
   padding:12px 16px;background:var(--r-paper-hi);color:var(--r-ink);border:1px solid var(--r-ink);box-shadow:3px 3px 0 rgb(34 29 43 / .12);
   font-family:var(--r-ff-mono),ui-monospace,monospace;font-size:13px;letter-spacing:.08em;text-transform:uppercase;text-decoration:none;
   outline:2px solid var(--r-ink);outline-offset:2px;pointer-events:auto}

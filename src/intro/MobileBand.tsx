@@ -769,9 +769,12 @@ const BAND_CSS = `
   width: min(100%, max(calc(358 * var(--r-um)), 560px));
   margin-inline: auto;
 }
+/* Read aloud, never seen: clipped to nothing, but laid out from the band's top-left at its width
+   and wrapped, so no glyph box of the hidden title runs off the screen's right edge (a 1 px nowrap
+   box put "…62 ·" at x 357–402 on a 360 phone; ERRATA 2026-12-04 19:45). */
 .mb-sr {
-  position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; border: 0;
-  overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+  position: absolute; left: 0; top: 0; width: 100%; height: 1px; margin: 0; padding: 0; border: 0;
+  overflow: hidden; clip-path: inset(50%); white-space: normal;
 }
 
 /* eyebrow — the circled numeral (a hand MARK) and the Caller's ballpoint phrase (§4.4) */
@@ -817,12 +820,14 @@ const BAND_CSS = `
 }
 
 /* body — Newsreader, the first sentence whole (fitBody): never clamped mid-sentence. The clamp is
-   only the guard for a frame before the first measure. */
+   only the guard for a frame before the first measure. Set 'pretty' (ERRATA 2026-12-04 19:45): a
+   last line is never one word ('…stop / attached.' at 360–393 px on B5). */
 .mb-body {
   margin: var(--s2) 0 0;
   font-family: var(--r-ff-news), Georgia, serif;
   font-size: var(--r-fs-body);
   line-height: 1.30;
+  text-wrap: pretty;
   color: var(--r-ink-2);
   display: -webkit-box;
   -webkit-box-orient: vertical;

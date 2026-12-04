@@ -58,10 +58,11 @@ describe('ERRATA 14:55 — a band body prints whole or not at all', () => {
 });
 
 describe('1440 × 900 7b — the manifesto hangs under the right HUD tape', () => {
-  it('drops the column to 8u under the tape, never above the hole', () => {
+  it('drops the column\'s bar 16u under the tape (ERRATA 19:45; was 8u), never above the hole', () => {
     const mf = read('intro', 'ManifestoTape.tsx');
     expect(mf).toContain('--m-hud-b: calc(max(calc(var(--m-hole-top) + 14 * var(--m-u)), calc(38 * var(--m-u) + 64px)) + max(calc(32 * var(--m-u)), 24px));');
-    expect(mf).toContain('--m-top: max(var(--m-hole-top), calc(var(--m-hud-b) + 18 * var(--m-u)));');
+    // the bar is the column's top less its 10u lip: 26u - 10u = 16u under the tape's bottom edge
+    expect(mf).toContain('--m-top: max(var(--m-hole-top), calc(var(--m-hud-b) + 26 * var(--m-u)));');
     // the HUD's own rule, so the two cannot drift
     const css = read('intro', 'intro.css');
     expect(css).toContain('top: max(calc(var(--r-win-t) + 14 * var(--u)), calc(38 * var(--u) + 64px));');

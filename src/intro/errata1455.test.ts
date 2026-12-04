@@ -37,9 +37,11 @@ function blockWith(css: string, query: string, needle: string): string {
 
 describe('ERRATA 14:55 — the intro nav row fits a 360 px screen', () => {
   const css = read('intro', 'intro.css');
-  const narrow = blockWith(css, 'max-width: 379.98px', '.r-navcard');
-  it('shrinks the CTA below 380 px and keeps an 8 px right margin', () => {
-    expect(narrow).toContain('.r-navcard-in { grid-template-columns: 1fr auto; padding-right: 8px; }');
+  // ERRATA 19:45 moved the breakpoint to 400 px and the 8 px right pad into the whole mobile block.
+  const narrow = blockWith(css, 'max-width: 399.98px', '.r-navcard');
+  it('shrinks the CTA below 400 px and keeps an 8 px right margin', () => {
+    const mobile = blockWith(css, 'max-width: 1239.98px', '.r-navcard-in {');
+    expect(mobile).toContain('.r-navcard-in { grid-template-columns: 1fr auto; gap: 2px; padding: 0 8px 0 16px; }');
     expect(narrow).toContain('.r-navcard-cta .btn { --r-btn-pad: 8px; }');
     expect(narrow).toContain('.r-navcard-cta .btn-ico { width: 40px; flex-basis: 40px; }');
   });

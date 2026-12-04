@@ -138,6 +138,14 @@ export const MANIFESTO_SCREEN_P: readonly [number, number] = [
 ];
 
 /**
+ * The reduced-motion tape's own span (§4.12 reduced: full height from print0, gone by a 0.02-p fade
+ * from hang1). The stills path's 7b panel yields over exactly this span below 1240 px, so no frame
+ * shows the spike's still with neither the panel nor the tape (ERRATA 2026-12-04 19:45; yielding
+ * over MANIFESTO_SCREEN_P left two empty stretches, 390 × 844 y 3360–3380 and 3660–3760).
+ */
+export const MANIFESTO_REDUCED_P: readonly [number, number] = [MANIFESTO_BEATS.print0, MANIFESTO_BEATS.hang1 + 0.02];
+
+/**
  * The house signature (§6.1), stretched SIG_K× along x about its first point and SIG_KY×
  * along y about its baseline, by rewriting its coordinates rather than by a transform: the
  * stroke stays round and even, and `pathLength=1` still draws it. A signature is wide and
@@ -227,7 +235,7 @@ export function ManifestoTape({ lines }: ManifestoTapeProps) {
                   return <div key={i} className={`r-mf-row r-mf-rule${r.double ? ' r-mf-rule-2' : ''}`} aria-hidden="true"><i /><i /></div>;
                 }
                 if (r.kind === 'sig') return <SigRow key={i} text={r.text} />;
-                return <p key={i} className={`r-mf-row${r.lead ? ' r-mf-lead' : ''}`}>{r.text}</p>;
+                return <p key={i} className={`r-mf-row${r.lead ? ' r-mf-lead' : ' r-mf-text'}`}>{r.text}</p>;
               })}
             </div>
           </div>
@@ -289,12 +297,15 @@ function buildTimeline(root: HTMLDivElement, steps: number[]): gsap.core.Timelin
 
   if (prefersReducedMotion()) {
     // §4.12: full height from the start, the signature drawn, the tear a 0.15 s-equivalent fade.
+    // The tape comes in as a CUT at print0, the same p the stills path's 7b panel yields at below
+    // 1240 px (MANIFESTO_REDUCED_P): with a 0.005-p fade-in, 2 px of a 360 × 640 scroll showed the
+    // still with neither the panel nor the tape (ERRATA 2026-12-04 19:45).
     gsap.set(tape, { '--m-shown': lineCount, '--m-ink': ALL_INK });
     gsap.set(sig, { strokeDasharray: 1, strokeDashoffset: 0 });
     gsap.set([slot, drop], { autoAlpha: 0 });
     tl.fromTo(slot, { autoAlpha: 0 }, { autoAlpha: 1, duration: GATE, ease: 'none' }, 0)
-      .fromTo(drop, { autoAlpha: 0 }, { autoAlpha: 1, duration: 0.005, ease: 'none' }, B.print0)
-      .to(drop, { autoAlpha: 0, duration: 0.02, ease: 'none' }, B.hang1)
+      .fromTo(drop, { autoAlpha: 0 }, { autoAlpha: 1, duration: 0, ease: 'none' }, MANIFESTO_REDUCED_P[0])
+      .to(drop, { autoAlpha: 0, duration: MANIFESTO_REDUCED_P[1] - B.hang1, ease: 'none' }, B.hang1)
       .to(slot, { autoAlpha: 0, duration: B.slotOut1 - B.slotOut0, ease: 'none' }, B.slotOut0);
     return tl;
   }
@@ -374,10 +385,12 @@ const CSS = String.raw`
 /* The column hangs under the right HUD tape, as the mobile one does: the tape rides the hole at
    ht + 14u (floored under the nav card) and is max(32u, 24 px) tall (intro.css .r-hud), and at the
    hole's top the slot bar and the RECEIPTS row ran under it (1440 × 900: 10.5 px, 8 glyphs). The
-   bar's top (the column's top less its 10u lip) sits 8u under the tape's bottom edge. */
+   bar's top (the column's top less its 10u lip) sits 16u under the tape's bottom edge: at 8u the
+   tape's teeth all but touched the bar (6 px at 1440) and read as a near-collision, not a gap
+   (ERRATA 2026-12-04 19:45, 7b on desktop). */
 .r-mf-col {
   --m-hud-b: calc(max(calc(var(--m-hole-top) + 14 * var(--m-u)), calc(38 * var(--m-u) + 64px)) + max(calc(32 * var(--m-u)), 24px));
-  --m-top: max(var(--m-hole-top), calc(var(--m-hud-b) + 18 * var(--m-u)));
+  --m-top: max(var(--m-hole-top), calc(var(--m-hud-b) + 26 * var(--m-u)));
   position: absolute;
   top: var(--m-top);
   left: calc((var(--m-zone-l) + var(--m-zone-r) - var(--m-w)) / 2);
@@ -466,8 +479,25 @@ const CSS = String.raw`
   clip-path: inset(0 -50% calc(100% - var(--m-pad-t) - var(--m-ink) * var(--m-row)) -50%);
 }
 .r-mf-row { margin: 0; min-height: var(--m-row); }
+/* The tear's swing (ERRATA 2026-12-04 19:45). The tear turns the paper about its top-RIGHT
+   corner, so a row d below the slot line moves d · sin θ to the right — at 5° a row 400 px down
+   moves 35 px — and the column's right edge is only 8u from the hole's. A text row is therefore
+   set 2.5em in from each side of the print area: a row that would swing past the hole's right
+   edge wraps (balanced) instead, so the hole never cuts a word. Measured at 1440 × 900 (the two
+   'If you…' rows wrap), 1366 × 768 and 1920 × 1080 (only "…you'll have the receipt." wraps).
+   Leader and signing rows never wrap: their 36ch block keeps the same 2.5em clear on its right,
+   centred where the column allows and nudged left where it does not (1280-1400 px wide). */
+.r-mf-print { --m-swing: 2.5em; }
+.r-mf-text { padding-inline: var(--m-swing); }
 /* Leader rows: flush left inside a centred block, so the "by" column aligns. Never wrapped. */
-.r-mf-lead { text-align: left; width: calc(var(--m-lead-ch, 35) * 1ch); margin-inline: auto; white-space: pre; }
+.r-mf-lead, .r-mf-sig {
+  --m-lead-w: calc(var(--m-lead-ch, 35) * 1ch);
+  text-align: left;
+  width: var(--m-lead-w);
+  margin-left: max(0px, min((100% - var(--m-lead-w)) / 2, 100% - var(--m-lead-w) - var(--m-swing)));
+  margin-right: auto;
+  white-space: pre;
+}
 
 /* §4.12 rules: drawn square dots, side 0.16em of --r-fs-rule-dots, pitch 0.36em, --r-ink-3. */
 .r-mf-rule {
@@ -489,7 +519,7 @@ const CSS = String.raw`
 .r-mf-rule-2 i { top: calc(50% - var(--dot) - 0.11 * var(--r-fs-rule-dots)); }
 .r-mf-rule-2 i + i { display: block; top: calc(50% + 0.11 * var(--r-fs-rule-dots)); }
 
-.r-mf-sig { position: relative; text-align: left; width: calc(var(--m-lead-ch, 35) * 1ch); margin-inline: auto; white-space: pre; }
+.r-mf-sig { position: relative; }
 /* The signing line: the underscores stay in the text, transparent, and the line is drawn as a
    1u ink hairline. The blank is a zero-height inline-block, so its top edge IS the baseline;
    the rule hangs 0.12em under it, where an underscore would print. */
@@ -549,6 +579,10 @@ const CSS = String.raw`
   }
   /* The receipt role at its mobile size and 12 px floor (was a raw 11 px); long rows wrap. */
   .r-mf-print { padding-inline: calc(16 * var(--m-u)); }
+  /* No hole edge to swing past on the mobile artboard: text rows take the whole print width and
+     the leader block stays centred. */
+  .r-mf-print { --m-swing: 0px; }
+  .r-mf-lead, .r-mf-sig { margin-inline: auto; }
   /* No hole on the mobile artboard: the paper is clipped at the slot line only. */
   .r-mf-clip { clip-path: inset(0 -100vw -100vh -100vw); }
   .r-mf-slot { --m-over: calc(16 * var(--m-u)); }
