@@ -1,11 +1,22 @@
 "use client";
 
+import { PctNum, PriceNum } from "@/components/receipt/nums";
 import { fetchMarkets } from "@/lib/client/api";
-import { fmtPct, fmtPrice } from "@/lib/client/format";
 import { useApi } from "@/lib/client/useApi";
 import type { MarketView } from "@/lib/types";
+import "./home.css";
 
+/**
+ * home/Ticker.tsx — the live-marks tape (DESIGN §8.2). Owner `app3`.
+ *
+ * `variant="rail"` is the strip in /app's right rail: a `--r-paper-hi` tape
+ * with serrated short ends, one market a line, the mark through
+ * `DotoNum size={20}` and the 24 h change in its stamp ink. The default is the
+ * same data as a horizontal marquee. Same fetch, same order, same links.
+ */
 const FIRST = ["SOL", "BTC", "ETH", "NVDA", "TSLA", "XAU", "GOLD", "SPY", "QQQ", "AAPL", "JUP", "HYPE"];
+/** The rail prints the head of the same ordered list: one tape's worth. */
+const RAIL_ROWS = 8;
 
 function order(ms: MarketView[]) {
   const rank = (s: string) => {
@@ -18,40 +29,75 @@ function order(ms: MarketView[]) {
     .slice(0, 28);
 }
 
-export function Ticker() {
+function Logo({ m }: { m: MarketView }) {
+  if (!m.logoUri) return <span className="tk-logo" aria-hidden="true" />;
+  return (
+    // eslint-disable-next-line @next/next/no-img-element
+    <img src={m.logoUri} alt="" width={16} height={16} className="tk-logo" loading="lazy" />
+  );
+}
+
+export function Ticker({ variant }: { variant?: "rail" } = {}) {
   const { data } = useApi("markets", fetchMarkets, { refreshMs: 30_000 });
   const items = data ? order(data) : [];
+
+  if (variant === "rail") {
+    const rows = items.slice(0, RAIL_ROWS);
+    return (
+      <section className="tk-rail" aria-label="Live Phoenix marks">
+        <header className="tk-rail-hd">
+          <span className="live-dot" />
+          <span className="label">Live marks</span>
+          <span className="label tk-rail-src">Phoenix · 24h</span>
+        </header>
+        {rows.length ? (
+          <ul className="tk-rail-list">
+            {rows.map((m) => (
+              <li key={m.symbol}>
+                <a href={`/new?market=${encodeURIComponent(m.symbol)}`} className="tk-rail-row">
+                  <Logo m={m} />
+                  <span className="tk-sym">{m.symbol}</span>
+                  <PriceNum p={m.markPrice} size={20} className="tk-px" />
+                  <PctNum x={m.change24hPct} size={11} className="tk-chg" />
+                </a>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <ul className="tk-rail-list" aria-hidden="true">
+            {Array.from({ length: RAIL_ROWS }, (_, i) => (
+              <li key={i} className="tk-rail-row tk-rail-blank">
+                <span className="tk-logo" />
+                <span className="tk-bar" />
+                <span className="tk-bar" />
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+    );
+  }
+
   if (!items.length) {
-    return <div className="h-11 border-b border-hair" aria-hidden="true" />;
+    return <div className="tk-tape" aria-hidden="true" />;
   }
   const row = (dup: boolean) =>
     items.map((m) => (
       <a
         key={(dup ? "d" : "") + m.symbol}
         href={`/new?market=${encodeURIComponent(m.symbol)}`}
-        className="flex items-center gap-2.5 border-r border-hair px-5 transition-colors hover:bg-ink-2"
+        className="tk-item"
         aria-hidden={dup || undefined}
         tabIndex={dup ? -1 : undefined}
       >
-        {m.logoUri && (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img src={m.logoUri} alt="" width={14} height={14} className="h-3.5 w-3.5 rounded-full" loading="lazy" />
-        )}
-        <span className="mono text-[11px] tracking-[0.04em] text-bone">{m.symbol}</span>
-        <span className="mono text-[11px] text-bone-2 tnum">{fmtPrice(m.markPrice)}</span>
-        <span
-          className={`mono text-[10.5px] tnum ${
-            m.change24hPct == null ? "text-bone-4" : m.change24hPct >= 0 ? "text-long" : "text-short"
-          }`}
-        >
-          {fmtPct(m.change24hPct)}
-        </span>
+        <Logo m={m} />
+        <span className="tk-sym">{m.symbol}</span>
+        <PriceNum p={m.markPrice} size={18} className="tk-px" />
+        <PctNum x={m.change24hPct} size={11} className="tk-chg" />
       </a>
     ));
   return (
-    <div className="marquee relative h-11 overflow-hidden border-b border-hair" aria-label="Live Phoenix marks">
-      <div className="pointer-events-none absolute inset-y-0 left-0 z-10 w-16 bg-gradient-to-r from-ink to-transparent" />
-      <div className="pointer-events-none absolute inset-y-0 right-0 z-10 w-16 bg-gradient-to-l from-ink to-transparent" />
+    <div className="marquee tk-tape" aria-label="Live Phoenix marks">
       <div className="marquee-track h-full">
         <div className="flex h-full items-stretch">{row(false)}</div>
         <div className="flex h-full items-stretch">{row(true)}</div>

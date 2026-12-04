@@ -1,0 +1,507 @@
+/*
+ * leaderboard/board.css — the board (DESIGN §8.2 `leaderboard/LeaderTable.tsx`,
+ * §8.4, ERRATA 2026-12-04 03:54). Owner `app3`. Tokens only.
+ *
+ * The top three are DEALT as receipts — the slips are `receipt/receipt.css`'s
+ * `.rc` stock, so a ranked caller prints on the same paper as a call — and the
+ * field below is a 40 px ledger with fanfold bands every three rows, painted
+ * on the rows so they never reach the page background.
+ */
+
+.lb {
+  position: relative;
+  container-type: inline-size;
+  container-name: lb;
+}
+
+/* ── sort stubs ───────────────────────────────────────────────────────── */
+.lb-sorts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 26px;
+}
+.lb-sorts-k {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-right: 6px;
+}
+
+/* ── the deal ─────────────────────────────────────────────────────────── */
+.lb-deal {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 300px));
+  justify-content: center;
+  align-items: start;
+  gap: 36px;
+  /* room for the raised middle slip and the rotated corners */
+  padding: 34px 8px 44px;
+  margin: 0;
+  list-style: none;
+}
+.lb-deal > li {
+  /* podium order 2 · 1 · 3 on the table; the DOM stays 1 · 2 · 3 */
+  order: var(--lb-order, 0);
+  translate: var(--lb-x, 0px) var(--lb-y, 0px);
+  rotate: var(--lb-rot, 0deg);
+  animation: lb-deal 0.55s var(--r-ease-slam) backwards;
+  animation-delay: var(--lb-delay, 0s);
+}
+.lb-deal > li[data-rank="1"] {
+  --lb-order: 2;
+  --lb-rot: 0deg;
+  --lb-y: -24px;
+  --lb-delay: 0s;
+  z-index: 2;
+}
+.lb-deal > li[data-rank="2"] {
+  --lb-order: 1;
+  --lb-rot: -5deg;
+  --lb-delay: 0.14s;
+}
+.lb-deal > li[data-rank="3"] {
+  --lb-order: 3;
+  --lb-rot: 4deg;
+  --lb-delay: 0.28s;
+}
+/* Thrown from above the table: higher, a turn more, then the slam. */
+@keyframes lb-deal {
+  from {
+    opacity: 0;
+    translate: var(--lb-x, 0px) calc(var(--lb-y, 0px) - 90px);
+    rotate: calc(var(--lb-rot, 0deg) * 3 - 6deg);
+  }
+  60% {
+    opacity: 1;
+  }
+  to {
+    translate: var(--lb-x, 0px) var(--lb-y, 0px);
+    rotate: var(--lb-rot, 0deg);
+  }
+}
+
+/* Narrow: the three slips are dealt DOWN the page in rank order, each whole on
+   screen, at about half the desktop angle and none raised; ranks 2 and 3 land
+   a few px off the centre line, left then right, as a hand deals them. No
+   sideways tape: a slip that starts off-screen with nothing to say so is a
+   slip nobody reads, and the field's ledger below already scrolls sideways. */
+@container lb (max-width: 759.98px) {
+  .lb-deal {
+    grid-template-columns: minmax(0, 320px);
+    gap: 26px;
+    padding: 10px 0 36px;
+  }
+  .lb-deal > li {
+    order: 0;
+  }
+  .lb-deal > li[data-rank="1"] {
+    --lb-y: 0px;
+  }
+  .lb-deal > li[data-rank="2"] {
+    --lb-rot: -2deg;
+    --lb-x: -6px;
+  }
+  .lb-deal > li[data-rank="3"] {
+    --lb-rot: 1.5deg;
+    --lb-x: 6px;
+  }
+}
+
+/* The deal's place while the board loads (§8.4 loading, app23 polish): three
+   blank slips at the dealt angles and heights, STILL — no throw, no feed-in —
+   so nothing jumps when the real slips replace them. Their height is the real
+   slip's, measured at 1440 (a dealt slip with every row filled). */
+.lb-deal--skel > li {
+  animation: none;
+}
+.lb-deal--skel .lb-skel-card {
+  min-height: 316px;
+  align-content: start;
+  gap: 16px;
+  animation: none;
+}
+
+.lb-card {
+  width: 100%;
+}
+.lb-card-top {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 10px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--rc-ink-3);
+}
+.lb-card-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 8px;
+}
+.lb-card-rank {
+  line-height: 0.82;
+}
+.lb-card-total {
+  display: grid;
+  justify-items: end;
+  gap: 4px;
+  text-align: right;
+}
+.lb-card-who {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  margin-top: 12px;
+}
+.lb-card .rc-row {
+  min-height: 20px;
+}
+
+/* ── the caller cell ──────────────────────────────────────────────────── */
+.lb-who {
+  display: inline-flex;
+  min-width: 0;
+  align-items: center;
+  gap: 10px;
+  color: var(--r-ink);
+  font-variant-numeric: tabular-nums;
+}
+.lb-who:hover {
+  color: var(--r-violet);
+}
+.lb-who:focus-visible {
+  outline: 2px solid var(--r-ink);
+  outline-offset: 2px;
+}
+/* DEMO is a state, not an outcome: violet at overprint strength (~30 %),
+   struck like a small stamp, never stamp-red (ERRATA 03:54). The words are
+   carried for assistive tech by the sr-only span beside it. */
+.lb-demo {
+  display: inline-block;
+  padding: 3px 5px 1px;
+  font-family: var(--r-ff-stencil), Impact, "Arial Narrow", sans-serif;
+  font-weight: 800;
+  font-size: 12px;
+  line-height: 1;
+  letter-spacing: 0.08em;
+  color: color-mix(in srgb, var(--r-violet) 30%, transparent);
+  border: 2px double currentColor;
+  border-radius: 2px;
+  rotate: -4deg;
+  mix-blend-mode: multiply;
+  -webkit-mask-image: var(--r-speckle-sm);
+  mask-image: var(--r-speckle-sm);
+  -webkit-mask-size: 180px 180px;
+  mask-size: 180px 180px;
+}
+.lb-fees {
+  display: inline-block;
+  padding: 3px 5px 2px;
+  font-family: var(--r-ff-mono), ui-monospace, monospace;
+  font-size: 9.5px;
+  line-height: 1;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--r-ink-3);
+  box-shadow: inset 0 0 0 1px var(--r-hair-2);
+}
+
+/* ── last 10: mini stamps, oldest left, newest right ──────────────────── */
+.lb-last {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+.lb-last > i {
+  display: inline-grid;
+  place-items: center;
+  width: 13px;
+  height: 13px;
+  font-style: normal;
+}
+.lb-last > i[data-r="w"],
+.lb-last > i[data-r="l"] {
+  color: var(--r-long);
+  box-shadow: inset 0 0 0 1.5px currentColor;
+  border-radius: 1px;
+  -webkit-mask-image: var(--r-speckle-sm);
+  mask-image: var(--r-speckle-sm);
+  -webkit-mask-size: 180px 180px;
+  mask-size: 180px 180px;
+}
+.lb-last > i[data-r="l"] {
+  color: var(--r-short);
+}
+.lb-last > i:nth-child(odd) {
+  rotate: -4deg;
+}
+.lb-last > i:nth-child(even) {
+  rotate: 3deg;
+}
+.lb-last > i > svg {
+  width: 9px;
+  height: 9px;
+}
+/* Settled, but older than the run the board reports: a HOLLOW ring at 40 %
+   ink, so it reads as "a call was here" and never as a result. Only real
+   outcomes carry fill. No call yet: the slot stays blank, so a short record
+   reads short instead of padded with marks. */
+.lb-last > i[data-r="u"]::before {
+  content: "";
+  width: 5px;
+  height: 5px;
+  border-radius: 999px;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--r-ink) 40%, transparent);
+}
+.lb-streak {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.lb-streak-n {
+  min-width: 2.4em;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.lb-streak-n[data-win="1"] {
+  color: var(--r-long);
+}
+.lb-streak-n[data-win="0"] {
+  color: var(--r-short);
+}
+
+/* ── the field: a 40 px ledger ────────────────────────────────────────── */
+.lb-sheet {
+  background: var(--r-paper-hi);
+  box-shadow:
+    inset 0 0 0 1px var(--r-hair),
+    var(--r-sh-2);
+}
+/* Positioned so the sr-only spans inside (absolute) clip with the table
+   instead of widening the page beside it. */
+.lb-scroll {
+  position: relative;
+  overflow-x: auto;
+}
+.lb-table {
+  width: 100%;
+  min-width: 900px;
+  border-collapse: collapse;
+  font-family: var(--r-ff-mono), ui-monospace, monospace;
+  font-variation-settings: "wdth" 100;
+  font-size: 12px;
+  color: var(--r-ink-2);
+  font-variant-numeric: tabular-nums;
+  text-align: left;
+}
+.lb-table th {
+  height: 34px;
+  padding: 0 12px;
+  font-size: 10px;
+  font-weight: 400;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--r-ink-3);
+  white-space: nowrap;
+  border-bottom: 1px solid var(--r-ink);
+}
+.lb-table td {
+  height: 40px;
+  padding: 0 12px;
+  white-space: nowrap;
+  vertical-align: middle;
+  background-image: repeating-linear-gradient(90deg, var(--r-rule) 0 3px, transparent 3px 6px);
+  background-size: 100% 1px;
+  background-position: left bottom;
+  background-repeat: no-repeat;
+}
+.lb-table [data-num] {
+  text-align: right;
+}
+.lb-table tbody tr:last-child td {
+  background-image: none;
+}
+.lb-row {
+  transition: background-color 0.2s var(--r-ease-pen);
+}
+.lb-row:nth-child(6n + 4),
+.lb-row:nth-child(6n + 5),
+.lb-row:nth-child(6n + 6) {
+  background-color: color-mix(in srgb, var(--r-paper-lo) 60%, transparent);
+}
+.lb-row:hover {
+  background-color: color-mix(in srgb, var(--r-hi) 26%, transparent);
+}
+.lb-rank {
+  width: 56px;
+}
+.lb-of {
+  color: var(--r-ink-3);
+}
+.lb-win {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+.lb-win-bar {
+  position: relative;
+  width: 64px;
+  height: 5px;
+  background: var(--r-paper-lo);
+  box-shadow: inset 0 0 0 1px var(--r-hair);
+}
+.lb-win-bar > span {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: var(--r-ink-2);
+}
+.lb-none {
+  color: var(--r-ink-3);
+}
+
+/* The one empty row (§8.4). */
+.lb-empty {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding-block: 6px;
+  font-family: var(--r-ff-ui), ui-sans-serif, system-ui, sans-serif;
+  font-size: 15px;
+  color: var(--r-ink);
+}
+.lb-empty:hover {
+  color: var(--r-violet);
+}
+.lb-empty svg {
+  width: 16px;
+  height: 16px;
+}
+.lb-empty--plain {
+  display: block;
+  margin: 0;
+  font-size: 14px;
+  color: var(--r-ink-2);
+}
+.lb-empty--plain:hover {
+  color: var(--r-ink-2);
+}
+
+/* ── the rail's short board ───────────────────────────────────────────── */
+.lb-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.lb-li {
+  display: grid;
+  grid-template-columns: 34px minmax(0, 1fr) auto;
+  grid-template-areas:
+    "rank who total"
+    "rank last last";
+  align-items: center;
+  gap: 4px 10px;
+  padding: 9px 14px 10px;
+  background-image: repeating-linear-gradient(90deg, var(--r-rule) 0 3px, transparent 3px 6px);
+  background-size: 100% 1px;
+  background-position: left bottom;
+  background-repeat: no-repeat;
+}
+.lb-li:last-child {
+  background-image: none;
+}
+/* The one-row empty board: the line takes the whole row. */
+.lb-li--empty {
+  display: block;
+  padding-block: 12px;
+}
+/* No fanfold bands in the rail: five rows can only ever show the first band
+   (rows 4–5), which reads as a stuck hover, not a rhythm. The board's ledger
+   keeps them. */
+.lb-li > .lb-li-rank {
+  grid-area: rank;
+  align-self: start;
+}
+.lb-li > .lb-who {
+  grid-area: who;
+  font-family: var(--r-ff-mono), ui-monospace, monospace;
+  font-size: 12px;
+}
+.lb-li > .lb-li-total {
+  grid-area: total;
+  justify-self: end;
+}
+.lb-li > .lb-streak {
+  grid-area: last;
+  justify-content: space-between;
+  font-family: var(--r-ff-mono), ui-monospace, monospace;
+  font-size: 11px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lb-deal > li {
+    animation: none;
+  }
+}
+
+/* ── /leaderboard's page head (§8.2 "The two unspecified page heads") ─────
+   Doto at a fixed 56 px, LH .98, wght 820, ROND 0; 44 px below 768, where 56
+   wraps the line to three. */
+.lb-page-head {
+  margin-bottom: 30px;
+}
+.lb-shead .r-shead-text {
+  font-size: 56px;
+  line-height: 0.98;
+  font-weight: 820;
+}
+@media (max-width: 767.98px) {
+  .lb-shead .r-shead-text {
+    font-size: 44px;
+  }
+}
+.lb-page-sub {
+  display: grid;
+  grid-template-columns: minmax(0, 640px) 1fr;
+  align-items: end;
+  gap: 16px 40px;
+  margin-top: 18px;
+}
+.lb-page-copy {
+  display: grid;
+  gap: 8px;
+  font-size: 14.5px;
+  line-height: 1.6;
+  color: var(--r-ink-2);
+}
+.lb-page-copy p {
+  margin: 0;
+}
+.lb-page-quiet {
+  color: var(--r-ink-3);
+}
+.lb-page-aside {
+  --r-fs-hand: 22px;
+  margin: 0;
+  justify-self: end;
+  padding-right: 8px;
+}
+@media (max-width: 767.98px) {
+  .lb-page-sub {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .lb-page-aside {
+    justify-self: start;
+  }
+}
+
+/* VOID on the board: violet at overprint strength, never red (ERRATA 03:54;
+ * see feed.css — the same re-ink until ui/ErrorVoid changes at the source). */
+.lb .r-void-stamp > .stamp[data-tone] {
+  --r-stamp-tone: color-mix(in srgb, var(--r-violet) 30%, transparent);
+}

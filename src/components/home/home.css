@@ -1,0 +1,140 @@
+/*
+ * home/home.css — the live-marks tape (DESIGN §8.2 `home/Ticker.tsx`). Owner
+ * `app3`. Tokens only. `.marquee` / `.marquee-track` (app1) carry the motion;
+ * this file carries the look: `--r-paper-hi` stock, serrated short ends,
+ * Martian labels, Doto marks.
+ */
+
+/* ── the rail tape ─────────────────────────────────────────────────────── */
+.tk-rail {
+  position: relative;
+  margin-block: 8px;
+  padding: 14px 16px 12px;
+  background: var(--r-paper-hi);
+  filter: drop-shadow(4px 4px 0 rgb(34 29 43 / 0.1));
+}
+/* The short ends are the cut ones: teeth top and bottom, 8 px period. */
+.tk-rail::before,
+.tk-rail::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 8px;
+  background: var(--r-paper-hi);
+}
+.tk-rail::before {
+  bottom: 100%;
+  -webkit-mask: var(--r-teeth-up) 0 0 / 8px 100% repeat-x;
+  mask: var(--r-teeth-up) 0 0 / 8px 100% repeat-x;
+}
+.tk-rail::after {
+  top: 100%;
+  -webkit-mask: var(--r-teeth-down) 0 0 / 8px 100% repeat-x;
+  mask: var(--r-teeth-down) 0 0 / 8px 100% repeat-x;
+}
+.tk-rail-hd {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--r-ink);
+}
+.tk-rail-hd .label {
+  color: var(--r-ink);
+}
+.tk-rail-hd .tk-rail-src {
+  margin-left: auto;
+  color: var(--r-ink-3);
+}
+.tk-rail-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.tk-rail-row {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) auto 62px;
+  align-items: center;
+  gap: 10px;
+  height: 40px;
+  color: var(--r-ink);
+  background-image: repeating-linear-gradient(90deg, var(--r-rule) 0 3px, transparent 3px 6px);
+  background-size: 100% 1px;
+  background-position: left bottom;
+  background-repeat: no-repeat;
+  transition: background-color 0.2s var(--r-ease-pen);
+}
+.tk-rail-list > li:last-child > .tk-rail-row,
+.tk-rail-list > li:last-child.tk-rail-row {
+  background-image: none;
+}
+a.tk-rail-row:hover {
+  background-color: color-mix(in srgb, var(--r-hi) 26%, transparent);
+}
+a.tk-rail-row:focus-visible {
+  outline: 2px solid var(--r-ink);
+  outline-offset: 1px;
+}
+.tk-rail-row .tk-chg {
+  justify-self: end;
+}
+.tk-rail-blank {
+  grid-template-columns: 16px minmax(0, 1fr) 96px;
+}
+
+.tk-logo {
+  display: block;
+  width: 16px;
+  height: 16px;
+  border-radius: 999px;
+  background: var(--r-paper-lo);
+  box-shadow: inset 0 0 0 1px var(--r-hair);
+}
+.tk-sym {
+  font-family: var(--r-ff-mono), ui-monospace, monospace;
+  font-variation-settings: "wdth" 100;
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tk-bar {
+  display: block;
+  height: 8px;
+  background: var(--r-paper-lo);
+}
+
+/* ── the marquee tape ─────────────────────────────────────────────────── */
+.tk-tape {
+  position: relative;
+  height: 44px;
+  background: var(--r-paper-hi);
+  box-shadow:
+    inset 0 1px 0 var(--r-hair),
+    inset 0 -1px 0 var(--r-hair);
+  -webkit-mask: linear-gradient(90deg, transparent, #000 48px, #000 calc(100% - 48px), transparent);
+  mask: linear-gradient(90deg, transparent, #000 48px, #000 calc(100% - 48px), transparent);
+}
+.tk-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 20px;
+  color: var(--r-ink);
+  background-image: repeating-linear-gradient(180deg, var(--r-rule) 0 3px, transparent 3px 6px);
+  background-size: 1px 60%;
+  background-position: right center;
+  background-repeat: no-repeat;
+  transition: background-color 0.2s var(--r-ease-pen);
+}
+.tk-item:hover {
+  background-color: color-mix(in srgb, var(--r-hi) 26%, transparent);
+}
+.tk-item .tk-logo {
+  width: 14px;
+  height: 14px;
+}

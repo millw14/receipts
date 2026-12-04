@@ -1,14 +1,13 @@
 "use client";
 
 import { useEffect, useState, type ReactNode } from "react";
+import { DotoNum } from "@/design/DotoNum";
+import { Glyph } from "@/design/glyphs/Glyph";
+import { stampRotation } from "@/design/StampMark";
 import {
   directionalPct,
   fmtDuration,
   fmtHorizon,
-  fmtInt,
-  fmtPct,
-  fmtPrice,
-  fmtUsd,
   fmtUtc,
   fmtUtcShort,
   marketLabel,
@@ -18,15 +17,33 @@ import {
 import { useNow } from "@/lib/client/useApi";
 import { Barcode } from "./Barcode";
 import { isSettled, type ReceiptData } from "./model";
+import { IntNum, PctNum, PriceNum } from "./nums";
 import { QR } from "./QR";
 import { Stamp, stampFor } from "./Stamp";
+import "./receipt.css";
+
+/**
+ * receipt/Receipt.tsx — the printed thermal receipt (DESIGN §8.2). Owner `app2`.
+ *
+ * The hero object of the app: the feed, the call page, the order pad and the
+ * OG card all show it. `--r-paper-hi` thermal stock, one print ink, a
+ * dot-matrix header, dotted leaders, serrated cutter edges, and every numeral
+ * through `DotoNum`. The settled stamp lands in its own dashed OUTCOME zone on
+ * the full slip and replaces the status text on the compact one (§7.12), so a
+ * stamp never sits on type. DEMO / SPECIMEN overprint in violet at overprint
+ * strength, never red (ERRATA 2026-12-04 03:54).
+ *
+ * Markup only: every value is computed exactly as it was before the re-skin.
+ */
 
 function Row({ k, v, strong = false, className = "" }: { k: ReactNode; v: ReactNode; strong?: boolean; className?: string }) {
   return (
-    <div className={`r-row ${className}`}>
-      <span className="shrink-0">{k}</span>
-      <span className="r-lead" />
-      <span className={`shrink-0 text-right ${strong ? "font-bold" : ""}`}>{v}</span>
+    <div className={`rc-row ${className}`}>
+      <span className="rc-k">{k}</span>
+      <span className="rc-lead" aria-hidden="true" />
+      <span className="rc-v" data-strong={strong || undefined}>
+        {v}
+      </span>
     </div>
   );
 }
@@ -40,23 +57,35 @@ function useOrigin() {
   return o;
 }
 
-function PaperLogo() {
-  return (
-    <svg width="20" height="25" viewBox="0 0 16 20" aria-hidden="true" className="mx-auto">
-      <path
-        d="M1.5 1h13v16.2l-1.62 1.3-1.63-1.3-1.62 1.3L8 17.2l-1.63 1.3-1.62-1.3-1.63 1.3-1.62-1.3z"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.2"
-      />
-      <path d="M4.2 5.2h7.6M4.2 8.2h7.6M4.2 11.2h4.6" stroke="currentColor" strokeWidth="1.2" />
-    </svg>
-  );
-}
-
 function pctTo(entry: number | null, level: number | null) {
   if (entry == null || level == null || entry === 0) return null;
   return ((level - entry) / entry) * 100;
+}
+
+/** The direction, reverse-printed in its own ink (the one place, with the return, that green and red appear). */
+export function SideTag({ dir }: { dir: ReceiptData["dir"] }) {
+  const long = dir === "long";
+  return (
+    <span className="rc-side" data-dir={dir}>
+      {long ? "Long" : "Short"}
+      <svg viewBox="0 0 8 8" aria-hidden="true">
+        <path d={long ? "M4 0.6 7.6 7.2H0.4Z" : "M4 7.4 0.4 0.8h7.2Z"} fill="currentColor" />
+      </svg>
+    </span>
+  );
+}
+
+/** DEMO / SPECIMEN: violet at ~30 %, struck like a stamp (ERRATA 03:54). */
+function Overprint({ r }: { r: ReceiptData }) {
+  if (!r.specimen && !r.demo) return null;
+  return (
+    <div className="rc-over">
+      <span className="sr-only">{r.specimen ? "Specimen: a sample receipt." : "Demo data: not a real call."}</span>
+      <span className="rc-over-mark" aria-hidden="true">
+        {r.specimen ? "Specimen" : "Demo"}
+      </span>
+    </div>
+  );
 }
 
 export function Receipt({
@@ -82,247 +111,278 @@ export function Receipt({
   const rr = rewardRisk(r.entry, r.tp, r.sl);
   const left = r.expiresAt && now != null ? new Date(r.expiresAt).getTime() - now : null;
   const url = r.id ? `${origin.replace(/\/$/, "")}/c/${r.id}` : origin;
+  // §7.12: the same receipt always stamps at the same angle.
+  const angle = stampRotation(r.id ?? undefined);
 
   if (variant === "compact") {
+    const status = settled
+      ? r.status === "target"
+        ? "HIT TARGET"
+        : r.status === "stopped"
+          ? "HIT STOP"
+          : "EXPIRED"
+      : left != null
+        ? left > 0
+          ? `${fmtDuration(left)} LEFT`
+          : "SETTLING"
+        : " ";
     return (
-      <div className={`paper px-4 text-[11px] ${className}`} style={{ ["--tooth" as string]: "8px" }}>
-        {(r.specimen || r.demo) && (
-          <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center overflow-hidden">
-            <span
-              className="-rotate-[24deg] select-none border-2 border-stamp-red/30 px-2 font-stencil text-[40px] leading-none tracking-[0.08em] text-stamp-red/30 mix-blend-multiply"
-              aria-label={r.specimen ? "Specimen — sample receipt" : "Demo data — not a real call"}
-            >
-              {r.specimen ? "SPECIMEN" : "DEMO"}
-            </span>
-          </div>
-        )}
-        <div className="flex items-baseline justify-between gap-2 r-muted text-[9.5px] tracking-[0.12em]">
-          <span>RCPT {r.id ?? "DRAFT"}</span>
+      <div className={`rc rc--compact ${className}`} data-variant="compact" data-status={r.status}>
+        <Overprint r={r} />
+        <div className="rc-c-top">
+          <span>
+            RCPT <span className="rc-id">{r.id ?? "DRAFT"}</span>
+          </span>
           <span>{fmtUtcShort(r.createdAt)}</span>
         </div>
-        <div className="mt-2.5 flex items-end justify-between gap-2">
-          <div className="text-[19px] font-extrabold leading-none tracking-[0.01em]" style={{ fontVariationSettings: '"wdth" 75' }}>
-            {marketLabel(r.market)}
-          </div>
-          <span className="bg-type px-1.5 py-[1px] text-[10px] font-bold tracking-[0.16em] text-paper">
-            {r.dir === "long" ? "LONG ▲" : "SHORT ▼"}
+        <div className="rc-c-mkt">
+          <span className="rc-doto-cmkt">{marketLabel(r.market)}</span>
+          <span className="rc-c-tags">
+            <span>{fmtHorizon(r.horizonSecs)}</span>
+            <SideTag dir={r.dir} />
           </span>
         </div>
-        <div className="r-dash !my-2.5" />
-        <div className="grid grid-cols-3 gap-1 text-[10px] leading-tight">
+        <div className="rc-rule" aria-hidden="true" />
+        <div className="rc-c-lv">
           <div>
-            <div className="r-faint">ENTRY</div>
-            <div className="font-bold">{pending ? "…" : fmtPrice(r.entry)}</div>
+            <span className="rc-label">Entry</span>
+            <span style={{ fontWeight: 600 }}>{pending ? "…" : <PriceNum p={r.entry} size={12} />}</span>
           </div>
           <div>
-            <div className="r-faint">TARGET</div>
-            <div>{fmtPrice(r.tp)}</div>
+            <span className="rc-label">Target</span>
+            <PriceNum p={r.tp} size={12} />
           </div>
           <div>
-            <div className="r-faint">STOP</div>
-            <div>{fmtPrice(r.sl)}</div>
+            <span className="rc-label">Stop</span>
+            <PriceNum p={r.sl} size={12} />
           </div>
         </div>
-        <div className="r-dash !my-2.5" />
-        <div className="relative flex items-end justify-between gap-2">
+        <div className="rc-rule" aria-hidden="true" />
+        <div className="rc-c-ret">
           <div>
-            <div className="r-faint text-[9px] tracking-[0.12em]">{settled ? "FINAL" : "LIVE"} · UNLEVERED</div>
-            <div className="font-dot text-[30px] font-extrabold leading-none tracking-[-0.03em]">
-              <span className={ret != null && ret > 0 ? "hl px-1" : ""}>{fmtPct(ret)}</span>
-            </div>
+            <span className="rc-label">{settled ? "Final" : "Live"} · unlevered</span>
+            <span className="rc-big">
+              <span className={ret != null && ret > 0 ? "hl" : ""}>
+                <PctNum x={ret} size={30} />
+              </span>
+            </span>
           </div>
-          <div className="text-right text-[9.5px] leading-tight r-muted">
-            <div>{fmtHorizon(r.horizonSecs)} CALL</div>
-            <div>
-              {settled
-                ? r.status === "target"
-                  ? "HIT TARGET"
-                  : r.status === "stopped"
-                    ? "HIT STOP"
-                    : "EXPIRED"
-                : left != null
-                  ? left > 0
-                    ? `${fmtDuration(left)} LEFT`
-                    : "SETTLING"
-                  : " "}
-            </div>
-          </div>
-          {settled && stamp && (
-            <div className="absolute -top-9 right-0">
-              <Stamp spec={{ ...stamp, sub: undefined }} size={17} rotate={-11} delay={stampDelay} />
+          {settled && stamp ? (
+            // §7.12: on a settled feed card the stamp REPLACES the status text.
+            <span className="rc-c-stamp">
+              <Stamp spec={{ ...stamp, sub: undefined }} size={17} rotate={angle} delay={stampDelay} />
+              <span className="sr-only">{status}</span>
+            </span>
+          ) : (
+            <div className="rc-c-status">
+              <div>{fmtHorizon(r.horizonSecs)} call</div>
+              <div>{status}</div>
             </div>
           )}
         </div>
-        <Barcode value={r.sig ?? r.id ?? ""} height={16} className="mt-3 opacity-90" />
+        <Barcode value={r.sig ?? r.id ?? ""} height={16} className="rc-barcode rc-c-barcode" />
       </div>
     );
   }
 
   return (
-    <div className={`paper w-[360px] max-w-full px-[22px] ${className}`}>
-      {/* overprints */}
-      {(r.specimen || r.demo) && (
-        <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center overflow-hidden">
-          <span
-            className="-rotate-[28deg] select-none border-[3px] border-stamp-red/30 px-3 font-stencil text-[64px] leading-none tracking-[0.08em] text-stamp-red/30 mix-blend-multiply"
-            aria-label={r.specimen ? "Specimen — sample receipt" : "Demo data — not a real call"}
-          >
-            {r.specimen ? "SPECIMEN" : "DEMO"}
-          </span>
-        </div>
-      )}
+    <div className={`rc rc--full ${className}`} data-variant="full" data-status={r.status}>
+      <Overprint r={r} />
       {draft && (
-        <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center overflow-hidden">
-          <span className="-rotate-[28deg] select-none font-stencil text-[92px] leading-none tracking-[0.1em] text-type/[0.07]">
-            DRAFT
-          </span>
+        <div className="rc-over" aria-hidden="true">
+          <span className="rc-over-draft">DRAFT</span>
         </div>
       )}
 
-      {/* header */}
-      <div className="pt-1 text-center">
-        <PaperLogo />
-        <div className="mt-2 text-[15px] font-bold tracking-[0.34em]">RECEIPTS</div>
-        <div className="r-muted text-[9.5px] tracking-[0.18em]">TRADE CALL · STAMPED ON SOLANA</div>
-        <div className="r-faint text-[9.5px] tracking-[0.14em]">PRICED BY PHOENIX PERPS</div>
-      </div>
-      <div className="r-dbl" />
-
-      <Row k="CALL NO." v={r.id ?? "— — — —"} strong />
-      <Row k="DATE" v={draft ? "NOT YET STAMPED" : fmtUtc(r.createdAt)} />
-      <Row k="SLOT" v={r.slot ? fmtInt(r.slot) : "—"} />
-      <Row k="CALLER" v={shortAddr(r.caller, 5)} />
-
-      <div className="r-dash" />
-
-      <div className="py-1 text-center">
-        <div className="text-[28px] font-extrabold leading-none tracking-[0.01em]" style={{ fontVariationSettings: '"wdth" 75' }}>
-          {marketLabel(r.market)}
+      {/* header: the house glyph over a dot-matrix wordmark */}
+      <header className="rc-head">
+        <span className="rc-logo" aria-hidden="true">
+          <Glyph name="logo" size={22} />
+        </span>
+        <div className="rc-brand-wrap">
+          <span className="rc-doto-brand">RECEIPTS</span>
         </div>
-        <div className="mt-2 inline-flex items-center gap-2 text-[11px] font-bold tracking-[0.2em]">
-          <span className="bg-type px-2 py-[2px] text-paper">{r.dir === "long" ? "LONG ▲" : "SHORT ▼"}</span>
-          <span>{fmtHorizon(r.horizonSecs)} HORIZON</span>
+        <div className="rc-sub">Trade call · stamped on Solana</div>
+        <div className="rc-sub">Priced by Phoenix perps</div>
+      </header>
+      <div className="rc-rule rc-rule--dbl" aria-hidden="true" />
+
+      <Row k="Call no." v={r.id ?? "— — — —"} strong />
+      <Row k="Date" v={draft ? "NOT YET STAMPED" : fmtUtc(r.createdAt)} />
+      <Row k="Slot" v={r.slot ? <IntNum n={r.slot} /> : "—"} />
+      <Row k="Caller" v={shortAddr(r.caller, 5)} />
+
+      <div className="rc-rule" aria-hidden="true" />
+
+      <div className="rc-market">
+        <div className="rc-doto-mkt">{marketLabel(r.market)}</div>
+        <div className="rc-meta">
+          <SideTag dir={r.dir} />
+          <span>{fmtHorizon(r.horizonSecs)} horizon</span>
         </div>
       </div>
 
-      <div className="r-dash" />
+      <div className="rc-rule" aria-hidden="true" />
 
       <Row
-        k={draft ? "ENTRY ≈ LIVE MARK" : "ENTRY @ MARK"}
+        k={draft ? "Entry ≈ live mark" : "Entry @ mark"}
         v={
           pending ? (
             <span>
               PRICING<span className="animate-blink">_</span>
             </span>
           ) : (
-            fmtPrice(r.entry)
+            <PriceNum p={r.entry} />
           )
         }
         strong
       />
       <Row
-        k="TARGET"
+        k="Target"
         v={
           r.tp == null ? (
             "NONE"
           ) : (
             <>
-              {fmtPrice(r.tp)} <span className="r-faint">({fmtPct(pctTo(r.entry, r.tp), 1)})</span>
+              <PriceNum p={r.tp} />
+              <span className="rc-aside">
+                (<PctNum x={pctTo(r.entry, r.tp)} frac={1} tone="ink-3" />)
+              </span>
             </>
           )
         }
       />
       <Row
-        k="STOP"
+        k="Stop"
         v={
           r.sl == null ? (
             "NONE"
           ) : (
             <>
-              {fmtPrice(r.sl)} <span className="r-faint">({fmtPct(pctTo(r.entry, r.sl), 1)})</span>
+              <PriceNum p={r.sl} />
+              <span className="rc-aside">
+                (<PctNum x={pctTo(r.entry, r.sl)} frac={1} tone="ink-3" />)
+              </span>
             </>
           )
         }
       />
-      {rr != null && <Row k="REWARD : RISK" v={`${rr.toFixed(2)} R`} />}
-      <Row k="EXPIRES" v={r.expiresAt ? fmtUtcShort(r.expiresAt) : `+${fmtHorizon(r.horizonSecs)} AFTER STAMP`} />
+      {rr != null && (
+        <Row
+          k="Reward : risk"
+          v={
+            <>
+              <DotoNum value={rr} frac={2} size={12} /> R
+            </>
+          }
+        />
+      )}
+      <Row k="Expires" v={r.expiresAt ? fmtUtcShort(r.expiresAt) : `+${fmtHorizon(r.horizonSecs)} AFTER STAMP`} />
 
       {r.note && (
         <>
-          <div className="r-dash" />
-          <div className="r-faint text-[9.5px] tracking-[0.14em]">NOTE FROM CALLER</div>
-          <p className="mt-1 whitespace-pre-wrap break-words text-[11.5px] leading-[1.55]">“{r.note}”</p>
+          <div className="rc-rule" aria-hidden="true" />
+          <div className="rc-label">Note from caller</div>
+          <p className="rc-note">“{r.note}”</p>
         </>
       )}
 
       {!draft && (
         <>
-          <div className="r-dash" />
-          <div className="relative">
-            {settled ? (
-              <Row k="EXIT" v={fmtPrice(r.exitPrice)} strong />
-            ) : (
-              <Row k="MARK NOW" v={pending ? "—" : fmtPrice(r.markPrice)} />
-            )}
-            {settled && r.exitAt && <Row k="SETTLED" v={fmtUtcShort(r.exitAt)} />}
-            {!settled && !pending && (
-              <Row k="TIME LEFT" v={left == null ? "…" : left > 0 ? fmtDuration(left) : "SETTLING"} />
-            )}
-            <div className="mt-3 r-faint text-[9.5px] tracking-[0.14em]">
-              RETURN · UNLEVERED · {settled ? "FINAL" : "LIVE"}
-            </div>
-            <div className="mt-1 font-dot text-[46px] font-extrabold leading-[0.95] tracking-[-0.03em]">
-              <span className={ret != null && ret > 0 ? "hl px-1.5" : ""}>{pending ? "…" : fmtPct(ret)}</span>
-            </div>
+          <div className="rc-rule" aria-hidden="true" />
+          {settled ? (
+            <Row k="Exit" v={<PriceNum p={r.exitPrice} />} strong />
+          ) : (
+            <Row k="Mark now" v={pending ? "—" : <PriceNum p={r.markPrice} />} />
+          )}
+          {settled && r.exitAt && <Row k="Settled" v={fmtUtcShort(r.exitAt)} />}
+          {!settled && !pending && (
+            <Row k="Time left" v={left == null ? "…" : left > 0 ? fmtDuration(left) : "SETTLING"} />
+          )}
 
-            {stamp && !pending && (
-              <div className={`absolute ${settled ? "-right-1 bottom-1" : "right-0 bottom-0.5"}`}>
-                <Stamp spec={stamp} size={settled ? 26 : 19} rotate={settled ? -10 : -7} delay={stampDelay} />
-              </div>
+          <div className="rc-return">
+            <div className="rc-label">Return · unlevered · {settled ? "final" : "live"}</div>
+            <span className="rc-big">
+              {pending ? (
+                <DotoNum value={null} absentWhole={1} frac={2} unit="%" size={44} label="pricing" />
+              ) : (
+                <span className={ret != null && ret > 0 ? "hl" : ""}>
+                  <PctNum x={ret} size={44} />
+                </span>
+              )}
+            </span>
+          </div>
+
+          {/* §7.12: the OUTCOME zone, reserved so the stamp never lands on type */}
+          <div className="rc-zone">
+            <span className="rc-zone-cap" aria-hidden="true">
+              {settled ? "Outcome" : "Status"}
+            </span>
+            {stamp && !pending ? (
+              // 22 px in both states: the `sm` form's speckle-sm mask keeps the
+              // letters whole, where the full mask ate a 28 px stamp to noise
+              // (checker, ERRATA 2026-12-03 19:00 polish round).
+              <Stamp spec={stamp} size={22} rotate={angle} delay={stampDelay} />
+            ) : (
+              <span className="rc-zone-wait">Awaiting the mark</span>
             )}
           </div>
 
           {(r.takes > 0 || r.takersVolumeUsd > 0) && (
             <>
-              <div className="r-dash" />
-              <Row k="COPIED BY" v={`${fmtInt(r.takes)} TRADER${r.takes === 1 ? "" : "S"}`} />
-              <Row k="FOLLOWER VOLUME" v={fmtUsd(r.takersVolumeUsd, true)} />
+              <div className="rc-rule" aria-hidden="true" />
+              <Row
+                k="Copied by"
+                v={
+                  <>
+                    <IntNum n={r.takes} /> TRADER{r.takes === 1 ? "" : "S"}
+                  </>
+                }
+              />
+              <Row
+                k="Follower volume"
+                v={
+                  <>
+                    ${/* the same `$470.00` fmtUsd printed, the digits through DotoNum */}
+                    <DotoNum value={r.takersVolumeUsd} frac={2} group={r.takersVolumeUsd >= 1000} size={12} />
+                  </>
+                }
+              />
             </>
           )}
         </>
       )}
 
-      <div className="r-dbl" />
+      <div className="rc-rule rc-rule--dbl" aria-hidden="true" />
 
       {draft ? (
-        <div className="py-2 text-center text-[10px] leading-relaxed tracking-[0.12em] r-muted">
-          SIGN TO STAMP THIS CALL.
+        <div className="rc-draft-foot">
+          Sign to stamp this call.
           <br />
-          ENTRY LOCKS AT THE PHOENIX MARK
+          Entry locks at the Phoenix mark
           <br />
-          WHEN YOUR TRANSACTION CONFIRMS.
+          when your transaction confirms.
         </div>
       ) : (
         <>
-          <Barcode value={r.sig ?? r.id ?? ""} height={38} />
-          <div className="mt-1.5 break-all text-center text-[8.5px] leading-snug tracking-[0.04em] r-muted">
-            {r.sig ?? "SIGNATURE PENDING"}
-          </div>
-          <div className="mt-4 flex items-center gap-3">
-            <QR value={url} size={70} className="shrink-0" />
-            <div className="text-[10px] leading-[1.5] tracking-[0.08em]">
-              <div className="font-bold">SCAN TO VERIFY</div>
-              <div className="r-muted break-all">{url.replace(/^https?:\/\//, "")}</div>
-              <div className="r-faint mt-1">CHECK IT ON SOLANA, NOT ON OUR WORD.</div>
+          <Barcode value={r.sig ?? r.id ?? ""} height={38} className="rc-barcode" />
+          <div className="rc-sig">{r.sig ?? "SIGNATURE PENDING"}</div>
+          <div className="rc-verify">
+            <QR value={url} size={72} className="shrink-0" />
+            <div className="rc-verify-t">
+              <strong>SCAN TO VERIFY</strong>
+              <div className="rc-url">{url.replace(/^https?:\/\//, "")}</div>
+              <div className="rc-label" style={{ marginTop: 4, letterSpacing: "0.06em" }}>
+                Check it on Solana, not on our word.
+              </div>
             </div>
           </div>
         </>
       )}
 
-      <div className="mt-4 pb-1 text-center text-[9.5px] tracking-[0.16em] r-muted">
-        NO EDITS · NO DELETES · NFA
-        <br />
-        <span className="r-faint">* * * THANK YOU * * *</span>
+      <div className="rc-small">
+        No edits · no deletes · NFA
+        <span>* * * thank you * * *</span>
       </div>
     </div>
   );
