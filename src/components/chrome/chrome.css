@@ -203,6 +203,11 @@
   gap: 6px;
   height: 14px;
   overflow: hidden;
+  /* The LED's 1 px outline sits outside its 5 px box, and the LED sits at the
+     label's left edge: a 1 px clip margin keeps the ring whole (a hidden
+     overflow shaved its left side) without moving anything. */
+  overflow: clip;
+  overflow-clip-margin: 1px;
   font-family: var(--r-ff-mono), ui-monospace, monospace;
   font-variation-settings: "wdth" 100;
   font-size: 11px;
@@ -228,6 +233,18 @@
   letter-spacing: 0.08em;
   text-transform: uppercase;
   color: var(--r-ink-3);
+}
+/* The unlit LED: a hollow ring where the live LED stands. It shows only where
+   the strip has no room for the STALE tag (the two narrow rules below), so a
+   held mark there still never reads as live (ERRATA 2026-12-03 19:10). */
+.r-hud-off {
+  display: none;
+  flex: none;
+  width: 5px;
+  height: 5px;
+  border-radius: 999px;
+  outline: 1px solid var(--r-ink-3);
+  outline-offset: 0;
 }
 .r-nav[data-compact="1"] .r-hud-label {
   height: 0;
@@ -366,10 +383,13 @@
   }
 }
 @media (max-width: 379.98px) {
-  /* Under 380 px the strip has no room for the word; the ink-3 value and the
-     unlit LED still say the mark is stale. */
+  /* Under 380 px the strip has no room for the word: the ink-3 value and the
+     unlit LED, a hollow ring where the live LED stands, say the mark is stale. */
   .r-hud-col[data-col="mark"] .r-hud-state {
     display: none;
+  }
+  .r-hud-col[data-col="mark"] .r-hud-off {
+    display: inline-block;
   }
 }
 
@@ -1247,12 +1267,16 @@ a.r-menu-row[aria-current="page"]::after {
   }
 }
 /* With the demo tab in the strip there is no room for the STALE tag under 430 px: the mark's
-   ink-3 value and its unlit LED still say it is stale, as they do under 380 px without the tab
-   (ERRATA 2026-12-04 19:45, NAV). Measured with the tab and a stale mark: the tag pushed Menu
-   to 22 px wide and 0.4 px past the right edge at 390, and squeezed it to 36 px at 420. */
+   ink-3 value and its unlit LED (the hollow ring) say it is stale, as they do under 380 px
+   without the tab (ERRATA 2026-12-04 19:45, NAV). Measured with the tab and a stale mark: the
+   tag pushed Menu to 22 px wide and 0.4 px past the right edge at 390, and squeezed it to 36 px
+   at 420. The ring takes the live LED's place, so it costs no width the live strip does not. */
 @media (max-width: 429.98px) {
   .r-nav-in:has(> .r-demo-tab) .r-hud-col[data-col="mark"] .r-hud-state {
     display: none;
+  }
+  .r-nav-in:has(> .r-demo-tab) .r-hud-col[data-col="mark"] .r-hud-off {
+    display: inline-block;
   }
 }
 

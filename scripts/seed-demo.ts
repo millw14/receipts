@@ -15,22 +15,26 @@
 //   pnpm tsx scripts/seed-demo.ts --refresh  # seed, then swap: the old demo rows go only once the
 //                                            # new ones are verified; the open calls' week restarts
 //   pnpm tsx scripts/seed-demo.ts --check    # lists the open demo calls and when each expires; exits 1
-//                                            # when fewer than 2 stay open for the next 24 h (read-only)
+//                                            # when fewer than 2 stay open for the next 24 h (reads rows)
 //
 // WHERE IT WRITES. The local PGlite dev DB (PGLITE_DATA_DIR, default .data/pglite). When
-// DATABASE_URL is set it REFUSES to write (seed, --clear, --refresh) unless --allow-database-url is
-// passed as well; then it writes to that Postgres database, every row flagged demo = true like the
-// PGlite ones. --check only reads, so it runs against DATABASE_URL without the flag.
+// DATABASE_URL is set it REFUSES to open that database at all (seed, --clear, --refresh AND
+// --check) unless --allow-database-url is passed as well; then it uses that Postgres database,
+// every row it writes flagged demo = true like the PGlite ones. --check writes no rows, but opening
+// any database applies its pending schema migrations (getDb: CREATE TABLE IF NOT EXISTS, and a
+// schema_migrations row per migration), so it needs the flag too.
 //
 //   DATABASE_URL=… pnpm tsx scripts/seed-demo.ts --refresh --allow-database-url
+//   DATABASE_URL=… pnpm tsx scripts/seed-demo.ts --check --allow-database-url
 //
 // RUNBOOK. The open calls are what show TakePanel's order ticket and the time-left header in demo
 // mode (ERRATA 2026-12-04 14:55), and they are open for 7 days from the seed (168 h is the longest
 // horizon a memo allows). A database seeded earlier than that shows settled receipts only. So:
 //   - run `--refresh` within 24 h of submitting, and again before each judging window (on the
 //     judged Postgres deploy: with DATABASE_URL set and --allow-database-url);
-//   - run `--check` as a pre-start step (`pnpm tsx scripts/seed-demo.ts --check && pnpm start`), so a
-//     host whose open calls have run out refuses to start instead of quietly hiding the Take flow;
+//   - run `--check` as a pre-start step (`pnpm tsx scripts/seed-demo.ts --check && pnpm start`; on the
+//     Postgres deploy `… --check --allow-database-url && pnpm start`), so a host whose open calls
+//     have run out refuses to start instead of quietly hiding the Take flow;
 //   - a seed that fails ("no Phoenix one-minute mark candle …") changed nothing: Phoenix's candle
 //     API was unreachable or had a gap at a stamp minute. Re-run it a minute later.
 // Every seed prints the open calls' expiry and the date to refresh by.
@@ -115,16 +119,18 @@ export const realDeps: SeedDeps = {
 };
 
 /**
- * Whether this run may touch the database it would open. PGlite always; a DATABASE_URL database
- * only for `--check` (read-only) or with `--allow-database-url`. Never prints the URL itself.
+ * Whether this run may open the database it would use. PGlite always; a DATABASE_URL database only
+ * with `--allow-database-url`, for every mode: opening one applies its pending schema migrations,
+ * so even `--check` writes to it. Never prints the URL itself.
  */
 export function databaseGuard(env: Record<string, string | undefined>, argv: readonly string[]): { ok: true } | { ok: false; message: string } {
-  if (!env.DATABASE_URL || argv.includes("--check") || argv.includes(ALLOW_DATABASE_URL)) return { ok: true };
+  if (!env.DATABASE_URL || argv.includes(ALLOW_DATABASE_URL)) return { ok: true };
   return {
     ok: false,
     message:
-      `seed-demo refuses to write to the DATABASE_URL database without ${ALLOW_DATABASE_URL}. ` +
-      `Unset DATABASE_URL to seed the local PGlite dev DB, or pass ${ALLOW_DATABASE_URL} to seed that database (every row is flagged demo = true).`,
+      `seed-demo refuses to open the DATABASE_URL database without ${ALLOW_DATABASE_URL} ` +
+      `(opening it applies pending schema migrations, even for --check). ` +
+      `Unset DATABASE_URL to use the local PGlite dev DB, or pass ${ALLOW_DATABASE_URL} to use that database (every row it writes is flagged demo = true).`,
   };
 }
 

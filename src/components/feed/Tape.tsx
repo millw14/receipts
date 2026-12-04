@@ -1,10 +1,10 @@
 "use client";
 
-import { useState, type CSSProperties } from "react";
+import { useEffect, useState, type CSSProperties } from "react";
 import { EmptyReceipt } from "@/components/ui/EmptyReceipt";
 import { ErrorVoid } from "@/components/ui/ErrorVoid";
 import { couldntLoad } from "@/components/ui/errorCopy";
-import { LoadingSlot } from "@/components/ui/LoadingSlot";
+import { endHandoff, LoadingSlot } from "@/components/ui/LoadingSlot";
 import { SectionHead } from "@/components/ui/SectionHead";
 import { Glyph as Icon } from "@/design/glyphs/Glyph";
 import { Hand } from "@/design/Hand";
@@ -57,6 +57,12 @@ export function Tape({ idx = "{T}", caller, title = "The tape" }: { idx?: string
   const [view, setView] = useState<ViewKey>("receipts");
   const now = useNow(30_000);
   const calls = (data?.calls ?? []).filter((c) => pass(c, f));
+  // /app's tape is where the intro's hand-off lands: once it has mounted the hand-off is over, even
+  // when cached data meant no LoadingSlot drew (and spent the flag). Its LoadingSlot, if any, has
+  // already read the flag in its first render: effects run after the whole tree has rendered.
+  useEffect(() => {
+    if (!caller) endHandoff();
+  }, [caller]);
 
   let body;
   if (error && !data) {

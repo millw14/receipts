@@ -66,10 +66,20 @@ describe("seed-demo: where it may write", () => {
     expect(errors.join("\n")).not.toContain(PG_ENV.DATABASE_URL);
   });
 
-  it("allows PGlite, a read-only --check, and DATABASE_URL with --allow-database-url", () => {
+  it("refuses --check on a DATABASE_URL database without the flag too: opening it migrates", async () => {
+    expect(databaseGuard(PG_ENV, ["--check"])).toMatchObject({ ok: false });
+    const { d, errors } = deps();
+    expect(await runSeed(["--check"], PG_ENV, d)).toBe(1);
+    expect(d.getDb).not.toHaveBeenCalled();
+    expect(errors.join("\n")).toMatch(/refuses to open the DATABASE_URL database without --allow-database-url/);
+    expect(errors.join("\n")).not.toContain(PG_ENV.DATABASE_URL);
+  });
+
+  it("allows PGlite in every mode, and DATABASE_URL with --allow-database-url", () => {
     expect(databaseGuard({}, [])).toEqual({ ok: true });
-    expect(databaseGuard(PG_ENV, ["--check"])).toEqual({ ok: true });
+    expect(databaseGuard({}, ["--check"])).toEqual({ ok: true });
     expect(databaseGuard(PG_ENV, [ALLOW_DATABASE_URL])).toEqual({ ok: true });
+    expect(databaseGuard(PG_ENV, ["--check", ALLOW_DATABASE_URL])).toEqual({ ok: true });
   });
 
   it("with the flag it writes every planned row to that database, each one flagged demo", async () => {
@@ -96,7 +106,7 @@ describe("seed-demo: where it may write", () => {
           }),
         })),
       });
-      const code = await runSeed(["--check"], PG_ENV, d);
+      const code = await runSeed(["--check", ALLOW_DATABASE_URL], PG_ENV, d);
       expect(queries.every((q) => q.startsWith("SELECT"))).toBe(true);
       expect(d.insertCall).not.toHaveBeenCalled();
       return { code, errors };

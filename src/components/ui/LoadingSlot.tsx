@@ -17,7 +17,10 @@
  *   where the sheet had three solid ones. When /app is entered through the
  *   hand-off (`sessionStorage[HANDOFF_KEY]`, written by the intro at the push)
  *   the sheets start solid, and the flag is consumed so the next wait in the
- *   session deals in as usual.
+ *   session deals in as usual. /app's tape also ends the hand-off when it
+ *   mounts (`endHandoff`): with its data already cached it draws no
+ *   LoadingSlot, and the flag would otherwise outlive the hand-off and skip
+ *   the stagger of the next wait elsewhere (a /leaderboard skeleton).
  * - Each head started its scan at the left end when it mounted, so the head
  *   jumped from where the sheet had it back to x 0. Every head mounted on the
  *   client is now phase-locked to the document clock (its animations' start
@@ -44,6 +47,15 @@ const subscribeNever = () => () => {};
 /** `true` on a client-only render, `false` on the server and while hydrating. */
 const onClient = () => true;
 const onServer = () => false;
+/**
+ * Ends the hand-off entry: the flag is spent. LoadingSlot calls it once its sheets have started
+ * solid; /app's tape calls it on mount, whether or not it drew a LoadingSlot.
+ */
+export function endHandoff(): void {
+  try {
+    sessionStorage.removeItem(HANDOFF_KEY);
+  } catch {}
+}
 function handoffFlag(): boolean {
   try {
     return sessionStorage.getItem(HANDOFF_KEY) === "1";
@@ -70,10 +82,7 @@ export function LoadingSlot({ variant = "cards", count, label = "Loading", class
   }, [mount]);
 
   useEffect(() => {
-    if (!mount.handoff) return;
-    try {
-      sessionStorage.removeItem(HANDOFF_KEY);
-    } catch {}
+    if (mount.handoff) endHandoff();
   }, [mount]);
 
   return (

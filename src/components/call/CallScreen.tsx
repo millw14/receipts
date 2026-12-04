@@ -469,7 +469,7 @@ export function CallScreen({ id }: { id: string }) {
                 </span>
               }
             />
-            <VerifyPanel call={call} bars={bars} timeframe={detail.data.timeframe} />
+            <VerifyPanel call={call} bars={bars} timeframe={detail.data.timeframe} now={now} />
           </section>
         </div>
       </div>

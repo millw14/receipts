@@ -153,7 +153,10 @@ export function TakePanel({
   const [margin, setMargin] = useState("25");
   const [lev, setLev] = useState(Math.min(3, maxLev));
   const [quote, setQuote] = useState<TakeQuote | null>(null);
-  const [quoteErr, setQuoteErr] = useState<string | null>(null);
+  // A failed quote's reason, kept with the inputs it was asked for: a new margin, leverage or
+  // wallet asks afresh, so the old failure no longer speaks for the ticket (the stub reads
+  // "Quoting…" again, not the failed quote's fallback line).
+  const [quoteErr, setQuoteErr] = useState<{ key: string; msg: string } | null>(null);
   const [stage, setStage] = useState<SendStage>("idle");
   const [step, setStep] = useState<Step | null>(null);
   const [prompt, setPrompt] = useState<Prompt>({ n: 1, total: 1 });
@@ -183,22 +186,23 @@ export function TakePanel({
   // Live server quote from /api/takes/quote. Works before a wallet connects; with one it also
   // says whether the taker needs a Phoenix account or a USDC deposit first.
   const taker = publicKey?.toBase58() ?? null;
+  const quoteKey = `${call.id}|${taker ?? ""}|${marginN}|${lev}`;
+  const quoteErrMsg = quoteErr?.key === quoteKey ? quoteErr.msg : null;
   useEffect(() => {
     if (!valid || settled || closed) return;
     const id = ++reqId.current;
     const t = setTimeout(async () => {
+      // the request starts: an earlier failure no longer describes it
+      setQuoteErr(null);
       try {
         const r = await quoteTake({ callId: call.id, taker, marginUsd: marginN, leverage: lev });
-        if (id === reqId.current) {
-          setQuote(r);
-          setQuoteErr(null);
-        }
+        if (id === reqId.current) setQuote(r);
       } catch (e) {
-        if (id === reqId.current) setQuoteErr(humanError(e));
+        if (id === reqId.current) setQuoteErr({ key: quoteKey, msg: humanError(e) });
       }
     }, 350);
     return () => clearTimeout(t);
-  }, [taker, call.id, marginN, lev, valid, settled, closed]);
+  }, [taker, call.id, marginN, lev, valid, settled, closed, quoteKey]);
 
   async function copy() {
     if (!publicKey) {
@@ -301,7 +305,7 @@ export function TakePanel({
       : lineQ.builder
         ? `Builder fee ${bps} bps on this copy`
         : "No builder fee on this copy"
-    : valid && !closed && !quoteErr
+    : valid && !closed && !quoteErrMsg
       ? "Quoting the builder fee…"
       : "Builder fee on the quote";
 
@@ -460,7 +464,20 @@ export function TakePanel({
               ) : (
                 <>
                   <Line k="Fees" v={<Usd v={shown.feesUsd} size={13} />} sub={q ? "taker" : "≈ estimate"} />
-                  <Line k="Builder fee" mark="builder" v="—" sub="on the quote" />
+                  {/* No amount without a quote for this size; who earns the fee and at how many bps is
+                      the stub's line, from the same last quote, so the ticket says it once (app7). */}
+                  <Line
+                    k="Builder fee"
+                    mark="builder"
+                    v="—"
+                    sub={
+                      lineQ ? (
+                        <NumText text={`${lineQ.builderFeeBps ?? 0} bps${lineQ.builderIsCaller ? " · to the caller" : ""}`} size={11} />
+                      ) : (
+                        "on the quote"
+                      )
+                    }
+                  />
                 </>
               )}
             </dl>
@@ -507,10 +524,10 @@ export function TakePanel({
             </ol>
           )}
 
-          {quoteErr && (
+          {quoteErrMsg && (
             <p className={s.notice} data-tone="warn" role="alert">
               <Glyph name="cross" size={14} className={s.noticeIco} />
-              <span>{quoteErr}</span>
+              <span>{quoteErrMsg}</span>
             </p>
           )}
           {closed && (

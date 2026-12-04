@@ -1,16 +1,17 @@
 "use client";
 
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { useNavClick } from "@/components/ui/useNavClick";
 import { DotoNum } from "@/design/DotoNum";
 import { Glyph } from "@/design/glyphs/Glyph";
+import { PaperButton } from "@/design/PaperButton";
 import { PaperLink } from "@/design/PaperLink";
 import { fetchCandles } from "@/lib/client/api";
 import { fmtUtc, horizonWords } from "@/lib/client/format";
 import { explorerTx, solscanTx } from "@/lib/client/links";
 import { useApi } from "@/lib/client/useApi";
 import type { Bar, BarTimeframe, CallView } from "@/lib/types";
-import { entryInCandle, stampCandle, stampMinute } from "./entryCheck";
+import { entryCandle, entryInCandle, needsStampFetch, stampMinute } from "./entryCheck";
 import { NumText, Price } from "./NumText";
 import { s } from "./styles";
 
@@ -80,26 +81,44 @@ const TF_MS: Record<BarTimeframe, number> = {
  * (ERRATA 2026-12-04 19:45). The call's detail carries one-minute bars only while its span is
  * under a day; past that its bars are 5 or 15 minutes wide, and the check used to fall through to
  * the FIRST of those bars after the stamp, a different candle (measured on the demo seed: 11 of 15
- * receipts checked against a :00 bar for a :57 stamp, 3 of them failing). So when the detail is
- * coarser than a minute, the stamp minute's own candle is read from the candles route.
+ * receipts checked against a :00 bar for a :57 stamp, 3 of them failing). So when the detail has
+ * no one-minute candle for a stamp minute that has closed, that candle is read from the candles
+ * route, and the check says so while it reads and, with a Retry, when it could not.
  */
-function useStampCandle(call: CallView, bars: Bar[], timeframe: BarTimeframe | undefined): Bar | null {
+function useStampCandle(call: CallView, bars: Bar[], timeframe: BarTimeframe | undefined, now: number | null) {
   const t0 = new Date(call.createdAt).getTime();
   const m = stampMinute(t0);
-  const oneMinute = stepOf(bars, timeframe) === 60_000;
-  const { data } = useApi<Bar[]>(
-    oneMinute || bars.length === 0 ? null : `candle1m:${call.market}:${m}`,
+  const detail = stepOf(bars, timeframe) === 60_000 ? bars : [];
+  const { data, error, refresh } = useApi<Bar[]>(
+    needsStampFetch(t0, now, detail) ? `candle1m:${call.market}:${m}` : null,
     () => fetchCandles(call.market, m, m + 60_000),
     { maxAgeMs: 10 * 60_000 },
   );
-  return stampCandle(oneMinute ? bars : (data ?? []), t0);
+  const [retrying, setRetrying] = useState(false);
+  const retry = () => {
+    setRetrying(true);
+    void Promise.resolve(refresh()).finally(() => setRetrying(false));
+  };
+  return { state: entryCandle({ stampMs: t0, now, detail, fetched: { data, error, busy: retrying } }), minute: m, retry };
 }
 
-export function VerifyPanel({ call, bars, timeframe }: { call: CallView; bars: Bar[]; timeframe?: BarTimeframe }) {
+export function VerifyPanel({
+  call,
+  bars,
+  timeframe,
+  now,
+}: {
+  call: CallView;
+  bars: Bar[];
+  timeframe?: BarTimeframe;
+  /** The screen's clock (`useNow`), null before it first ticks. */
+  now: number | null;
+}) {
   const toCaller = useNavClick(`/u/${call.caller}`);
   const t0 = new Date(call.createdAt).getTime();
   const sorted = [...bars].sort((a, b) => a.t - b.t);
-  const entryBar = useStampCandle(call, sorted, timeframe);
+  const stamp = useStampCandle(call, sorted, timeframe, now);
+  const entryBar = stamp.state.kind === "bar" ? stamp.state.bar : null;
   const entryInBar = call.entry != null && entryBar ? entryInCandle(call.entry, entryBar) : null;
 
   let touch: { bar: Bar; level: number; kind: "target" | "stop" } | null = null;
@@ -158,8 +177,19 @@ export function VerifyPanel({ call, bars, timeframe }: { call: CallView; bars: B
             one-minute mark candle (low <P v={entryBar.l} />, high <P v={entryBar.h} />
             ).
           </>
-        ) : (
+        ) : stamp.state.kind === "waiting" ? (
           "Waiting for the first one-minute candle to close."
+        ) : stamp.state.kind === "reading" ? (
+          <>
+            Reading the <NumText text={hhmm(stamp.minute)} size={12.5} /> UTC one-minute candle…
+          </>
+        ) : (
+          <>
+            Couldn’t read Phoenix’s <NumText text={hhmm(stamp.minute)} size={12.5} /> UTC candle.
+            <span className={s.checkRetry}>
+              <PaperButton label="Retry" icon="arrow-hook" variant="secondary" scale="app" onClick={stamp.retry} />
+            </span>
+          </>
         )}
       </Check>
       <Check

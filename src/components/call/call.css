@@ -512,6 +512,12 @@
   line-height: 21px;
   color: var(--r-ink-2);
 }
+/* A check that could not read its data offers the read again, under its sentence: the same
+   secondary Retry as ErrorVoid's (DESIGN §8.4), at app scale. */
+.rc-checkRetry {
+  display: flex;
+  margin-top: 10px;
+}
 .rc-mono {
   font-family: var(--r-ff-mono), ui-monospace, monospace;
   font-variation-settings: "wdth" 100;
