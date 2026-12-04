@@ -94,6 +94,8 @@ export const STAND_IN = '#443493';
 const TAPE_Y = 0.02;
 /** DESIGN §1.3: the drop line's dash, 0.3 on / 0.3 off, now cut into the geometry. */
 export const DROP_DASH: readonly [number, number] = [0.3, 0.3];
+/** The chart casts no shadow (kitB4 polish 1): see the note at `fills.castShadow`. */
+export const CANDLES_CAST_SHADOW = false;
 /** Where an unpopped candle's geometry is parked: under the ground, behind the depth test. */
 export const PARK_Y = -1;
 /**
@@ -248,7 +250,14 @@ export const createCandles = ((m: Mats, s: StoryValues): KitBCandlesProp => {
   const fills = new THREE.InstancedMesh(unit, fillMat, Math.max(rows.length * 2, 1));
   fills.name = 'candles.fills';
   fills.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-  fills.castShadow = true;
+  // NO CAST SHADOW (kitB4 polish 1; ERRATA 2026-12-04 01:18 (d), "the violet chart-shaped
+  // shadow", routed to kitB and mat). The candles hang 3–14 m over the tape on their drop lines,
+  // so their shadow is never a contact shadow: it is a second, displaced copy of the chart in
+  // violet ink, laid 20–40 m off the road by the T 40–44 sun — the "sprayed violet worm" that
+  // was the largest violet mass of the crane and aerial frames (Wave 2 art item 33). At K4 it was
+  // a faint line under the band (head's 9570); at M4 none of it lay on a candle. See
+  // `CANDLES_CAST_SHADOW`.
+  fills.castShadow = CANDLES_CAST_SHADOW;
   fills.receiveShadow = true;
   fills.count = rows.length * 2;
   fills.visible = rows.length > 0;

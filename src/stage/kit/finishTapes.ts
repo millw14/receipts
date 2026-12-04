@@ -87,7 +87,7 @@ export const SNAP_Z = candleZ(FIRST_TOUCH);
 export const SNAP_S = 0.6;
 
 /**
- * The target and stop ribbons cast NO shadow; the poles still do. kitB4, ERRATA 2026-12-04
+ * The target and stop ribbons cast NO shadow (and since polish 1 nor do the poles). kitB4, ERRATA 2026-12-04
  * 01:18 (d), the "violet chart-shaped cast shadow" at M4. Measured on `/?shot=1` at M4
  * (390 × 844, T 31.9) by toggling and diffing the rendered frame (`scr/out/kitB4/tools/
  * shadowdiff.js`): the six ribbons' shadows were 1179 changed px, laid on the road as a second,
@@ -98,6 +98,16 @@ export const SNAP_S = 0.6;
  * not, and it doubles the chart's two key lines.
  */
 export const RIBBONS_CAST_SHADOW = false;
+
+/**
+ * The four poles cast NO shadow either (kitB4 polish 1). From T 40 on the sun stands 33–37° up at
+ * az −126 → −137 and each 14.2 m pole throws a 20 m violet line across the road: four thin
+ * violet strokes through the crane (scroll 12060) and the aerial (13230), the verifier's "long
+ * thin violet lines". A pole is a 0.24 m stick that holds a tape; its shadow carries nothing.
+ * Measured with the candles' change below in `scr/out/kitB4/tools/violet.mjs` (deep-violet
+ * share of the frame, before → after).
+ */
+export const POLES_CAST_SHADOW = false;
 export const FLASH_S = 0.1;
 export const FLASH_K = FLASH_S / SNAP_S;
 /** How long the flash takes to fall back to the outcome green, path-s. */
@@ -257,7 +267,7 @@ export const createFinishTapes = ((m: Mats): KitBFinishTapesProp => {
   const poles = new THREE.InstancedMesh(poleGeo, poleMat, 4);
   poles.name = 'finishTapes.poles';
   poles.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-  poles.castShadow = true;
+  poles.castShadow = POLES_CAST_SHADOW;
   poles.receiveShadow = true;
   poles.frustumCulled = false;
   root.add(poles);

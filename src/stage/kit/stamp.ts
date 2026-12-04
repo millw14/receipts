@@ -56,6 +56,22 @@ export const CONTACT_Y = 0.06;
 /** The turned neck the knob stands on: its height above the body, and the knob's centre above that. */
 export const NECK_H = 0.6;
 export const KNOB_LIFT = 0.92;
+/** The die's two layers (kitB4 polish 1): inked rubber under a paper-light cushion, 0.35 m in all. */
+export const DIE_RUBBER_H = 0.24;
+export const DIE_CUSHION_H = DIE_H - DIE_RUBBER_H;
+/** The cushion stands 4 cm proud of the rubber on every side, so its light edge reads from above. */
+export const CUSHION_PROUD = 0.04;
+/** How far the handle's foot sinks into the neck's collar. */
+export const KNOB_SEAT = 0.06;
+/**
+ * The turned handle's profile, (radius, height above its foot), foot to crown. Widest at
+ * `KNOB_R` (DESIGN §1.3's r 1.1); its crown lands where the sphere's top did: NECK_H − KNOB_SEAT
+ * + 2.08 = NECK_H + KNOB_LIFT + KNOB_R (2.62 above the head's top).
+ */
+export const KNOB_PROFILE: ReadonlyArray<readonly [number, number]> = [
+  [0.001, 0], [0.6, 0], [0.58, 0.1], [0.46, 0.3], [0.5, 0.46], [0.74, 0.68], [0.98, 0.95],
+  [1.1, 1.2], [1.07, 1.42], [0.94, 1.65], [0.7, 1.86], [0.38, 2.02], [0.001, 2.08],
+];
 /** The head's top, above the die's bottom: where the rod meets it. */
 export const HEAD_TOP = DIE_H + BODY_H;
 /** The gate's beam underside — where the telescoping rod hangs from (DESIGN §1.3). */
@@ -125,6 +141,8 @@ export function slamSquash(T: number): number {
 const SOLID_LIT = '#D8D3CC';
 /** DESIGN §1.1 `world.ink` `#3E2F8F`: the inked rubber of the die. */
 const DIE_INK = '#3E2F8F';
+/** DESIGN §1.8 `stub` `#E6E1EC`: the die's cushion, a paper-light band between ink and body. */
+const CUSHION_LIT = '#E6E1EC';
 
 export interface KitBStampProp extends StampProp {
   /** The measured state BUILD-PLAN §5's "stamp die at y 0.06, squash .94" reads. */
@@ -189,7 +207,11 @@ export const createStamp = ((m: Mats): KitBStampProp => {
   drawFace();
   void ensureCanvasFonts().then(drawFace);
 
-  const dieGeo = new THREE.BoxGeometry(DIE_W, DIE_H, DIE_D);
+  // The die is the inked RUBBER (`DIE_RUBBER_H`) on a paper-light CUSHION (`DIE_CUSHION_H`):
+  // 0.35 m in all, DESIGN's die, but the light band between the ink and the body is what makes
+  // the pad read as a pad at K2, where the whole head stands in the violet shade (kitB4 polish 1).
+  const dieGeo = new THREE.BoxGeometry(DIE_W, DIE_RUBBER_H, DIE_D);
+  const cushionGeo = new THREE.BoxGeometry(DIE_W + CUSHION_PROUD * 2, DIE_CUSHION_H, DIE_D + CUSHION_PROUD * 2);
   const bodyGeo = new THREE.BoxGeometry(BODY_W, BODY_H, BODY_D);
   // The turned neck: a flared foot on the body, a waist, and a collar the knob sits in.
   const neckGeo = new THREE.LatheGeometry([
@@ -202,7 +224,12 @@ export const createStamp = ((m: Mats): KitBStampProp => {
     new THREE.Vector2(0.6, NECK_H),
     new THREE.Vector2(0.001, NECK_H),
   ], 16);
-  const knobGeo = new THREE.SphereGeometry(KNOB_R, 16, 10);
+  // THE KNOB IS A TURNED HANDLE, not a ball (kitB4 polish 1; the verifier's "a box with a ball"
+  // at K2). DESIGN §1.3's r 1.1 is its widest swell; it rises from the neck's collar through a
+  // waist into a pear-shaped grip with a flattened crown, the way a rubber stamp's wooden handle
+  // is turned. Same footprint and the same top (HEAD_TOP + NECK_H + KNOB_LIFT + KNOB_R) as the
+  // sphere it replaces, so the rod and every anchor are unchanged.
+  const knobGeo = new THREE.LatheGeometry(KNOB_PROFILE.map(([r, y]) => new THREE.Vector2(r, y)), 24);
   // The face: a quad just under the die, face DOWN toward the tape, carrying the decal.
   const faceGeo = new THREE.PlaneGeometry(DIE_W * 0.96, DIE_D * 0.96);
   faceGeo.rotateX(Math.PI / 2);
@@ -213,10 +240,11 @@ export const createStamp = ((m: Mats): KitBStampProp => {
   const ROD_VERTS = rodTemplate.length / 3;
 
   const geo = mergeParts([
-    { geo: dieGeo, at: at(0, DIE_H / 2, 0), color: DIE_INK },
+    { geo: dieGeo, at: at(0, DIE_RUBBER_H / 2, 0), color: DIE_INK },
+    { geo: cushionGeo, at: at(0, DIE_RUBBER_H + DIE_CUSHION_H / 2, 0), color: CUSHION_LIT },
     { geo: bodyGeo, at: at(0, DIE_H + BODY_H / 2, 0), color: SOLID_LIT },
     { geo: neckGeo, at: at(0, HEAD_TOP, 0), color: SOLID_LIT },
-    { geo: knobGeo, at: at(0, HEAD_TOP + NECK_H + KNOB_LIFT, 0), color: SOLID_LIT },
+    { geo: knobGeo, at: at(0, HEAD_TOP + NECK_H - KNOB_SEAT, 0), color: SOLID_LIT },
     { geo: faceGeo, at: at(0, -0.002, 0), color: SOLID_LIT, keepUv: true },
     { geo: rodGeo, color: SOLID_LIT },
   ], BLANK_UV);
@@ -229,7 +257,8 @@ export const createStamp = ((m: Mats): KitBStampProp => {
 
   // ---- lines: the die's and body's cuts, and the stamp-zone rule on the body -------------
   const L = new PaperLines();
-  L.edges(dieGeo, at(0, DIE_H / 2, 0));
+  L.edges(dieGeo, at(0, DIE_RUBBER_H / 2, 0));
+  L.edges(cushionGeo, at(0, DIE_RUBBER_H + DIE_CUSHION_H / 2, 0));
   L.edges(bodyGeo, at(0, DIE_H + BODY_H / 2, 0));
   {
     const inset = 0.22;

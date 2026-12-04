@@ -17,7 +17,10 @@
  * of 5e−11 against residuals of ~3e−15. Nothing is rounded before a comparison.
  */
 import { describe, expect, it } from 'vitest';
-import { CONTACT_Y, REST_Y, SLAM, SQUASH, slamDrop, slamSquash } from './stamp';
+import {
+  BODY_D, BODY_W, CONTACT_Y, CUSHION_PROUD, DIE_CUSHION_H, DIE_D, DIE_H, DIE_RUBBER_H, DIE_W, KNOB_LIFT,
+  KNOB_PROFILE, KNOB_R, KNOB_SEAT, NECK_H, REST_Y, SLAM, SQUASH, slamDrop, slamSquash,
+} from './stamp';
 
 describe('the slam schedule (DESIGN:1289, RULED 2026-12-03)', () => {
   it('DESIGN:1289s four durations', () => {
@@ -77,5 +80,24 @@ describe('the slam schedule (DESIGN:1289, RULED 2026-12-03)', () => {
     expect(slamSquash(SLAM.squashT1)).toBe(1);
     // The frame BUILD-PLAN 5 photographs: drop 1 and squash 0.94 together, at T 18.9.
     expect([slamDrop(18.9), slamSquash(18.9)]).toEqual([1, 0.94]);
+  });
+});
+
+describe('the stamp reads as a stamp (kitB4 polish 1)', () => {
+  it('the turned handle keeps DESIGN 1.3s knob r 1.1 and the sphere it replaced tops out at the same height', () => {
+    const rMax = Math.max(...KNOB_PROFILE.map(([r]) => r));
+    expect(rMax).toBe(KNOB_R);
+    const crown = KNOB_PROFILE[KNOB_PROFILE.length - 1][1];
+    expect(NECK_H - KNOB_SEAT + crown).toBeCloseTo(NECK_H + KNOB_LIFT + KNOB_R, 12);
+    // a lathe profile: heights never fall from foot to crown, and the handle has a waist
+    for (let k = 1; k < KNOB_PROFILE.length; k += 1) expect(KNOB_PROFILE[k][1]).toBeGreaterThanOrEqual(KNOB_PROFILE[k - 1][1]);
+    expect(Math.min(...KNOB_PROFILE.slice(1, 6).map(([r]) => r))).toBeLessThan(0.5);
+  });
+
+  it('the die is DESIGN 1.3s 0.35 m: inked rubber on a cushion that stays inside the body', () => {
+    expect(DIE_RUBBER_H + DIE_CUSHION_H).toBeCloseTo(DIE_H, 12);
+    expect(DIE_RUBBER_H).toBeGreaterThan(DIE_CUSHION_H);
+    expect(DIE_W + 2 * CUSHION_PROUD).toBeLessThan(BODY_W);
+    expect(DIE_D + 2 * CUSHION_PROUD).toBeLessThan(BODY_D);
   });
 });
