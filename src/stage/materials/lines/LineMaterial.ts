@@ -97,6 +97,7 @@ const VERT = /* glsl */ `
 
 uniform float linewidth;
 uniform vec2 resolution;
+uniform float depthPull;
 
 attribute vec3 instanceStart;
 attribute vec3 instanceEnd;
@@ -195,6 +196,16 @@ void main() {
   offset *= clip.w;
   clip.xy += offset;
 
+  // RECEIPTS FORK (mat4, ERRATA 23:39 (a)): pull the quad toward the lens ALONG ITS VIEW RAY by
+  // depthPull half-widths' worth of depth (see DEPTH_PULL in EdgeLines.ts). The point keeps its
+  // place on screen; only its depth changes. Perspective only.
+  if ( projectionMatrix[ 2 ][ 3 ] == - 1.0 ) {
+    float pull = 1.0 - depthPull * linewidth / ( projectionMatrix[ 1 ][ 1 ] * resolution.y );
+    clip.xy *= pull;
+    clip.z = ( clip.z - projectionMatrix[ 3 ][ 2 ] ) * pull + projectionMatrix[ 3 ][ 2 ];
+    clip.w *= pull;
+  }
+
   gl_Position = clip;
 
   vec4 mvPosition = ( position.y < 0.5 ) ? start : end;   // an approximation, as upstream
@@ -279,6 +290,7 @@ export class LineMaterial extends ShaderMaterial {
           worldUnits: { value: 0 },
           linewidth: { value: 1 },
           resolution: { value: new Vector2(1, 1) },
+          depthPull: { value: 0 },
           dashOffset: { value: 0 },
           dashScale: { value: 1 },
           dashSize: { value: 1 },

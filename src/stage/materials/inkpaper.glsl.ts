@@ -21,6 +21,17 @@
  *   - `NO_SHADOW` is a uniform (`uShadowOn`), because `receiveShadow` is already a per-object
  *     uniform in three and a define here would split the program in two the moment a figure
  *     (which does not receive) stood next to a prop (which does).
+ *   - `USE_INSTANCING_COLOR` is three's too (ERRATA 2026-12-04 04:37): the renderer defines it
+ *     for an `InstancedMesh` whose `instanceColor` is set, and declares `attribute vec3
+ *     instanceColor` in the vertex prefix. This shader then takes each instance's LIT colour as
+ *     `uLit × instanceColor` (three's own multiply convention: make the material with lit
+ *     `#ffffff` and the instance colour IS the paper). The shade law runs on that per-instance
+ *     lit, so shade, back, shadow, stipple and grain all follow with no further wiring.
+ *   - `INSTANCE_INK` is ours, set by `InkPaperParams.instanced`: the geometry then carries
+ *     `instanceInk`, a vec4 per instance — rgb an EXPLICIT shade in linear RGB (read only when
+ *     the material itself has a `shade`), a an ordered-dither level (1 opaque). It is what lets
+ *     kitB's 40 candles (two inks with authored shades, eight of them 0.35-dithered) be ONE
+ *     draw. `setInstanceInk()` in InkPaperMaterial.ts writes both attributes.
  *
  * SHADE IS AN ABSOLUTE WORLD INK. DESIGN §1.7, verbatim, and the whole reason this file
  * exists: a multiplicative tint cannot make a dark value out of a light one, which is what
@@ -87,6 +98,22 @@ export const STIPPLE_FRINGE_CSS = 8;
  * "8 px" fringe would draw 5.
  */
 export const STIPPLE_SPRAY_LO = 0.349;
+
+/**
+ * Stipple: how fast the dots thin out away from the cut — the fringe weight is raised to this
+ * power before it is mapped into the spray's range (ERRATA 2026-12-04 01:18 (a), mat4).
+ *
+ * WHY. With a LINEAR weight the fringe carries about half ink half way out: at K6 and on the
+ * crane, where the ground faces the lens and the fringe is its full 8 CSS px, mat2's fringe.mjs
+ * profile read a mean L* of 52–55 over the first 3 CSS px past the edge against the ground's 74
+ * and the ink's 30 — no cut edge at all, a soft band as wide as the candle shadow it borders.
+ * That is the "violet paint smear" of the road art pass: the accept's tail (≤ 8 CSS px) passed
+ * at 5.5–6.5 while the picture failed. Cubed, the coverage stays near full in the first pixel
+ * (so the cut reads as a torn, inked lip) and is down to a few stray dots from the middle of the
+ * fringe out; the fringe's reach, STIPPLE_FRINGE_CSS, is unchanged, so 21:24 (c) still holds.
+ * 1 restores the linear spray.
+ */
+export const STIPPLE_FALLOFF = 3;
 
 /**
  * Stipple: the GRAZING FADE of the spray, as the squeeze 1 / |N·V| over which it fades toward
@@ -342,6 +369,81 @@ export const GRAIN_GRAZE_END = 14;
 export const GRAIN_COMP_SQUEEZE_MAX = 6;
 
 /**
+ * Grain: the SHEET GRAIN — what a grazing surface draws where the world grain has faded
+ * (ERRATA 2026-12-04 01:12, "the flat tape keeps its paper grain"; mat4), as a gain on the
+ * world grain's own sigma. 0 = off (the 1b-d build: a grazing surface is flat colour).
+ *
+ * THE PROBLEM IT ANSWERS. GRAIN_GRAZE's note above ends "the fix belongs in the grain model":
+ * a world-stuck ISOTROPIC tile cannot be isotropic on screen past a few cells of squeeze, so the
+ * fade takes it away, and at K0 EVERYTHING flat is past it — the lens is 2.7 m up with the
+ * frame's bottom edge 4.8° under the horizon, so the nearest ground pixel is already squeezed
+ * 11.9:1. The whole road tape and the ground drew as flat cream and flat grey.
+ *
+ * WHAT IT IS: THE SAME TILE, STUCK TO THE SURFACE, STRETCHED ALONG THE LINE OF SIGHT. A pixel's
+ * footprint on a surface seen at a squeeze S is 1 wide and S long, the long way lying along the
+ * view ray's own trace on the surface. So the tile is read in the surface's plane (the
+ * triplanar plane its normal picks), turned to that direction and made 2^k times longer along
+ * it, k = log2 S: the lens squeezes it back and the blob is round on screen. Direction and
+ * stretch are QUANTISED — stretch to whole octaves (two crossfaded by fract, like depth), the
+ * direction to buckets GRAIN_SHEET_BUCKET / 2^k radians wide (two crossfaded), so the widest
+ * mis-aim shears a blob by under half its own width — and every bucket is a fixed function of
+ * the world point: its angle, its stretch and its offset are constants. Only the crossfade
+ * WEIGHTS read the camera. The pattern therefore travels with the tape under any camera move
+ * (§1.7's "world-space"), and what a move changes is which buckets a point is fading between:
+ * a slow dissolve, never a slide. Eight taps (2 depth octaves x 2 stretches x 2 directions), each
+ * HEX RE-TILED like the world grain (three fetches; see sheetTap for the lattice a plain repeat
+ * drew at K4, K7 and K0), less the taps GRAIN_SHEET_SKIP leaves out.
+ *
+ * WHAT IT REPLACES. mat4's first build read the tile on the sphere of directions around the
+ * lens. That is isotropic too, but it is anchored to the LENS: a camera translation slid every
+ * grazing surface under its grain by its whole image motion (the verifier's K1 -> K2 pair: the
+ * print moves 40 device px over 8 px of scroll and the grain stayed put). Unruled against §1.7,
+ * so it is gone.
+ *
+ * It is mixed in by sqrt(1 - graze^2), the complement of the world grain's fade for two
+ * independent fields, so sigma is the material's uGrainK at every tilt and a FACING surface
+ * (squeeze under 6, graze exactly 1) does not read it at all: its pixels are the 1b-d build's,
+ * bit for bit.
+ *
+ * 1.27 IS MEASURED, like GRAIN_AMP, against ERRATA 21:25's row for paper (sigma_L* 4 ± 20 %,
+ * 3.2–4.8) on the two flat reads at 1440 d2: K0's lying tape, /?shot=1 device rect
+ * [300,1690,1000,1740], and K1's desk top, world=road rect [650,1145,820,1185]. At 1 the
+ * eight-way blend read 3.03 and 2.75 (the footprint model treats a stretched tap as a facing
+ * one, and the mip chain takes a little more from a tile read off-axis); at 1.18, 3.46 and
+ * 3.10 — the tape level with the lab tapeFace's 3.50, the desk top still under the row,
+ * because it sits in the crossfade (squeeze 6–14) where the world grain has already lost
+ * sigma to the squeeze before its fade is done. 1.27 brings that dip inside the row: 3.67 and
+ * 3.29, with K0's heroHole census at 21.1 / 15.9 / 63.1.
+ */
+export const GRAIN_SHEET = 1.27;
+
+/**
+ * Sheet grain: the direction bucket's width at stretch 1, in radians — a bucket at stretch 2^k
+ * is this / 2^k wide. A tile mis-aimed by d at squeeze S is sheared by S·sin d blobs; with two
+ * buckets crossfaded the worst case is half a bucket, so 1.0 keeps every blob's shear under
+ * 0.5 of its width. Smaller is rounder and dissolves faster under a camera move.
+ */
+export const GRAIN_SHEET_BUCKET = 1.0;
+
+/**
+ * Sheet grain: a tap whose weight in the eight-way blend is under this is not read. The blend is
+ * 2 depth octaves x 2 stretches x 2 direction buckets and each tap is hex re-tiled (three
+ * fetches), so the full blend is 24 fetches on every grazing pixel; the weights are products of
+ * three crossfades, and about a third of the taps sit under 0.03 at any one pixel. A tap that
+ * drops out takes at most 3 % of one sigma with it (0.1 L* on paper), inside the grain itself.
+ */
+export const GRAIN_SHEET_SKIP = 0.03;
+
+/**
+ * Sheet grain: the FAR FADE, as the squeeze over which it fades to none. Paper tooth belongs to
+ * paper you could touch: on the ground toward the horizon it read as television static (mat4's
+ * verifier, M4 / M0 / K4 / K7), a band of speckle exactly where the dome and the far ground are
+ * meant to melt. K0's nearest tape is at 11.9:1 and keeps all of it; the horizon band keeps none.
+ */
+export const GRAIN_FAR_START = 20;
+export const GRAIN_FAR_END = 56;
+
+/**
  * Grain: the FOOTPRINT MODEL — what keeps §1.8's "σ ≈ 4 on paper" true of paper seen at 12°,
  * at DPR 1, at 1920, and mid-octave, not only of the one surface GRAIN_AMP was measured on.
  *
@@ -376,6 +478,14 @@ export const GRAIN_REF_DPR = 1.8;
 export const GRAIN_R_REF = 1 / (1 + 1 / (GRAIN_RHO * GRAIN_BLOB0_CSS * GRAIN_REF_DPR)) ** 2;
 
 /**
+ * Per-instance dither (INSTANCE_INK): the DPR at or under which the Bayer cell is 2 x 2 device
+ * px. kitB3 measured it on the candle ghosts and patches the uniform-dither line to the same
+ * rule from its own file (candles.ts, DITHER_COARSE_DPR 1.25); the per-instance path carries
+ * the rule itself so the one-draw candles need no onBeforeCompile.
+ */
+export const INSTANCE_DITHER_COARSE_DPR = 1.25;
+
+/**
  * The vertex shader.
  *
  * Instancing, skinning and the PCF shadow coordinate all come from three's own chunks, so an
@@ -404,6 +514,20 @@ varying vec3 vNObject;
 // §5.7's depth rule draws the same CSS-px blob on every lens and artboard.
 uniform float uCssHeight;
 varying float vGrainDepth;
+
+// PER-INSTANCE INK (ERRATA 2026-12-04 04:37). three declares attribute vec3 instanceColor
+// in the prefix when the InstancedMesh has one; instanceInk is ours (INSTANCE_INK).
+// IN THE FRAGMENT STAGE THE DEFINE IS USE_COLOR: three writes USE_INSTANCING_COLOR into the
+// vertex prefix only, and USE_COLOR into the fragment prefix for vertexColors OR an instance
+// colour. Both stages therefore key on "any colour attribute", and a geometry colour
+// (material.vertexColors, attribute vec3 color) multiplies in the same way.
+#if defined( USE_COLOR ) || defined( USE_INSTANCING_COLOR )
+  varying vec3 vInstLit;
+#endif
+#ifdef INSTANCE_INK
+  attribute vec4 instanceInk;
+  varying vec4 vInstInk;
+#endif
 
 void main() {
   #include <beginnormal_vertex>
@@ -441,6 +565,19 @@ void main() {
   vGrainDepth = (isOrthographic || uCssHeight < 2.0)
     ? -mvPosition.z
     : -mvPosition.z * ${GRAIN_F_REF_CSS.toFixed(4)} / focalCss;
+
+  #if defined( USE_COLOR ) || defined( USE_INSTANCING_COLOR )
+    vInstLit = vec3(1.0);
+    #ifdef USE_COLOR
+      vInstLit *= color.rgb;
+    #endif
+    #ifdef USE_INSTANCING_COLOR
+      vInstLit *= instanceColor;
+    #endif
+  #endif
+  #ifdef INSTANCE_INK
+    vInstInk = instanceInk;
+  #endif
 
   #include <shadowmap_vertex>
 }
@@ -498,6 +635,16 @@ uniform float uStipple;          // global gate: 0 on the Low and Mobile tiers
   uniform float uOutcomeInk;     // 0 before beat 4, 1 from beat 4
 #endif
 
+#ifdef GROUND
+  // The ground variant (GroundMaterial.ts): DESIGN §1.3's dot grid and the fade to groundFar.
+  uniform vec3  uGridTint;       // linear
+  uniform float uGridPitch;      // metres
+  uniform float uGridR;          // metres
+  uniform vec3  uGroundFar;      // linear
+  uniform vec2  uGroundFade;     // start, end: metres ALONG THE GROUND from the point under the lens
+  uniform vec2  uGroundClip;     // start, end: metres of eye distance, the far-plane guard
+#endif
+
 varying vec3 vNView;
 varying vec3 vNWorld;
 varying vec3 vWorld;
@@ -505,6 +652,13 @@ varying float vViewDepth;
 varying vec3 vObject;    // stipple: DESIGN §1.7's object-space Worley
 varying vec3 vNObject;
 varying float vGrainDepth;
+
+#ifdef USE_COLOR
+  varying vec3 vInstLit;   // linear; multiplies uLit per instance (USE_COLOR: see the vertex stage)
+#endif
+#ifdef INSTANCE_INK
+  varying vec4 vInstInk;   // rgb: explicit shade (linear), a: dither level (1 opaque)
+#endif
 
 // ---------------------------------------------------------------------------
 // 4 x 4 ordered Bayer threshold, arithmetic: no array, no dynamic index, no fetch.
@@ -630,15 +784,60 @@ float grainPlane(vec2 q, vec2 gx, vec2 gy, uint salt) {
 // One grain octave: the triplanar blend of (g - 0.5), signed, NOT normalised. The derivatives
 // are taken HERE, in uniform control flow, because the plane reads below are skipped per pixel
 // where their triplanar weight is negligible (a flat face reads one plane, not three).
-float grainOctave(vec3 p, vec3 w, float tile, uint salt) {
-  vec3 q = p / tile;
-  vec3 qx = dFdx(q);
-  vec3 qy = dFdy(q);
+float grainOctaveD(vec3 q, vec3 qx, vec3 qy, vec3 w, uint salt) {
   float g = 0.0;
   if (w.x > 0.002) g += grainPlane(q.zy, qx.zy, qy.zy, salt) * w.x;
   if (w.y > 0.002) g += grainPlane(q.xz, qx.xz, qy.xz, salt + 1u) * w.y;
   if (w.z > 0.002) g += grainPlane(q.xy, qx.xy, qy.xy, salt + 2u) * w.z;
   return g;
+}
+float grainOctave(vec3 p, vec3 w, float tile, uint salt) {
+  vec3 q = p / tile;
+  return grainOctaveD(q, dFdx(q), dFdy(q), w, salt);
+}
+
+// ---------------------------------------------------------------------------
+// THE SHEET GRAIN'S TAPS (GRAIN_SHEET). p is the fragment's position in its triplanar plane and
+// px / py its screen derivatives, taken by the caller in uniform control flow. One tap reads the
+// tile turned to the axis ang and made 1 / invStretch times longer along it; a level blends the
+// two direction buckets nearest th, sigma-preserving. Everything but the weight w is a constant
+// of the world point, so the pattern is stuck to the surface.
+// ---------------------------------------------------------------------------
+//
+// A TAP IS HEX RE-TILED IN ITS OWN STRETCHED COORDINATES (grainPlane, as the world grain is). A
+// plain repeat was tried first, on the argument that a stretched tile repeats every 37 CSS px on
+// screen and not every 37 / S. It does — and one bare period on screen is a lattice: each tile row
+// lies along one screen row wherever the lens looks down the bucket's axis, so K4, K7 and K0 drew
+// a weave with horizontal hairlines (mat4's verifier: autocorrelation 0.12–0.20 at the tile's lag,
+// row means +/-1.7 L* across 800 px). The patches hash the integer vertex of q, and q is a
+// constant of the world point per bucket, so the re-tiled tap is still stuck to the surface.
+// ---------------------------------------------------------------------------
+float sheetTap(vec2 p, vec2 px, vec2 py, float ang, float invTile, float invStretch, uint salt) {
+  vec2 along = vec2(cos(ang), sin(ang));
+  vec2 across = vec2(-along.y, along.x);
+  vec2 q  = vec2(dot(p, across),  dot(p, along)  * invStretch) * invTile;
+  vec2 qx = vec2(dot(px, across), dot(px, along) * invStretch) * invTile;
+  vec2 qy = vec2(dot(py, across), dot(py, along) * invStretch) * invTile;
+  return grainPlane(q, qx, qy, salt);
+}
+
+float sheetLevel(vec2 p, vec2 px, vec2 py, float th, float k, float invTile, float salt, float wt) {
+  float n = ceil(PI * exp2(k) / ${GRAIN_SHEET_BUCKET.toFixed(4)});
+  float x = th * n / PI - 0.5;
+  float j0 = floor(x);
+  float w = x - j0;
+  float ja = mod(j0 + n, n);                 // th is an AXIS in [0, pi): bucket -1 is bucket n - 1
+  float jb = mod(j0 + 1.0, n);
+  // One salt per (depth level, stretch level, bucket): 4096 buckets is a stretch of 2^10, past
+  // the far fade. The 2^12 bias keeps the level index positive before the unsigned arithmetic.
+  uint base = uint(int(salt) + 4096) * 4096u;
+  // A tap that would reach the blend at under GRAIN_SHEET_SKIP of it is not read (wt is this
+  // level's own weight in the four-level blend): three fetches saved, a third of the time.
+  float a = 0.0;
+  float b = 0.0;
+  if (wt * (1.0 - w) >= ${GRAIN_SHEET_SKIP.toFixed(4)}) a = sheetTap(p, px, py, (ja + 0.5) * PI / n, invTile, exp2(-k), base + uint(ja));
+  if (wt * w >= ${GRAIN_SHEET_SKIP.toFixed(4)})         b = sheetTap(p, px, py, (jb + 0.5) * PI / n, invTile, exp2(-k), base + uint(jb));
+  return ((1.0 - w) * a + w * b) * inversesqrt((1.0 - w) * (1.0 - w) + w * w);
 }
 
 // ---------------------------------------------------------------------------
@@ -721,11 +920,39 @@ void main() {
   if (uDither < 0.999) {
     if (bayer4(gl_FragCoord.xy) > uDither) discard;
   }
+#ifdef INSTANCE_INK
+  // The same ordered dither PER INSTANCE (instanceInk.a), so an opaque candle and a 0.35 ghost
+  // share one draw. The cell is 2 x 2 device px at DPR <= ${INSTANCE_DITHER_COARSE_DPR.toFixed(2)} (kitB3's finding, measured on
+  // the candles: a 1 px lattice at DPR 1 reads as grey cross-hatch and loses the ink's hue).
+  if (vInstInk.a < 0.999) {
+    float dprD = uCssHeight > 1.0 ? uResolution.y / uCssHeight : 2.0;
+    float cellD = dprD <= ${INSTANCE_DITHER_COARSE_DPR.toFixed(2)} ? 2.0 : 1.0;
+    if (bayer4(floor(gl_FragCoord.xy / cellD)) > vInstInk.a) discard;
+  }
+#endif
 
   vec3 N = normalize(vNWorld);
   vec3 L = normalize(uSunDir);
 
   vec3 lit_lin = uLit;
+#ifdef USE_COLOR
+  // Per-instance paper. Everything below — decal, outcome ink, the shade law — reads lit_lin.
+  lit_lin *= vInstLit;
+#endif
+#ifdef GROUND
+  {
+    // The dot grid darkens lit BEFORE the law runs, so a dot is shaded as ground: it takes the
+    // terminator and every cast shadow like the paper around it.
+    vec2 gq = vWorld.xz / uGridPitch;
+    vec2 gf = (fract(gq + 0.5) - 0.5) * uGridPitch;
+    float gd = length(gf);
+    float gw = max(fwidth(gd), 1e-5);
+    float gdot = 1.0 - smoothstep(uGridR - gw, uGridR + gw, gd);
+    // A dot narrower than about one pixel would shimmer: fade it out instead.
+    gdot *= clamp(uGridR / gw - 0.75, 0.0, 1.0);
+    lit_lin = mix(lit_lin, uGridTint, gdot);
+  }
+#endif
 
   // INK COVERAGE, 0 on bare paper and 1 under solid print. It exists so the backlit glow
   // below can be composited onto the PAPER and not over the print; see that line. Declared
@@ -849,7 +1076,7 @@ void main() {
       float slope = fp * ${(WORLEY_CELLS / Math.SQRT2).toFixed(6)} * ((1.0 - tt) + 0.5 * tt)
         * inversesqrt((1.0 - tt) * (1.0 - tt) + tt * tt);
       float aa = clamp(0.5 * slope * gz, 0.002, 0.5);
-      float theta = mix(${STIPPLE_SPRAY_LO.toFixed(4)}, 1.0, w);
+      float theta = mix(${STIPPLE_SPRAY_LO.toFixed(4)}, 1.0, pow(w, ${STIPPLE_FALLOFF.toFixed(1)}));
       float ink = (1.0 - smoothstep(theta - aa, theta + aa, sprayG)) * step(0.0001, w);
 
       shadow = c0 * (1.0 - ink);
@@ -865,7 +1092,11 @@ void main() {
   float back  = 1.0 - step(0.0, ndl);                               // 1 on faces turned from the sun
 
   vec3 lawShade  = mix(lit_lin * ${SHADE_LIT_FLOOR.toFixed(4)}, INK, uBite) * (1.0 - ${BACKFACE_DROP.toFixed(4)} * back);
-  vec3 shade_lin = mix(lawShade, uShade, uHasShade);                // an explicit shade bypasses the law
+  vec3 explicitShade = uShade;
+#ifdef INSTANCE_INK
+  explicitShade = vInstInk.rgb;                                     // authored per instance
+#endif
+  vec3 shade_lin = mix(lawShade, explicitShade, uHasShade);         // an explicit shade bypasses the law
   vec3 color     = mix(shade_lin, lit_lin, f);
   // --------------------------------------------------------------------------------------
 
@@ -916,6 +1147,9 @@ void main() {
   // s = 2^floor(log2 depth) x 0.012 m. vGrainDepth is that depth on the reference lens (see
   // GRAIN_F_REF_CSS), so the blob is the same CSS-px size on every key and artboard.
   if (uGrainK > 0.001) {
+    // The sheet grain's derivatives, taken here in uniform control flow.
+    vec3 sheetDx = dFdx(vWorld);
+    vec3 sheetDy = dFdy(vWorld);
     float o = log2(max(vGrainDepth, 0.05));
     float lo = floor(o);
     float t = o - lo;
@@ -945,9 +1179,70 @@ void main() {
     // The grazing fade (GRAIN_GRAZE_START/END): past a 6:1 squeeze the grain can only be
     // drawn as streaks and converging column means, so it is faded rather than drawn wrong.
     float graze = smoothstep(${(1 / GRAIN_GRAZE_END).toFixed(6)}, ${(1 / GRAIN_GRAZE_START).toFixed(6)}, ndv);
-    color *= max(1.0 + ${GRAIN_AMP.toFixed(4)} * uGrainK * graze * (2.0 * g), 0.0);
+
+    // THE SHEET GRAIN (GRAIN_SHEET): what a grazing surface draws INSTEAD of the faded world
+    // grain — the same tile, stuck to the surface, stretched 2^k along the view ray's trace so
+    // the squeeze makes it round again. The two are independent fields, so sqrt(1 - graze^2)
+    // keeps sigma: a facing surface (graze 1) is the world grain alone, bit for bit, and a
+    // surface past the fade is the sheet grain alone at the same sigma — until the far fade
+    // (GRAIN_FAR_START/END) lets it go toward the horizon.
+    float farK = smoothstep(${(1 / GRAIN_FAR_END).toFixed(6)}, ${(1 / GRAIN_FAR_START).toFixed(6)}, ndv);
+    float sheetK = ${GRAIN_SHEET.toFixed(4)} * sqrt(max(1.0 - graze * graze, 0.0)) * farK;
+    float gAmp = graze;
+    if (sheetK > 0.001) {
+      // The fragment in its triplanar plane, and the view ray's trace on the surface there.
+      vec3 vw = vWorld - cameraPosition;
+      vec3 vt = vw - dot(vw, N) * N;
+      vec3 an = abs(N);
+      vec2 sp; vec2 sx; vec2 sy; vec2 sv;
+      if (an.y >= an.x && an.y >= an.z) { sp = vWorld.xz; sx = sheetDx.xz; sy = sheetDy.xz; sv = vt.xz; }
+      else if (an.x >= an.z)            { sp = vWorld.zy; sx = sheetDx.zy; sy = sheetDy.zy; sv = vt.zy; }
+      else                              { sp = vWorld.xy; sx = sheetDx.xy; sy = sheetDy.xy; sv = vt.xy; }
+      float th = atan(sv.y, sv.x);
+      if (th < 0.0) th += PI;
+      // The stretch octave: level kk is 2^kk long and still squeezed e0 = 2^tk (1..2) on screen,
+      // level kk + 1 is squeezed e1 = e0 / 2 (0.5..1), i.e. a little tall.
+      float kap = log2(1.0 / max(ndv, 1e-3));
+      float kk = floor(kap);
+      float tk = kap - kk;
+      float e0 = exp2(tk);
+      float e1 = 0.5 * e0;
+      float inv0 = 1.0 / s0;
+      float inv1 = 0.5 * inv0;
+      // Salts follow the depth level (lo, lo + 1) and the stretch level, like the world grain's.
+      float a00 = (1.0 - t) * (1.0 - tk);
+      float a01 = (1.0 - t) * tk;
+      float a10 = t * (1.0 - tk);
+      float a11 = t * tk;
+      float m00 = sheetLevel(sp, sx, sy, th, kk,       inv0, lo * 7.0 + kk,               a00);
+      float m01 = sheetLevel(sp, sx, sy, th, kk + 1.0, inv0, lo * 7.0 + kk + 1.0,         a01);
+      float m10 = sheetLevel(sp, sx, sy, th, kk,       inv1, (lo + 1.0) * 7.0 + kk,       a10);
+      float m11 = sheetLevel(sp, sx, sy, th, kk + 1.0, inv1, (lo + 1.0) * 7.0 + kk + 1.0, a11);
+      // The footprint model again, with each level's own residual squeeze.
+      float q00 = 1.0 / ((1.0 + k0) * (1.0 + k0 * e0));
+      float q01 = 1.0 / ((1.0 + k0) * (1.0 + k0 * e1));
+      float q10 = 1.0 / ((1.0 + k1) * (1.0 + k1 * e0));
+      float q11 = 1.0 / ((1.0 + k1) * (1.0 + k1 * e1));
+      float realisedS = sqrt(a00 * a00 * q00 + a01 * a01 * q01 + a10 * a10 * q10 + a11 * a11 * q11);
+      float gs = (a00 * m00 + a01 * m01 + a10 * m10 + a11 * m11) * ${Math.sqrt(GRAIN_R_REF).toFixed(6)} / max(realisedS, 1e-4);
+      g = graze * g + sheetK * gs;
+      gAmp = 1.0;
+    }
+    // Where the sheet grain is not read this is the 1b-d expression, term for term.
+    color *= max(1.0 + ${GRAIN_AMP.toFixed(4)} * uGrainK * gAmp * (2.0 * g), 0.0);
   }
 
+#ifdef GROUND
+  {
+    // THE FADE RUNS ALONG THE GROUND, from the point under the lens (GROUND_FADE in
+    // GroundMaterial.ts), with the eye-distance guard that keeps the far plane from cutting an
+    // unfaded ground.
+    float along = length(vWorld.xz - cameraPosition.xz);
+    float eye = length(vWorld - cameraPosition);
+    float gfade = max(smoothstep(uGroundFade.x, uGroundFade.y, along), smoothstep(uGroundClip.x, uGroundClip.y, eye));
+    color = mix(color, uGroundFar, gfade);
+  }
+#endif
   gl_FragColor = vec4(max(color, 0.0), 1.0);
 
   #include <tonemapping_fragment>

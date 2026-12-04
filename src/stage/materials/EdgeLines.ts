@@ -47,7 +47,53 @@ export const WIDTH = {
 /** DESIGN §1.7: outlines sit on top of the surfaces they bound. */
 export const OUTLINE_RENDER_ORDER = 1;
 
+/**
+ * How far an outline is pulled toward the lens, as the SQUEEZE (1 / |N·V|) of the surface it
+ * lies on that it still clears at full width (ERRATA 2026-12-03 23:39 (a): "outlines render
+ * SOLID at every artboard and DPR"; mat4).
+ *
+ * WHY. An outline's quad is flat to the lens: every pixel across its width has the depth of the
+ * edge's centre line. The face it bounds is not flat to the lens, so on the side where that
+ * face comes toward the camera the quad is BEHIND the face and loses the depth test — by
+ * (half a width on screen) x (the face's squeeze) of depth. `polygonOffset` cannot help: its
+ * slope term reads the quad's own slope, which is zero. What is left is the far half of the
+ * line, and of `WIDTH.prop`'s 1.1 device px that is a 0.55 px sliver, which the rasteriser
+ * covers on some pixel centres and not on others: M1's desk-top back edge, the mug's rim and
+ * the tape's edge drew as DASHES at 390 x 844 (fig3's art pass), and the same edges as thin
+ * broken lines on the desktop keys.
+ *
+ * The quad is therefore moved along its own view ray, toward the lens, by
+ * DEPTH_PULL x (half a width) of depth: it keeps its place on screen and clears a face squeezed
+ * up to DEPTH_PULL : 1 at full width. 8 is a face seen at 7.2 degrees. It is 2.2 cm at M1's
+ * desk (3.3 m) and 7 cm at K0's printer (100 m) — less than any gap between two props, so no
+ * outline shows through what stands in front of it.
+ *
+ * KNOWN DEFECT, OPEN (mat4 polish; the verifier's must-fix 1). The pull is larger than the
+ * thinnest props: the desk's 8 mm legal pad is sunk 3 mm into the desk top and draws its buried
+ * bottom edge as a second, dashed near edge, and the headphone cup draws a far-side edge as a
+ * tick in its face (M1, 390 x 844). No uniform pull can do both jobs — M1's desk top needs
+ * 4 to 5 half-widths to draw solid and the pad shows through above about 1.
+ *
+ * TRIED AND WITHDRAWN: `polygonOffset(0.25, 0.25)` on every FILL (InkPaper, ground, hull) with
+ * the pull at 0, so each face steps back by a quarter pixel of its own depth slope. It drew
+ * M1's lines as solid as the pull does (column coverage 100 % / 98.3 %; 0.2 gave 98 / 96.7, no
+ * offset 92 / 90 with 4 gaps), removed the cup's tick and took the pad's near-edge rects from
+ * 52 and 156 dark px to 27 and 111. But two fills of different slope then shift against each
+ * other where they meet, and at a prop's base the ground UNDER the prop — lit, because back
+ * faces cast — shows through the face in front of it as a pale dashed seam. The stipple inks
+ * that seam, and the lab's settled accept (4a) reads it as stipple outside its band:
+ * `stippleBand().withinPct` 100 % -> 91.39 % (205 of 2381 px, to 3.4 m). So it is out.
+ *
+ * WHAT WOULD WORK: the line has to know its own faces. Carry each edge's two face normals as
+ * instanced attributes (the edge walk in `edgeLinesFor` has them before `EdgesGeometry` drops
+ * them) and move each quad vertex along its view ray only as far as the plane of a
+ * FRONT-facing neighbour, capped at this constant: no pull for an edge both of whose faces
+ * turn away, no shift between fills.
+ */
+export const DEPTH_PULL = 8;
+
 const _m = new THREE.Matrix4();
+const _i = new THREE.Matrix4();
 const _v = new THREE.Vector3();
 
 /** Every `LineMaterial` this module made, so `setLineResolution` can reach all of them. */
@@ -106,6 +152,7 @@ export function outlineMaterial(widthPx: number, color: THREE.ColorRepresentatio
     m.gapSize = dash[1];
   }
   m.resolution.copy(inkUniforms.uResolution.value);
+  m.uniforms.depthPull.value = DEPTH_PULL;
   materials.add(m);
   byWidth.set(key, m);
   return m;
@@ -150,9 +197,17 @@ export const edgeLinesFor: EdgeLinesFor = (objects: THREE.Object3D[], o?: EdgeLi
       // Bake: mesh-local -> world -> root. One matrix per mesh, applied on the CPU once, so
       // the merged result needs no per-mesh transform at draw time.
       const toRoot = _m.clone().multiply(mesh.matrixWorld);
-      for (let i = 0; i < attr.count; i += 1) {
-        _v.fromBufferAttribute(attr, i).applyMatrix4(toRoot);
-        positions.push(_v.x, _v.y, _v.z);
+      // An InstancedMesh bakes every instance (ERRATA 2026-12-04 04:37): N boxes in one draw
+      // get their N outlines in the kit's one merged line draw. Baked at call time, like every
+      // other edge here — a kit that moves its instances rewrites its own line positions.
+      const inst = (mesh as THREE.InstancedMesh).isInstancedMesh ? (mesh as THREE.InstancedMesh) : null;
+      const copies = inst ? inst.count : 1;
+      for (let k = 0; k < copies; k += 1) {
+        const each = inst ? toRoot.clone().multiply(_i.fromArray(inst.instanceMatrix.array, k * 16)) : toRoot;
+        for (let i = 0; i < attr.count; i += 1) {
+          _v.fromBufferAttribute(attr, i).applyMatrix4(each);
+          positions.push(_v.x, _v.y, _v.z);
+        }
       }
       edges.dispose();
     });

@@ -66,6 +66,7 @@ import {
   createMats,
   inkPaperShaderStats,
   inkUniforms,
+  setInstanceInk,
   setStippleEnabled,
   shadeOf,
   sunDirFrom,
@@ -666,6 +667,74 @@ export default async function createWorld(opts: WorldOpts): Promise<World> {
   figureLines.name = 'caller.outlines';
   scene.add(figureLines);
 
+  // --- the instanced strip (ERRATA 2026-12-04 04:37), opt-in --------------
+  /**
+   * `&strip=1`: 40 boxes in THREE colours on ONE `InstancedMesh` and one PLAIN paper material
+   * (lit `#ffffff`, the shade law): the per-instance colour is three's own `instanceColor`.
+   * `&strip=2`: the same 40 as kitB's candles need them — the two outcome inks with their
+   * AUTHORED shades and eight 0.35-dithered ghosts, on one material made with
+   * `instanced: true` (`INSTANCE_INK`).
+   *
+   * Opt-in, because the lab's default frame is the one every earlier accept was measured on:
+   * with no flag nothing below is built, the shadow box is the cube's alone, and
+   * `programs().inkPaper` stays 1.
+   *
+   * The row runs ACROSS the frame just in front of the cube's near corner: 40 paper slabs lying
+   * on the road like a swatch book, long in depth so their TOP faces are what the lens reads
+   * (the lab's sun is behind-left, so every camera-facing vertical is a back face). The left
+   * half lies in the sun and the right half in the cube's cast shadow, and every fourth slab
+   * stands taller and throws its own shadow across its neighbour: one frame shows the lit
+   * colours, the shade, the grain on both, cast shadows and received ones.
+   * `__matlab.strip()` counts the draw calls.
+   */
+  const stripMode = typeof window === 'undefined'
+    ? 0
+    : Number(new URLSearchParams(window.location.search).get('strip') ?? 0);
+  const STRIP = { n: 40, pitch: 0.42, w: 0.32, len: 1.5, depth: 29.3 } as const;
+  const STRIP_PAPERS = ['#F3F0E8', '#E9DC5A', '#C8BFE6'] as const;      // tape, highlighter, lilac
+  const STRIP_INKS = [
+    { lit: '#2F7F57', shade: '#174A31' },                               // candle green (§1.8)
+    { lit: '#BE4A35', shade: '#6B2619' },                               // candle red
+  ] as const;
+  let strip: THREE.InstancedMesh | null = null;
+  let stripLines: THREE.Object3D | null = null;
+  let stripDraws = 0;
+  if (stripMode === 1 || stripMode === 2) {
+    const unit = new THREE.BoxGeometry(1, 1, 1);
+    unit.translate(0, 0.5, 0);
+    const stripMat = stripMode === 1
+      ? mats.make({ lit: '#ffffff', bite: BITE.paper, grain: GRAIN.paper })
+      : mats.make({ lit: '#ffffff', shade: '#ffffff', bite: BITE.explicit, grain: GRAIN.clean, instanced: true });
+    strip = new THREE.InstancedMesh(unit, stripMat, STRIP.n);
+    strip.name = 'strip.boxes';
+    const mtx = new THREE.Matrix4();
+    const pos = new THREE.Vector3();
+    const quat = new THREE.Quaternion().setFromAxisAngle(UP, lensYaw);
+    const scl = new THREE.Vector3();
+    for (let i = 0; i < STRIP.n; i += 1) {
+      const h = i % 4 === 2 ? 0.34 : 0.06;
+      pos.copy(atLat((i - (STRIP.n - 1) / 2) * STRIP.pitch, STRIP.depth, 0));
+      scl.set(STRIP.w, h, STRIP.len);
+      strip.setMatrixAt(i, mtx.compose(pos, quat, scl));
+      if (stripMode === 1) {
+        setInstanceInk(strip, i, { lit: STRIP_PAPERS[i % 3] });
+      } else {
+        const ink = STRIP_INKS[(i >> 1) % 2];
+        setInstanceInk(strip, i, { lit: ink.lit, shade: ink.shade, dither: i % 5 === 4 ? 0.35 : 1 });
+      }
+    }
+    strip.instanceMatrix.needsUpdate = true;
+    strip.castShadow = true;
+    strip.receiveShadow = true;
+    strip.frustumCulled = false;
+    strip.onBeforeRender = () => { stripDraws += 1; };
+    strip.updateMatrixWorld(true);
+    scene.add(strip);
+    stripLines = edgeLinesFor([strip], { thresholdDeg: THRESHOLD_PROP_DEG, widthPx: WIDTH.prop });
+    stripLines.name = 'strip.outlines';
+    scene.add(stripLines);
+  }
+
   // --- the shadow frustum, fitted and snapped to whole texels ------------
   /**
    * DESIGN §3.4: "the light-space ortho box is the AABB's bounds in light space, snapped to
@@ -693,6 +762,19 @@ export default async function createWorld(opts: WorldOpts): Promise<World> {
     const drop = new THREE.Vector3();
     const all = [...corners];
     for (const c of corners) all.push(dropToPlane(c, sun, 0, drop).clone());
+    // `&strip=`: the row casts and receives too, so the box grows to hold it and its shadows.
+    // Only then — the default lab keeps the cube-only box its accepts were measured on.
+    if (strip) {
+      const halfRow = (STRIP.n / 2) * STRIP.pitch + 0.4;
+      for (const lat of [-halfRow, halfRow]) {
+        for (const dz of [-STRIP.len / 2, STRIP.len / 2]) {
+          for (const y of [0, 0.4]) {
+            const c = atLat(lat, STRIP.depth + dz, y);
+            all.push(c.clone(), dropToPlane(c, sun, 0, drop).clone());
+          }
+        }
+      }
+    }
 
     // Light space, built from the sun vector rather than from the shadow camera's matrices,
     // which three has not computed yet at build time. The light looks down its own −z, so +z
@@ -2605,6 +2687,55 @@ export default async function createWorld(opts: WorldOpts): Promise<World> {
     return out;
   }
 
+  /**
+   * ERRATA 2026-12-04 04:37's proof, `&strip=1|2`. `drawsPerFrame` counts the strip mesh's own
+   * `onBeforeRender` over ONE main pass; `calls` is `renderer.info.render.calls` for that pass
+   * with the strip shown, hidden, and shown without its merged outline, so the mesh's cost is
+   * read two independent ways. `colours` is how many distinct inks the 40 instances carry.
+   */
+  function stripReport(): {
+    mode: number; instances: number; colours: number; dithered: number; drawsPerFrame: number;
+    calls: { withStrip: number; withoutOutline: number; without: number; meshDelta: number };
+    defines: string[]; instancingColor: boolean; inkAttribute: boolean;
+  } | null {
+    if (!strip || !stripLines || !renderer) return null;
+    const r = renderer;
+    const main = (): number => {
+      camera.near = Math.max(0.05, 0.02 * CAM_DIST);
+      camera.far = MAIN_FAR;
+      camera.updateProjectionMatrix();
+      r.render(scene, camera);
+      return r.info.render.calls;
+    };
+    stripDraws = 0;
+    const withStrip = main();
+    const drawsPerFrame = stripDraws;
+    stripLines.visible = false;
+    const withoutOutline = main();
+    strip.visible = false;
+    const without = main();
+    strip.visible = true;
+    stripLines.visible = true;
+    main();
+    const seen = new Set<string>();
+    const col = strip.instanceColor;
+    if (col) for (let i = 0; i < strip.count; i += 1) seen.add([col.getX(i), col.getY(i), col.getZ(i)].map((v) => v.toFixed(4)).join(','));
+    const ink = strip.geometry.getAttribute('instanceInk');
+    let dithered = 0;
+    if (ink) for (let i = 0; i < strip.count; i += 1) if (ink.getW(i) < 0.999) dithered += 1;
+    return {
+      mode: stripMode,
+      instances: strip.count,
+      colours: seen.size,
+      dithered,
+      drawsPerFrame,
+      calls: { withStrip, withoutOutline, without, meshDelta: withoutOutline - without },
+      defines: Object.keys((strip.material as THREE.ShaderMaterial).defines ?? {}),
+      instancingColor: strip.instanceColor !== null,
+      inkAttribute: ink !== undefined,
+    };
+  }
+
   function programs(): {
     inkPaper: number; total: number; stats: ReturnType<typeof inkPaperShaderStats>; names: string[];
   } {
@@ -2737,6 +2868,7 @@ export default async function createWorld(opts: WorldOpts): Promise<World> {
           pairs, census, terminator, lineWidth, stippleBand, dollyDiff, programs, fonts, layout,
           glowInk,
           skySweep,
+          strip: stripReport,
           anchors: () => [...anchors.keys()],
         };
       }
@@ -2805,6 +2937,7 @@ export default async function createWorld(opts: WorldOpts): Promise<World> {
     dispose() {
       if (typeof window !== 'undefined') delete labWindow().__matlab;
       for (const m of [cube, ground, tape, sphere, card]) m.geometry.dispose();
+      strip?.geometry.dispose();
       sky.dispose();
       anchors.clear();
       scene.clear();
