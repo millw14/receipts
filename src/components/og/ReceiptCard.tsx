@@ -12,6 +12,7 @@
 
 import type { ReactNode } from "react";
 import { DOTO_MIN_PX, groupSeparator, groupsFrom1000, joinDotoRuns, splitDotoNum, type DotoRun } from "@/design/dotoSplit";
+import { GLYPH_CAPS, GLYPH_JOINS, GLYPH_PATHS, GLYPH_STROKE, GLYPH_VIEWBOX } from "@/design/glyphs/paths";
 import { priceDecimals } from "@/lib/client/format";
 import type { CallStatus, CallView, CallerStats, Dir } from "@/lib/types";
 import { OG_FACE, type OgWeight } from "./fonts";
@@ -284,19 +285,24 @@ function Frame({ children, band = true }: { children: ReactNode; band?: boolean 
   );
 }
 
-/** The receipt glyph (§6): a slip with a 5-tooth tear, two lines and a dot. */
+/**
+ * The house receipt glyph (§6), drawn from the one source every surface uses
+ * (`GLYPH_PATHS.logo`: the slip, its 5-tooth tear, two lines, the dot and the
+ * §6.1 signature notch), with the UI group's butt caps and mitred joins, as
+ * `glyphs/Glyph.tsx`, `icon.svg`, the favicon and the nav draw it.
+ */
 function LogoGlyph({ size = 24, color = T.print }: { size?: number; color?: string }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 24 24">
+    <svg width={size} height={size} viewBox={`0 0 ${GLYPH_VIEWBOX} ${GLYPH_VIEWBOX}`}>
       <path
-        d="M5 3H19V18L17.6 20.4L16.2 18L14.8 20.4L13.4 18L12 20.4L10.6 18L9.2 20.4L7.8 18L6.4 20.4L5 18Z"
+        d={GLYPH_PATHS.logo}
         fill="none"
         stroke={color}
-        strokeWidth={1.75}
-        strokeLinejoin="miter"
+        strokeWidth={GLYPH_STROKE}
+        strokeLinecap={GLYPH_CAPS.ui}
+        strokeLinejoin={GLYPH_JOINS.ui}
+        strokeMiterlimit={4}
       />
-      <path d="M8 7.8H16M8 11.2H13" stroke={color} strokeWidth={1.75} strokeLinecap="square" />
-      <path d="M16.4 14.4H17" stroke={color} strokeWidth={1.75} strokeLinecap="square" />
     </svg>
   );
 }
@@ -536,15 +542,54 @@ function Paper({ d, host, overprint, w = 372, h = 600 }: { d: PaperData; host: s
         <span style={{ fontSize: 12, letterSpacing: 2, color: T.ink3 }}>
           {`RETURN · UNLEVERED · ${settled ? "FINAL" : "LIVE"}`}
         </span>
-        <div style={{ display: "flex", marginTop: 8 }}>
-          <Num runs={pctRuns(d.returnPct, 40)} size={40} color={outcome(d.returnPct)} />
+        <div style={{ position: "relative", display: "flex", marginTop: 8 }}>
+          <Num runs={pctRuns(d.returnPct, RETURN_PX)} size={RETURN_PX} color={outcome(d.returnPct)} />
+          {overprint ? <ReturnOverprint text={overprint} room={w - 56 - runsWidth(pctRuns(d.returnPct, RETURN_PX), RETURN_PX)} /> : null}
         </div>
         <span style={{ marginTop: 14, fontSize: 12, letterSpacing: 1.2, color: T.ink2 }}>
           {d.id ? `${host}/c/${d.id}` : host}
         </span>
       </div>
-      {overprint ? <Overprint text={overprint} size={78} top={250} left={0} width={w} /> : null}
     </Slip>
+  );
+}
+
+/*
+ * DEMO on the call card's receipt. The web strikes it across the whole slip;
+ * at share-card scale that put it through SOL-PERP, the side tag and every
+ * level label, so the card strikes it where the receipt prints nothing: the
+ * blank paper right of the return, between the RETURN line and the link — the
+ * place a clerk stamps a slip, beside its total. It holds ≥ 6 px clear of every
+ * glyph (og2 measures the two renders, demo and not, at 1200 × 630) and only
+ * steps down in size when a very wide return leaves it less room.
+ */
+const RETURN_PX = 40;
+const DEMO_PX = 26;
+const DEMO_MIN_PX = 18;
+/** Width of a numeral's runs in px (Doto 0.6 em a cell; Martian's unit at 0.62 em, 0.6 em a cell, plus its 0.08 em gap). */
+function runsWidth(runs: DotoRun[], size: number): number {
+  return runs.reduce(
+    (w, r) =>
+      w +
+      (r.t === "dp"
+        ? Math.round((DOT_EM + 0.2) * size)
+        : r.t === "mono"
+          ? (0.08 + UNIT_EM * 0.6 * r.s.length) * size
+          : r.t === "dash"
+            ? 0.6 * size
+            : 0.6 * r.s.length * size),
+    0,
+  );
+}
+function ReturnOverprint({ text, room }: { text: string; room: number }) {
+  // The struck box is about 3.4 em wide for four letters at −8°; keep 18 px
+  // of paper between it and the numeral.
+  const size = Math.max(DEMO_MIN_PX, Math.min(DEMO_PX, Math.floor((room - 18) / 3.4)));
+  const width = Math.round(size * 3.6);
+  return (
+    <div style={{ position: "absolute", right: 4, top: 1, width, height: RETURN_PX, display: "flex" }}>
+      <Overprint text={text} size={size} top={0} left={0} width={width} rotate={-8} />
+    </div>
   );
 }
 
@@ -737,22 +782,9 @@ function PrinterMouth({ s }: { s: number }) {
  * `/` card: "Receipts," / "or it didn't happen." above the slot line, and the
  * intro's printer standing on it with a specimen receipt hanging out of its slot
  * and down past the line — the hero's tape, printed flat.
- *
- * `probe` is a measurement hook for the og2 checks and nothing else: "print"
- * leaves the SPECIMEN overprint off, "overprint" draws only the overprint on a
- * blank card, so the two can be diffed for clearance.
  */
-export function HomeCard({ sample, host, probe }: { sample: PaperData; host: string; probe?: "print" | "overprint" }) {
+export function HomeCard({ sample, host }: { sample: PaperData; host: string }) {
   const { s, x, y, ground, tape } = HOME;
-  if (probe === "overprint") {
-    return (
-      <div style={{ width: 1200, height: 630, display: "flex", position: "relative", background: T.paperHi }}>
-        <div style={{ position: "absolute", left: tape.x, top: tape.top, display: "flex" }}>
-          <Tongue d={sample} w={tape.w} h={630 - tape.top} layer="overprint" />
-        </div>
-      </div>
-    );
-  }
   return (
     <Frame band={false}>
       <div style={{ position: "absolute", left: 58, top: 50, display: "flex", flexDirection: "column" }}>
@@ -811,7 +843,7 @@ export function HomeCard({ sample, host, probe }: { sample: PaperData; host: str
       </div>
       {/* the specimen, hanging out of the slot, over the slot line and off the card */}
       <div style={{ position: "absolute", left: tape.x, top: tape.top, display: "flex" }}>
-        <Tongue d={sample} w={tape.w} h={630 - tape.top} layer={probe === "print" ? "print" : "all"} />
+        <Tongue d={sample} w={tape.w} h={630 - tape.top} />
       </div>
       <div style={{ position: "absolute", left: x, top: y - 6 * s, display: "flex" }}>
         <PrinterMouth s={s} />
@@ -829,16 +861,8 @@ export function HomeCard({ sample, host, probe }: { sample: PaperData; host: str
  */
 const TONGUE_PAD = 20;
 const SPECIMEN_TOP = 262;
-function Tongue({ d, w, h, layer }: { d: PaperData; w: number; h: number; layer: "all" | "print" | "overprint" }) {
+function Tongue({ d, w, h }: { d: PaperData; w: number; h: number }) {
   const stamp = stampOf(d.status);
-  const overprint = <Overprint text="SPECIMEN" size={26} top={SPECIMEN_TOP} left={0} width={w} rotate={-18} />;
-  if (layer === "overprint") {
-    return (
-      <div style={{ position: "relative", width: w, height: h, display: "flex" }}>
-        {overprint}
-      </div>
-    );
-  }
   return (
     <div style={{ position: "relative", width: w, height: h, display: "flex" }}>
       <svg width={w + 6} height={h} style={{ position: "absolute", left: 0, top: 0 }}>
@@ -878,7 +902,7 @@ function Tongue({ d, w, h, layer }: { d: PaperData; w: number; h: number; layer:
           </div>
         ) : null}
       </div>
-      {layer === "all" ? overprint : null}
+      <Overprint text="SPECIMEN" size={26} top={SPECIMEN_TOP} left={0} width={w} rotate={-18} />
     </div>
   );
 }

@@ -1201,3 +1201,92 @@
  * would make the element a page-wide overlay before any JS ran, which is the
  * exact state that line exists to prevent.
  */
+
+/*
+ * THE ROOT 404's PAPER (owner og2; `src/app/not-found.tsx`). That page renders
+ * in the ROOT layout, outside `(app)/layout.tsx`, so the two things that make
+ * the app's paper read as paper never reach it: the §5.7 grain (attached to
+ * `#r-grain` by `chrome/Grain.tsx`, a client module) and the perforated
+ * Footer (`chrome.css`, 27 KB). Next ships the root not-found with every route,
+ * so it takes neither; these rules give it the same paper statically.
+ *
+ * The grain is the §5.7 tile drawn by the browser instead of a canvas: 384 px,
+ * fractal noise from a 48 px octave down (three octaves) mixed with pixel
+ * noise, read as a SIGNED alpha — ink #221D2B below the mean, white above it —
+ * in §5.7's 46 : 38 gain ratio. The mix (0.42 : 0.58) and the gains are set so
+ * the page measures what the app's JS grain measures at 1440 on the same paper
+ * (og2, 2026-12-04): luminance sigma 2.45 against 2.47, and 1.37 against 1.36
+ * over 8 px blocks, the mottle. Like `#r-grain` it is one fixed, normally
+ * blended layer over the page, never an overlay blend.
+ */
+.r-app[data-route="not-found"]::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: 2147483645;
+  pointer-events: none;
+  background-image: url('data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg" width="384" height="384"%3E%3Cfilter id="g" x="0" y="0" width="100%25" height="100%25" color-interpolation-filters="sRGB"%3E%3CfeTurbulence type="fractalNoise" baseFrequency="0.0208" numOctaves="3" seed="11" stitchTiles="stitch"/%3E%3CfeColorMatrix type="matrix" values="1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 0 0 0 0 1" result="v"/%3E%3CfeTurbulence type="fractalNoise" baseFrequency="0.9" numOctaves="1" seed="5" stitchTiles="stitch"/%3E%3CfeColorMatrix type="matrix" values="1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 0 0 0 0 1" result="w"/%3E%3CfeComposite in="v" in2="w" operator="arithmetic" k1="0" k2="0.42" k3="0.58" k4="0" result="n"/%3E%3CfeColorMatrix in="n" type="matrix" values="0 0 0 0 0.1333 0 0 0 0 0.1137 0 0 0 0 0.1686 -0.2437 0 0 0 0.1219" result="i"/%3E%3CfeColorMatrix in="n" type="matrix" values="0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0.2013 0 0 0 -0.1007" result="l"/%3E%3CfeMerge%3E%3CfeMergeNode in="i"/%3E%3CfeMergeNode in="l"/%3E%3C/feMerge%3E%3C/filter%3E%3Crect width="384" height="384" filter="url(%23g)"/%3E%3C/svg%3E');
+  background-repeat: repeat;
+  background-size: 384px 384px;
+}
+/* The back of the receipt, in one line: the Footer's perforated rule (1 px
+   dashed `--r-rule` over 10 px punch arcs at a 24 px pitch) and the wordmark,
+   the tape and the leaderboard as plain links. */
+.r-nf-foot {
+  position: relative;
+  padding-top: 10px;
+}
+.r-nf-foot::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 10px;
+  background:
+    repeating-linear-gradient(90deg, var(--r-rule) 0 3px, transparent 3px 6px) left 0 / 100% 1px no-repeat,
+    radial-gradient(circle at 12px 0, var(--r-paper-lo) 0 4.5px, var(--r-hair-2) 4.5px 5.5px, transparent 5.5px) 0 0 /
+      24px 10px repeat-x;
+}
+.r-nf-foot-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 72px;
+  font-family: var(--r-ff-mono), ui-monospace, monospace;
+  font-size: 12px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--r-ink-3);
+}
+.r-nf-foot-nav {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.r-nf-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding-inline: 8px;
+  color: var(--r-ink-2);
+  text-decoration: none;
+  text-underline-offset: 4px;
+}
+.r-nf-link:hover {
+  color: var(--r-ink);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+}
+.r-nf-link:focus-visible {
+  outline: 2px solid var(--r-ink);
+  outline-offset: 2px;
+}
+.r-nf-brand {
+  gap: 8px;
+  padding-inline: 0;
+  color: var(--r-ink-3);
+  letter-spacing: 0;
+  text-transform: none;
+}

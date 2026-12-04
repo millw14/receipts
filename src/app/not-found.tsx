@@ -7,6 +7,9 @@ import "@/design/paper.css";
 
 export const metadata: Metadata = { title: "No such page" };
 
+/** The nav's wordmark type (`NAV`: Doto at wght 850, ROND 40). */
+const WORDMARK = { fontFamily: "var(--r-ff-doto), ui-monospace, monospace", fontWeight: 850, fontVariationSettings: '"ROND" 40' };
+
 /**
  * The root not-found, for any URL no route matches (DESIGN §8.2 "New route
  * file", §8.4). Owner `og2` (was `app2`; Wave 3 "root 404 polish").
@@ -15,16 +18,21 @@ export const metadata: Metadata = { title: "No such page" };
  * words stencilled on it, **Back to the tape** → `/app` — with the words
  * saying what is actually missing: a page, not a receipt.
  *
- * It renders in the ROOT layout, outside `(app)/layout.tsx`, so there is no Nav
- * or Footer here, and none is imported: Next ships the root `not-found.js` with
- * EVERY route, the intro included, and loads the client components it imports
- * there (Next 16 docs, file-conventions/not-found). The Nav is a client tree
- * (wallet, slot HUD) and `chrome.css` is 27 KB, so the masthead is the
- * wordmark alone, drawn from the same tokens as the nav's brand (`NAV`: 64 / 48
- * px strip, 24 / 16 px gutter, 22 px glyph, Doto 20 at wght 850, ROND 40) and
- * linking home. `ErrorVoid` was already this file's import, and `Glyph` already
- * reaches every route through its `PaperButton`, so the masthead adds no client
- * module.
+ * It renders in the ROOT layout, outside `(app)/layout.tsx`, so there is no Nav,
+ * Footer or JS grain here, and none is imported: Next ships the root
+ * `not-found.js` with EVERY route, the intro included, and loads the client
+ * components it imports there (Next 16 docs, file-conventions/not-found). The
+ * Nav is a client tree (wallet, slot HUD) and `chrome.css` is 27 KB, so the
+ * masthead is the wordmark alone, drawn from the same tokens as the nav's brand
+ * (`NAV`: 64 / 48 px strip, 24 / 16 px gutter, 22 px glyph, Doto 20 at wght
+ * 850, ROND 40) and linking home; the footer is the Footer's perforated rule
+ * and one line of plain links; and the grain is `paper.css`'s static tile on
+ * `[data-route="not-found"]`. `ErrorVoid` was already this file's import, and
+ * `Glyph` already reaches every route through its `PaperButton`, so none of it
+ * adds a client module.
+ *
+ * `ErrorVoid` sets its words as an h2, so the page's h1 is a visually hidden
+ * one with the same words.
  */
 export default function NotFound() {
   return (
@@ -37,22 +45,34 @@ export default function NotFound() {
           className="inline-flex min-h-11 items-center gap-[9px] text-(--r-ink) no-underline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-(--r-ink)"
         >
           <Glyph name="logo" size={NAV.logoGlyph} />
-          <span
-            className="whitespace-nowrap leading-none"
-            style={{
-              fontFamily: "var(--r-ff-doto), ui-monospace, monospace",
-              fontSize: NAV.brandSize,
-              fontWeight: 850,
-              fontVariationSettings: '"ROND" 40',
-            }}
-          >
+          <span className="whitespace-nowrap leading-none" style={{ ...WORDMARK, fontSize: NAV.brandSize }}>
             Receipts
           </span>
         </Link>
       </header>
       <main className="shell flex flex-1 flex-col justify-center pb-28 pt-8 md:pt-12 [&_.r-void-msg]:mt-2!">
+        <h1 className="sr-only">No such page</h1>
         <ErrorVoid notFound words="No such page" message="No page at that address. Check the link, or browse the tape." />
       </main>
+      <footer className="r-nf-foot">
+        <div className="r-nf-foot-row mx-auto w-full max-w-[1440px] px-4 min-[1240px]:px-6">
+          <Link href="/" className="r-nf-link r-nf-brand">
+            <Glyph name="logo" size={16} />
+            <span className="whitespace-nowrap leading-none" style={{ ...WORDMARK, fontSize: 16 }}>
+              Receipts
+            </span>
+          </Link>
+          <nav aria-label="Receipts" className="r-nf-foot-nav">
+            <Link href="/app" className="r-nf-link">
+              The tape
+            </Link>
+            <span aria-hidden="true">·</span>
+            <Link href="/leaderboard" className="r-nf-link">
+              Leaderboard
+            </Link>
+          </nav>
+        </div>
+      </footer>
     </div>
   );
 }
