@@ -1,0 +1,173 @@
+/**
+ * src/stage/kit/printBlocks.test.ts — owner `kitA` (kitA4).
+ *
+ * The pure half of the print: the atlas packing (ERRATA 04:37, one draw for every block),
+ * the row table (§1.4's spans, the ruled lines of ERRATA 01:11 / 04:41), the gates that
+ * reveal each row, the one-cell fit of ERRATA 04:38 (b), and the ink-selector patch's needles
+ * in the shipped InkPaper fragment. `environment: node`: `createPrintBlocksKit` draws on a
+ * canvas and is graded in page (`layout()`, the census and the cap-height probe).
+ */
+import { describe, expect, it } from 'vitest';
+import { splitDotoNum } from '@/design/DotoNum';
+import { INKPAPER_FRAG } from '../materials/inkpaper.glsl';
+import {
+  ATLAS_COLUMNS, ATLAS_GUTTER, ATLAS_MAX_PX, ATLAS_W, PRINT_INK_NEEDLES, PRINT_W, SPANS,
+  TICK_COUNT, atlasItems, fitLine, fitShared, lineAt, packAtlas, patchPrintInk, rowExtent,
+  rowSpecs, type GateState, type LineSpec, type Measure,
+} from './printBlocks';
+import { FLAT_Z0, FLAT_Z1, TAPE_HALF } from './tape';
+
+/** A monospace fake: every glyph is 0.6 em, so a cell is exactly 0.6 px per px of size. */
+const mono: Measure = (_fam, _w, px, s) => 0.6 * px * [...s].length;
+
+const state = (o: Partial<GateState> & { r?: Partial<GateState['reveals']> } = {}): GateState => ({
+  front: o.front ?? 6,
+  reveals: { imprint: 0, entry: 0, result: 0, ticks: 0, ...(o.r ?? {}) } as GateState['reveals'],
+  ticks: o.ticks ?? new Array(TICK_COUNT).fill(0),
+});
+
+describe('the atlas — ERRATA 04:37: every block in one texture', () => {
+  const rows = rowSpecs();
+  const items = atlasItems(rows);
+  const { rects, height } = packAtlas(items);
+
+  it('places every cell once, inside the atlas, with its gutter clear of every other', () => {
+    expect(Object.keys(rects).sort()).toEqual(items.map((i) => i.key).sort());
+    const list = Object.entries(rects);
+    for (const [, r] of list) {
+      expect(r.x).toBeGreaterThanOrEqual(ATLAS_GUTTER);
+      expect(r.y).toBeGreaterThanOrEqual(ATLAS_GUTTER);
+      expect(r.x + r.w + ATLAS_GUTTER).toBeLessThanOrEqual(ATLAS_W);
+      expect(r.y + r.h + ATLAS_GUTTER).toBeLessThanOrEqual(height);
+    }
+    for (let i = 0; i < list.length; i += 1) {
+      for (let j = i + 1; j < list.length; j += 1) {
+        const a = list[i][1];
+        const b = list[j][1];
+        const apart = a.x + a.w + ATLAS_GUTTER <= b.x || b.x + b.w + ATLAS_GUTTER <= a.x
+          || a.y + a.h + ATLAS_GUTTER <= b.y || b.y + b.h + ATLAS_GUTTER <= a.y;
+        expect(apart, `${list[i][0]} / ${list[j][0]}`).toBe(true);
+      }
+    }
+  });
+
+  it('stays within the 13 canvases\' 2.56 M px it replaced', () => {
+    expect(ATLAS_W * height).toBeLessThanOrEqual(ATLAS_MAX_PX);
+    expect(ATLAS_COLUMNS.flat(2).length).toBe(items.length);
+  });
+
+  it('POSITIVE CONTROL: a cell left out of the columns, or placed twice, throws', () => {
+    expect(() => packAtlas([...items, { key: 'stray', w: 10, h: 10 }])).toThrow(/no column/);
+    expect(() => packAtlas(items, [[['header'], ['header']]])).toThrow(/twice|no column/);
+  });
+});
+
+describe('the rows — §1.4\'s spans, each line on its own ruled band', () => {
+  const rows = rowSpecs();
+
+  it('keeps every road row on the flat tape and inside the printed column', () => {
+    for (const r of rows.filter((x) => x.face === 'road')) {
+      expect(r.a0, r.id).toBeGreaterThanOrEqual(FLAT_Z0);
+      expect(r.a1, r.id).toBeLessThanOrEqual(FLAT_Z1);
+      expect(r.x0, r.id).toBeGreaterThanOrEqual(-TAPE_HALF);
+      expect(r.x1, r.id).toBeLessThanOrEqual(TAPE_HALF);
+    }
+    for (const r of rows.filter((x) => ['b1', 'b2', 'note', 'entry', 'imprint'].includes(x.block))) {
+      expect(r.x1 - r.x0, r.id).toBeCloseTo(PRINT_W, 9);
+    }
+  });
+
+  it('keeps each block\'s rows inside its §1.4 span, and no two rows overlap', () => {
+    for (const r of rows) {
+      const span = (SPANS as Record<string, readonly [number, number]>)[r.block];
+      if (!span || r.face !== 'road') continue;
+      expect(r.a0, r.id).toBeGreaterThanOrEqual(span[0]);
+      expect(r.a1, r.id).toBeLessThanOrEqual(span[1]);
+    }
+    const road = rows.filter((r) => r.face === 'road').sort((a, b) => a.a0 - b.a0);
+    for (let i = 1; i < road.length; i += 1) {
+      const a = road[i - 1];
+      const b = road[i];
+      const xOverlap = a.x0 < b.x1 && b.x0 < a.x1;
+      if (xOverlap) expect(b.a0, `${a.id} / ${b.id}`).toBeGreaterThanOrEqual(a.a1);
+    }
+  });
+
+  it('prints the hero four as their own rows: TARGET (b2), ENTRY, RESULT, the stamp', () => {
+    const ids = rows.map((r) => r.id);
+    for (const id of ['b2.2', 'entry', 'result.0', 'result.1', 'imprint']) expect(ids).toContain(id);
+  });
+});
+
+describe('the gates', () => {
+  const rows = rowSpecs();
+  const row = (id: string) => rows.find((r) => r.id === id)!;
+
+  it('shows the front rows up to the print front, and the barcode whole at the 24.5 clamp', () => {
+    expect(rowExtent(row('b1.0'), state({ front: 6 })).along).toBe(1);
+    expect(rowExtent(row('b2.0'), state({ front: 6 })).along).toBe(0);
+    expect(rowExtent(row('barcode'), state({ front: 24.5 })).along).toBe(1);
+    expect(rowExtent(row('barcode'), state({ front: 23 })).along).toBeGreaterThan(0);
+    expect(rowExtent(row('barcode'), state({ front: 23 })).along).toBeLessThan(1);
+  });
+
+  it('wipes ENTRY across x and lands the RESULT line before the stamp', () => {
+    expect(rowExtent(row('entry'), state({ r: { entry: 0.5 } })).across).toBeCloseTo(0.5, 9);
+    expect(rowExtent(row('result.0'), state({ r: { result: 0.55 } })).across).toBe(1);
+    const stampAt = (k: number) => rowExtent(row('result.1'), state({ r: { result: k } }));
+    expect(stampAt(0.55).along).toBe(0);
+    expect(stampAt(0.7).along).toBe(1);
+    expect(stampAt(0.7).dissolve).toBeGreaterThan(0);
+    expect(stampAt(0.7).dissolve).toBeLessThan(1);
+    expect(stampAt(1).dissolve).toBe(1);
+  });
+
+  it('the imprint\'s one field: setImprint(k) is setReveal(imprint, 1 − k)', () => {
+    // `setImprint` is a shim onto the reveal (ERRATA 04:38 (b)); the row reads only the reveal.
+    const viaShim = (k: number) => rowExtent(row('imprint'), state({ r: { imprint: 1 - k } }));
+    expect(viaShim(1).along).toBe(0);
+    expect(viaShim(0).along).toBe(1);
+    expect(viaShim(0).dissolve).toBe(1);
+    expect(viaShim(0.5).dissolve).toBeCloseTo(0.5, 9);
+  });
+});
+
+describe('the fit — ERRATA 04:38 (b): one cell between each label and its value', () => {
+  const target: LineSpec = { label: 'TARGET', weight: 500, runs: splitDotoNum(153.69, { frac: 2 }) };
+  const entry: LineSpec = { label: 'ENTRY', weight: 500, runs: splitDotoNum(142.31, { frac: 2 }) };
+
+  it('sets label · one cell · value to exactly the column width', () => {
+    for (const line of [target, entry]) {
+      const px = fitLine(mono, line, 835);
+      const f = lineAt(mono, line, px, 835);
+      expect(f.gap / f.cell).toBeCloseTo(1, 6);
+      expect(f.labelW + f.cell + f.valueW).toBeCloseTo(835, 4);
+    }
+  });
+
+  it('a shared size keeps at least one cell on every line, and exactly one on the longest', () => {
+    const lines = [target, entry];
+    const px = fitShared(mono, lines, 835);
+    const gaps = lines.map((l) => { const f = lineAt(mono, l, px, 835); return f.gap / f.cell; });
+    expect(Math.min(...gaps)).toBeCloseTo(1, 6);
+    for (const g of gaps) expect(g).toBeGreaterThanOrEqual(1 - 1e-9);
+  });
+});
+
+describe('the ink selectors — patched into the shipped InkPaper fragment', () => {
+  it('finds each needle exactly once and replaces the one printInk mix', () => {
+    for (const n of Object.values(PRINT_INK_NEEDLES)) {
+      expect(INKPAPER_FRAG.split(n).length - 1, n).toBe(1);
+    }
+    const out = patchPrintInk(INKPAPER_FRAG);
+    expect(out).not.toBeNull();
+    expect(out!).toContain('uniform vec3 uInkG;');
+    expect(out!).toContain('rcptDissolve');
+    expect(out!.includes(PRINT_INK_NEEDLES.ink)).toBe(false);
+  });
+
+  it('POSITIVE CONTROL: a fragment whose needle moved is refused, not half-patched', () => {
+    expect(patchPrintInk(INKPAPER_FRAG.replace(PRINT_INK_NEEDLES.cov, 'inkCov = a;'))).toBeNull();
+    expect(patchPrintInk(INKPAPER_FRAG + PRINT_INK_NEEDLES.cov)).toBeNull();
+  });
+});

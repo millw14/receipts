@@ -12,9 +12,14 @@
  * handwriting to the pen's u-progress, which is how "the ink matches the hand without
  * per-glyph IK" — the hand is `fig`'s IK and the ink is this canvas.
  *
- * FIVE MESH DRAWS AND ONE LINE DRAW, which is DESIGN §9.3's "desk set 6": the furniture
- * merged into one mesh, the paper props merged into a second, the pad's writing, the phone's
- * screen, the mug's violet band, and the merged 1.1 px outline.
+ * FIVE MESH DRAWS AND TWO LINE DRAWS: the furniture merged into one mesh, the paper props
+ * merged into a second, the pad's writing, the phone's screen, the furniture's merged 1.1 px
+ * outline — and THE MUG, which is its own mesh with its own outline since kitA4 (ERRATA 04:38
+ * (b): "a separate mug mesh on the Caller's handL.mug socket so the sip lifts the mug"). Its
+ * violet band is no longer a third mesh: it is printed on the mug's own decal through
+ * `printBlocks`' ink selectors, so the mug costs two calls and the set is seven, one over
+ * §9.3's six. `attachMug(socket)` + `setMugTime(T)` carry it from the desk to the hand over
+ * `MUG_GRAB` and back over `MUG_RELEASE`; `fig` owns the hand and the socket.
  *
  * ONE LIMITATION, filed in REQUESTS and shared with `printBlocks`: `mat`'s `PRINT_DECAL` path
  * hard-codes the decal ink to `printInk` `#201C2C`, so §2.6's violet `#443493` handwriting
@@ -26,6 +31,7 @@ import { splitDotoNum, dotoWeight, type DotoRun } from '@/design/DotoNum';
 import { edgeLinesFor, WIDTH } from '../materials/EdgeLines';
 import { BITE, GRAIN } from '../materials/InkPaperMaterial';
 import { canvasFont, ensureCanvasFonts, PRINT_INK } from '../textures/canvasText';
+import { INK_SELECT, applyInkSelectors } from './printBlocks';
 import type { CreateDeskSet, DeskSetProp, Mats } from '../types';
 
 // ---- §1.3's dimensions ----------------------------------------------------
@@ -111,6 +117,26 @@ export const MUG_C = { x: -7.95, y: 0.75, z: 9.15 } as const;
 export const MUG_R = 0.045;
 export const MUG_H = 0.095;
 export const HANDL_REST: readonly [number, number, number] = [-8.2, 0.77, 8.92];
+
+/**
+ * The mug's yaw: its handle (the mug's local +X) turned toward the seated `handL` rest, so the
+ * left hand meets the handle and not the far wall. atan2 of the rest's offset from the mug.
+ */
+export const MUG_YAW = Math.atan2(-(HANDL_REST[2] - MUG_C.z), HANDL_REST[0] - MUG_C.x);
+/** The handle's grip point in the mug's own frame: the outside of the loop, at 55 % height. */
+export const MUG_GRIP: readonly [number, number, number] = [MUG_R + 0.022, 0.55 * MUG_H, 0];
+/** The band: 17 % of the mug's height, centred at 70 % — the band mesh's old extent. */
+export const MUG_BAND: readonly [number, number] = [0.615, 0.785];
+/**
+ * The pick-up and the put-down, path-seconds: weights 0 → 1 and 1 → 0 on a smoothstep. Fitted
+ * by sweeping the integrated intro's `handL.mug` socket at 0.25 s over T 37.5–46 (kitA4):
+ * the socket comes closest to the handle (5.6 cm, mostly height) at T 40.0–40.25 inside
+ * `caller.mugLift` (38.0 → 41.16), and in `caller.mugLower` (42.0 → 45.2) the held mug's base
+ * meets the desk top at T 43.3 (0.757 m at 43.25, 0.736 at 43.5) — after which the socket goes
+ * on down to y 0.700, so the release must finish there or the mug sinks 5 cm into the top.
+ */
+export const MUG_GRAB: readonly [number, number] = [39.7, 40.3];
+export const MUG_RELEASE: readonly [number, number] = [42.8, 43.3];
 
 // ---- §1.8's palette -------------------------------------------------------
 /** The furniture takes `printer` `#D8D3CC` at the paper bite: §1.8 tabulates no desk row. */
@@ -263,13 +289,14 @@ function drawRuns(ctx: CanvasRenderingContext2D, runs: readonly DotoRun[], x0: n
 
 export interface DeskFurniture {
   readonly geometry: THREE.BufferGeometry;
-  /** Triangles per §1.3 row: the desk (top, legs, stretchers), the chair, the mug's body. */
-  readonly tris: { readonly desk: number; readonly chair: number; readonly mug: number };
+  /** Triangles per §1.3 row: the desk (top, legs, stretchers) and the chair. */
+  readonly tris: { readonly desk: number; readonly chair: number };
 }
 
 /**
- * The one merged furniture mesh's geometry. Split out of `createDeskKit` because it touches no
- * canvas, so `desk.test.ts` can grade the shipped geometry under vitest's `node` environment.
+ * The one merged furniture mesh's geometry: the desk and the chair. Split out of
+ * `createDeskKit` because it touches no canvas, so `desk.test.ts` can grade the shipped
+ * geometry under vitest's `node` environment. The mug left this buffer in kitA4.
  */
 export function buildDeskFurniture(): DeskFurniture {
   const f = new Mesher();
@@ -344,25 +371,75 @@ export function buildDeskFurniture(): DeskFurniture {
   }
   const chairTris = f.triangles - deskTris;
 
-  // ---- the mug: a lathe with a handle -----------------------------------------------------
-  const mugGeo = new THREE.CylinderGeometry(MUG_R, MUG_R * 0.92, MUG_H, 12, 1, false);
-  f.merge(mugGeo, mx.makeTranslation(MUG_C.x, MUG_C.y + MUG_H / 2, MUG_C.z));
-  const handleGeo = new THREE.TorusGeometry(0.028, 0.006, 5, 10, Math.PI * 1.25);
-  f.merge(handleGeo, new THREE.Matrix4()
-    .makeRotationY(Math.PI / 2)
-    .setPosition(MUG_C.x + MUG_R - 0.004, MUG_C.y + MUG_H * 0.55, MUG_C.z));
-  const mugTris = f.triangles - deskTris - chairTris;
-
   legGeo.dispose();
   loopGeo.dispose();
   postGeo.dispose();
-  mugGeo.dispose();
-  handleGeo.dispose();
 
   return {
     geometry: f.geometry('desk.furniture'),
-    tris: { desk: deskTris, chair: chairTris, mug: mugTris },
+    tris: { desk: deskTris, chair: chairTris },
   };
+}
+
+/** A texel the mug's decal leaves bare: the caps and the handle map here. */
+const MUG_BARE_UV: readonly [number, number] = [0.5, 0.02];
+
+/**
+ * The mug in its OWN frame — base centre at the origin, handle on +X — as one non-indexed
+ * buffer with UVs: a 12-sided lathe (wall UVs run u around, v up) and a half-torus handle whose
+ * ends sink into the wall. The caps and the handle take `MUG_BARE_UV`, so only the wall's band
+ * prints. Pure, for `desk.test.ts`.
+ */
+export function buildMugGeometry(): THREE.BufferGeometry {
+  const body = new THREE.CylinderGeometry(MUG_R, MUG_R * 0.92, MUG_H, 12, 1, false);
+  body.translate(0, MUG_H / 2, 0);
+  const handle = new THREE.TorusGeometry(0.028, 0.006, 5, 10, Math.PI);
+  // The arc runs from +X CCW; turned −90° about Z it runs bottom → outside → top, on +X.
+  handle.rotateZ(-Math.PI / 2);
+  handle.translate(MUG_R - 0.006, 0.55 * MUG_H, 0);
+  const parts: THREE.BufferGeometry[] = [];
+  const bodyNI = body.toNonIndexed();
+  {
+    // CylinderGeometry's groups: 0 the wall, 1 the top cap, 2 the bottom cap.
+    const uv = bodyNI.getAttribute('uv') as THREE.BufferAttribute;
+    const wall = body.groups[0];
+    for (let i = wall.count; i < uv.count; i += 1) uv.setXY(i, MUG_BARE_UV[0], MUG_BARE_UV[1]);
+  }
+  parts.push(bodyNI);
+  const handleNI = handle.toNonIndexed();
+  {
+    const uv = handleNI.getAttribute('uv') as THREE.BufferAttribute;
+    for (let i = 0; i < uv.count; i += 1) uv.setXY(i, MUG_BARE_UV[0], MUG_BARE_UV[1]);
+  }
+  parts.push(handleNI);
+  const pos: number[] = [];
+  const nor: number[] = [];
+  const uvs: number[] = [];
+  for (const g of parts) {
+    pos.push(...(g.getAttribute('position').array as Float32Array));
+    nor.push(...(g.getAttribute('normal').array as Float32Array));
+    uvs.push(...(g.getAttribute('uv').array as Float32Array));
+    g.dispose();
+  }
+  body.dispose();
+  handle.dispose();
+  const out = new THREE.BufferGeometry();
+  out.name = 'desk.mug';
+  out.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  out.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  out.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  out.computeBoundingSphere();
+  return out;
+}
+
+/** The mug's weight in the hand at T: 0 on the desk, 1 in the hand. Smoothstep in and out. */
+export function mugHold(T: number, grab: readonly [number, number] = MUG_GRAB,
+  release: readonly [number, number] = MUG_RELEASE): number {
+  const ss = (a: number, b: number, x: number) => {
+    const t = Math.min(Math.max((x - a) / (b - a), 0), 1);
+    return t * t * (3 - 2 * t);
+  };
+  return ss(grab[0], grab[1], T) * (1 - ss(release[0], release[1], T));
 }
 
 // ---------------------------------------------------------------------------
@@ -385,6 +462,18 @@ export interface DeskKit extends DeskSetProp {
    * narrow (`world.parts.spike as SpikeProp`).
    */
   setStory(tp: number, sl: number, mark: number): void;
+  /** The mug's own group: its mesh and its outline. A child of `root`, placed in world space. */
+  readonly mug: THREE.Object3D;
+  /**
+   * Hand the mug to a socket (`fig`'s `handL.mug`). From then on `setMugTime(T)` places it: on
+   * the desk at hold 0, with its handle's grip point ON the socket at hold 1, upright and at
+   * its desk yaw in between, on `mugHold(T, grab, release)`. `null` returns it to the desk.
+   */
+  attachMug(socket: THREE.Object3D | null, schedule?: { grab?: readonly [number, number]; release?: readonly [number, number] }): void;
+  /** Place the mug for T. Call after the figure's own `setTime(T)` so the socket is current. */
+  setMugTime(T: number): void;
+  /** The mug's current hold (0..1) and world position, for a probe. */
+  mugState(): { hold: number; pos: [number, number, number] };
 }
 
 export const createDeskSet: CreateDeskSet = (m: Mats) => createDeskKit(m);
@@ -427,15 +516,45 @@ export function createDeskKit(m: Mats): DeskKit {
   paperMesh.receiveShadow = true;
   root.add(paperMesh);
 
-  // The mug's violet band. §1.8's `sweater` row, which is one of the explicit-shade materials.
-  const bandGeo = new THREE.CylinderGeometry(MUG_R * 1.005, MUG_R * 0.99, MUG_H * 0.17, 12, 1, true);
-  const bandMat = m.make({ lit: VIOLET_LIT, shade: VIOLET_SHADE, grain: GRAIN.paper });
-  const band = new THREE.Mesh(bandGeo, bandMat);
-  band.name = 'desk.mugBand';
-  band.position.set(MUG_C.x, MUG_C.y + MUG_H * 0.7, MUG_C.z);
-  band.castShadow = false;
-  band.receiveShadow = true;
-  root.add(band);
+  // ---- the mug: its own mesh, so the hand can take it -------------------------------------
+  // The violet band is §1.8's `sweater` ink printed on the mug's wall through the ink selectors
+  // (green channel → `VIOLET_LIT`), not a third mesh. `VIOLET_SHADE`'s explicit shade is not
+  // reproduced: the band takes the mug's own paper shade law on its shadow side.
+  const mugCanvas = document.createElement('canvas');
+  mugCanvas.width = 64;
+  mugCanvas.height = 64;
+  const mugCtx = mugCanvas.getContext('2d');
+  if (!mugCtx) throw new Error('desk: no 2d context for the mug');
+  mugCtx.fillStyle = INK_SELECT.g;
+  // CanvasTexture flips Y: wall v 1 (the rim) is canvas row 0.
+  mugCtx.fillRect(0, (1 - MUG_BAND[1]) * 64, 64, (MUG_BAND[1] - MUG_BAND[0]) * 64);
+  const mugTex = new THREE.CanvasTexture(mugCanvas);
+  mugTex.name = 'desk.mugBand';
+  mugTex.colorSpace = THREE.NoColorSpace;
+  mugTex.generateMipmaps = false;
+  mugTex.minFilter = THREE.LinearFilter;
+  const mugMat = m.make({
+    lit: FURNITURE_LIT,
+    bite: BITE.paper,
+    grain: GRAIN.paper,
+    decal: { map: mugTex, printFront: { value: 1 }, s0: 0, s1: 1 },
+  });
+  applyInkSelectors(mugMat, { r: VIOLET_LIT, g: VIOLET_LIT, b: PRINT_INK });
+  const mugGeo = buildMugGeometry();
+  const mugMesh = new THREE.Mesh(mugGeo, mugMat);
+  mugMesh.name = 'desk.mugBody';
+  mugMesh.castShadow = true;
+  mugMesh.receiveShadow = true;
+  const mug = new THREE.Group();
+  mug.name = 'desk.mug';
+  mug.add(mugMesh);
+  const mugRestPos = new THREE.Vector3(MUG_C.x, MUG_C.y, MUG_C.z);
+  mug.position.copy(mugRestPos);
+  mug.rotation.y = MUG_YAW;
+  root.add(mug);
+  mug.updateWorldMatrix(true, true);
+  mug.add(edgeLinesFor([mugMesh], { widthPx: WIDTH.prop }));
+  void VIOLET_SHADE;
 
   // ---- the pad's canvas -------------------------------------------------------------------
   const padCanvas = document.createElement('canvas');
@@ -607,7 +726,18 @@ export function createDeskKit(m: Mats): DeskKit {
   outlines.name = 'desk.outlines';
   root.add(outlines);
   root.updateWorldMatrix(false, true);
-  outlines.add(edgeLinesFor([furnitureMesh, paperMesh, band], { widthPx: WIDTH.prop }));
+  outlines.add(edgeLinesFor([furnitureMesh, paperMesh], { widthPx: WIDTH.prop }));
+
+  // ---- the mug's schedule --------------------------------------------------------------------
+  let mugSocket: THREE.Object3D | null = null;
+  let mugGrab: readonly [number, number] = MUG_GRAB;
+  let mugRelease: readonly [number, number] = MUG_RELEASE;
+  let mugHoldNow = 0;
+  const gripLocal = new THREE.Vector3(...MUG_GRIP);
+  const mugQuat = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), MUG_YAW);
+  const sockWorld = new THREE.Vector3();
+  const inHand = new THREE.Vector3();
+  const toRoot = new THREE.Matrix4();
 
   const mugReach = Math.hypot(
     MUG_C.x - HANDL_REST[0], MUG_C.y - HANDL_REST[1], MUG_C.z - HANDL_REST[2],
@@ -617,10 +747,44 @@ export function createDeskKit(m: Mats): DeskKit {
     root,
     anchors,
     outlines,
-    triangles: furniture.tris.desk + furniture.tris.chair + furniture.tris.mug
+    triangles: furniture.tris.desk + furniture.tris.chair
       + paper.triangles + 2 + 2
-      + (bandGeo.index ? bandGeo.index.count / 3 : bandGeo.getAttribute('position').count / 3),
+      + mugGeo.getAttribute('position').count / 3,
     mugReach,
+    mug,
+    attachMug(socket, schedule) {
+      mugSocket = socket;
+      mugGrab = schedule?.grab ?? MUG_GRAB;
+      mugRelease = schedule?.release ?? MUG_RELEASE;
+      if (!socket) {
+        mugHoldNow = 0;
+        mug.position.copy(mugRestPos);
+      }
+    },
+    setMugTime(T: number) {
+      const hold = mugSocket ? mugHold(T, mugGrab, mugRelease) : 0;
+      mugHoldNow = hold;
+      if (hold <= 0 || !mugSocket) {
+        mug.position.copy(mugRestPos);
+        return;
+      }
+      mugSocket.updateWorldMatrix(true, false);
+      sockWorld.setFromMatrixPosition(mugSocket.matrixWorld);
+      // The mug's position in WORLD space with its grip on the socket, then into root's frame.
+      inHand.copy(gripLocal).applyQuaternion(mugQuat);
+      inHand.subVectors(sockWorld, inHand);
+      root.updateWorldMatrix(true, false);
+      toRoot.copy(root.matrixWorld).invert();
+      inHand.applyMatrix4(toRoot);
+      mug.position.lerpVectors(mugRestPos, inHand, hold);
+      // Never through the desk top: the mug's base is at its rest height or above.
+      if (mug.position.y < mugRestPos.y) mug.position.y = mugRestPos.y;
+    },
+    mugState() {
+      mug.updateWorldMatrix(true, false);
+      const p = new THREE.Vector3().setFromMatrixPosition(mug.matrixWorld);
+      return { hold: mugHoldNow, pos: [p.x, p.y, p.z] };
+    },
     pad: {
       /** §2.6: clip line `line`'s ink to the pen's u-progress on that line. */
       reveal(line: 0 | 1 | 2, u: number) {
@@ -643,7 +807,8 @@ export function createDeskKit(m: Mats): DeskKit {
     dispose() {
       furnitureMesh.geometry.dispose();
       paperMesh.geometry.dispose();
-      bandGeo.dispose();
+      mugGeo.dispose();
+      mugTex.dispose();
       padQuadGeo.dispose();
       scrGeo.dispose();
       padTex.dispose();

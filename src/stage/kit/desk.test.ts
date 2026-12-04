@@ -19,8 +19,9 @@ import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { THRESHOLD_PROP_DEG } from '../materials/EdgeLines';
 import {
-  BEVEL, DESK_C, LEG, LEG_FOOT_DZ, LEG_TOP_DZ, LEG_TOP_Y, LEG_XS, STRETCHER_Y, TOP_D, TOP_T,
-  TOP_W, TOP_Y, TRESTLE_LEGS, buildDeskFurniture,
+  BEVEL, DESK_C, HANDL_REST, LEG, LEG_FOOT_DZ, LEG_TOP_DZ, LEG_TOP_Y, LEG_XS, MUG_BAND, MUG_C,
+  MUG_GRAB, MUG_GRIP, MUG_H, MUG_R, MUG_RELEASE, MUG_YAW, STRETCHER_Y, TOP_D, TOP_T, TOP_W,
+  TOP_Y, TRESTLE_LEGS, buildDeskFurniture, buildMugGeometry, mugHold,
 } from './desk';
 
 const EPS = 1e-6;
@@ -46,7 +47,7 @@ function inkSegments(geo: THREE.BufferGeometry): Seg[] {
 /**
  * Ink segments lying in the top's plane y = TOP_Y that run along neither X nor Z and are longer
  * than 5 cm. The desk top is an axis-aligned rectangle, so every such segment is a stray
- * diagonal. (The mug's base rim also lies at y 0.75; its 12 chords are 2.3 cm long.)
+ * diagonal. (The mug, whose base rim also sits at y 0.75, is its own mesh since kitA4.)
  */
 function topDiagonals(geo: THREE.BufferGeometry): Seg[] {
   return inkSegments(geo).filter(([a, b]) => near(a.y, TOP_Y) && near(b.y, TOP_Y)
@@ -67,7 +68,7 @@ function withQuad(geo: THREE.BufferGeometry, q: THREE.Vector3[]): THREE.BufferGe
   return g;
 }
 
-/** The desk's own vertices: `buildDeskFurniture` meshes the desk first, then chair, then mug. */
+/** The desk's own vertices: `buildDeskFurniture` meshes the desk first, then the chair. */
 function deskVertices(): THREE.Vector3[] {
   const f = buildDeskFurniture();
   const p = f.geometry.getAttribute('position');
@@ -224,6 +225,79 @@ describe('desk — DESIGN §1.3 dimensions and budgets', () => {
     const f = buildDeskFurniture();
     expect(f.tris.desk).toBeLessThanOrEqual(600);
     expect(f.tris.chair).toBeLessThanOrEqual(800);
-    expect(f.tris.desk + f.tris.chair + f.tris.mug).toBe(f.geometry.index!.count / 3);
+    expect(f.tris.desk + f.tris.chair).toBe(f.geometry.index!.count / 3);
+  });
+});
+
+describe('the mug — ERRATA 04:38 (b): its own mesh, so the sip lifts it', () => {
+  it('is no longer in the furniture buffer: nothing of the furniture stands within the mug', () => {
+    const p = buildDeskFurniture().geometry.getAttribute('position');
+    let inside = 0;
+    for (let i = 0; i < p.count; i += 1) {
+      const dx = p.getX(i) - MUG_C.x;
+      const dz = p.getZ(i) - MUG_C.z;
+      if (Math.hypot(dx, dz) < MUG_R + 0.04 && p.getY(i) > MUG_C.y + 1e-4) inside += 1;
+    }
+    expect(inside).toBe(0);
+  });
+
+  it('is a 12-sided lathe with a handle on its own +X, base at its origin', () => {
+    const g = buildMugGeometry();
+    const box = new THREE.Box3().setFromBufferAttribute(g.getAttribute('position') as THREE.BufferAttribute);
+    expect(box.min.y).toBeCloseTo(0, 6);
+    expect(box.max.y).toBeCloseTo(MUG_H, 6);
+    expect(box.min.x).toBeCloseTo(-MUG_R, 5);
+    // The handle's loop: its outside reaches 2.8 cm past the wall's axis offset, plus its tube.
+    expect(box.max.x).toBeGreaterThan(MUG_R + 0.02);
+    expect(Math.abs(box.max.z + box.min.z)).toBeLessThan(1e-6);
+    expect(g.getAttribute('position').count / 3).toBeLessThanOrEqual(220);
+    g.dispose();
+  });
+
+  it('puts its grip on the handle: the nearest vertex to MUG_GRIP is within the tube', () => {
+    const g = buildMugGeometry();
+    const p = g.getAttribute('position');
+    let best = Infinity;
+    for (let i = 0; i < p.count; i += 1) {
+      best = Math.min(best, Math.hypot(p.getX(i) - MUG_GRIP[0], p.getY(i) - MUG_GRIP[1], p.getZ(i) - MUG_GRIP[2]));
+    }
+    expect(best).toBeLessThanOrEqual(0.0065);
+    g.dispose();
+  });
+
+  it('prints the band only on its wall: caps and handle take the bare texel, below the band', () => {
+    const g = buildMugGeometry();
+    const p = g.getAttribute('position');
+    const uv = g.getAttribute('uv');
+    // A one-segment lathe's wall runs v 0 (base) → 1 (rim) and the band is interpolated
+    // across it. Everything else maps to v 0.02, outside MUG_BAND.
+    const vs = new Set<number>();
+    let wallV1AtRim = true;
+    for (let i = 0; i < uv.count; i += 1) {
+      const v = Math.round(uv.getY(i) * 1e4) / 1e4;
+      vs.add(v);
+      if (v === 1 && Math.abs(p.getY(i) - MUG_H) > 1e-6) wallV1AtRim = false;
+    }
+    expect([...vs].sort((x, y) => x - y)).toEqual([0, 0.02, 1]);
+    expect(wallV1AtRim).toBe(true);
+    expect(0.02 < MUG_BAND[0] && MUG_BAND[0] < MUG_BAND[1] && MUG_BAND[1] < 1).toBe(true);
+    g.dispose();
+  });
+
+  it('turns its handle toward the seated left hand', () => {
+    const hx = Math.cos(MUG_YAW);
+    const hz = -Math.sin(MUG_YAW);
+    const dx = HANDL_REST[0] - MUG_C.x;
+    const dz = HANDL_REST[2] - MUG_C.z;
+    expect((hx * dx + hz * dz) / Math.hypot(dx, dz)).toBeCloseTo(1, 9);
+  });
+
+  it('is held only between the grab and the release, smoothly', () => {
+    expect(mugHold(MUG_GRAB[0] - 0.01)).toBe(0);
+    expect(mugHold(MUG_GRAB[1] + 0.01)).toBe(1);
+    expect(mugHold((MUG_GRAB[1] + MUG_RELEASE[0]) / 2)).toBe(1);
+    expect(mugHold(MUG_RELEASE[1] + 0.01)).toBe(0);
+    expect(mugHold((MUG_GRAB[0] + MUG_GRAB[1]) / 2)).toBeCloseTo(0.5, 9);
+    expect(MUG_GRAB[1]).toBeLessThan(MUG_RELEASE[0]);
   });
 });
