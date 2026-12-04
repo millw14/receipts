@@ -1,0 +1,808 @@
+/*
+ * call.css — the call page in paper (DESIGN §8.2 `call/*`, §8.4).
+ * Owner app4 (lane app45). Tokens only: every colour is a `--r-*` token from
+ * src/design/tokens.css; nothing here defines a new colour.
+ */
+
+/* ── shared number helpers (NumText.tsx) ─────────────────────────────── */
+
+.rc-inherit [data-doto] {
+  color: inherit;
+}
+
+.rc-dur {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.22em;
+  white-space: nowrap;
+}
+.rc-durPair {
+  display: inline-flex;
+  align-items: baseline;
+}
+.rc-durUnit {
+  margin-left: 0.06em;
+  font-family: var(--r-ff-mono), ui-monospace, monospace;
+  font-variation-settings: "wdth" 100;
+  font-weight: 500;
+  font-size: max(0.42em, 11px);
+  line-height: 1;
+  color: var(--r-ink-3);
+}
+
+/* ── header ──────────────────────────────────────────────────────────── */
+
+.rc-sideTag {
+  --r-stamp-rot: -3deg !important;
+}
+
+.rc-market {
+  margin: 0;
+  font-family: var(--r-ff-doto), ui-monospace, monospace;
+  font-variation-settings: "ROND" 0;
+  font-weight: 760;
+  font-size: 72px;
+  line-height: 0.98;
+  letter-spacing: 0;
+  color: var(--r-ink);
+  overflow-wrap: anywhere;
+}
+.rc-perp {
+  color: var(--r-ink-3);
+}
+@media (max-width: 639px) {
+  .rc-market {
+    font-size: 48px;
+    font-weight: 820;
+  }
+}
+
+.rc-note {
+  margin: 0;
+  display: grid;
+  grid-template-columns: 2px 1fr;
+  column-gap: 16px;
+  max-width: 62ch;
+}
+.rc-note::before {
+  content: "";
+  grid-row: 1 / span 2;
+  background: var(--r-violet);
+  border-radius: 1px;
+}
+.rc-noteText {
+  margin: 6px 0 0;
+  font-family: var(--r-ff-news), Georgia, serif;
+  font-style: italic;
+  font-weight: 400;
+  font-size: 20px;
+  line-height: 28px;
+  color: var(--r-ink-2);
+}
+
+/* ── the numbers row ─────────────────────────────────────────────────── */
+
+.rc-figs {
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(var(--cols, 4), minmax(0, 1fr));
+  background:
+    repeating-linear-gradient(90deg, var(--r-ink) 0 1px, transparent 1px 4px) left top / 100% 1px no-repeat,
+    repeating-linear-gradient(90deg, var(--r-ink) 0 1px, transparent 1px 4px) left 3px / 100% 1px no-repeat,
+    repeating-linear-gradient(90deg, var(--r-ink) 0 1px, transparent 1px 4px) left bottom / 100% 1px no-repeat;
+  padding-top: 4px;
+}
+.rc-fig {
+  position: relative;
+  min-width: 0;
+  padding: 16px 16px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.rc-fig + .rc-fig::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 16px;
+  bottom: 16px;
+  width: 1px;
+  background: repeating-linear-gradient(180deg, var(--r-rule) 0 1px, transparent 1px 4px);
+}
+.rc-figs[data-cols="2"] .rc-fig:nth-child(3)::before {
+  content: none;
+}
+.rc-figs[data-cols="2"] .rc-fig:nth-child(n + 3) {
+  background: repeating-linear-gradient(90deg, var(--r-rule) 0 1px, transparent 1px 4px) left top / 100% 1px no-repeat;
+}
+.rc-figs[data-cols="2"] .rc-fig:nth-child(odd) {
+  padding-left: 0;
+}
+.rc-figs[data-cols="4"] .rc-fig:first-child {
+  padding-left: 0;
+}
+.rc-figVal {
+  margin: 0;
+  min-height: 1em;
+  line-height: 1;
+}
+.rc-figSub {
+  margin: 0;
+  font-family: var(--r-ff-mono), ui-monospace, monospace;
+  font-variation-settings: "wdth" 100;
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--r-ink-3);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 16px;
+}
+.rc-figWord {
+  font-family: var(--r-ff-stencil), Impact, sans-serif;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  line-height: 0.9;
+}
+
+/* ── the chart sheet ─────────────────────────────────────────────────── */
+
+.rc-sheet {
+  position: relative;
+  background: var(--r-paper-hi);
+  box-shadow:
+    inset 0 0 0 1px var(--r-hair),
+    var(--r-sh-1);
+  border-radius: 2px;
+}
+.rc-sheetHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px 10px;
+  background: repeating-linear-gradient(90deg, var(--r-rule) 0 1px, transparent 1px 4px) left bottom / 100% 1px no-repeat;
+}
+.rc-sheetBody {
+  padding: 12px 8px 4px 0;
+}
+
+/* HTML overlay labels on the chart's SVG (so their numerals can be DotoNum). */
+.rc-chartWrap {
+  position: relative;
+  width: 100%;
+  user-select: none;
+}
+.rc-axisY,
+.rc-axisX,
+.rc-railLab,
+.rc-entryLab,
+.rc-expLab,
+.rc-retLab {
+  position: absolute;
+  pointer-events: none;
+  white-space: nowrap;
+  font-family: var(--r-ff-mono), ui-monospace, monospace;
+  font-variation-settings: "wdth" 100;
+  font-size: 11px;
+  line-height: 1;
+  color: var(--r-ink-3);
+}
+.rc-axisY {
+  transform: translate(-100%, -50%);
+  padding-right: 8px;
+}
+.rc-axisX {
+  transform: translateX(-50%);
+}
+.rc-axisX[data-edge="start"] {
+  transform: none;
+}
+.rc-axisX[data-edge="end"] {
+  transform: translateX(-100%);
+}
+.rc-railLab {
+  display: grid;
+  gap: 3px;
+  padding-left: 18px;
+  transform: translateY(-50%);
+  color: var(--r-ink-2);
+}
+.rc-railLab::before {
+  content: "";
+  position: absolute;
+  left: 4px;
+  top: 5px;
+  width: 10px;
+  border-top: 2px dashed var(--rail, var(--r-ink-3));
+}
+.rc-railKey {
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--rail, var(--r-ink-3));
+}
+.rc-entryLab {
+  transform: translateY(-100%);
+  margin-top: -5px;
+  padding: 3px 6px 3px 5px;
+  background: var(--r-paper-hi);
+  box-shadow: inset 0 0 0 1px var(--r-violet);
+  color: var(--r-violet);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.rc-expLab {
+  transform: translateX(-100%);
+  padding-right: 6px;
+  letter-spacing: 0.08em;
+  color: var(--r-ink-3);
+}
+.rc-retLab {
+  font-size: 26px;
+  line-height: 1;
+  transform: translate(-50%, -100%);
+  margin-top: -10px;
+}
+.rc-tip {
+  position: absolute;
+  top: 12px;
+  z-index: 10;
+  width: 172px;
+  pointer-events: none;
+  padding: 10px 12px 9px;
+  background: var(--r-paper-hi);
+  box-shadow:
+    inset 0 0 0 1px var(--r-hair-2),
+    var(--r-sh-2);
+  border-radius: 2px;
+  font-family: var(--r-ff-mono), ui-monospace, monospace;
+  font-variation-settings: "wdth" 100;
+  font-size: 11px;
+  color: var(--r-ink-3);
+}
+.rc-tipFoot {
+  margin-top: 8px;
+  padding-top: 7px;
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  background: repeating-linear-gradient(90deg, var(--r-rule) 0 1px, transparent 1px 4px) left top / 100% 1px no-repeat;
+}
+
+.rc-table summary::-webkit-details-marker {
+  display: none;
+}
+.rc-tableChev {
+  display: inline-block;
+  transition: transform 0.25s var(--r-ease-pen);
+}
+.rc-table[open] .rc-tableChev {
+  transform: rotate(90deg);
+}
+.rc-table th {
+  position: sticky;
+  top: 0;
+  background: var(--r-paper-hi);
+}
+
+/* ── the printer column ──────────────────────────────────────────────── */
+
+.rc-blank {
+  position: relative;
+  width: 360px;
+  max-width: 100%;
+  padding: 22px 22px 34px;
+  background: var(--r-paper-hi);
+  border-radius: 2px;
+  font-family: var(--r-ff-mono), ui-monospace, monospace;
+  font-size: 11.5px;
+  color: var(--r-ink-3);
+}
+.rc-blank::after {
+  /* the serrated tear at the foot: 8 px period, 4 px depth */
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -4px;
+  height: 4px;
+  background:
+    linear-gradient(135deg, var(--r-paper-hi) 2.83px, transparent 2.83px) 0 0 / 8px 4px repeat-x,
+    linear-gradient(225deg, var(--r-paper-hi) 2.83px, transparent 2.83px) 0 0 / 8px 4px repeat-x;
+}
+.rc-skel {
+  display: block;
+  height: 10px;
+  background: var(--r-paper-lo);
+  border-radius: 1px;
+}
+
+/* ── copied-by ledger rows ───────────────────────────────────────────── */
+
+.rc-takeRow {
+  white-space: nowrap;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 44px;
+  padding-block: 8px;
+  background: repeating-linear-gradient(90deg, var(--r-rule) 0 1px, transparent 1px 4px) left bottom / 100% 1px no-repeat;
+}
+
+/* ── verify: checks stacked on one vertical rule (the spike, in 2D) ──── */
+
+.rc-spike {
+  position: relative;
+  margin: 0;
+  padding: 6px 0 0;
+  list-style: none;
+}
+.rc-spike::before {
+  /* the spike's shaft */
+  content: "";
+  position: absolute;
+  left: 15px;
+  top: 0;
+  bottom: 22px;
+  width: 2px;
+  background: var(--r-ink);
+}
+.rc-spike::after {
+  /* the spike's point */
+  content: "";
+  position: absolute;
+  left: 11px;
+  top: -9px;
+  border-left: 5px solid transparent;
+  border-right: 5px solid transparent;
+  border-bottom: 10px solid var(--r-ink);
+}
+.rc-check {
+  position: relative;
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr);
+  column-gap: 18px;
+  padding: 14px 0 18px;
+}
+.rc-hole {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  margin-top: -4px;
+  border-radius: 999px;
+  background: var(--r-paper-hi);
+  box-shadow:
+    inset 0 0 0 1.5px var(--r-ink),
+    2px 2px 0 rgb(34 29 43 / 0.1);
+}
+.rc-hole[data-ok="1"] {
+  color: var(--r-violet);
+}
+.rc-hole[data-ok="0"] {
+  color: var(--r-graphite);
+}
+.rc-hole[data-ok="-"] {
+  color: var(--r-ink-3);
+  box-shadow:
+    inset 0 0 0 1.5px var(--r-ink-3),
+    2px 2px 0 rgb(34 29 43 / 0.1);
+}
+.rc-checkCard {
+  min-width: 0;
+  padding: 12px 16px 14px;
+  background: var(--r-paper-hi);
+  box-shadow:
+    inset 0 0 0 1px var(--r-hair),
+    var(--r-sh-1);
+  border-radius: 2px;
+}
+.rc-checkHead {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+.rc-checkTitle {
+  margin: 0;
+  font-weight: 600;
+  font-size: 15px;
+  line-height: 20px;
+  color: var(--r-ink);
+}
+.rc-checkState {
+  flex: none;
+  font-family: var(--r-ff-mono), ui-monospace, monospace;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.rc-checkState[data-ok="1"] {
+  color: var(--r-violet);
+}
+.rc-checkState[data-ok="0"] {
+  color: var(--r-graphite);
+}
+.rc-checkState[data-ok="-"] {
+  color: var(--r-ink-3);
+}
+.rc-checkBody {
+  margin-top: 6px;
+  font-size: 13.5px;
+  line-height: 21px;
+  color: var(--r-ink-2);
+}
+.rc-mono {
+  font-family: var(--r-ff-mono), ui-monospace, monospace;
+  font-variation-settings: "wdth" 100;
+  font-size: 12.5px;
+  color: var(--r-ink);
+}
+
+/* ── the order ticket (TakePanel) ────────────────────────────────────── */
+
+.rc-ticketWrap {
+  position: relative;
+  padding: 0 6px 6px 0;
+}
+.rc-underply {
+  /* the --r-canary under-ply, peeking 6 px */
+  position: absolute;
+  inset: 6px 0 0 6px;
+  background: var(--r-canary);
+  border-radius: 2px;
+  box-shadow: inset 0 0 0 1px rgb(34 29 43 / 0.08);
+}
+.rc-ticket {
+  position: relative;
+  background: var(--r-paper-hi);
+  border-radius: 0 0 2px 2px;
+  box-shadow:
+    inset 0 0 0 1px var(--r-hair),
+    var(--r-sh-2);
+}
+.rc-ticket::before {
+  /* the perforated top: a punched row along the sheet's head */
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: -5px;
+  height: 6px;
+  background: radial-gradient(circle at 5px 6px, transparent 0 3.2px, var(--r-paper-hi) 3.6px) 0 0 / 10px 6px repeat-x;
+}
+.rc-ticketHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+  padding: 14px 20px 12px;
+  white-space: nowrap;
+}
+.rc-ticketTitle {
+  font-family: var(--r-ff-mono), ui-monospace, monospace;
+  font-variation-settings: "wdth" 100;
+  font-weight: 500;
+  font-size: 12px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--r-ink);
+}
+.rc-ticketBody {
+  display: grid;
+  gap: 28px;
+  padding: 18px 20px 20px;
+}
+@media (min-width: 900px) {
+  .rc-ticketGrid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    column-gap: 32px;
+  }
+}
+.rc-ticketGrid {
+  display: grid;
+  row-gap: 26px;
+}
+
+.rc-marginRow {
+  display: flex;
+  gap: 8px;
+  align-items: stretch;
+}
+.rc-moneyField {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+}
+.rc-moneyField input {
+  height: 56px;
+  padding-left: 30px;
+  font-size: 22px;
+  font-weight: 500;
+}
+.rc-dollar {
+  position: absolute;
+  left: 13px;
+  top: 50%;
+  transform: translateY(-52%);
+  pointer-events: none;
+  font-family: var(--r-ff-mono), ui-monospace, monospace;
+  font-size: 18px;
+  color: var(--r-ink-3);
+}
+.rc-stubs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+.rc-stubs button {
+  height: 32px;
+  min-width: 60px;
+  justify-content: center;
+}
+@media (pointer: coarse) {
+  .rc-stubs button {
+    height: 44px;
+  }
+}
+
+.rc-ruler {
+  position: relative;
+  height: 64px;
+  margin-top: 6px;
+}
+.rc-rulerTrack {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 22px;
+  background: repeating-linear-gradient(90deg, var(--r-ink) 0 1px, transparent 1px 100%) 0 0 / var(--tick) 10px repeat-x;
+  border-bottom: 1.5px solid var(--r-ink);
+}
+.rc-rulerFill {
+  position: absolute;
+  left: 0;
+  top: 12px;
+  height: 10px;
+  background: var(--r-hi);
+  mix-blend-mode: multiply;
+}
+.rc-rulerMajor {
+  position: absolute;
+  top: 0;
+  width: 1.5px;
+  height: 22px;
+  background: var(--r-ink);
+  transform: translateX(-50%);
+}
+.rc-rulerLab {
+  position: absolute;
+  top: 30px;
+  transform: translateX(-50%);
+  white-space: nowrap;
+}
+.rc-rulerLab[data-edge="start"] {
+  transform: translateX(-1px);
+}
+.rc-rulerLab[data-edge="end"] {
+  transform: translateX(calc(-100% + 1px));
+}
+.rc-rulerThumb {
+  position: absolute;
+  top: -6px;
+  width: 14px;
+  height: 34px;
+  transform: translateX(-50%);
+  background: var(--r-paper-hi);
+  box-shadow:
+    inset 0 0 0 1.5px var(--r-ink),
+    2px 2px 0 rgb(34 29 43 / 0.15);
+  border-radius: 1px;
+  pointer-events: none;
+}
+.rc-rulerThumb::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 7px;
+  bottom: 7px;
+  width: 2px;
+  transform: translateX(-50%);
+  background: var(--r-violet);
+}
+.rc-rulerInput {
+  position: absolute;
+  inset: -10px 0 auto;
+  width: 100%;
+  height: 44px;
+  margin: 0;
+  opacity: 0;
+  cursor: ew-resize;
+}
+.rc-rulerInput:focus-visible + .rc-rulerFocus {
+  outline: 2px solid var(--r-ink);
+  outline-offset: 4px;
+}
+.rc-rulerFocus {
+  position: absolute;
+  inset: -4px -2px auto;
+  height: 30px;
+  pointer-events: none;
+}
+
+.rc-summary {
+  margin: 0;
+  padding: 4px 0 0;
+}
+.rc-sumRow {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-height: 34px;
+  padding-block: 9px 6px;
+  background: repeating-linear-gradient(90deg, var(--r-rule) 0 1px, transparent 1px 4px) left bottom / 100% 1px no-repeat;
+}
+.rc-sumKey {
+  flex: none;
+  font-family: var(--r-ff-mono), ui-monospace, monospace;
+  font-variation-settings: "wdth" 100;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--r-ink-2);
+}
+.rc-sumKey[data-key="builder"] {
+  color: var(--r-violet);
+  font-weight: 500;
+}
+.rc-sumVal {
+  flex: none;
+  text-align: right;
+  font-family: var(--r-ff-mono), ui-monospace, monospace;
+  font-variation-settings: "wdth" 100;
+  font-size: 13px;
+  color: var(--r-ink);
+}
+.rc-sumMain {
+  white-space: nowrap;
+}
+.rc-sumSub {
+  margin-left: 6px;
+  font-size: 11px;
+  color: var(--r-ink-3);
+}
+@media (max-width: 479px) {
+  .rc-sumVal {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 3px;
+  }
+  .rc-sumSub {
+    margin-left: 0;
+  }
+}
+
+.rc-notice {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+  gap: 10px;
+  padding: 10px 12px;
+  background: var(--r-paper-lo);
+  box-shadow: inset 2px 0 0 var(--r-violet);
+  font-size: 13px;
+  line-height: 19px;
+  color: var(--r-ink-2);
+}
+.rc-notice[data-tone="warn"] {
+  color: var(--r-violet-deep);
+}
+.rc-noticeIco {
+  margin-top: 2px;
+  color: var(--r-violet);
+}
+
+.rc-setup {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.rc-setupBox {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr) 20px;
+  align-items: center;
+  gap: 10px;
+  min-height: 40px;
+  padding: 8px 12px;
+  box-shadow: inset 0 0 0 1px var(--r-hair-2);
+  border-radius: 2px;
+  font-size: 13px;
+  color: var(--r-ink-2);
+}
+.rc-setupIco {
+  color: var(--r-violet);
+}
+
+.rc-cta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 16px;
+}
+.rc-cta > a,
+.rc-cta > button {
+  flex: none;
+}
+.rc-ctaStamp {
+  flex: none;
+}
+
+.rc-small {
+  margin: 0;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--r-ink-3);
+}
+
+.rc-stub {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 20px 14px;
+  font-family: var(--r-ff-mono), ui-monospace, monospace;
+  font-variation-settings: "wdth" 100;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--r-ink-2);
+}
+.rc-stubText {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.rc-stubIco {
+  color: var(--r-violet);
+}
+
+.rc-ticket[data-closed="1"] {
+  background: var(--r-paper-lo);
+}
+.rc-ticket[data-closed="1"]::before {
+  background: radial-gradient(circle at 5px 6px, transparent 0 3.2px, var(--r-paper-lo) 3.6px) 0 0 / 10px 6px repeat-x;
+}
+
+.rc-table tbody tr {
+  background: repeating-linear-gradient(90deg, var(--r-rule) 0 1px, transparent 1px 4px) left top / 100% 1px no-repeat;
+}
+
+.rc-share {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 22px;
+  padding-inline: 12px;
+  font-family: var(--r-ff-mono), ui-monospace, monospace;
+  font-variation-settings: "wdth" 100;
+  font-size: 12px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.rc-cellStamp {
+  --r-stamp-rot: -4deg !important;
+  margin: 2px 0 0 2px;
+}
+.rc-figWord {
+  white-space: nowrap;
+}

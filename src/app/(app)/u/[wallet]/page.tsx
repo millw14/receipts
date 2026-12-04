@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { SITE_OG_IMAGE } from "@/lib/og";
 import { Suspense } from "react";
 import { CallerScreen } from "@/components/caller/CallerScreen";
+import { LoadingSlot } from "@/components/ui/LoadingSlot";
 
 export async function generateMetadata({ params }: PageProps<"/u/[wallet]">): Promise<Metadata> {
   const { wallet } = await params;
@@ -21,7 +22,13 @@ async function Screen({ params }: { params: PageProps<"/u/[wallet]">["params"] }
 
 export default function CallerPage({ params }: PageProps<"/u/[wallet]">) {
   return (
-    <Suspense fallback={<div className="shell h-[80vh]" />}>
+    <Suspense
+      fallback={
+        <div className="shell pb-16 pt-8 lg:pt-12">
+          <LoadingSlot variant="cards" count={3} label="Loading this scorecard" />
+        </div>
+      }
+    >
       <Screen params={params} />
     </Suspense>
   );

@@ -1,8 +1,11 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { fmtPct, fmtPrice } from "@/lib/client/format";
+import { DotoNum } from "@/design/DotoNum";
+import { Glyph } from "@/design/glyphs/Glyph";
+import { fmtPct, fmtPrice, priceDecimals } from "@/lib/client/format";
 import type { MarketView } from "@/lib/types";
+import { s } from "./styles";
 
 const CLASSES = [
   { key: "all", label: "All" },
@@ -15,15 +18,12 @@ type ClassKey = (typeof CLASSES)[number]["key"];
 
 export const POPULAR = ["SOL", "BTC", "ETH", "NVDA", "TSLA", "HYPE"];
 
+/** The market's mark, bare. Below 32 px the chips and stubs set it inline. */
 export function MarketLogo({ m, size = 22 }: { m: Pick<MarketView, "logoUri" | "symbol">; size?: number }) {
   const [broken, setBroken] = useState(false);
   if (!m.logoUri || broken) {
     return (
-      <span
-        className="inline-flex shrink-0 items-center justify-center rounded-full bg-ink-4 font-mono text-[9px] text-bone-3"
-        style={{ width: size, height: size }}
-        aria-hidden="true"
-      >
+      <span className={s.logoNone} style={{ width: size, height: size }} aria-hidden="true">
         {m.symbol.slice(0, 1)}
       </span>
     );
@@ -36,12 +36,42 @@ export function MarketLogo({ m, size = 22 }: { m: Pick<MarketView, "logoUri" | "
       width={size}
       height={size}
       onError={() => setBroken(true)}
-      className="shrink-0 rounded-full bg-ink-4"
+      className={s.logo}
       style={{ width: size, height: size }}
     />
   );
 }
 
+/** DESIGN §8.2: `MarketLogo` inside a 32 px `--r-paper-lo` square at 20 px. */
+export function LogoSquare({ m, lg = false }: { m: Pick<MarketView, "logoUri" | "symbol">; lg?: boolean }) {
+  return (
+    <span className={s.logoSq} data-size={lg ? "lg" : undefined}>
+      <MarketLogo m={m} size={lg ? 26 : 20} />
+    </span>
+  );
+}
+
+function PctTone({ v, size }: { v: number | null | undefined; size: number }) {
+  return (
+    <DotoNum
+      value={v ?? null}
+      frac={size >= 18 ? 2 : 1}
+      absentWhole={1}
+      sign="always"
+      unit="%"
+      size={size}
+      burn={false}
+      tone={v == null ? "ink-3" : v >= 0 ? "long" : "short"}
+      label={fmtPct(v ?? null, 1)}
+    />
+  );
+}
+
+/**
+ * The market field of the order pad: a ruled index card that opens into a drawer
+ * of index cards — search on top under one ballpoint heading rule, the asset
+ * classes as chips, and one ruled line per market.
+ */
 export function MarketPicker({
   markets,
   value,
@@ -91,79 +121,109 @@ export function MarketPicker({
     listRef.current?.querySelector(`[data-i="${cursor}"]`)?.scrollIntoView({ block: "nearest" });
   }, [cursor]);
 
-  const choose = (s: string) => {
-    onChange(s);
+  const choose = (sym: string) => {
+    onChange(sym);
     setOpen(false);
     setQ("");
   };
 
+  // Still loading: a blank index card where the market will print.
+  if (!markets && !current) {
+    return (
+      <div className={s.blankCard} role="status">
+        <span className={s.skel} data-w="sq" />
+        <span className="grid gap-2">
+          <span className={s.skel} style={{ width: 96 }} />
+          <span className={s.skel} style={{ width: "62%" }} />
+        </span>
+        <span className="grid justify-items-end gap-2">
+          <span className={s.skel} style={{ width: 72 }} />
+          <span className={s.skel} style={{ width: 44 }} />
+        </span>
+        <span className="sr-only">Loading markets…</span>
+      </div>
+    );
+  }
+
   return (
-    <div ref={boxRef} className="relative">
+    <div ref={boxRef} className={s.pick}>
       <button
         type="button"
         onClick={() => setOpen((o) => !o)}
-        className="group flex h-[64px] w-full items-center gap-3.5 border border-hair-2 px-4 text-left transition-colors hover:border-bone-4 hover:bg-ink-2"
+        className={s.pickBtn}
         aria-haspopup="listbox"
         aria-expanded={open}
       >
-        {current ? <MarketLogo m={current} size={30} /> : <span className="h-[30px] w-[30px] rounded-full bg-ink-4" />}
-        <span className="min-w-0 flex-1">
-          <span className="block font-mono text-[15px] tracking-[0.02em] text-bone">
+        {current ? <LogoSquare m={current} lg /> : <span className={s.skel} data-w="sq" />}
+        <span className="min-w-0">
+          <span className={s.sym}>
             {current?.symbol ?? value}
-            <span className="text-bone-4">-PERP</span>
+            <span className={s.perp}>-PERP</span>
           </span>
-          <span className="block truncate text-[12.5px] text-bone-3">
-            {current ? `${current.name} · up to ${current.maxLeverage}×` : "Loading markets…"}
-            {current && !current.open && <span className="text-short"> · market closed</span>}
-          </span>
-        </span>
-        <span className="text-right">
-          <span className="block font-mono text-[15px] text-bone tnum">{fmtPrice(current?.markPrice)}</span>
-          <span
-            className={`block font-mono text-[11px] tnum ${
-              current?.change24hPct == null ? "text-bone-4" : current.change24hPct >= 0 ? "text-long" : "text-short"
-            }`}
-          >
-            {fmtPct(current?.change24hPct)} 24h
+          <span className={s.name}>
+            {current ? (
+              <>
+                {current.name} · up to <DotoNum value={current.maxLeverage} frac={0} size={12.5} burn={false} tone="ink-3" />×
+              </>
+            ) : (
+              "Loading markets…"
+            )}
+            {current && !current.open && <span className={s.closedWord}> · market closed</span>}
           </span>
         </span>
-        <span className="label ml-2 transition-transform group-aria-expanded:rotate-180">▾</span>
+        <span className={s.px}>
+          <DotoNum
+            value={current?.markPrice ?? null}
+            frac={current?.markPrice != null ? priceDecimals(current.markPrice) : 2}
+            group
+            size={20}
+            burn={false}
+            label={fmtPrice(current?.markPrice)}
+          />
+          <span className={s.pxSub}>
+            <PctTone v={current?.change24hPct} size={11} /> 24h
+          </span>
+        </span>
+        <Glyph name="chevron-d" size={16} className={s.chev} />
       </button>
 
       {open && (
-        <div className="absolute left-0 right-0 top-[calc(100%+6px)] z-30 border border-hair-2 bg-ink-2 shadow-2xl shadow-black/70">
-          <div className="border-b border-hair p-2">
-            <input
-              ref={inputRef}
-              value={q}
-              onChange={(e) => {
-                setQ(e.target.value);
-                setCursor(0);
-              }}
-              onKeyDown={(e) => {
-                if (e.key === "ArrowDown") {
-                  e.preventDefault();
-                  setCursor((c) => Math.min(c + 1, list.length - 1));
-                } else if (e.key === "ArrowUp") {
-                  e.preventDefault();
-                  setCursor((c) => Math.max(c - 1, 0));
-                } else if (e.key === "Enter" && list[cursor]) {
-                  e.preventDefault();
-                  choose(list[cursor].symbol);
-                } else if (e.key === "Escape") {
-                  setOpen(false);
-                }
-              }}
-              placeholder={`Search ${markets?.length ?? ""} Phoenix markets`}
-              className="field h-10 border-transparent bg-ink-3 text-[13px] focus:border-hair-2"
-              aria-label="Search markets"
-            />
-            <div className="mt-2 flex flex-wrap gap-1.5">
+        <div className={s.drawer}>
+          <div className={s.drawerHead}>
+            <div className={s.search}>
+              <Glyph name="search" size={15} className={s.searchIco} />
+              <input
+                ref={inputRef}
+                value={q}
+                onChange={(e) => {
+                  setQ(e.target.value);
+                  setCursor(0);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "ArrowDown") {
+                    e.preventDefault();
+                    setCursor((c) => Math.min(c + 1, list.length - 1));
+                  } else if (e.key === "ArrowUp") {
+                    e.preventDefault();
+                    setCursor((c) => Math.max(c - 1, 0));
+                  } else if (e.key === "Enter" && list[cursor]) {
+                    e.preventDefault();
+                    choose(list[cursor].symbol);
+                  } else if (e.key === "Escape") {
+                    setOpen(false);
+                  }
+                }}
+                placeholder={`Search ${markets?.length ?? ""} Phoenix markets`}
+                className="field"
+                aria-label="Search markets"
+              />
+            </div>
+            <div className={s.classes}>
               {CLASSES.map((c) => (
                 <button
                   key={c.key}
                   type="button"
-                  className="chip h-6 px-2 text-[9.5px]"
+                  className="chip"
                   aria-pressed={cls === c.key}
                   onClick={() => {
                     setCls(c.key);
@@ -175,31 +235,36 @@ export function MarketPicker({
               ))}
             </div>
           </div>
-          <ul ref={listRef} role="listbox" className="scroll-thin max-h-[340px] overflow-y-auto py-1">
-            {list.length === 0 && <li className="px-4 py-6 text-[13px] text-bone-3">No market matches “{q}”.</li>}
+          <ul ref={listRef} role="listbox" className={`scroll-thin ${s.list}`}>
+            {list.length === 0 && <li className={s.none}>No market matches “{q}”.</li>}
             {list.map((m, i) => (
               <li key={m.symbol} data-i={i} role="option" aria-selected={m.symbol === current?.symbol}>
                 <button
                   type="button"
                   onMouseEnter={() => setCursor(i)}
                   onClick={() => choose(m.symbol)}
-                  className={`flex w-full items-center gap-3 px-3 py-2.5 text-left ${
-                    i === cursor ? "bg-ink-4" : ""
-                  } ${m.open ? "" : "opacity-55"}`}
+                  className={s.opt}
+                  data-cursor={i === cursor ? "1" : undefined}
+                  data-closed={m.open ? undefined : "1"}
                 >
-                  <MarketLogo m={m} size={22} />
-                  <span className="w-20 shrink-0 font-mono text-[12.5px] text-bone">{m.symbol}</span>
-                  <span className="min-w-0 flex-1 truncate text-[13px] text-bone-3">
+                  <LogoSquare m={m} />
+                  <span className={s.optSym}>{m.symbol}</span>
+                  <span className={s.optName}>
                     {m.name}
                     {!m.open && " · closed"}
                   </span>
-                  <span className="font-mono text-[12px] text-bone-2 tnum">{fmtPrice(m.markPrice)}</span>
-                  <span
-                    className={`w-16 text-right font-mono text-[11px] tnum ${
-                      m.change24hPct == null ? "text-bone-4" : m.change24hPct >= 0 ? "text-long" : "text-short"
-                    }`}
-                  >
-                    {fmtPct(m.change24hPct, 1)}
+                  <span className={s.optPx}>
+                    <DotoNum
+                      value={m.markPrice ?? null}
+                      frac={m.markPrice != null ? priceDecimals(m.markPrice) : 2}
+                      group
+                      size={12}
+                      burn={false}
+                      label={fmtPrice(m.markPrice)}
+                    />
+                  </span>
+                  <span className={s.optPct}>
+                    <PctTone v={m.change24hPct} size={11} />
                   </span>
                 </button>
               </li>

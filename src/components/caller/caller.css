@@ -1,0 +1,363 @@
+/*
+ * caller.css — the caller's statement in paper (DESIGN §8.2 `caller/*`, §8.4).
+ * Owner app5 (lane app45). Tokens only; every class is prefixed `ru-`.
+ */
+
+.ru-inherit [data-doto] {
+  color: inherit;
+}
+
+/* ── the statement folder (right column) ─────────────────────────────── */
+
+.ru-folder {
+  position: relative;
+  margin-top: 30px;
+  background: var(--r-paper-hi);
+  border-radius: 0 2px 2px 2px;
+  box-shadow:
+    inset 0 0 0 1px var(--r-hair),
+    var(--r-sh-2);
+}
+.ru-tab {
+  /* the folder's tab, cut on a 50deg chamfer like the ticket stub */
+  position: absolute;
+  left: 0;
+  bottom: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 30px;
+  padding: 0 22px 0 16px;
+  background: var(--r-paper-hi);
+  box-shadow: inset 1px 1px 0 var(--r-hair), inset -1px 0 0 var(--r-hair);
+  clip-path: polygon(0 0, calc(100% - 14px) 0, 100% 100%, 0 100%);
+  font-family: var(--r-ff-mono), ui-monospace, monospace;
+  font-variation-settings: "wdth" 100;
+  font-size: 11px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--r-ink-2);
+  white-space: nowrap;
+}
+.ru-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 18px 22px;
+  padding: 22px 24px 20px;
+}
+.ru-who {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  min-width: 0;
+}
+.ru-addr {
+  margin: 0;
+  font-family: var(--r-ff-mono), ui-monospace, monospace;
+  font-variation-settings: "wdth" 100;
+  font-weight: 500;
+  font-size: 22px;
+  line-height: 28px;
+  letter-spacing: 0;
+  color: var(--r-ink);
+  white-space: nowrap;
+}
+.ru-meta {
+  margin-top: 6px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+}
+.ru-metaBtn {
+  padding: 0;
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+.ru-metaBtn:hover {
+  color: var(--r-ink);
+}
+.ru-demo {
+  display: inline-block;
+  padding: 3px 6px 2px;
+  box-shadow: inset 0 0 0 1.5px var(--r-violet);
+  font-family: var(--r-ff-stencil), Impact, sans-serif;
+  font-weight: 800;
+  font-size: 13px;
+  line-height: 1;
+  letter-spacing: 0.08em;
+  color: var(--r-violet);
+}
+.ru-slot {
+  /* the BUILDER stamp slot */
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  margin-left: auto;
+}
+.ru-builderStamp {
+  --r-stamp-rot: -5deg !important;
+}
+
+.ru-rule {
+  height: 4px;
+  margin: 0 24px;
+  background:
+    repeating-linear-gradient(90deg, var(--r-rule) 0 1px, transparent 1px 4px) left top / 100% 1px no-repeat,
+    repeating-linear-gradient(90deg, var(--r-rule) 0 1px, transparent 1px 4px) left bottom / 100% 1px no-repeat;
+}
+
+/* verify from chain */
+.ru-verify {
+  display: grid;
+  gap: 12px;
+  padding: 18px 24px;
+}
+.ru-verifyRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 18px;
+}
+.ru-printed {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  font-family: var(--r-ff-mono), ui-monospace, monospace;
+  font-variation-settings: "wdth" 100;
+  font-size: 12px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--r-ink-2);
+}
+.ru-printed {
+  column-gap: 20px;
+}
+.ru-printed > span {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 7px;
+  white-space: nowrap;
+}
+.ru-printed b {
+  font-weight: 500;
+  color: var(--r-ink);
+}
+.ru-verifyStamp {
+  --r-stamp-rot: -4deg !important;
+}
+.ru-scan {
+  margin: 0;
+  max-width: 72ch;
+  font-family: var(--r-ff-mono), ui-monospace, monospace;
+  font-variation-settings: "wdth" 100;
+  font-size: 11px;
+  line-height: 17px;
+  color: var(--r-ink-3);
+}
+.ru-err {
+  margin: 0;
+  font-family: var(--r-ff-mono), ui-monospace, monospace;
+  font-size: 12px;
+  color: var(--r-violet-deep);
+}
+
+/* the six stats: 3 × 2 on desktop, 2 columns at 36 px below 1240 px */
+.ru-stats {
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  column-gap: 32px;
+  row-gap: 20px;
+  padding: 20px 24px 24px;
+}
+@media (max-width: 1239px) {
+  .ru-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  /* DotoNum 44 -> 36 (both in the 820 weight band) */
+  .ru-statVal {
+    font-size: 36px;
+  }
+  .ru-statVal [data-doto="1"] {
+    --r-fs: 36px !important;
+  }
+}
+.ru-stat {
+  min-width: 0;
+  padding-top: 12px;
+  background: repeating-linear-gradient(90deg, var(--r-rule) 0 1px, transparent 1px 4px) left top / 100% 1px no-repeat;
+}
+.ru-stat dt {
+  margin-bottom: 10px;
+}
+.ru-statVal {
+  margin: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 0.08em;
+  font-size: 44px;
+  line-height: 1;
+  white-space: nowrap;
+}
+.ru-affix {
+  font-family: var(--r-ff-mono), ui-monospace, monospace;
+  font-variation-settings: "wdth" 100;
+  font-weight: 500;
+  font-size: 0.52em;
+  line-height: 1;
+  color: var(--r-ink-2);
+}
+.ru-statSub {
+  margin: 8px 0 0;
+  font-family: var(--r-ff-mono), ui-monospace, monospace;
+  font-variation-settings: "wdth" 100;
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--r-ink-3);
+}
+
+/* ── the returns barcode ─────────────────────────────────────────────── */
+
+.ru-bars {
+  position: relative;
+  width: 100%;
+  user-select: none;
+}
+.ru-axis {
+  position: absolute;
+  transform: translate(-100%, -50%);
+  padding-right: 8px;
+  pointer-events: none;
+  font-family: var(--r-ff-mono), ui-monospace, monospace;
+  font-size: 11px;
+  color: var(--r-ink-3);
+}
+.ru-barsFoot {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 6px;
+  font-family: var(--r-ff-mono), ui-monospace, monospace;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  color: var(--r-ink-3);
+}
+.ru-slip {
+  position: absolute;
+  top: 6px;
+  z-index: 10;
+  width: 176px;
+  padding: 10px 12px 9px;
+  pointer-events: none;
+  background: var(--r-paper-hi);
+  box-shadow:
+    inset 0 0 0 1px var(--r-hair-2),
+    var(--r-sh-2);
+  border-radius: 2px;
+  font-family: var(--r-ff-mono), ui-monospace, monospace;
+  font-size: 11px;
+  color: var(--r-ink-2);
+}
+.ru-barsEmpty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 120px;
+  padding: 16px;
+  box-shadow: inset 0 0 0 1px var(--r-hair-2);
+  background: repeating-linear-gradient(90deg, var(--r-dot) 0 1px, transparent 1px 6px) left center / 100% 1px no-repeat;
+}
+.ru-barsEmpty p {
+  margin: 0;
+  padding: 2px 10px;
+  background: var(--r-paper);
+  font-size: 13.5px;
+  color: var(--r-ink-2);
+}
+
+/* ── the thermal statement (left column) ─────────────────────────────── */
+
+.ru-demoOver {
+  rotate: -28deg;
+  padding: 0 12px;
+  border: 3px solid currentColor;
+  font-family: var(--r-ff-stencil), Impact, sans-serif;
+  font-weight: 800;
+  font-size: 64px;
+  line-height: 1;
+  letter-spacing: 0.08em;
+  /* ERRATA: the DEMO overprint is violet at ~30 %, never red */
+  color: color-mix(in srgb, var(--r-violet) 30%, transparent);
+  user-select: none;
+}
+.ru-stHead {
+  font-size: 11px;
+  letter-spacing: 0.1em;
+}
+.ru-cols {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) 16px 70px 38px;
+  column-gap: 8px;
+  align-items: baseline;
+}
+.ru-line {
+  padding-block: 2px;
+  color: var(--r-print-ink);
+}
+.ru-line:hover {
+  background: var(--r-paper-lo);
+}
+
+/* ── EarnCard: a ticket with a perforated stub ───────────────────────── */
+
+.ru-earn {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  max-width: 460px;
+  background: var(--r-paper-hi);
+  box-shadow:
+    inset 0 0 0 1px var(--r-hair-2),
+    var(--r-sh-1);
+  border-radius: 2px;
+}
+.ru-earnBody {
+  padding: 14px 16px;
+}
+.ru-earnStub {
+  display: grid;
+  place-items: center;
+  padding: 14px 16px;
+  background: repeating-linear-gradient(180deg, var(--r-rule) 0 3px, transparent 3px 6px) left top / 1px 100% no-repeat;
+}
+@media (max-width: 559px) {
+  .ru-earn {
+    grid-template-columns: 1fr;
+  }
+  .ru-earnStub {
+    place-items: start;
+    background: repeating-linear-gradient(90deg, var(--r-rule) 0 3px, transparent 3px 6px) left top / 100% 1px no-repeat;
+  }
+}
+.ru-earnTitle {
+  margin: 0;
+  font-weight: 600;
+  font-size: 15px;
+  line-height: 20px;
+  color: var(--r-ink);
+}
+.ru-earnText {
+  margin: 6px 0 0;
+  font-size: 13px;
+  line-height: 19px;
+  color: var(--r-ink-2);
+}
+.ru-earnSmall {
+  margin: 6px 0 0;
+  font-size: 12px;
+  line-height: 17px;
+  color: var(--r-ink-3);
+}

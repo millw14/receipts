@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { Suspense } from "react";
+import { CallLoading } from "@/components/call/CallLoading";
 import { CallScreen } from "@/components/call/CallScreen";
 
 export async function generateMetadata({ params }: PageProps<"/c/[id]">): Promise<Metadata> {
@@ -19,7 +20,7 @@ async function Screen({ params }: { params: PageProps<"/c/[id]">["params"] }) {
 
 export default function CallPage({ params }: PageProps<"/c/[id]">) {
   return (
-    <Suspense fallback={<div className="shell h-[80vh]" />}>
+    <Suspense fallback={<CallLoading />}>
       <Screen params={params} />
     </Suspense>
   );

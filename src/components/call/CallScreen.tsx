@@ -3,31 +3,31 @@
 import { motion } from "motion/react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { fromCall } from "@/components/receipt/model";
 import { Printer } from "@/components/receipt/Printer";
 import { Receipt } from "@/components/receipt/Receipt";
+import { ErrorVoid } from "@/components/ui/ErrorVoid";
 import { Glyph } from "@/components/ui/Glyph";
 import { SectionHead } from "@/components/ui/SectionHead";
+import { DotoNum } from "@/design/DotoNum";
+import { Hand } from "@/design/Hand";
+import { PaperLink } from "@/design/PaperLink";
+import { StampMark } from "@/design/StampMark";
 import { fetchCall, fetchMarkets, type CallDetail } from "@/lib/client/api";
-import {
-  fmtDuration,
-  fmtHorizon,
-  fmtInt,
-  fmtPct,
-  fmtPrice,
-  fmtUsd,
-  marketLabel,
-  shortAddr,
-  signClass,
-  timeAgo,
-} from "@/lib/client/format";
+import { fmtHorizon, fmtPct, fmtPrice, fmtUsd, shortAddr, timeAgo } from "@/lib/client/format";
 import { siteOrigin, xIntent } from "@/lib/client/links";
 import { useApi, useNow } from "@/lib/client/useApi";
 import type { CallView } from "@/lib/types";
 import { CallChart, CallChartTable } from "./CallChart";
+import { CallLoading } from "./CallLoading";
+import { Duration, NumText, Price, dotoEm, durationEm } from "./NumText";
 import { TakePanel } from "./TakePanel";
 import { VerifyPanel } from "./VerifyPanel";
+import { s } from "./styles";
+
+/** Receipt ids this tab has already printed: the Printer feeds once per id, on first view (§8.2). */
+const printedIds = new Set<string>();
 
 function statusWord(c: CallView, left: number | null) {
   switch (c.status) {
@@ -56,39 +56,151 @@ function shareText(c: CallView) {
   return `${side} $${c.market} at ${fmtPrice(c.entry)}${levels ? `, ${levels}` : ""}, ${fmtHorizon(c.horizonSecs)}. On the record:`;
 }
 
-function ShareRow({ call }: { call: CallView }) {
+function ShareRow({ call, className = "" }: { call: CallView; className?: string }) {
   const [copied, setCopied] = useState(false);
   const url = `${siteOrigin()}/c/${call.id}`;
   return (
-    <div className="flex flex-wrap gap-2">
-      <button
-        className="btn btn-sm"
-        onClick={async () => {
+    <div className={`${s.share} ${className}`}>
+      <PaperLink
+        href={`/c/${call.id}`}
+        onClick={async (e) => {
+          e.preventDefault();
           await navigator.clipboard.writeText(url);
           setCopied(true);
           setTimeout(() => setCopied(false), 1400);
         }}
       >
         {copied ? "Link copied ✓" : "Copy link"}
-      </button>
-      <a className="btn btn-sm" href={xIntent(shareText(call), url)} target="_blank" rel="noreferrer">
-        Post on X ↗
-      </a>
-      <a className="btn btn-sm" href={`/c/${call.id}/opengraph-image`} target="_blank" rel="noreferrer">
-        Receipt image ↗
-      </a>
+      </PaperLink>
+      <PaperLink href={xIntent(shareText(call), url)} external>
+        Post on X
+      </PaperLink>
+      <PaperLink href={`/c/${call.id}/opengraph-image`} external>
+        Receipt image
+      </PaperLink>
     </div>
   );
 }
 
-function Stat({ k, v, sub, big = false, tone = "" }: { k: string; v: string; sub?: string; big?: boolean; tone?: string }) {
+/** "3h ago" with its numeral through DotoNum (sizes < 18 print in Martian). */
+function Ago({ iso, now }: { iso: string | null; now: number | null }) {
+  if (now == null) return null;
+  return <NumText text={timeAgo(iso, now)} size={11} />;
+}
+
+/** Observe an element's content width (0 until measured). */
+function useWidth() {
+  const [el, setEl] = useState<HTMLElement | null>(null);
+  const [w, setW] = useState(0);
+  useEffect(() => {
+    if (!el) return;
+    const ro = new ResizeObserver(([e]) => setW(e.contentRect.width));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [el]);
+  return [setEl, w] as const;
+}
+
+/**
+ * The numbers row: ENTRY · NOW/EXIT · PnL · TIME LEFT (§8.2), `DotoNum` at 56 px
+ * in stamp ink. One size for the whole row, stepped down only as far as the
+ * longest figure needs to fit its cell (BTC prints nine glyphs, SOL six), and
+ * the row folds to 2 × 2 when four across would cost it more than a quarter.
+ */
+function Figures({
+  call,
+  settled,
+  word,
+  left,
+  now,
+}: {
+  call: CallView;
+  settled: boolean;
+  word: string;
+  left: number | null;
+  now: number | null;
+}) {
+  const [ref, w] = useWidth();
+  const cur = settled ? call.exitPrice : call.markPrice;
+  const ret = call.returnPct;
+  const retTone = ret == null || ret === 0 ? "ink" : ret > 0 ? "long" : "short";
+  const ems = [
+    dotoEm(fmtPrice(call.entry)),
+    dotoEm(fmtPrice(cur)),
+    ret == null ? 2.4 : dotoEm(`+${Math.abs(ret).toFixed(2)}`, 1),
+    !settled && left != null && left > 0 ? durationEm(left) : 2.4,
+  ];
+  const em = Math.max(2.4, ...ems);
+  const PAD = 32;
+  const fit = (cols: number) => (w / cols - PAD) / em;
+  const cols = w === 0 || fit(4) >= 44 ? 4 : 2;
+  const size = w === 0 ? 56 : Math.max(18, Math.min(56, Math.floor(fit(cols))));
+  const stampTone = call.status === "target" ? "long" : call.status === "stopped" ? "short" : "void";
+
   return (
-    <div className="border-l border-hair pl-4 first:border-l-0 first:pl-0">
-      <p className="label">{k}</p>
-      <p className={`mt-2 font-light leading-none tracking-[-0.03em] ${big ? "text-[38px]" : "text-[26px]"} ${tone || "text-bone"}`}>
-        {v}
-      </p>
-      {sub && <p className="mt-1.5 font-mono text-[11px] text-bone-4">{sub}</p>}
+    <div ref={ref} style={{ visibility: w ? undefined : "hidden" }}>
+      <dl className={s.figs} data-cols={cols} style={{ ["--cols" as string]: cols }}>
+        <div className={s.fig}>
+          <dt className="label">Entry · mark</dt>
+          <dd className={s.figVal}>
+            <Price v={call.entry} size={size} />
+          </dd>
+          <dd className={s.figSub}>
+            {call.entrySlot ? <NumText text={`slot ${call.entrySlot.toLocaleString("en-US")}`} size={11} /> : "Phoenix mark"}
+          </dd>
+        </div>
+        <div className={s.fig}>
+          <dt className="label">{settled ? "Exit" : "Mark now"}</dt>
+          <dd className={s.figVal}>
+            <Price v={cur} size={size} />
+          </dd>
+          <dd className={s.figSub}>
+            {settled ? (
+              "final"
+            ) : (
+              <>
+                <span className="live-dot" aria-hidden="true" />
+                Phoenix mark, live
+              </>
+            )}
+          </dd>
+        </div>
+        <div className={s.fig}>
+          <dt className="label">Return</dt>
+          <dd className={s.figVal}>
+            <DotoNum value={ret ?? null} frac={2} sign="always" unit="%" size={size} tone={retTone} />
+          </dd>
+          <dd className={s.figSub}>unlevered</dd>
+        </div>
+        <div className={s.fig}>
+          <dt className="label">{settled ? "Status" : "Time left"}</dt>
+          <dd className={s.figVal}>
+            {settled ? (
+              <StampMark label={word} tone={stampTone} size="sm" seed={call.id} className={s.cellStamp} />
+            ) : left == null ? (
+              <DotoNum value={null} absentWhole={2} size={size} />
+            ) : left > 0 ? (
+              <Duration ms={left} size={size} />
+            ) : (
+              <span className={`${s.figWord} text-r-violet`} style={{ fontSize: Math.round(size * 0.6) }}>
+                {word}
+              </span>
+            )}
+          </dd>
+          <dd className={s.figSub}>
+            {settled ? (
+              <>
+                settled&nbsp;
+                <Ago iso={call.exitAt} now={now} />
+              </>
+            ) : left != null && left > 0 ? (
+              <NumText text={`${word} · ${fmtHorizon(call.horizonSecs)} horizon`} size={11} />
+            ) : (
+              "awaiting final candle"
+            )}
+          </dd>
+        </div>
+      </dl>
     </div>
   );
 }
@@ -99,51 +211,50 @@ export function CallScreen({ id }: { id: string }) {
   const detail = useApi<CallDetail>(`call:${id}`, () => fetchCall(id), { refreshMs: 15_000, maxAgeMs: 2_000 });
   const markets = useApi("markets", fetchMarkets, { refreshMs: 30_000 });
   const now = useNow(1000);
+  const [firstView] = useState(() => !printedIds.has(id));
+  const loaded = !!detail.data;
+  useEffect(() => {
+    if (loaded) printedIds.add(id);
+  }, [id, loaded]);
 
   if (detail.error && !detail.data) {
     const notFound = /not.?found|404/i.test(detail.error.message);
     return (
-      <div className="shell py-24">
-        <p className="label">
-          <span className="label-idx">{"{?}"}</span>&nbsp;&nbsp;Receipt {id}
-        </p>
-        <h1 className="mt-5 text-[48px] font-light tracking-[-0.04em] text-bone">
-          {notFound ? "No receipt with that number." : "Couldn’t load this receipt."}
-        </h1>
-        <p className="mt-3 text-bone-3">{notFound ? "Check the link, or browse the tape." : detail.error.message}</p>
-        <Link href="/" className="btn mt-8">
-          ← The tape
-        </Link>
+      <div className="shell py-16 lg:py-24">
+        <div className="mb-10 flex items-center justify-between gap-4">
+          <p className="label">
+            <span className="label-idx">{"{?}"}</span>&nbsp;&nbsp;Receipt {id}
+          </p>
+          <Link href="/app" className="label hover:text-bone">
+            ← The tape
+          </Link>
+        </div>
+        {notFound ? (
+          <ErrorVoid notFound message="No receipt with that number. Check the link, or browse the tape." />
+        ) : (
+          <ErrorVoid message={`Couldn’t load this receipt. ${detail.error.message}`} onRetry={detail.refresh} />
+        )}
       </div>
     );
   }
 
-  if (!detail.data) {
-    return (
-      <div className="shell grid grid-cols-1 gap-10 py-14 lg:grid-cols-12">
-        <div className="h-[760px] animate-pulse bg-ink-2 lg:col-span-5" />
-        <div className="space-y-4 lg:col-span-7">
-          <div className="h-16 w-2/3 animate-pulse bg-ink-2" />
-          <div className="h-[340px] animate-pulse bg-ink-2" />
-        </div>
-      </div>
-    );
-  }
+  if (!detail.data) return <CallLoading id={id} />;
 
   const { call, caller, takes, bars } = detail.data;
   const market = markets.data?.find((m) => m.symbol.toUpperCase() === call.market.toUpperCase());
   const left = now != null ? new Date(call.expiresAt).getTime() - now : null;
   const settled = call.status === "target" || call.status === "stopped" || call.status === "closed";
   const word = statusWord(call, left);
-  const dirTone = call.dir === "long" ? "text-long" : "text-short";
+  const print = fresh || firstView;
+  const long = call.dir === "long";
 
   return (
-    <div className="shell pb-10 pt-8 lg:pt-12">
+    <div className="shell pb-16 pt-8 lg:pt-12">
       <div className="mb-8 flex items-center justify-between gap-4">
         <p className="label">
           <span className="label-idx">{"{R}"}</span>&nbsp;&nbsp;Receipt {call.id}
         </p>
-        <Link href="/" className="label hover:text-bone">
+        <Link href="/app" className="label hover:text-bone">
           ← The tape
         </Link>
       </div>
@@ -153,93 +264,88 @@ export function CallScreen({ id }: { id: string }) {
           initial={{ opacity: 0, y: -8 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ delay: 2.6, duration: 0.5 }}
-          className="mb-10 flex flex-col gap-4 border border-hi/40 bg-hi/[0.06] p-5 sm:flex-row sm:items-center sm:justify-between"
+          className={`${s.sheet} mb-10 flex flex-col gap-4 p-5 sm:flex-row sm:items-center sm:justify-between`}
+          style={{ boxShadow: "inset 3px 0 0 var(--r-violet), inset 0 0 0 1px var(--r-hair), var(--r-sh-2)" }}
         >
           <div>
-            <p className="text-[20px] font-light tracking-[-0.02em] text-bone">Stamped. Your call is on the record.</p>
-            <p className="mt-1 text-[13.5px] text-bone-3">Share the link: anyone can verify it and copy it on Phoenix.</p>
+            <p className="text-[20px] font-semibold leading-[26px] text-r-ink">Stamped. Your call is on the record.</p>
+            <p className="mt-1 text-[14px] leading-[20px] text-r-ink-2">
+              Share the link: anyone can verify it and copy it on Phoenix.
+            </p>
           </div>
           <ShareRow call={call} />
         </motion.div>
       )}
 
       <div className="grid grid-cols-1 gap-12 lg:grid-cols-12 lg:gap-10">
-        {/* the receipt */}
-        <div className="lg:col-span-5">
+        {/* the receipt, fed from the printer slot */}
+        <div className="min-w-0 lg:col-span-5">
           <div className="lg:sticky lg:top-[84px]">
-            {fresh ? (
-              <Printer printKey={call.id} duration={2.1}>
-                <Receipt data={fromCall(call)} stampDelay={2.35} />
-              </Printer>
-            ) : (
-              <div className="flex justify-center px-4 pb-12">
-                <div className="paper-shadow">
-                  <Receipt data={fromCall(call)} />
-                </div>
-              </div>
-            )}
+            <Printer printKey={call.id} duration={print ? 2.2 : 0.001} delay={print ? 0.25 : 0}>
+              <Receipt data={fromCall(call)} stampDelay={print ? 2.45 : null} />
+            </Printer>
+            {!fresh && <ShareRow call={call} className="-mt-6 justify-center" />}
           </div>
         </div>
 
         {/* the story */}
         <div className="min-w-0 space-y-14 lg:col-span-7">
-          <header>
-            <h1 className="text-[clamp(48px,6.2vw,96px)] font-light leading-[0.88] tracking-[-0.05em] text-bone">
-              <span className={dirTone}>{call.dir === "long" ? "Long" : "Short"}</span> {call.market}
-              <span className="text-bone-4">-PERP</span>
-            </h1>
-            <div className="mt-6 flex flex-wrap items-center gap-x-5 gap-y-3">
-              <Link href={`/u/${call.caller}`} className="group flex items-center gap-2.5">
-                <Glyph seed={call.caller} size={30} />
-                <span>
-                  <span className="block font-mono text-[13px] text-bone group-hover:text-hi">{shortAddr(call.caller, 5)}</span>
-                  <span className="block text-[12px] text-bone-4">
-                    {caller
-                      ? `${fmtInt(caller.calls)} calls · ${caller.winRate != null ? `${Math.round(caller.winRate * 100)}% win rate` : "no settled calls yet"}`
-                      : "caller"}
-                  </span>
-                </span>
-              </Link>
-              <span className="h-8 w-px bg-hair" />
-              <span className="label">Called {now ? timeAgo(call.createdAt, now) : ""}</span>
-              <span className="label">{fmtHorizon(call.horizonSecs)} horizon</span>
-              {!fresh && (
-                <span className="ml-auto">
-                  <ShareRow call={call} />
-                </span>
-              )}
+          <header className="space-y-6">
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
+              <StampMark label={long ? "Long" : "Short"} tone={long ? "long" : "short"} size="sm" seed={call.id} className={s.sideTag} />
+              <span className="label">
+                Called <Ago iso={call.createdAt} now={now} />
+              </span>
+              <span className="label">
+                <NumText text={`${fmtHorizon(call.horizonSecs)} horizon`} size={11} />
+              </span>
             </div>
+            <h1 className={s.market}>
+              <span className="sr-only">{long ? "Long" : "Short"} </span>
+              {call.market}
+              <span className={s.perp}>-PERP</span>
+            </h1>
+            <Link href={`/u/${call.caller}`} className="group inline-flex items-center gap-3">
+              <Glyph seed={call.caller} size={30} />
+              <span>
+                <span className="block font-mono text-[13px] text-r-ink group-hover:text-r-violet">{shortAddr(call.caller, 5)}</span>
+                <span className="block text-[12px] leading-[16px] text-r-ink-3">
+                  {caller ? (
+                    <NumText
+                      text={`${caller.calls.toLocaleString("en-US")} calls · ${
+                        caller.winRate != null ? `${Math.round(caller.winRate * 100)}% win rate` : "no settled calls yet"
+                      }`}
+                      size={12}
+                    />
+                  ) : (
+                    "caller"
+                  )}
+                </span>
+              </span>
+            </Link>
             {call.note && (
-              <blockquote className="mt-8 max-w-[60ch] border-l-2 border-bone-4 pl-5 text-[19px] font-light leading-relaxed tracking-[-0.01em] text-bone-2">
-                “{call.note}”
-              </blockquote>
+              <figure className={s.note}>
+                <figcaption className="label">Note</figcaption>
+                <blockquote className={s.noteText}>“{call.note}”</blockquote>
+              </figure>
             )}
           </header>
 
-          <section>
-            <div className="grid grid-cols-2 gap-y-6 border-y border-hair py-6 sm:grid-cols-4">
-              <Stat
-                k="Status"
-                v={word}
-                sub={
-                  settled
-                    ? `settled ${call.exitAt ? timeAgo(call.exitAt, now ?? Date.now()) : ""}`
-                    : left != null && left > 0
-                      ? `${fmtDuration(left)} left`
-                      : "awaiting final candle"
-                }
-                tone={call.status === "target" ? "text-long" : call.status === "stopped" ? "text-short" : ""}
-              />
-              <Stat k="Entry · mark" v={fmtPrice(call.entry)} sub={call.entrySlot ? `slot ${fmtInt(call.entrySlot)}` : undefined} />
-              <Stat
-                k={settled ? "Exit" : "Mark now"}
-                v={fmtPrice(settled ? call.exitPrice : call.markPrice)}
-                sub={settled ? "final" : "Phoenix mark, live"}
-              />
-              <Stat k="Return" v={fmtPct(call.returnPct)} sub="unlevered" tone={signClass(call.returnPct)} />
-            </div>
-            <div className="mt-6">
-              <CallChart call={call} bars={bars} now={now} />
+          <section className="space-y-8">
+            <Figures call={call} settled={settled} word={word} left={left} now={now} />
+            <div className={s.sheet}>
+              <div className={s.sheetHead}>
+                <span className="label">Phoenix mark · one-minute candles</span>
+                {!settled && (
+                  <span className="label flex items-center gap-2 text-r-violet">
+                    <span className="live-dot" aria-hidden="true" />
+                    {word}
+                  </span>
+                )}
+              </div>
+              <div className={s.sheetBody}>
+                <CallChart call={call} bars={bars} now={now} />
+              </div>
               <CallChartTable call={call} bars={bars} />
             </div>
           </section>
@@ -253,26 +359,35 @@ export function CallScreen({ id }: { id: string }) {
               idx="T"
               title="Copied by"
               right={
-                <span>
-                  {fmtInt(call.takes)} traders · {fmtUsd(call.takersVolumeUsd, true)}
-                </span>
+                <NumText
+                  text={`${call.takes.toLocaleString("en-US")} ${call.takes === 1 ? "trader" : "traders"} · ${fmtUsd(call.takersVolumeUsd, true)}`}
+                  size={11}
+                />
               }
             />
             {takes.length === 0 ? (
-              <p className="py-6 text-[14px] text-bone-3">
-                {settled ? "Nobody copied this one." : "No copies yet. The first one shows up here."}
+              <p className="py-6 text-[20px]">
+                <Hand voice="auditor">{settled ? "Nobody copied this one." : "No copies yet. The first one shows up here."}</Hand>
               </p>
             ) : (
-              <ul className="divide-y divide-hair">
+              <ul>
                 {takes.slice(0, 20).map((t) => (
-                  <li key={t.sig} className="flex items-center gap-3 py-3">
+                  <li key={t.sig} className={s.takeRow}>
                     <Glyph seed={t.taker} size={22} />
-                    <Link href={`/u/${t.taker}`} className="font-mono text-[12px] text-bone-2 hover:text-bone">
+                    <Link href={`/u/${t.taker}`} className="font-mono text-[12px] text-r-ink-2 hover:text-r-violet">
                       {shortAddr(t.taker)}
                     </Link>
-                    <span className="ml-auto font-mono text-[12px] text-bone tnum">{fmtUsd(t.notionalUsd)}</span>
-                    <span className="w-16 text-right font-mono text-[11px] text-bone-4 tnum">{t.leverage}×</span>
-                    <span className="label w-20 text-right">{now ? timeAgo(t.createdAt, now) : ""}</span>
+                    <span className="r-lead" aria-hidden="true" />
+                    <span className="flex items-baseline gap-1 text-r-ink-3">
+                      <span className="font-mono text-[13px]">$</span>
+                      <DotoNum value={t.notionalUsd} frac={2} group size={18} />
+                    </span>
+                    <span className="w-14 text-right">
+                      <DotoNum value={t.leverage} frac={0} unit="×" size={18} tone="ink-2" />
+                    </span>
+                    <span className="label w-20 text-right">
+                      <Ago iso={t.createdAt} now={now} />
+                    </span>
                   </li>
                 ))}
               </ul>
@@ -280,7 +395,15 @@ export function CallScreen({ id }: { id: string }) {
           </section>
 
           <section>
-            <SectionHead idx="V" title="Don’t trust, verify" right={<span>4 checks</span>} />
+            <SectionHead
+              idx="V"
+              title="Don’t trust, verify"
+              right={
+                <span>
+                  <NumText text="4 checks" size={11} />
+                </span>
+              }
+            />
             <VerifyPanel call={call} bars={bars} />
           </section>
         </div>

@@ -1,17 +1,24 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { DotoNum } from "@/design/DotoNum";
 import { fmtPct, marketLabel } from "@/lib/client/format";
 import type { CallView } from "@/lib/types";
+import { s } from "./styles";
 
-// One column per settled call, oldest → newest, growing up (win) or down
-// (loss) from a zero baseline. Polarity is carried by position as well as
-// colour, so colour is never the only channel.
+// The record as a barcode strip (DESIGN §8.2 `caller/ReturnsChart`): one 3 px bar
+// per settled call at a 6 px pitch, oldest → newest, wins up in --r-long and
+// losses down in --r-short from a 1.5 px --r-violet baseline. Polarity is carried
+// by position as well as ink, so colour is never the only channel. The rest of
+// the strip is unprinted: a dot at every pitch the record has not reached yet.
 
-const H = 200;
-const AXIS = 22;
+const H = 180;
+const PITCH = 6;
+const BAR = 3;
+const L = 52;
+const R = 8;
 
-export function ReturnsChart({ calls }: { calls: CallView[] }) {
+export function ReturnsChart({ calls, loading = false }: { calls: CallView[]; loading?: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
   const [w, setW] = useState(640);
   const [hover, setHover] = useState<number | null>(null);
@@ -27,67 +34,57 @@ export function ReturnsChart({ calls }: { calls: CallView[] }) {
     .filter((c) => c.returnPct != null && (c.status === "target" || c.status === "stopped" || c.status === "closed"))
     .sort((a, b) => (a.exitAt ?? a.createdAt).localeCompare(b.exitAt ?? b.createdAt));
 
+  if (rows.length === 0 && loading) {
+    // still fetching: the bare unprinted strip, no claim about the record yet
+    return (
+      <div ref={ref} className={s.barsEmpty} role="status" aria-busy="true">
+        <span className="sr-only">Loading settled calls…</span>
+      </div>
+    );
+  }
   if (rows.length === 0) {
     return (
-      <div ref={ref} className="flex h-[120px] items-center justify-center border border-dashed border-hair-2">
-        <p className="text-[13.5px] text-bone-3">Settled calls will chart here, wins up and losses down.</p>
+      <div ref={ref} className={s.barsEmpty}>
+        <p>Settled calls will chart here, wins up and losses down.</p>
       </div>
     );
   }
 
   const maxAbs = Math.max(1, ...rows.map((c) => Math.abs(c.returnPct!)));
-  const L = 44;
-  const R = 8;
   const plotW = w - L - R;
-  const slot = plotW / rows.length;
-  const barW = Math.max(2, Math.min(24, slot - 2));
+  const capacity = Math.max(rows.length, Math.floor(plotW / PITCH));
+  // past capacity, the oldest calls scroll off the left of the strip
+  const shown = rows.slice(-capacity);
   const mid = H / 2;
-  const scale = (H / 2 - 10) / maxAbs;
+  const scale = (H / 2 - 8) / maxAbs;
   const tick = maxAbs >= 20 ? 10 : maxAbs >= 8 ? 5 : maxAbs >= 4 ? 2 : 1;
   const ticks: number[] = [];
-  for (let v = -Math.floor(maxAbs / tick) * tick; v <= maxAbs; v += tick) ticks.push(v);
-
-  const hv = hover != null ? rows[hover] : null;
+  for (let v = -Math.floor(maxAbs / tick) * tick; v <= maxAbs; v += tick) if (v !== 0) ticks.push(v);
+  const xAt = (i: number) => L + i * PITCH + (PITCH - BAR) / 2;
+  const hv = hover != null ? shown[hover] : null;
+  const lastX = xAt(shown.length - 1) + BAR;
 
   return (
-    <div ref={ref} className="relative">
-      <svg width={w} height={H + AXIS} role="img" aria-label={`Returns of ${rows.length} settled calls`}>
+    <div ref={ref} className={s.bars}>
+      <svg width={w} height={H} role="img" aria-label={`Returns of ${rows.length} settled calls`} className="block">
         {ticks.map((v) => (
-          <g key={v}>
-            <line
-              x1={L}
-              x2={w - R}
-              y1={mid - v * scale}
-              y2={mid - v * scale}
-              stroke={v === 0 ? "var(--color-bone-4)" : "var(--color-hair)"}
-            />
-            <text x={L - 8} y={mid - v * scale + 3.5} textAnchor="end" className="fill-bone-4 font-mono text-[10px] tnum">
-              {v > 0 ? "+" : ""}
-              {v}%
-            </text>
-          </g>
+          <line key={v} x1={L} x2={w - R} y1={mid - v * scale} y2={mid - v * scale} stroke="var(--r-dot)" strokeDasharray="1 4" />
         ))}
-        {rows.map((c, i) => {
+        {/* the unprinted rest of the strip */}
+        {Array.from({ length: Math.max(0, capacity - shown.length) }, (_, k) => (
+          <rect key={`u${k}`} x={xAt(shown.length + k)} y={mid - 1.5} width={3} height={3} fill="var(--r-dot)" />
+        ))}
+        {shown.map((c, i) => {
           const v = c.returnPct!;
-          const h = Math.max(1.5, Math.abs(v) * scale);
-          const x = L + i * slot + (slot - barW) / 2;
+          const h = Math.max(2, Math.abs(v) * scale);
           const up = v >= 0;
-          const r = Math.min(4, barW / 2, h);
-          // rounded data-end, square at the baseline
-          const d = up
-            ? `M${x} ${mid} V${mid - h + r} Q${x} ${mid - h} ${x + r} ${mid - h} H${x + barW - r} Q${x + barW} ${mid - h} ${x + barW} ${mid - h + r} V${mid} Z`
-            : `M${x} ${mid} V${mid + h - r} Q${x} ${mid + h} ${x + r} ${mid + h} H${x + barW - r} Q${x + barW} ${mid + h} ${x + barW} ${mid + h - r} V${mid} Z`;
           return (
-            <g key={c.id}>
-              <path
-                d={d}
-                fill={up ? "var(--color-long)" : "var(--color-short)"}
-                opacity={hover == null || hover === i ? 1 : 0.45}
-              />
+            <g key={c.id} opacity={hover == null || hover === i ? 1 : 0.4}>
+              <rect x={xAt(i)} y={up ? mid - h : mid} width={BAR} height={h} fill={up ? "var(--r-long)" : "var(--r-short)"} />
               <rect
-                x={L + i * slot}
+                x={L + i * PITCH}
                 y={0}
-                width={slot}
+                width={PITCH}
                 height={H}
                 fill="transparent"
                 onPointerEnter={() => setHover(i)}
@@ -101,20 +98,25 @@ export function ReturnsChart({ calls }: { calls: CallView[] }) {
             </g>
           );
         })}
-        <text x={L} y={H + 16} className="fill-bone-4 font-mono text-[10px]">
-          OLDEST
-        </text>
-        <text x={w - R} y={H + 16} textAnchor="end" className="fill-bone-4 font-mono text-[10px]">
-          NEWEST
-        </text>
+        <line x1={L} x2={L + shown.length * PITCH} y1={mid} y2={mid} stroke="var(--r-violet)" strokeWidth={1.5} />
+        <line x1={L} x2={L} y1={4} y2={H - 4} stroke="var(--r-ink)" strokeWidth={1} />
       </svg>
+      {ticks.map((v) => (
+        <span key={`t${v}`} className={s.axis} style={{ left: L, top: mid - v * scale }} aria-hidden="true">
+          <DotoNum value={v} frac={0} sign="always" unit="%" size={11} tone="ink-3" burn={false} />
+        </span>
+      ))}
+      <span className={s.axis} style={{ left: L, top: mid }} aria-hidden="true">
+        <DotoNum value={0} frac={0} unit="%" size={11} tone="violet" burn={false} />
+      </span>
+      <div className={s.barsFoot} style={{ paddingLeft: L, width: Math.min(w, Math.max(lastX + 60, L + 160)) }}>
+        <span>OLDEST</span>
+        <span>NEWEST</span>
+      </div>
       {hv && hover != null && (
-        <div
-          className="pointer-events-none absolute top-2 z-10 w-[170px] border border-hair-2 bg-ink/95 px-3 py-2.5"
-          style={{ left: Math.min(Math.max(L + hover * slot + slot / 2 - 85, 0), w - 170) }}
-        >
-          <p className="font-mono text-[15px] text-bone tnum">{fmtPct(hv.returnPct)}</p>
-          <p className="mt-1 font-mono text-[10.5px] text-bone-3">
+        <div className={s.slip} style={{ left: Math.min(Math.max(xAt(hover) - 88, 0), w - 176) }}>
+          <DotoNum value={hv.returnPct ?? null} frac={2} sign="always" unit="%" size={20} burn={false} tone={hv.returnPct! >= 0 ? "long" : "short"} />
+          <p className="mt-1">
             {hv.dir === "long" ? "LONG ▲" : "SHORT ▼"} {marketLabel(hv.market)}
           </p>
           <p className="label mt-1.5">{hv.status === "target" ? "Target hit" : hv.status === "stopped" ? "Stopped" : "Expired"}</p>
