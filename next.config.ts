@@ -1,4 +1,33 @@
 import type { NextConfig } from "next";
+import { PHASE_PRODUCTION_BUILD } from "next/constants";
+
+/*
+ * The site URL, checked at BUILD time. The share cards print the host on the
+ * receipt (`og/ReceiptCard`), the root layout builds `metadataBase` from it and
+ * the share row copies links with it; every one of them falls back to
+ * `http://localhost:3000` when NEXT_PUBLIC_SITE_URL is unset, and a card that
+ * says `localhost:3000/c/…` in someone's feed cannot be taken back once a
+ * crawler has cached it. So a production build says so, once, in the build log.
+ * A warning, not an error: a local `next build` (the boundary gate) has no
+ * public URL and must keep passing.
+ */
+function warnIfSiteUrlIsLocal() {
+  if (process.env.RECEIPTS_SITE_URL_WARNED) return;
+  const raw = process.env.NEXT_PUBLIC_SITE_URL;
+  let host = "";
+  try {
+    host = raw ? new URL(raw).hostname : "";
+  } catch {
+    host = "";
+  }
+  const local = !host || host === "localhost" || host === "[::1]" || /^127\./.test(host) || host.endsWith(".localhost");
+  if (!local) return;
+  process.env.RECEIPTS_SITE_URL_WARNED = "1";
+  console.warn(
+    `\n ⚠ NEXT_PUBLIC_SITE_URL ${raw ? `is "${raw}"` : "is not set"}: share cards, copied links and og: tags in this build ` +
+      `will say ${host || "localhost:3000"}. Set it to the public origin (https://…) in the deploy environment before building.\n`,
+  );
+}
 
 const nextConfig: NextConfig = {
   /* config options here */
@@ -6,8 +35,27 @@ const nextConfig: NextConfig = {
   partialPrefetching: true,
   devIndicators: false,
   turbopack: {
+    /*
+     * CSS modules (ERRATA 2026-12-04 05:35). A glob without a `/` matches on
+     * the file name, so `*.css` also matches `x.module.css`, and Turbopack runs
+     * EVERY matching rule, in order. With only the `*.css` rule a CSS module
+     * came out typed as plain CSS: it compiled, but its default export was
+     * empty (`styles.probe` was `undefined`, measured) and none of its rules
+     * reached the page. Putting a `*.module.css` rule first was not enough on
+     * its own (measured: still `undefined`), because the `*.css` rule ran
+     * after it and retyped the file. So:
+     *   1. `*.module.css` sits FIRST, with the same Tailwind loader, and keeps
+     *      the module type (`@apply` and `--spacing()` work inside a module);
+     *   2. `*.css` excludes module files by path.
+     * Keep both halves.
+     */
     rules: {
+      "*.module.css": {
+        loaders: ["@tailwindcss/turbopack"],
+        as: "*.module.css",
+      },
       "*.css": {
+        condition: { not: { path: /\.module\.css$/ } },
         loaders: ["@tailwindcss/turbopack"],
         as: "*.css",
       },
@@ -15,4 +63,7 @@ const nextConfig: NextConfig = {
   },
 };
 
-export default nextConfig;
+export default function config(phase: string): NextConfig {
+  if (phase === PHASE_PRODUCTION_BUILD) warnIfSiteUrlIsLocal();
+  return nextConfig;
+}

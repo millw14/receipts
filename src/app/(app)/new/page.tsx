@@ -13,7 +13,7 @@ export const metadata: Metadata = {
 
 export default function NewCallPage() {
   return (
-    <div className="shell pb-0 pt-10 sm:pb-16 lg:pt-14">
+    <div className="shell pb-0 pt-10 lg:pb-16 lg:pt-14">
       <header className={s.head}>
         <SectionHead idx="N" title="Put it on the record." />
         <div className={s.headRow}>

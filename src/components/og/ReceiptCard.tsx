@@ -10,8 +10,8 @@
 // units in Martian.
 
 import type { ReactNode } from "react";
-import type { DotoRun } from "@/design/DotoNum";
-import { fmtInt, fmtPct, fmtPrice } from "@/lib/client/format";
+import { DOTO_MIN_PX, groupSeparator, groupsFrom1000, joinDotoRuns, splitDotoNum, type DotoRun } from "@/design/dotoSplit";
+import { priceDecimals } from "@/lib/client/format";
 import type { CallStatus, CallView, CallerStats, Dir } from "@/lib/types";
 import { OG_FACE, type OgWeight } from "./fonts";
 
@@ -62,44 +62,29 @@ const isSettled = (s: PaperData["status"]) => s === "target" || s === "stopped" 
 const outcome = (x: number | null) => (x == null || x === 0 ? T.ink : x > 0 ? T.long : T.short);
 
 /*
- * INTERIM — REQUESTED (app2 → dsys, see the Wave 3 report): `splitDotoNum` lives
- * in `design/DotoNum.tsx`, which is a "use client" module, so in this server-side
- * route it arrives as a client reference and throws "Attempted to call
- * splitDotoNum() from the server" (measured on /opengraph-image, 500). When dsys
- * moves the pure half of DotoNum.tsx into a server-safe module, these three
- * helpers become `splitDotoNum(value, { frac, unit, sign, group, sep })` with
- * the options noted beside each, and `runsOf` is deleted.
- *
- * Until then the runs are cut from the app's own formatted strings — the same
- * `fmtPrice` / `fmtPct` / `fmtInt` the app prints — by §7.13's rule and nothing
- * more: `.` is the `dp` run, `%` a Martian unit run, `—` a dash run, and every
- * other character (digits, sign, separators) a Doto run. The group separator is
- * a thin space below 32 px and a comma from 32 px, as `groupSeparator(size)`.
+ * The numerals' runs, from `design/dotoSplit` — the one split (§7.13), in its
+ * server-safe module (ERRATA 2026-12-04 05:32; `DotoNum.tsx` is a client module
+ * and its exports cannot be called from this route). Each helper passes exactly
+ * what `receipt/nums.tsx` passes `DotoNum` on the web, so a card prints the same
+ * digits as the page it unfurls: `priceDecimals` and grouping from 1,000 for a
+ * price (decided on the rounded value, `groupsFrom1000`: 999.995 prints
+ * `1,000.00`), two decimals and an explicit sign for a return, a thin-space group
+ * separator below 32 px and a comma from 32 px (`groupSeparator(size)`), and one
+ * dash cell — never `0` — for a value that is absent.
  */
-const THIN = "\u2009";
-function runsOf(text: string, size: number): DotoRun[] {
-  const runs: DotoRun[] = [];
-  let buf = "";
-  const flush = () => {
-    if (buf) runs.push({ t: "doto", s: size >= 32 ? buf : buf.replaceAll(",", THIN) });
-    buf = "";
-  };
-  for (const ch of text) {
-    if (ch === "." || ch === "%" || ch === "—") {
-      flush();
-      runs.push({ t: ch === "." ? "dp" : ch === "%" ? "mono" : "dash", s: ch });
-    } else buf += ch;
-  }
-  flush();
-  return runs;
-}
-const joinRuns = (runs: readonly DotoRun[]) => runs.map((r) => r.s).join("");
-/** = splitDotoNum(p, { frac: priceDecimals(p), group: |p| >= 1000, sep: groupSeparator(size) }) */
-const priceRuns = (p: number | null, size: number) => runsOf(fmtPrice(p), size);
-/** = splitDotoNum(x, { frac: 2, unit: "%", sign: x ? "always" : "auto", sep: groupSeparator(size) }) */
-const pctRuns = (x: number | null, size: number) => runsOf(x === 0 ? "0.00%" : fmtPct(x), size);
-/** = splitDotoNum(n, { frac: 0, group: |n| >= 1000 }) */
-const intRuns = (n: number | null, size = 15) => runsOf(fmtInt(n), size);
+const present = (n: number | null | undefined): n is number => n != null && Number.isFinite(n);
+const priceRuns = (p: number | null | undefined, size: number): DotoRun[] =>
+  present(p)
+    ? splitDotoNum(p, { frac: priceDecimals(p), group: groupsFrom1000(p, priceDecimals(p)), sep: groupSeparator(size) })
+    : splitDotoNum(null, { absentWhole: 1 });
+const pctRuns = (x: number | null | undefined, size: number): DotoRun[] =>
+  present(x)
+    ? splitDotoNum(x, { frac: 2, unit: "%", sign: x === 0 ? "auto" : "always", sep: groupSeparator(size) })
+    : splitDotoNum(null, { absentWhole: 1, frac: 2, unit: "%" });
+const intRuns = (n: number | null | undefined, size = 15): DotoRun[] =>
+  present(n)
+    ? splitDotoNum(Math.round(n), { frac: 0, group: groupsFrom1000(n, 0), sep: groupSeparator(size) })
+    : splitDotoNum(null, { absentWhole: 1 });
 
 /*
  * One Doto dot (ERRATA 2026-12-03 18:57): the point is a square the size of a
@@ -118,15 +103,21 @@ const DOT_EM = 0.08 + (700 - 760) / 15000;
  *   - Doto's bottom dot row sits 0.150 em above its `lineHeight: 1` box bottom
  *     (a 0.150 em lift put a 7 px square flush with the digits' bottom dots);
  *   - the baseline sits just under that row: Doto's bottom row stands
- *     0.05 em − dot / 2 = 0.012 em above the baseline (paper.css `.r-dp`), so
- *     the point's bottom edge, like the web `.r-dp`'s, IS the baseline (on the
- *     96 px card it lands 1 px below the digits' bottom dots, as on the web);
+ *     0.05 em − dot / 2 = 0.012 em above the baseline (paper.css `.r-dp`);
+ *   - the point shares the digits' bottom dot ROW. Set exactly on the baseline
+ *     it rasterised 2 px under that row on the 96 px card (rows 373–380 against
+ *     the digits' 371–378): never below the baseline, as ERRATA 05:32 asks, but
+ *     visibly a step down beside a square-dotted numeral. `DP_LIFT`, one
+ *     fiftieth of the size, brings it up onto the row; that is 0.008 em above
+ *     the true baseline, 0.8 px at 96 px and less at every smaller size, inside
+ *     §7.13's 1 px;
  *   - Martian's baseline sits 0.10 em above its own box bottom (paper.css
  *     `--r-bl-mono: .8em`), so a 0.62 em unit lifts 0.150 − 0.062 = 0.088 em to
  *     stand on the digits' line instead of 0.09 em below it.
  */
 const DOTO_ROW = 0.15;
 const DOTO_BASE = DOTO_ROW - (0.05 - DOT_EM / 2);
+const DP_LIFT = 1 / 50;
 const UNIT_LIFT = DOTO_ROW - 0.1 * 0.62;
 
 /**
@@ -135,12 +126,16 @@ const UNIT_LIFT = DOTO_ROW - 0.1 * 0.62;
  * (§7.13's glyph policy), exactly as `DotoNum` renders it on the web.
  */
 function Num({ runs, size, color, weight = 700 }: { runs: DotoRun[]; size: number; color: string; weight?: OgWeight }) {
-  if (size < 18) {
+  if (size < DOTO_MIN_PX) {
     return (
-      <span style={{ fontFamily: OG_FACE.mono, fontSize: size, color, fontWeight: 500 }}>{joinRuns(runs)}</span>
+      <span style={{ fontFamily: OG_FACE.mono, fontSize: size, color, fontWeight: 500 }}>{joinDotoRuns(runs)}</span>
     );
   }
-  const dp = Math.round(DOT_EM * size * 10) / 10;
+  // Whole pixels for the point and its lift: left fractional, the layout snapped a
+  // 7.3 px box to 8 px rows that straddled the digits' dot row (372–379 against
+  // 371.6–378.8 at 96 px); a 7 px square 15 px up lands inside it.
+  const dp = Math.max(2, Math.round(DOT_EM * size));
+  const dpUp = Math.round((DOTO_BASE + DP_LIFT) * size);
   const base = DOTO_BASE * size;
   return (
     <div style={{ display: "flex", alignItems: "flex-end", color, lineHeight: 1 }}>
@@ -149,7 +144,13 @@ function Num({ runs, size, color, weight = 700 }: { runs: DotoRun[]; size: numbe
           return (
             <div
               key={i}
-              style={{ display: "flex", width: dp, height: dp, margin: `0 ${0.1 * size}px ${base}px`, background: color }}
+              style={{
+                display: "flex",
+                width: dp,
+                height: dp,
+                margin: `0 ${0.1 * size}px ${dpUp}px`,
+                background: color,
+              }}
             />
           );
         }
@@ -530,6 +531,28 @@ function Label({ children }: { children: string }) {
   );
 }
 
+/*
+ * ENTRY · TARGET · STOP under the return. They were Doto at 22 px: at the static
+ * 700 cut a dot is 1.7 px there, so the three prices read as a faint grey at
+ * full size and not at all once a feed scales the card to 500 px wide. 30 px in
+ * full ink puts a dot at 2.3 px (1 px at feed size) and keeps §7.13's glyph
+ * policy, Doto from 18 px. The three sit in the 648 px column with 36 px
+ * between them; a row of long prices steps down, never below Doto's 18 px.
+ * Widths in em: 0.6 a glyph (Doto's advance, the group separator counted as
+ * one), and DOT_EM + 0.2 for the substituted point and its margins.
+ */
+const LEVEL_PX = 30;
+const LEVEL_GAP = 36;
+const LEVEL_COL = 648;
+function levelSize(values: readonly (number | null | undefined)[]): number {
+  const em = values.reduce<number>((sum, v) => {
+    const runs = priceRuns(v, LEVEL_PX);
+    return sum + runs.reduce((w, r) => w + (r.t === "dp" ? DOT_EM + 0.2 : 0.6 * r.s.length), 0);
+  }, 0);
+  const fit = Math.floor((LEVEL_COL - LEVEL_GAP * (values.length - 1)) / Math.max(em, 1));
+  return Math.max(DOTO_MIN_PX, Math.min(LEVEL_PX, fit));
+}
+
 /** Call card: the receipt at −2° on the left; market, side, PnL and stamp on the right; the violet band. */
 export function ReceiptCard({ call, caller, host }: { call: CallView; caller: CallerStats | null; host: string }) {
   const settled = isSettled(call.status);
@@ -538,6 +561,12 @@ export function ReceiptCard({ call, caller, host }: { call: CallView; caller: Ca
   const mkt = `${call.market}-PERP`;
   // Doto's advance is 0.6 em: keep the market inside the 620 px column.
   const mktSize = Math.min(92, Math.floor(620 / (mkt.length * 0.6)));
+  const levels = [
+    ["ENTRY · MARK", call.entry],
+    ["TARGET", call.tp],
+    ["STOP", call.sl],
+  ] as const;
+  const lvlSize = levelSize(levels.map(([, v]) => v));
 
   return (
     <Frame>
@@ -567,28 +596,22 @@ export function ReceiptCard({ call, caller, host }: { call: CallView; caller: Ca
             </div>
           ) : null}
         </div>
-        <div style={{ display: "flex", gap: 36, marginTop: 34, fontFamily: OG_FACE.mono }}>
-          {(
-            [
-              ["ENTRY · MARK", call.entry],
-              ["TARGET", call.tp],
-              ["STOP", call.sl],
-            ] as const
-          ).map(([k, v]) => (
+        <div style={{ display: "flex", gap: LEVEL_GAP, marginTop: 30, fontFamily: OG_FACE.mono }}>
+          {levels.map(([k, v]) => (
             <div key={k} style={{ display: "flex", flexDirection: "column" }}>
               <span style={{ fontSize: 12.5, color: T.ink3, letterSpacing: 1.6 }}>{k}</span>
               <div style={{ display: "flex", marginTop: 8 }}>
-                <Num runs={priceRuns(v, 22)} size={22} color={T.ink} />
+                <Num runs={priceRuns(v, lvlSize)} size={lvlSize} color={T.ink} />
               </div>
             </div>
           ))}
         </div>
-        <div style={{ display: "flex", alignItems: "center", gap: 10, marginTop: 30, fontSize: 15, letterSpacing: 1.2, color: T.ink2 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 10, marginTop: 26, fontSize: 15, letterSpacing: 1.2, color: T.ink2 }}>
           <span>{`BY ${short(call.caller, 5)}`}</span>
           {caller && caller.winRate != null ? (
             <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
               <span>·</span>
-              <Num runs={runsOf(`${Math.round(caller.winRate * 100)}%`, 15)} size={15} color={T.ink2} />
+              <Num runs={splitDotoNum(Math.round(caller.winRate * 100), { frac: 0, unit: "%" })} size={15} color={T.ink2} />
               <span>WIN RATE ·</span>
               <Num runs={intRuns(caller.settled)} size={15} color={T.ink2} />
               <span>SETTLED</span>
@@ -708,8 +731,12 @@ function Tongue({ d }: { d: PaperData }) {
         </div>
         <Rule />
         <span style={{ fontSize: 11, letterSpacing: 1.8, color: T.ink3 }}>RETURN · FINAL</span>
-        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginTop: 8 }}>
-          <Num runs={pctRuns(d.returnPct, 36)} size={36} color={outcome(d.returnPct)} />
+        {/* The compact receipt's own pair (`receipt/Receipt.tsx`: PnL at 30, stamp at
+            17). At 36 the numeral ran 137 px and the stamp 103 px in a 232 px row, so
+            the stamp's rule sat on the `%`; at 30 the two clear each other by 15 px,
+            and the row's gap keeps 10 px between them whatever the specimen prints. */}
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, marginTop: 10 }}>
+          <Num runs={pctRuns(d.returnPct, 30)} size={30} color={outcome(d.returnPct)} />
           {stamp ? <StampBox text={stamp.text} ink={stamp.ink} size={17} rotate={angleOf(d.id)} /> : null}
         </div>
       </div>

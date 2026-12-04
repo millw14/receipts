@@ -30,41 +30,104 @@
   color: var(--r-ink-3);
 }
 
+/* ── the receipt column ──────────────────────────────────────────────────
+   Two columns from 1024 px: the receipt stays beside the story as it scrolls.
+   Pinned by its TOP (84 px, under the nav) while it fits the viewport; once it
+   is taller — it is about 1,225 px, in a 900 px laptop viewport — `top` goes
+   negative by the overflow, which pins it by its BOTTOM edge 24 px above the
+   viewport's: the receipt scrolls up until its foot (the OUTCOME stamp, the
+   barcode, the QR, the share row) is in view and holds there, where before the
+   foot stayed below the fold for the whole length of the story. `--rcpt-col-h`
+   is the column's own height (CallScreen `usePinHeight`); unset, the rule is
+   the old `top: 84px`. `--r-demo-h` is the demo note's resting footprint
+   (chrome/DemoPill), 0 outside demo mode, so the foot holds clear of the note
+   rather than under it. */
+@media (min-width: 1024px) {
+  .rc-pin {
+    position: sticky;
+    top: 84px;
+    top: min(84px, calc(100dvh - var(--rcpt-col-h, 0px) - 24px - var(--r-demo-h, 0px)));
+  }
+}
+/* The share row's second copy, in the story's first line (CallScreen). The
+   compound selector outranks `.rc-share`'s own `display` further down. */
+.rc-share.rc-ledeShare {
+  display: none;
+}
+@media (min-width: 1024px) {
+  .rc-share.rc-ledeShare {
+    display: flex;
+    padding-inline: 0;
+  }
+}
+/* Right-aligned only where the line holds both halves (the header is the
+   container, `.rc-lede`); narrower, it wraps to its own row and keeps the
+   column's left edge. */
+@container (min-width: 750px) {
+  .rc-share.rc-ledeShare {
+    margin-left: auto;
+  }
+}
+
 /* ── header ──────────────────────────────────────────────────────────── */
 
 .rc-sideTag {
   --r-stamp-rot: -3deg !important;
 }
 
-.rc-market {
+/*
+ * NAMES. This sheet and `receipt/receipt.css` both prefix `rc-`, and both are in
+ * the document on /c. Three names were declared in both — `rc-market`,
+ * `rc-note`, `rc-small` — so each rule landed on the other file's element: the
+ * headline took the receipt's market block (`display: grid`, centred), which put
+ * "SOL" and "-PERP" on two rows, centred, in a left-aligned column; the hero
+ * receipt's note took this page's violet quote bar, and its foot this page's
+ * small print. The three are `rc-ticker`, `rc-quote` and `rc-fine` here now, and
+ * `chrome/appfx-polish-1204.test.ts` fails if the two sheets share a name again.
+ */
+
+/* The headline: `SOL-PERP`, one line, on the column's left edge like every row
+   under it. Doto advances 0.6 em a glyph, so `--rc-n` glyphs (set by
+   CallScreen: the symbol plus `-PERP`) are 0.6 × n em wide: 8 or 9 of them are
+   346 to 389 px at 72 px and 230 to 259 px at 48 px, inside every column. A
+   longer symbol steps the size down to fit the header (`cqi`, the header being
+   the container) rather than wrapping or running out of the column, the rule
+   the share card already follows (`og/ReceiptCard`'s `mktSize`). */
+.rc-lede {
+  container-type: inline-size;
+}
+.rc-ticker {
+  --rc-cap: 72px;
   margin: 0;
   font-family: var(--r-ff-doto), ui-monospace, monospace;
   font-variation-settings: "ROND" 0;
   font-weight: 760;
-  font-size: 72px;
+  font-size: var(--rc-cap);
+  font-size: min(var(--rc-cap), calc(100cqi / (var(--rc-n, 8) * 0.6)));
   line-height: 0.98;
   letter-spacing: 0;
   color: var(--r-ink);
-  overflow-wrap: anywhere;
+  text-align: left;
+  white-space: nowrap;
 }
 .rc-perp {
   color: var(--r-ink-3);
 }
 @media (max-width: 639px) {
-  .rc-market {
-    font-size: 48px;
+  .rc-ticker {
+    --rc-cap: 48px;
     font-weight: 820;
   }
 }
 
-.rc-note {
+.rc-quote {
   margin: 0;
   display: grid;
   grid-template-columns: 2px 1fr;
   column-gap: 16px;
   max-width: 62ch;
 }
-.rc-note::before {
+.rc-quote::before {
   content: "";
   grid-row: 1 / span 2;
   background: var(--r-violet);
@@ -760,7 +823,7 @@
   flex: none;
 }
 
-.rc-small {
+.rc-fine {
   margin: 0;
   font-size: 12px;
   line-height: 18px;

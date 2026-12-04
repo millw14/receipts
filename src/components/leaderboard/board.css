@@ -499,9 +499,3 @@
     justify-self: start;
   }
 }
-
-/* VOID on the board: violet at overprint strength, never red (ERRATA 03:54;
- * see feed.css — the same re-ink until ui/ErrorVoid changes at the source). */
-.lb .r-void-stamp > .stamp[data-tone] {
-  --r-stamp-tone: color-mix(in srgb, var(--r-violet) 30%, transparent);
-}

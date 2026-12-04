@@ -6,12 +6,13 @@
  *
  * Two thin call-site wrappers so a price and a percentage print the SAME digits
  * here as `fmtPrice` / `fmtPct` print as text elsewhere — the decimals come from
- * `priceDecimals` and the grouping from `en-US` (a comma from 1,000 up) — while
+ * `priceDecimals` and the grouping from `en-US` (a comma from 1,000 up, decided
+ * on the value as it prints: `groupsFrom1000`, so 999.995 is `1,000.00`) — while
  * the glyph policy stays `DotoNum`'s alone: below 18 px it is Martian Mono 500,
  * from 18 px the Doto digits with the substituted point. They format nothing
  * themselves and re-implement no part of the split.
  */
-import { DotoNum, type DotoTone } from "@/design/DotoNum";
+import { DotoNum, groupsFrom1000, type DotoTone } from "@/design/DotoNum";
 import { priceDecimals } from "@/lib/client/format";
 
 /** The stamp ink a signed number takes: green up, red down, ink at zero (§8.1). */
@@ -37,11 +38,12 @@ export function PriceNum({
   if (p == null || !Number.isFinite(p)) {
     return <DotoNum value={null} absentWhole={1} size={size} tone={tone} label={label ?? "none"} className={className} />;
   }
+  const frac = priceDecimals(p);
   return (
     <DotoNum
       value={p}
-      frac={priceDecimals(p)}
-      group={Math.abs(p) >= 1000}
+      frac={frac}
+      group={groupsFrom1000(p, frac)}
       size={size}
       tone={tone}
       label={label}
@@ -87,5 +89,5 @@ export function PctNum({
 
 /** A whole count — slots, copies — grouped from 1,000 like `fmtInt`. */
 export function IntNum({ n, size = 12, className }: { n: number; size?: number; className?: string }) {
-  return <DotoNum value={Math.round(n)} frac={0} group={Math.abs(n) >= 1000} size={size} className={className} />;
+  return <DotoNum value={Math.round(n)} frac={0} group={groupsFrom1000(n, 0)} size={size} className={className} />;
 }

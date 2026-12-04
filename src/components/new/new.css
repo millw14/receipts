@@ -177,10 +177,6 @@
   flex: none;
   margin-top: 2px;
 }
-.rn-pad .field[aria-invalid="true"] {
-  border-color: var(--r-violet);
-  background: color-mix(in srgb, var(--r-violet) 6%, var(--r-paper-lo));
-}
 
 /* ── ① market: the picker and its index-card drawer ──────────────────── */
 
@@ -754,9 +750,11 @@ html:has(.rn-tear) {
 
 .rn-tear {
   position: sticky;
-  /* stands on the demo note, never under it: chrome.css lifts '.sticky.bottom-0'
-     bars by --r-demo-h, and this bar is sticky by its own class */
-  bottom: var(--r-demo-h, 0px);
+  /* on the viewport's bottom edge, always. In demo mode the note rises above
+     it (NewCallForm announces the bar through chrome/bottomBars); the bar no
+     longer climbs onto the note, which left it floating with the form showing
+     underneath (ERRATA 2026-12-04 05:36 (3)) */
+  bottom: 0;
   z-index: 20;
   margin-top: 28px;
   padding: 16px 20px 16px;
@@ -798,6 +796,13 @@ html:has(.rn-tear) {
   .rn-tearRow > button {
     flex: 1 1 100%;
     width: 100%;
+  }
+  /* the label takes the slack and centres its words in it, so the icon tile
+     stays on the button's leading edge; centred as a pair they left a blank
+     cell before the tile */
+  .rn-tearRow > button .btn-label {
+    flex: 1;
+    justify-content: center;
   }
 }
 .rn-sum {
@@ -878,11 +883,13 @@ html:has(.rn-tear) {
 
 /* ── the right column: the draft in the printer slot ─────────────────── */
 
-@media (max-width: 639px) {
-  /* the preview is the last thing on a phone: the footer follows the paper
-     after its own 128 px margin, with no page padding or empty Printer room
-     stacked on top (the page drops its pb; the Printer clips its paper, not
-     its shadow, so the shadow still prints into the footer's margin) */
+@media (max-width: 1023.98px) {
+  /* one column (phone and tablet): the preview is the last thing on the page,
+     so the footer follows the paper after its own margin (56 px on a phone,
+     128 px from 640, chrome.css) with no page padding or empty Printer room
+     stacked on top. The page drops its pb below `lg`; the Printer clips its
+     paper, not its shadow, so the shadow still prints into the footer's
+     margin. Before, 640–1023 kept both and left 256 px of bare ground. */
   .rn-asideCol {
     margin-bottom: -64px;
   }

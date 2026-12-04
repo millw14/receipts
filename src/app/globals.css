@@ -541,8 +541,9 @@
   }
 
   /* The field: a `--r-paper-lo` well, 1.5 px ink border, 2 px radius, the value
-     in Martian at `--r-fs-field`. Focus lifts it to paper-hi under a
-     highlighter halo; invalid takes the short ink. */
+     in Martian at `--r-fs-field`. Focus lifts it to paper-hi under the ink
+     focus ring; invalid takes violet ink, never red, and the ✕ stands on its
+     message line (ERRATA 2026-12-04 05:33). */
   .field {
     width: 100%;
     height: 48px;
@@ -564,8 +565,10 @@
     color: var(--r-ink-3);
     opacity: 1;
   }
+  /* Hover and focus change the well's COLOUR only (`background-color`, not the
+     shorthand). */
   .field:hover {
-    background: color-mix(in srgb, var(--r-paper-lo) 60%, var(--r-paper-hi));
+    background-color: color-mix(in srgb, var(--r-paper-lo) 60%, var(--r-paper-hi));
   }
   /* Focus: the well lifts to paper-hi and takes the one focus ring of §9.4 —
      2 px of ink at 2 px. (The pre-polish cue was a 3 px `--r-hi` halo alone,
@@ -575,12 +578,28 @@
   .field[data-force~="focus"] {
     outline: 2px solid var(--r-ink);
     outline-offset: 2px;
-    background: var(--r-paper-hi);
+    background-color: var(--r-paper-hi);
     box-shadow: inset 0 2px 0 rgb(34 29 43 / 0.04);
   }
+  /* Invalid (ERRATA 2026-12-04 05:33): violet ink and a ✕ mark, never red. A
+     typo is a state, not an outcome, and red on a trading surface reads as a
+     loss; red and green stay outcome/direction only. This is the ONE rule — no
+     lane re-inks it.
+
+     The ✕ is NOT in the well. It was drawn in the trailing gutter, vertically
+     centred, 14 px — exactly where and how a clear button lives, and a mark
+     that looks like a control gets clicked. It stands at the head of the
+     message line under the field instead (NewCallForm's `Msg`, TakePanel's
+     notice: the ballpoint `cross` glyph), where it reads as the proofreader's
+     mark it is. The well keeps the violet border and the 6 % violet wash; the
+     border is doubled to 2.5 px by an inset line, so the state is carried by
+     weight as well as by hue. */
   .field[aria-invalid="true"] {
-    border-color: var(--r-short);
-    background: color-mix(in srgb, var(--r-pink) 55%, var(--r-paper-lo));
+    border-color: var(--r-violet);
+    background-color: color-mix(in srgb, var(--r-violet) 6%, var(--r-paper-lo));
+    box-shadow:
+      inset 0 0 0 1px var(--r-violet),
+      inset 0 2px 0 rgb(34 29 43 / 0.06);
   }
   .field:disabled {
     opacity: 0.5;

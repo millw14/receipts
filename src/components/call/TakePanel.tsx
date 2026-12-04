@@ -507,7 +507,7 @@ export function TakePanel({
             </div>
           )}
 
-          <p className={s.small}>
+          <p className={s.fine}>
             Leverage multiplies losses as well as gains. Orders go straight from your wallet to Phoenix; Receipts never
             holds funds. Phoenix isn&apos;t available to persons in the US or other restricted regions.
           </p>

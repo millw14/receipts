@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState, type KeyboardEvent, type PointerEvent } from "react";
-import { DotoNum } from "@/design/DotoNum";
+import { DotoNum, groupsFrom1000 } from "@/design/DotoNum";
 import { directionalPct, fmtPct, fmtPrice, priceDecimals } from "@/lib/client/format";
 import type { Bar, CallView } from "@/lib/types";
 import { NumText, Price } from "./NumText";
@@ -311,7 +311,7 @@ export function CallChart({ call, bars, now }: { call: CallView; bars: Bar[]; no
       {/* y axis */}
       {ticks.map((v) => (
         <span key={`y${v}`} className={s.axisY} style={{ left: M.l, top: y(v) }} aria-hidden="true">
-          <DotoNum value={v.toFixed(dp)} size={11} group={v >= 1000} burn={false} tone="ink-3" />
+          <DotoNum value={v.toFixed(dp)} size={11} group={groupsFrom1000(v, dp)} burn={false} tone="ink-3" />
         </span>
       ))}
       {/* x axis */}
