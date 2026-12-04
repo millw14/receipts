@@ -22,9 +22,9 @@ import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { KEYS } from '../camera/keys';
 import {
-  BASE_H, BASE_R, SLIP_COUNT, SLIP_D, SLIP_REST_YAW, SLIP_SPLIT, SLIP_SPLIT_CZ, SLIP_T, SLIP_TOP_ARM,
-  SLIP_TOP_INDEX, SLIP_TOP_LOCAL, SLIP_TOP_OFFSET, SLIP_TOP_REST, SLIP_W, SLIP_YAW_HIGH_DEG,
-  SLIP_YAW_JITTER_DEG, SLIP_YAW_LOW_DEG, SPIKE_AT, TEAR_DEPTH, slipCz, slipLeanDeg, slipPitch, slipY,
+  BASE_H, BASE_R, SLIP_COUNT, SLIP_CZ, SLIP_D, SLIP_REST_YAW, SLIP_T, SLIP_TOP_ARM,
+  SLIP_TOP_INDEX, SLIP_TOP_LOCAL, SLIP_TOP_OFFSET, SLIP_TOP_REST, SLIP_W, SLIP_YAW_DEG,
+  SLIP_YAW_JITTER_DEG, SPIKE_AT, TEAR_DEPTH, slipCz, slipLeanDeg, slipPitch, slipY,
   splitName,
 } from './spike';
 
@@ -87,31 +87,45 @@ function facing(eye: THREE.Vector3): number[] {
   });
 }
 
-/** A key's eye turned `deg` of azimuth about its own look point. */
-function eyeAt(id: 'K7' | 'M7', deg: number): THREE.Vector3 {
-  const k = KEYS[id];
+type Station = { pos: readonly [number, number, number]; look: readonly [number, number, number] };
+
+/**
+ * THE K7 THE LAW IS SOLVED AGAINST: `cam4`'s (intro-redesign-cam4 89be3a8, cam3's re-solve under
+ * ERRATA 21:17), which replaces head's when cam4 merges. Graded here as a literal so this file is
+ * green on either base; `HEAD_K7` is the station it replaces, kept as the positive control.
+ */
+const CAM4_K7: Station = { pos: [11.6231, 27.4011, 146.0507], look: [-6.4096, 6.2430, 86.1096] };
+const HEAD_K7: Station = { pos: [-60.8458, 8.40, 92.00], look: [-0.1701, 8.4566, 87.4536] };
+/** M7 keeps its position on both bases (ERRATA 01:16 (a)); cam4 re-aims its look only. */
+const CAM4_M7: Station = { pos: [4.80, 6.60, 108], look: [0.012, 5.2755, 92.04] };
+
+/** A station's eye turned `deg` of azimuth about its own look point. */
+function eyeOf(k: Station, deg: number): THREE.Vector3 {
   const look = new THREE.Vector3(...k.look);
   const d = new THREE.Vector3(...k.pos).sub(look).applyAxisAngle(new THREE.Vector3(0, 1, 0), THREE.MathUtils.degToRad(deg));
   return look.add(d);
 }
 
-describe('the slip stack (kitB4 two-run law)', () => {
-  it('keeps DESIGN 1.3s stack heights and seed, and leans in two runs', () => {
+/** Every station the census must pass: cam4's K7, and M7 under both its looks. */
+function stations(): Record<string, Station> {
+  return { K7: CAM4_K7, M7: KEYS.M7, M7cam4: CAM4_M7 };
+}
+
+describe('the slip stack (kitB4 one-run law)', () => {
+  it('keeps DESIGN 1.3s stack heights, seed and 7 deg jitter, and leans in one run', () => {
     expect(SLIP_COUNT).toBe(25);
     expect(slipY(0)).toBeCloseTo(0.45, 12);
     expect(slipY(TOP)).toBeCloseTo(10.53, 12);
-    expect(SLIP_SPLIT).toBe(12);
     expect(slipLeanDeg(0)).toBe(6);
-    expect(slipLeanDeg(11)).toBeCloseTo(32, 12);
-    expect(slipLeanDeg(12)).toBe(22);
-    expect(slipLeanDeg(23)).toBeCloseTo(29 + 2 / 3, 12);
-    expect(slipCz(0)).toBeCloseTo(-0.6, 12);
-    expect(slipCz(SLIP_SPLIT)).toBe(SLIP_SPLIT_CZ);
-    expect(slipCz(23)).toBe(0);
+    expect(slipLeanDeg(1)).toBeCloseTo(18, 12);
+    expect(slipLeanDeg(12)).toBeCloseTo(25, 12);
+    expect(slipLeanDeg(23)).toBeCloseTo(32, 12);
+    for (let i = 0; i < TOP; i += 1) expect(slipCz(i), `slip ${i} pierce`).toBe(SLIP_CZ);
+    expect(SLIP_CZ).toBeCloseTo(-0.6, 12);
     expect(SLIP_REST_YAW).toHaveLength(25);
+    expect(SLIP_YAW_JITTER_DEG).toBe(7);
     for (let i = 0; i < TOP; i += 1) {
-      const run = i < SLIP_SPLIT ? SLIP_YAW_LOW_DEG : SLIP_YAW_HIGH_DEG;
-      const jitter = THREE.MathUtils.radToDeg(SLIP_REST_YAW[i]) - run;
+      const jitter = THREE.MathUtils.radToDeg(SLIP_REST_YAW[i]) - SLIP_YAW_DEG;
       expect(Math.abs(jitter), `slip ${i} jitter`).toBeLessThanOrEqual(SLIP_YAW_JITTER_DEG);
     }
   });
@@ -126,24 +140,29 @@ describe('the slip stack (kitB4 two-run law)', () => {
   });
 
   it('ERRATA 21:17 / 01:16 (i): >= 12 of 25 face K7 and M7 with n.v >= 0.35 across +-10 deg azimuth', () => {
-    const counts: Record<string, number[]> = { K7: [], M7: [] };
-    for (const id of ['K7', 'M7'] as const) {
-      for (let deg = -10; deg <= 10; deg += 1) counts[id].push(facing(eyeAt(id, deg)).filter((v) => v >= 0.35).length);
+    for (const [id, st] of Object.entries(stations())) {
+      let worst = Infinity;
+      for (let deg = -10; deg <= 10; deg += 1) {
+        const f = facing(eyeOf(st, deg));
+        worst = Math.min(worst, f.filter((v) => v >= 0.35).length);
+        // every slip 0-23 shows its PRINTED side, with margin: no underside reads (the M7 pagoda)
+        for (let i = 0; i < TOP; i += 1) expect(f[i], `${id} ${deg} slip ${i}`).toBeGreaterThanOrEqual(id === 'K7' ? 0.5 : 0.33);
+      }
+      // measured: K7 24, M7 23 under both looks
+      expect(worst, id).toBeGreaterThanOrEqual(id === 'K7' ? 24 : 23);
     }
-    expect(Math.min(...counts.K7)).toBeGreaterThanOrEqual(12);
-    expect(Math.min(...counts.M7)).toBeGreaterThanOrEqual(12);
-    // the run each camera grades, every slip with margin: K7 slips 12-23, M7 slips 0-11
+  });
+
+  it('the positive control: from head K7 (-x, at the stack height) this law scores 0', () => {
+    // The census discriminates: the station this law is NOT solved for sees every slip edge-on.
     for (let deg = -10; deg <= 10; deg += 1) {
-      const k = facing(eyeAt('K7', deg));
-      const m = facing(eyeAt('M7', deg));
-      for (let i = SLIP_SPLIT; i < TOP; i += 1) expect(k[i], `K7 ${deg} slip ${i}`).toBeGreaterThanOrEqual(0.4);
-      for (let i = 0; i < SLIP_SPLIT; i += 1) expect(m[i], `M7 ${deg} slip ${i}`).toBeGreaterThanOrEqual(0.39);
+      expect(facing(eyeOf(HEAD_K7, deg)).filter((v) => Math.abs(v) >= 0.35).length).toBe(0);
     }
   });
 
   it('the positive control: DESIGN 1.3s old laws give 0 at K7, so the census can fail', () => {
     // yaw 18 deg * i (no jitter), pitch -4 - 0.3 * i, centred: the stack that read as fins.
-    const eye = eyeAt('K7', 0);
+    const eye = eyeOf(HEAD_K7, 0);
     const old = Array.from({ length: SLIP_COUNT }, (_, i) => {
       const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(
         THREE.MathUtils.degToRad(-4 - 0.3 * i), THREE.MathUtils.degToRad(18 * i), 0, 'YXZ'));

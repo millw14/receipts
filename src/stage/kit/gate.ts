@@ -43,7 +43,8 @@
  * the board and the stamp, which use the same language.
  */
 import * as THREE from 'three';
-import { BITE, GRAIN } from '../materials/InkPaperMaterial';
+import { BITE, GRAIN, inkUniforms } from '../materials/InkPaperMaterial';
+import { TERMINATOR, TERMINATOR_WIDTH } from '../materials/inkpaper.glsl';
 import { OUTLINE_HEX, THRESHOLD_PROP_DEG, WIDTH, outlineMaterial } from '../materials/EdgeLines';
 import type { LineMaterial } from '../materials/lines/LineMaterial';
 import { LineSegments2 } from '../materials/lines/LineSegments2';
@@ -79,12 +80,27 @@ const CARD_LIT = '#E6E1EC';
 // the die-cutter's language, shared with board.ts and stamp.ts
 // ---------------------------------------------------------------------------------------
 
-/** DESIGN §5.1 `--r-dot` `#BDB6CB`: the rule ink of the DOM cards' dashed rules and leaders. */
+/**
+ * THE SCORE TAKES THE INK THAT READS ON ITS FACE (kitB4 polish, ERRATA 2026-12-04 04:41). The DOM
+ * rules a card in a dark-on-light dash; the world's paper props show two values, lit paper
+ * (`printer` L* 84.8, `stub` L* 90.2) and the violet shade (L* 28.8–35.8). `--r-dot` #BDB6CB
+ * (L* 74.6) is 10 L* under lit `printer` — a hairline at K3, measured — and 46 L* over the shade,
+ * where the gate's dashes read clearly at K2. So a score segment carries its FACE NORMAL and the
+ * line shader picks its ink per frame with InkPaper's own terminator, `smoothstep(0.105, 0.125,
+ * n·l)`: `world.ink` #3E2F8F (L* 26.8, 58 under lit printer paper) on a lit face, `--r-dot` on a
+ * shaded one. The sun drifts (T 2.4 → 34.0), so a face that is lit at one key and shaded at
+ * another changes ink with it, as its paper does. A cut (`ink`) segment carries no normal and keeps
+ * its outline ink.
+ */
+/** DESIGN §5.1 `--r-dot` `#BDB6CB`: the rule ink of the DOM cards' dashed rules — on a SHADED face. */
 export const SCORE_HEX = '#BDB6CB';
+/** DESIGN §5.2 `world.ink` `#3E2F8F`: a score on a LIT paper face (the DOM's dark rule on light paper). */
+export const SCORE_LIT_HEX = '#3E2F8F';
 /** A score's dash in metres, sized for a prop seen from 15–60 m (about 4–10 CSS px a dash). */
 export const SCORE_DASH: readonly [number, number] = [0.2, 0.14];
 
 type V3 = readonly [number, number, number];
+const NO_FACE: V3 = [0, 0, 0];
 
 let paperLineMat: LineMaterial | null = null;
 /**
@@ -92,32 +108,58 @@ let paperLineMat: LineMaterial | null = null;
  * so a prop's cut lines and its score lines are one draw. One shared clone for every kitB prop,
  * so it is one program; `LineSegments2.onBeforeRender` writes its drawing-buffer resolution on
  * every draw, which is what lets a clone skip `setLineResolution`'s registry.
+ *
+ * A score segment also carries `instanceFaceN`, its face's normal in the line's own frame; the
+ * vertex shader turns it by `modelMatrix` (the hinge's raise included) and picks the score ink
+ * from the shared `uSunDir` (see `SCORE_LIT_HEX`). A zero normal keeps the segment's own colour.
  */
 export function paperLineMaterial(): LineMaterial {
   if (paperLineMat) return paperLineMat;
   const m = outlineMaterial(WIDTH.prop, OUTLINE_HEX).clone() as LineMaterial;
   m.color = '#ffffff';
   m.vertexColors = true;
+  m.uniforms.uSunDir = inkUniforms.uSunDir;
+  m.uniforms.uScoreLit = { value: new THREE.Color(SCORE_LIT_HEX) };
+  m.uniforms.uScoreShade = { value: new THREE.Color(SCORE_HEX) };
+  const pick = 'vColor.xyz = ( position.y < 0.5 ) ? instanceColorStart : instanceColorEnd;';
+  if (!m.vertexShader.includes(pick)) throw new Error('kitB.paperLines: the line shader no longer writes vColor where expected');
+  m.vertexShader = m.vertexShader
+    .replace('void main() {', `attribute vec3 instanceFaceN;
+uniform vec3 uSunDir;
+uniform vec3 uScoreLit;
+uniform vec3 uScoreShade;
+void main() {`)
+    .replace(pick, `${pick}
+    if ( dot( instanceFaceN, instanceFaceN ) > 0.25 ) {
+      float kbNdl = dot( normalize( mat3( modelMatrix ) * instanceFaceN ), uSunDir );
+      vColor.xyz = mix( uScoreShade, uScoreLit, smoothstep( ${TERMINATOR.toFixed(3)}, ${(TERMINATOR + TERMINATOR_WIDTH).toFixed(3)}, kbNdl ) );
+    }`);
   m.name = 'kitB.paperLines';
+  m.needsUpdate = true;
   paperLineMat = m;
   return m;
 }
 
 /**
  * A segment list with a colour per segment, built into ONE `LineSegments2`. `ink` segments are
- * cuts (DESIGN §1.7's outline ink); `score` segments are dashed folds and rules in `SCORE_HEX`.
+ * cuts (DESIGN §1.7's outline ink); `score` segments are dashed folds and rules whose ink follows
+ * the light on their face (`SCORE_LIT_HEX` lit, `SCORE_HEX` shaded).
  */
 export class PaperLines {
   readonly pos: number[] = [];
   readonly col: number[] = [];
+  /** Per segment: the scored face's normal, or zero for a cut. */
+  readonly faceN: number[] = [];
   private readonly ink = new THREE.Color(OUTLINE_HEX);
   private readonly score = new THREE.Color(SCORE_HEX);
 
-  /** One segment. */
-  seg(a: V3, b: V3, kind: 'ink' | 'score' = 'ink'): this {
+  /** One segment. A `score` needs `face`, the normal of the face it is scored on. */
+  seg(a: V3, b: V3, kind: 'ink' | 'score' = 'ink', face: V3 = NO_FACE): this {
     const c = kind === 'ink' ? this.ink : this.score;
     this.pos.push(a[0], a[1], a[2], b[0], b[1], b[2]);
     this.col.push(c.r, c.g, c.b, c.r, c.g, c.b);
+    const f = kind === 'ink' ? NO_FACE : face;
+    this.faceN.push(f[0], f[1], f[2]);
     return this;
   }
 
@@ -144,10 +186,11 @@ export class PaperLines {
   }
 
   /**
-   * A dashed score from `a` to `b`, cut into the geometry (dash `on`, gap `off`, metres) and
-   * centred on the run so both ends land on the same partial dash, as a ruled score does.
+   * A dashed score from `a` to `b` on the face whose normal is `face`, cut into the geometry
+   * (dash `on`, gap `off`, metres) and centred on the run so both ends land on the same partial
+   * dash, as a ruled score does.
    */
-  dash(a: V3, b: V3, on: number = SCORE_DASH[0], off: number = SCORE_DASH[1], kind: 'ink' | 'score' = 'score'): this {
+  dash(a: V3, b: V3, face: V3, on: number = SCORE_DASH[0], off: number = SCORE_DASH[1], kind: 'ink' | 'score' = 'score'): this {
     const len = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
     if (len <= 1e-6) return this;
     const period = on + off;
@@ -160,7 +203,7 @@ export class PaperLines {
     };
     for (let i = 0; i < n; i += 1) {
       const t0 = start + i * period;
-      this.seg(at(t0), at(Math.min(t0 + on, len)), kind);
+      this.seg(at(t0), at(Math.min(t0 + on, len)), kind, face);
     }
     return this;
   }
@@ -171,6 +214,7 @@ export class PaperLines {
   build(name: string): LineSegments2 {
     const geo = new LineSegmentsGeometry().setPositions(this.pos);
     geo.setColors(this.col);
+    geo.setAttribute('instanceFaceN', new THREE.InstancedBufferAttribute(new Float32Array(this.faceN), 3));
     const lines = new LineSegments2(geo, paperLineMaterial());
     lines.name = name;
     lines.renderOrder = 1;
@@ -265,7 +309,7 @@ export function tabLines(L: PaperLines, x: number, z0: number, dir: 1 | -1, wBas
   const t1: V3 = [x + wTip / 2, y, z0 + dir * d];
   const t0: V3 = [x - wTip / 2, y, z0 + dir * d];
   L.seg(b1, t1).seg(t1, t0).seg(t0, b0);
-  L.dash(b0, b1, 0.1, 0.07);
+  L.dash(b0, b1, [0, 1, 0], 0.1, 0.07);
 }
 
 export interface KitBGateProp extends GateProp {
@@ -354,16 +398,16 @@ export const createGate = ((m: Mats): KitBGateProp => {
     for (const x of [-LEG_X, LEG_X]) {
       for (const z of [zf, -zf]) {
         if (x < 0 && z > 0) {
-          SL.dash([x, 0.3, z], [x, plate0, z]);
-          SL.dash([x, plate1, z], [x, LEG_H - 0.3, z]);
+          SL.dash([x, 0.3, z], [x, plate0, z], [0, 0, Math.sign(z)]);
+          SL.dash([x, plate1, z], [x, LEG_H - 0.3, z], [0, 0, Math.sign(z)]);
         } else {
-          SL.dash([x, 0.3, z], [x, LEG_H - 0.3, z]);
+          SL.dash([x, 0.3, z], [x, LEG_H - 0.3, z], [0, 0, Math.sign(z)]);
         }
       }
     }
     // And along the middle of the beam's front and back face, between the legs.
     const yb = LEG_H + BEAM_H / 2;
-    for (const z of [BEAM_D / 2, -BEAM_D / 2]) SL.dash([-LEG_X + 0.6, yb, z], [LEG_X - 0.6, yb, z]);
+    for (const z of [BEAM_D / 2, -BEAM_D / 2]) SL.dash([-LEG_X + 0.6, yb, z], [LEG_X - 0.6, yb, z], [0, 0, Math.sign(z)]);
   }
   const solidLines = SL.build('gate.outline.solid');
   hinge.add(solidLines);
@@ -391,8 +435,11 @@ export const createGate = ((m: Mats): KitBGateProp => {
   hinge.add(card);
   const CL = new PaperLines();
   for (const [geo, a] of cardParts) CL.edges(geo, a);
-  // The die-cut template's fold lines: where each leg will stand up, across its base.
-  for (const x of [-LEG_X, LEG_X]) CL.dash([x - LEG_W / 2, 0.02, 0.001], [x + LEG_W / 2, 0.02, 0.001], 0.1, 0.07);
+  // The die-cut template's fold lines: where each leg will stand up, across its base — on the
+  // card's UP face, which under the hinge's +90° is its local −z face (kitB4 polish: they were on
+  // local +z, the face that lies on the road).
+  const zUp = -CARD_T - 0.001;
+  for (const x of [-LEG_X, LEG_X]) CL.dash([x - LEG_W / 2, 0.02, zUp], [x + LEG_W / 2, 0.02, zUp], [0, 0, -1], 0.1, 0.07);
   const cardLines = CL.build('gate.outline.card');
   hinge.add(cardLines);
 

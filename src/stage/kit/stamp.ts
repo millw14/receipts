@@ -31,7 +31,8 @@
  *
  * A STAMP, NOT A BOX WITH A KNOB (wave-2 art #28). The die is the inked rubber pad, `world.ink`
  * `#3E2F8F` per vertex; the knob stands on a turned neck instead of sinking into the body; and
- * the body carries a dashed `--r-dot` rule — the DOM receipt's dashed stamp zone, which is
+ * the body carries a dashed rule (gate.ts `PaperLines`: world ink while its face is lit, `--r-dot`
+ * while it is shaded) — the DOM receipt's dashed stamp zone, which is
  * where this stamp lands (ERRATA 2026-12-04 04:41: cut edges and scores on the props).
  */
 import * as THREE from 'three';
@@ -237,8 +238,9 @@ export const createStamp = ((m: Mats): KitBStampProp => {
     const y0 = DIE_H + inset;
     const y1 = DIE_H + BODY_H - inset;
     for (const z of [BODY_D / 2 + 0.002, -BODY_D / 2 - 0.002]) {
-      L.dash([x0, y0, z], [x1, y0, z]).dash([x1, y0, z], [x1, y1, z]);
-      L.dash([x1, y1, z], [x0, y1, z]).dash([x0, y1, z], [x0, y0, z]);
+      const f: [number, number, number] = [0, 0, Math.sign(z)];
+      L.dash([x0, y0, z], [x1, y0, z], f).dash([x1, y0, z], [x1, y1, z], f);
+      L.dash([x1, y1, z], [x0, y1, z], f).dash([x0, y1, z], [x0, y0, z], f);
     }
   }
   const lines = L.build('stamp.outline');

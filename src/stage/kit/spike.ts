@@ -10,7 +10,7 @@
  * Base disc     r 1.20 × 0.30 thick, `printer`, uBite 0.94, outline 1.1 px
  * Pin           r 0.15 × 15.0 tall, `printer`, uBite 0.94, outline 1.1 px
  * Slips         25 × (3.00 × 1.60 × 0.02), `stub`, uBite 0.74, outlines 0.9 px
- * Stacking      slip i at y = 0.45 + 0.42·i; yaw and pitch: TWO RUNS, see `SLIP_SPLIT` (kitB4)
+ * Stacking      slip i at y = 0.45 + 0.42·i; yaw and pitch: ONE RUN toward +z, see `SLIP_YAW_DEG`
  * Springs       position k 14 / c 2.2, rotation k 22 / c 2.6, impulse 4.5 about the pin
  * Limits        ±150° of yaw from rest, 0.06 m of travel along the pin, NO IDLE BOB
  * ```
@@ -57,13 +57,13 @@
  *     (it was (0, 10.95, 92.0) before that amendment, which sat on the pin's yaw axis where the
  *     §1.3 impulse can move nothing). The anchor is the middle of the topmost slip's raised top
  *     edge — local `(0, SLIP_T/2, SLIP_D/2)` — and `SLIP_TOP_REST` is DERIVED from that
- *     construction rather than quoted. kitB4's two-run law keeps slip 24 on §1.3's pose so
+ *     construction rather than quoted. kitB4's one-run law keeps slip 24 on §1.3's pose so
  *     that the derivation still lands on the ruled triple.
  *
  *  6. **THE SLIPS LEAN TOWARD THEIR CAMERAS, AND EACH IS A SMALL RECEIPT** (kitB4). See the
- *     two-run block at `SLIP_SPLIT`, the torn foot at `TEAR_TEETH` and the cell grid at
+ *     one-run block at `SLIP_YAW_DEG`, the torn foot at `TEAR_TEETH` and the cell grid at
  *     `ATLAS_COLS`. DESIGN §1.3's yaw and pitch laws are replaced; its sizes, stack heights,
- *     springs and seed are not.
+ *     springs, seed and ±7° jitter are not.
  * ---------------------------------------------------------------------------------------
  */
 import * as THREE from 'three';
@@ -101,63 +101,59 @@ export function slipY(i: number): number {
 }
 /**
  * ---------------------------------------------------------------------------------------
- * THE STACK FACES ITS TWO CAMERAS (kitB4; ERRATA 2026-12-03 21:17 and 2026-12-04 01:16 (i)).
+ * THE STACK FACES ITS CAMERAS (kitB4; ERRATA 2026-12-03 21:17 and 2026-12-04 01:16 (i)).
  *
  * The rule: at K7 AND at M7, at least 12 of the 25 slips project with |n·v| ≥ 0.35, and it
  * holds across ±10° of camera azimuth about the key's look point. DESIGN §1.3's laws — yaw
- * `18°·i ± 7°`, pitch `−4° − 0.3°·i` — gave **0** at K7 for every azimuth in −10..+10 and 0–2 at
- * M7 (`scr/out/kitB4/tools/nv.mjs head`): a slip pitched 4–11° and seen from K7's eye, which
- * sits AT the stack's height 61 m away, is edge-on whatever its yaw. The positive control is
- * the best yaw-only law (every slip's tilt aimed at the camera, §1.3's pitch): K7 still 0, max
- * |n·v| 0.20. So yaw alone cannot pass; the slips must tilt, and they must tilt TOWARD a camera.
+ * `18°·i ± 7°`, pitch `−4° − 0.3°·i` — give **0** at K7 for every azimuth (the positive control
+ * in spike.test.ts): a slip pitched 4–11° is edge-on from an eye at the stack's own height.
  *
- * The two cameras look from bearings 106.7° apart (K7 from −x; M7 from +z, 16.7° toward +x), so
- * one tilt direction cannot serve both without pitches past 50°. The stack is therefore TWO
- * runs, each leaning toward the camera that grades it:
+ * WHICH K7. The slips are solved against the K7 that `cam4` ships (intro-redesign-cam4 89be3a8,
+ * cam3's re-solve under 21:17): pos (11.6231, 27.4011, 146.0507), look (−6.4096, 6.2430,
+ * 86.1096) — a raised eye on the +z side, the SAME side as M7 (4.80, 6.60, 108). So ONE run
+ * serves both keys. kitB4's first pass was solved against head's K7 (−60.85, 8.40, 92.00), which
+ * stood 106.7° away from M7's bearing and forced two runs (slips 0–11 toward M7, 12–23 toward
+ * K7); from cam4's station that stack scored exactly 12 and M7 looked up into 13 undersides (a
+ * violet "pagoda" over the readable run), and the two runs read as two objects. This law scores
+ * 0 from head's old K7 — the test pins that too, so a base that still carries it fails loudly.
  *
  * ```
- * slips 0–11   lean toward M7's side: yaw 156.7° ± 5°, pitch 6° (slip 0) then 18° → 32°,
- *              pierced 0.2 m from the raised back edge, so the slip hangs out toward the eye
- * slips 12–23  lean toward K7:        yaw  90.0° ± 5°, pitch 22° (slip 12) then 26.33° → 29.67°,
- *              pierced through the middle (slip 12: 0.2 m toward its torn foot)
+ * slips 0–23   yaw 198° ± 7° (DESIGN §1.3's jitter, the same mulberry32 draw), each hanging from
+ *              a pierce 0.2 m inside its raised back edge, its torn foot out toward +z and the eye;
+ *              lean 6° (slip 0, over the base disc), then 18° (slip 1) → 32° (slip 23), linearly:
+ *              the higher a slip sits above M7's 6.6 m eye, the more it must tip its face down
  * slip 24      DESIGN §1.3's own law, unchanged: yaw 18°·24 ± 7°, pitch 4° + 0.3°·24 = 11.2°,
  *              pierced through the middle — see "WHY SLIP 24 KEEPS §1.3" below
  * ```
  *
- * 90° is the yaw whose tilt faces −x (K7's bearing from the spike); 196.7° would face M7's
- * bearing exactly (atan2(4.8, 16.0) = 16.7°, + 180° for the tilt), and the lower run is turned
- * 40° of the way back toward K7 so that from K7 those 12 read as foreshortened paper (|n·v|
- * 0.16–0.36) instead of 12 edge-on fins. Slip 0's 6° and the lower run's off-centre pierce keep
- * every slip clear of the 0.30 m base disc; slip 12's 22° and its pierce 0.2 m toward the foot
- * are what let the two runs meet without one slip passing through the next. Measured with
- * `scr/out/kitB4/tools/s4.mjs` (the census, and an exact footprint-overlap clearance) and
- * pinned in spike.test.ts: K7 12 (slips 12–23, every one ≥ 0.41), M7 12 (slips 0–11, every one
- * ≥ 0.40), at every azimuth in −10..+10; nearest slip-to-slip clearance 0.069 m beyond the
- * 0.02 m sheet; lowest point over the base 0.364 m against its 0.30 m top.
+ * 198° is the yaw whose lean faces +z, 18° toward +x: between K7's bearing from the spike
+ * (atan2(11.6, 54.0) = 12°) and M7's (atan2(4.8, 16.0) = 17°). Measured with
+ * `scr/out/kitB4/tools/s5.mjs` (the census and the exact footprint clearance of opt.mjs) and
+ * pinned in spike.test.ts: K7 24 of 25 (every slip 0–23 ≥ 0.52), M7 23 of 25 (every slip 0–23
+ * on its decal side, ≥ 0.34, so no underside reads), at every azimuth in −10..+10; nearest
+ * slip-to-slip clearance 0.079 m beyond the 0.02 m sheet (slips 0/1); lowest point over the
+ * base rim 0.364 m against its 0.30 m top.
  *
  * WHY SLIP 24 KEEPS §1.3. `slipTop` is the middle of slip 24's raised top edge and DESIGN §4.11
  * (ERRATA 2026-12-03 15:10) RULES its rest triple, (0.760519, 10.695197, 92.185529), which
- * `stub.test.ts` pins to six places. Facing K7 at |n·v| ≥ 0.35 needs slip 24 to lean 22.5° or
- * more (K7's eye is 2.1 m BELOW it, 61 m out), and
- * at any lean over 13.4° no yaw within ±20° of K7's bearing and no pierce offset puts that edge
- * on the ruled triple (the triple's 0.165 m rise over its 0.783 m arm IS an 11.2° lean). So the
- * topmost slip keeps §1.3's pose, exactly — the ruled anchor reproduces to 1.2e−7 m — and the 24
- * below it carry the census. From K7 it reads as the flatter top sheet of the stack (|n·v| 0.15).
+ * `stub.test.ts` pins to six places. The triple's 0.165 m rise over its 0.783 m arm IS an 11.2°
+ * lean at yaw 76.29°, so no other pose of the top slip lands on it. The topmost slip keeps §1.3's
+ * pose exactly — the ruled anchor reproduces to 1.2e−7 m — and reads as the flatter top sheet
+ * (|n·v| 0.21 from K7; its underside, −0.32, from M7's low eye: one sheet, not a pagoda).
  * ---------------------------------------------------------------------------------------
  */
-/** The first slip of the upper run, which leans toward K7. Slips below it lean toward M7. */
-export const SLIP_SPLIT = 12;
-/** The two runs' yaws, before the seeded jitter. */
-export const SLIP_YAW_LOW_DEG = 156.7;
-export const SLIP_YAW_HIGH_DEG = 90;
-/** The seeded jitter, ±5° (§1.3's ±7° narrowed so a run stays one lean). */
-export const SLIP_YAW_JITTER_DEG = 5;
+/** The run's yaw before the seeded jitter, in degrees: the lean faces +z, 18° toward +x. */
+export const SLIP_YAW_DEG = 198;
+/** DESIGN §1.3's seeded jitter, ±7°. */
+export const SLIP_YAW_JITTER_DEG = 7;
 /** `'SPKE'` as big-endian ASCII — DESIGN §1.3 names this seed for the yaw jitter. */
 export const SLIP_SEED = 0x53504b45;
-/** The lower run hangs from a pierce 0.2 m inside its raised back edge: its centre sits 0.6 m out. */
-export const SLIP_LOW_CZ = -0.6;
-/** Slip 12, the first of the upper run, is pierced 0.2 m toward its torn foot: its centre sits 0.2 m back. */
-export const SLIP_SPLIT_CZ = 0.2;
+/** Slips 0–23 hang from a pierce 0.2 m inside their raised back edge: the sheet's centre sits 0.6 m out. */
+export const SLIP_CZ = -0.6;
+/** The lean of slip 0 (over the base disc), and of slips 1 and 23, between which it runs linearly. */
+export const SLIP_LEAN_0_DEG = 6;
+export const SLIP_LEAN_1_DEG = 18;
+export const SLIP_LEAN_23_DEG = 32;
 /** The topmost slip, which keeps DESIGN §1.3's own pose so `slipTop` rests on §4.11's ruled triple. */
 export const SLIP_TOP_INDEX = SLIP_COUNT - 1;
 /** DESIGN §1.3's yaw law, `18°·i ± 7°`, which slip 24 keeps. */
@@ -165,7 +161,7 @@ export const SLIP_DESIGN_YAW_STEP_DEG = 18;
 export const SLIP_DESIGN_YAW_JITTER_DEG = 7;
 
 /**
- * The 25 rest yaws in RADIANS: the run's yaw plus the seeded ±5°, drawn once per slip in index
+ * The 25 rest yaws in RADIANS: the run's yaw plus the seeded ±7°, drawn once per slip in index
  * order from `mulberry32(SLIP_SEED)`; slip 24 takes the SAME draw at §1.3's `18°·24 ± 7°`, which
  * is the yaw §4.11's ruled anchor was derived from. Computed at module load so that
  * `SLIP_TOP_REST` below is DERIVED from the same draw `createSpike` builds its frames from — one
@@ -178,17 +174,15 @@ export const SLIP_REST_YAW: readonly number[] = (() => {
     if (i === SLIP_TOP_INDEX) {
       return THREE.MathUtils.degToRad(SLIP_DESIGN_YAW_STEP_DEG * i + j * SLIP_DESIGN_YAW_JITTER_DEG);
     }
-    return THREE.MathUtils.degToRad((i < SLIP_SPLIT ? SLIP_YAW_LOW_DEG : SLIP_YAW_HIGH_DEG) + j * SLIP_YAW_JITTER_DEG);
+    return THREE.MathUtils.degToRad(SLIP_YAW_DEG + j * SLIP_YAW_JITTER_DEG);
   });
 })();
 
 /** The pitch law in DEGREES, as a positive lean: see the block above. */
 export function slipLeanDeg(i: number): number {
-  if (i === 0) return 6;
-  if (i < SLIP_SPLIT) return 18 + 1.4 * (i - 1);
-  if (i === SLIP_SPLIT) return 22;
+  if (i === 0) return SLIP_LEAN_0_DEG;
   if (i === SLIP_TOP_INDEX) return 4 + 0.3 * i;   // DESIGN §1.3: pitch −4° − 0.3°·i
-  return 26 + (i - SLIP_SPLIT) / 3;
+  return SLIP_LEAN_1_DEG + ((SLIP_LEAN_23_DEG - SLIP_LEAN_1_DEG) * (i - 1)) / (SLIP_TOP_INDEX - 2);
 }
 
 /** The pitch about the slip's long axis in RADIANS (negative: its raised edge is local +z). */
@@ -196,10 +190,9 @@ export function slipPitch(i: number): number {
   return -THREE.MathUtils.degToRad(slipLeanDeg(i));
 }
 
-/** Where slip `i`'s centre sits along its own local z from the pierce: 0 above slip 12. */
+/** Where slip `i`'s centre sits along its own local z from the pierce: 0 for the top slip. */
 export function slipCz(i: number): number {
-  if (i < SLIP_SPLIT) return SLIP_LOW_CZ;
-  return i === SLIP_SPLIT ? SLIP_SPLIT_CZ : 0;
+  return i === SLIP_TOP_INDEX ? 0 : SLIP_CZ;
 }
 
 /** DESIGN §1.3: position springs k 14 / c 2.2, rotation springs k 22 / c 2.6. */
@@ -221,7 +214,7 @@ export const SLIP_TOP_LOCAL: readonly [number, number, number] = [0, SLIP_T / 2,
 /**
  * `spikeTop` at rest with all 25 slips. DESIGN §4.11, AMENDED 2026-12-03 (ERRATA 15:10) to the
  * middle of the topmost slip's raised top edge, and RULED there as the triple
- * (0.761, 10.695, 92.186). kitB4's two-run law leaves slip 24 on §1.3's own pose (see "WHY SLIP 24
+ * (0.761, 10.695, 92.186). kitB4's one-run law leaves slip 24 on §1.3's own pose (see "WHY SLIP 24
  * KEEPS §1.3" above), centred on the pin, so the ruled triple is reproduced, not moved.
  *
  * DERIVED here, not transcribed: this is exactly the transform `createSpike` builds below —
@@ -665,7 +658,7 @@ export const createSpike = ((m: Mats, names: string[], seed: number): KitBSpikeP
   }
   const slips: Slip[] = [];
   for (let i = 0; i < SLIP_COUNT; i += 1) {
-    // The two runs' yaw and pitch laws (kitB4), from the module-level draw `SLIP_TOP_REST` is
+    // The run's yaw and pitch laws (kitB4), from the module-level draw `SLIP_TOP_REST` is
     // derived from — so the anchor's rest triple and the frame it hangs on can never disagree.
     // The frame's origin is the PIERCE, on the pin; the sheet sits `slipCz(i)` along its z.
     const restYaw = SLIP_REST_YAW[i];

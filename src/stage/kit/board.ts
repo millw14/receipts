@@ -48,8 +48,9 @@
  * is drawn at T 24.6, when the sun stands in front of the board (its +Z face is lit).
  *
  * CUT PAPER (kitB4, ERRATA 2026-12-04 04:41). The face is 0.12 m shorter, and the paper
- * above and below it carries a dashed `--r-dot` form rule, the way the DOM cards rule a block
- * off; each post
+ * above and below it carries a dashed form rule, the way the DOM cards rule a block off — in
+ * `world.ink` while its face is lit and `--r-dot` while it is shaded (gate.ts `SCORE_LIT_HEX`:
+ * `--r-dot` alone was 10 L* under the lit paper, a hairline at K3); each post
  * has a dashed fold score down its face and stands on a glue tab, and the flat card shows the
  * posts' fold lines at their feet.
  */
@@ -253,7 +254,7 @@ export const createBoard = ((m: Mats): KitBBoardProp => {
   for (const x of [-POST_X, POST_X]) {
     tabLines(SL, x, POST_W / 2, 1, POST_W, POST_TAB_TIP, POST_TAB_D, TAB_T);
     // The post's fold score, down the middle of its front and back face.
-    for (const z of [POST_W / 2, -POST_W / 2]) SL.dash([x, 0.22, z], [x, POST_H - 0.12, z]);
+    for (const z of [POST_W / 2, -POST_W / 2]) SL.dash([x, 0.22, z], [x, POST_H - 0.12, z], [0, 0, Math.sign(z)]);
   }
   {
     // The form rules: dashed, in the paper margin above and below the face, as the DOM
@@ -263,8 +264,8 @@ export const createBoard = ((m: Mats): KitBBoardProp => {
     const x1 = PANEL_W / 2 - 0.12;
     const y0 = PANEL_CY - PANEL_H / 2 + RULE_INSET;
     const y1 = PANEL_CY + PANEL_H / 2 - RULE_INSET;
-    SL.dash([x0, y0, zr], [x1, y0, zr]);
-    SL.dash([x1, y1, zr], [x0, y1, zr]);
+    SL.dash([x0, y0, zr], [x1, y0, zr], [0, 0, 1]);
+    SL.dash([x1, y1, zr], [x0, y1, zr], [0, 0, 1]);
   }
   const solidLines = SL.build('board.outline.solid');
   solid.add(solidLines);
@@ -286,7 +287,9 @@ export const createBoard = ((m: Mats): KitBBoardProp => {
   card.add(cardMesh);
   const CL = new PaperLines();
   for (const [geo, a] of cardParts) CL.edges(geo, a);
-  for (const x of [-POST_X, POST_X]) CL.dash([x - POST_W / 2, 0.02, 0.001], [x + POST_W / 2, 0.02, 0.001], 0.1, 0.07);
+  // On the card's UP face, local −z under the hinge's +90° (kitB4 polish: was local +z, underneath).
+  const zUp = -CARD_T - 0.001;
+  for (const x of [-POST_X, POST_X]) CL.dash([x - POST_W / 2, 0.02, zUp], [x + POST_W / 2, 0.02, zUp], [0, 0, -1], 0.1, 0.07);
   const cardLines = CL.build('board.outline.card');
   card.add(cardLines);
 
