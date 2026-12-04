@@ -30,6 +30,7 @@ import type {
 } from '../types';
 import { sharedGrainTexture } from '../textures/grain';
 import { sharedWorleyTexture } from '../textures/worley';
+import { annotateCutEdges, CUT_EDGE_ATTRIBUTE, CUT_FAR } from './cutEdges';
 import {
   INKPAPER_FRAG, INKPAPER_VERT, INKPAPER_VERT_DECAL, SHADE_LIT_FLOOR, SHADOW_SLOPE_TEXELS,
   TAPE_GLOW_HEX, TERMINATOR, TERMINATOR_WIDTH, WORLD_INK_LINEAR,
@@ -132,6 +133,45 @@ export const inkUniforms: InkUniforms = {
 export const grainFrame: { uCssHeight: { value: number } } = {
   uCssHeight: { value: 0 },
 };
+
+/**
+ * The cut edges' switch (ERRATA 2026-12-04 04:41; inkpaper.glsl.ts CUT_LIFT), shared BY REFERENCE
+ * like `grainFrame`: 1 draws them, 0 is the frame without them — the lane's before/after control,
+ * flipped from the console on any one material's `uniforms.uCutEdge`.
+ */
+export const cutFrame: { uCutEdge: { value: number } } = {
+  uCutEdge: { value: 1 },
+};
+
+/**
+ * Annotate a geometry with its cut edges the first time an InkPaper material draws it.
+ *
+ * DEFERRED TO A MICROTASK, ON PURPOSE. three uploads a geometry's attributes when it projects the
+ * object, before any material hook runs; an attribute added DURING the draw is recorded in the
+ * vertex-array cache as present-but-unbound and is then never bound (WebGLBindingStates compares
+ * the attribute OBJECT, which no longer changes). Added after the frame, it is absent from this
+ * draw — which reads the material's default, CUT_FAR, i.e. no cut edges for one frame — and is
+ * uploaded and bound on the next. Skinned figures are left out: their creases are the hex tubes'
+ * and DESIGN §2.3 draws figures with their own silhouette and score lines.
+ *
+ * The annotation belongs to the `position` attribute it was computed from. A kit part that
+ * REPLACES its positions (oldRoads.ts rebuilds its imprint quads once the stencil face loads)
+ * gets its stale `cutEdge` dropped here — the draw then reads the default — and a new one after
+ * the frame, so a count that changed can never be read past its end. Positions moved IN PLACE
+ * keep theirs: a rigid move (spike.ts's slips) keeps every distance on the face.
+ */
+const cutFor = new WeakMap<THREE.BufferGeometry, THREE.BufferAttribute | THREE.InterleavedBufferAttribute | null>();
+export function scheduleCutEdges(geometry: THREE.BufferGeometry, object: THREE.Object3D): void {
+  const pos = geometry.getAttribute('position') ?? null;
+  const seen = cutFor.get(geometry);
+  if (seen === null || (seen !== undefined && seen === pos)) return;
+  if (seen !== undefined) geometry.deleteAttribute(CUT_EDGE_ATTRIBUTE);
+  if ((object as THREE.SkinnedMesh).isSkinnedMesh || !pos) { cutFor.set(geometry, null); return; }
+  cutFor.set(geometry, pos);
+  queueMicrotask(() => {
+    if (geometry.getAttribute('position') === pos) annotateCutEdges(geometry);
+  });
+}
 
 /**
  * DESIGN §1.6's azimuth convention: `atan2(x, −z)` of the direction TOWARD the sun, 0° behind
@@ -270,6 +310,7 @@ export function createInkPaperVariant(
   uniforms.uWorleyTex = inkUniforms.uWorleyTex;
   uniforms.uStipple = inkUniforms.uStipple;
   uniforms.uCssHeight = grainFrame.uCssHeight;
+  uniforms.uCutEdge = cutFrame.uCutEdge;
   if (decal) uniforms.uPrintFront = p.decal!.printFront;
   if (outcome) uniforms.uOutcomeInk = p.outcome!.uOutcomeInk;
   // A variant's uniforms are the caller's own objects, by reference, like the shared ones.
@@ -288,6 +329,13 @@ export function createInkPaperVariant(
     transparent: false,
     fog: false,
   });
+  // A geometry with no `cutEdge` (not yet annotated, or never: skinned, unlit, the ground) reads
+  // this, so the shader sees CUT_FAR in every slot and draws no cut edge.
+  // three's type lists only its own three defaults; WebGLBindingStates reads any name in it.
+  (material.defaultAttributeValues as Record<string, number[]>)[CUT_EDGE_ATTRIBUTE] = [CUT_FAR, CUT_FAR, CUT_FAR, CUT_FAR];
+  // Horizon objects (unlit) have no outlines (DESIGN §1.7) and no cut edges; the ground variant's
+  // edges are at the horizon fade.
+  const wantsCut = p.unlit !== true && !(variant.defines && 'GROUND' in variant.defines);
 
   // THE SLOPE OFFSET FOLLOWS THE OBJECT, NOT THE MATERIAL (SHADOW_SLOPE_TEXELS). Only a
   // surface that casts can acne on itself, and a receiver that does not cast pays the offset as
@@ -297,7 +345,8 @@ export function createInkPaperVariant(
   // ShaderMaterial's uniforms only when the material changes between draws or when
   // uniformsNeedUpdate is set, so a change is flagged here, and only a change.
   const slope = uniforms.uSlopeTexels;
-  material.onBeforeRender = (_renderer, _scene, _camera, _geometry, object) => {
+  material.onBeforeRender = (_renderer, _scene, _camera, geometry, object) => {
+    if (wantsCut) scheduleCutEdges(geometry, object);
     const want = object.castShadow ? SHADOW_SLOPE_TEXELS : 0;
     if (slope.value !== want) {
       slope.value = want;

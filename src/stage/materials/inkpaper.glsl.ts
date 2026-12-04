@@ -39,6 +39,7 @@
  * is no `shadeTint` field and no `SHADE_TINT` constant anywhere in this module.
  */
 import { WORLEY_CELLS } from '../textures/worley';
+import { CUT_FAR } from './cutEdges';
 
 /** DESIGN §1.7 / §1.8: `world.ink` `#3E2F8F` in LINEAR Rec. 709. */
 export const WORLD_INK_LINEAR: readonly [number, number, number] = [0.0482, 0.0284, 0.2747];
@@ -495,6 +496,33 @@ export const GRAIN_R_REF = 1 / (1 + 1 / (GRAIN_RHO * GRAIN_BLOB0_CSS * GRAIN_REF
 export const INSTANCE_DITHER_COARSE_DPR = 1.25;
 
 /**
+ * CUT EDGES (ERRATA 2026-12-04 04:41, "world props get the cards' ... cut edges"): where a sheet
+ * of the world is cut, its own lit paper shows. cutEdges.ts finds the cut edges on every
+ * geometry an InkPaper material draws and hands the fragment its distance to them (`cutEdge`);
+ * here a face the law has put in SHADE takes CUT_LIFT of the way back to its lit paper inside a
+ * hairline along each cut edge, and a slab's thin side takes it all over. A LIT face is already
+ * paper and does not change, so every §1.8 lit swatch is untouched; the shade law's five lines
+ * are not edited — the hairline is mixed in after them, like the glow.
+ *
+ * WIDTH: CUT_EDGE_CSS of a CSS px past the prop outline's half width (WIDTH.prop 1.1 device px
+ * in EdgeLines.ts, so 0.55 of it lies on the face): the same 1 CSS px the DOM cards' cut edges
+ * draw (paper.css, `--r-hair`), in device px so it holds at every DPR and distance, and never
+ * more than CUT_CAP of a small face's short extent, so a candle seen from the crane stays a
+ * candle and does not turn into its own rim.
+ */
+export const CUT_EDGE_CSS = 1.0;
+export const CUT_LINE_HALF_PX = 0.55;
+export const CUT_LIFT = 0.6;
+export const CUT_CAP = 0.2;
+/**
+ * ...and none at all on a face under CUT_FACE_LO hairline widths across on screen, fading in to
+ * CUT_FACE_HI: at a few px wide the hairlines are most of the face, and a shaded trestle leg at
+ * M1 read as a pale one (viewed, mat4 polish 4: still pale-rimmed at 4 -> 8, a stick at 6 -> 12).
+ */
+export const CUT_FACE_LO = 6;
+export const CUT_FACE_HI = 12;
+
+/**
  * The vertex shader.
  *
  * Instancing, skinning and the PCF shadow coordinate all come from three's own chunks, so an
@@ -537,8 +565,14 @@ varying float vGrainDepth;
   attribute vec4 instanceInk;
   varying vec4 vInstInk;
 #endif
+// CUT EDGES (CUT_LIFT, cutEdges.ts): normalised distances to up to four cut planes of this
+// vertex's face. A geometry the material has not annotated reads the material's default,
+// CUT_FAR in every slot (defaultAttributeValues), i.e. no cut edge anywhere.
+attribute vec4 cutEdge;
+varying vec4 vCut;
 
 void main() {
+  vCut = cutEdge;
   #include <beginnormal_vertex>
   #include <skinbase_vertex>
   #include <skinnormal_vertex>
@@ -668,6 +702,8 @@ varying float vGrainDepth;
 #ifdef INSTANCE_INK
   varying vec4 vInstInk;   // rgb: explicit shade (linear), a: dither level (1 opaque)
 #endif
+varying vec4 vCut;         // cut edges: normalised distances to four cut planes (cutEdges.ts)
+uniform float uCutEdge;    // shared (cutFrame): 1 draws the cut edges, 0 is the build before them
 
 // ---------------------------------------------------------------------------
 // 4 x 4 ordered Bayer threshold, arithmetic: no array, no dynamic index, no fetch.
@@ -1093,8 +1129,35 @@ void main() {
   }
 #endif
 
+  // --- CUT EDGES (CUT_LIFT, ERRATA 2026-12-04 04:41) --------------------------------------
+  // Each slot is a normalised distance to one cut plane, linear over the face, so its screen
+  // gradient turns it into DEVICE px whatever the mesh's scale or instance matrix. A negative
+  // slot is the far side of a reflex edge's plane, not a cut: it is read as far. A slab's thin
+  // side carries 0 in every slot and is cut all over. Taken here, in uniform control flow.
+  float cutK = 0.0;
+  {
+    vec4 cv = mix(vCut, vec4(${CUT_FAR.toFixed(1)}), vec4(lessThan(vCut, vec4(-0.02))));
+    vec4 cgx = dFdx(cv);
+    vec4 cgy = dFdy(cv);
+    // Device px per unit of each slot: a slot is normalised by the face's short extent, so this
+    // is that extent ON SCREEN (a slot with no plane, or a thin side's zeros, has no gradient and
+    // reads as huge).
+    vec4 cinv = inversesqrt(max(cgx * cgx + cgy * cgy, vec4(1e-12)));
+    vec4 cpx = max(cv, 0.0) * cinv;
+    float ePx = min(min(cpx.x, cpx.y), min(cpx.z, cpx.w));
+    float eN = min(min(cv.x, cv.y), min(cv.z, cv.w));
+    float faceInv = min(min(cinv.x, cinv.y), min(cinv.z, cinv.w));
+    float dprC = uCssHeight > 1.0 ? uResolution.y / uCssHeight : ${GRAIN_REF_DPR.toFixed(4)};
+    float wPx = ${CUT_LINE_HALF_PX.toFixed(4)} + ${CUT_EDGE_CSS.toFixed(4)} * dprC;
+    float band = 1.0 - smoothstep(wPx - 0.5, wPx + 0.5, ePx);
+    float cap = 1.0 - smoothstep(${(0.75 * CUT_CAP).toFixed(4)}, ${CUT_CAP.toFixed(4)}, eN);
+    // A face only a few hairlines across keeps its shade (CUT_FACE_LO/HI): a trestle leg at M1.
+    float small = smoothstep(${CUT_FACE_LO.toFixed(1)}, ${CUT_FACE_HI.toFixed(1)}, faceInv / wPx);
+    cutK = ${CUT_LIFT.toFixed(4)} * band * cap * small * uCutEdge * (1.0 - uUnlit);
+  }
+
   // --- Receipts shade law. Shade is an absolute world ink, not a tint of lit. ------------
-  const vec3 INK = vec3(${WORLD_INK_LINEAR[0]}, ${WORLD_INK_LINEAR[1]}, ${WORLD_INK_LINEAR[2]});   // #3E2F8F, linear
+  const vec3 INK =vec3(${WORLD_INK_LINEAR[0]}, ${WORLD_INK_LINEAR[1]}, ${WORLD_INK_LINEAR[2]});   // #3E2F8F, linear
 
   float ndl   = dot(N, L);
   float f     = smoothstep(uTerminator, uTerminator + uTerminatorWidth, max(ndl, 0.0)) * shadow;
@@ -1108,6 +1171,10 @@ void main() {
   vec3 shade_lin = mix(lawShade, explicitShade, uHasShade);         // an explicit shade bypasses the law
   vec3 color     = mix(shade_lin, lit_lin, f);
   // --------------------------------------------------------------------------------------
+
+  // The cut edge: where the law has put the face in shade, its paper shows along the cut. A
+  // lit face (f = 1) is already that paper and does not move.
+  color = mix(color, lit_lin, cutK * (1.0 - f));
 
   // NO LIGHT-COLOUR TERM, AND NO AMBIENT. DESIGN §1.7's law ends at the line above, and
   // §1.8 tabulates lit / shade / back as ABSOLUTE sRGB values — tape lit is #F3F0E8,
