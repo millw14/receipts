@@ -428,46 +428,52 @@ export function roadGeometry(): THREE.BufferGeometry {
 const num = (v: number): string => v.toFixed(5);
 
 /**
- * The tape's material: InkPaper's tape paper on the ground row's bite (§1.3 calls them "flat
- * tapes", so the tape albedo `#F3F0E8`; `BITE.ground`'s own doc assigns 0.90 to "ground, old
- * roads"), patched with the end shift, the imprint, the score lines and the cut edge. A unique
- * instance, never `Mats.make`'s cached one: the patch must not reach another prop's paper.
+ * The five lines of InkPaper's GLSL the road's patch is anchored on. `mat` owns that shader; if
+ * one of these is renamed or removed, `patchRoadShader` THROWS (and horizon.test.ts runs it on
+ * the shipped INKPAPER_VERT / INKPAPER_FRAG), so the stamps, the score lines and the cut edge
+ * cannot drop out of the tape without a red test.
  */
-function createRoadMaterial(map: THREE.Texture): {
-  material: THREE.ShaderMaterial;
-  uOutcome: { value: number };
-} {
-  const material = createInkPaperMaterial({ lit: '#F3F0E8', bite: BITE.ground, grain: GRAIN.paper });
-  const u = {
-    uRoadMap: { value: map },
-    uRoadStandIn: { value: new THREE.Color(STAND_IN) },
-    uRoadOutcome: { value: 0 },
-    uRoadLine: { value: new THREE.Color(OUTLINE_HEX) },
+export const ROAD_PATCH_ANCHORS = {
+  vertexMain: 'void main() {',
+  beginVertex: '#include <begin_vertex>',
+  fragmentDecl: 'varying vec3 vWorld;',
+  paper: 'vec3 lit_lin = uLit;',
+  out: 'gl_FragColor = vec4(max(color, 0.0), 1.0);',
+} as const;
+
+/**
+ * InkPaper's two shaders with the old roads' patch applied: the end shift and the varyings in
+ * the vertex stage; the stamp, the score lines and the cut edge in the fragment stage. Pure,
+ * and LOUD: every anchor must be present and every replacement must change the source.
+ */
+export function patchRoadShader(vertexShader: string, fragmentShader: string): { vertexShader: string; fragmentShader: string } {
+  const swap = (src: string, anchor: keyof typeof ROAD_PATCH_ANCHORS, to: string): string => {
+    const from = ROAD_PATCH_ANCHORS[anchor];
+    const out = src.includes(from) ? src.replace(from, () => to) : src;
+    if (out === src) {
+      throw new Error(`oldRoads: InkPaper's shader has no "${from}" (${anchor}); the tape's patch would be dropped. Re-anchor ROAD_PATCH_ANCHORS.`);
+    }
+    return out;
   };
-  Object.assign(material.uniforms, u);
-  material.customProgramCacheKey = () => 'rcpt-oldroads';
-  material.onBeforeCompile = (shader) => {
-    Object.assign(shader.uniforms, u);
-    const vary = 'varying vec2 vRoadP;\nvarying vec2 vRoadDim;\nvarying vec4 vRoadCell;\nvarying vec3 vRoadInk;\n';
-    shader.vertexShader = shader.vertexShader
-      .replace('void main() {', `attribute vec2 aRoad;\nattribute vec4 aCell;\nattribute vec3 aInk;\n${vary}void main() {`)
-      .replace(
-        '#include <begin_vertex>',
-        `#include <begin_vertex>
+  const vary = 'varying vec2 vRoadP;\nvarying vec2 vRoadDim;\nvarying vec4 vRoadCell;\nvarying vec3 vRoadInk;\n';
+  let vs = swap(vertexShader, 'vertexMain', `attribute vec2 aRoad;\nattribute vec4 aCell;\nattribute vec3 aInk;\n${vary}void main() {`);
+  vs = swap(
+    vs,
+    'beginVertex',
+    `#include <begin_vertex>
   // Each end moves in from ROAD_L0; nothing scales, so the tear keeps its depth.
   transformed.z += sign(position.z) * (aRoad.x - ${num(ROAD_L0)}) * 0.5;
   vRoadP = transformed.xz;
   vRoadDim = aRoad;
   vRoadCell = aCell;
   vRoadInk = aInk;`,
-      );
-    const decl = `uniform sampler2D uRoadMap;\nuniform vec3 uRoadStandIn;\nuniform float uRoadOutcome;\nuniform vec3 uRoadLine;\n${vary}float gRoadEdge = 0.0;\n`;
-    let fs = shader.fragmentShader;
-    const v = fs.indexOf('varying vec3 vWorld;');
-    fs = v >= 0 ? `${fs.slice(0, v)}${decl}${fs.slice(v)}` : `${decl}${fs}`;
-    fs = fs.replace(
-      'vec3 lit_lin = uLit;',
-      `vec3 lit_lin = uLit;
+  );
+  const decl = `uniform sampler2D uRoadMap;\nuniform vec3 uRoadStandIn;\nuniform float uRoadOutcome;\nuniform vec3 uRoadLine;\n${vary}float gRoadEdge = 0.0;\n`;
+  let fs = swap(fragmentShader, 'fragmentDecl', `${decl}${ROAD_PATCH_ANCHORS.fragmentDecl}`);
+  fs = swap(
+    fs,
+    'paper',
+    `vec3 lit_lin = uLit;
   {
     // --- the stamp: the atlas cell's u runs ALONG the tape (dz) and its v ACROSS it (dx), so the word reads down the road ---
     float halfL = vRoadDim.y;
@@ -501,13 +507,40 @@ function createRoadMaterial(map: THREE.Texture): {
     float pxTear = dTear / max(length(vec2(dFdx(dTear), dFdy(dTear))), 1e-6);
     gRoadEdge = 1.0 - smoothstep(${num(WIDTH.prop - 0.5)}, ${num(WIDTH.prop + 0.5)}, min(pxLong, pxTear));
   }`,
-    );
-    fs = fs.replace(
-      'gl_FragColor = vec4(max(color, 0.0), 1.0);',
-      `color = mix(color, uRoadLine, gRoadEdge);
+  );
+  fs = swap(
+    fs,
+    'out',
+    `color = mix(color, uRoadLine, gRoadEdge);
   gl_FragColor = vec4(max(color, 0.0), 1.0);`,
-    );
-    shader.fragmentShader = fs;
+  );
+  return { vertexShader: vs, fragmentShader: fs };
+}
+
+/**
+ * The tape's material: InkPaper's tape paper on the ground row's bite (§1.3 calls them "flat
+ * tapes", so the tape albedo `#F3F0E8`; `BITE.ground`'s own doc assigns 0.90 to "ground, old
+ * roads"), patched with the end shift, the imprint, the score lines and the cut edge. A unique
+ * instance, never `Mats.make`'s cached one: the patch must not reach another prop's paper.
+ */
+function createRoadMaterial(map: THREE.Texture): {
+  material: THREE.ShaderMaterial;
+  uOutcome: { value: number };
+} {
+  const material = createInkPaperMaterial({ lit: '#F3F0E8', bite: BITE.ground, grain: GRAIN.paper });
+  const u = {
+    uRoadMap: { value: map },
+    uRoadStandIn: { value: new THREE.Color(STAND_IN) },
+    uRoadOutcome: { value: 0 },
+    uRoadLine: { value: new THREE.Color(OUTLINE_HEX) },
+  };
+  Object.assign(material.uniforms, u);
+  material.customProgramCacheKey = () => 'rcpt-oldroads';
+  material.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, u);
+    const patched = patchRoadShader(shader.vertexShader, shader.fragmentShader);
+    shader.vertexShader = patched.vertexShader;
+    shader.fragmentShader = patched.fragmentShader;
   };
   return { material, uOutcome: u.uRoadOutcome };
 }

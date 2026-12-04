@@ -14,15 +14,21 @@ import {
   CLOUD_EDGE, CLOUD_FOLDS, SILO, SILO_CORE_R, SILO_SHEET_DEG, SILO_SINK, SILO_SPIRAL, SILO_TABLE, SPINDLE_BASE, SPINDLE_PILE,
   SPINDLE_RIM, SPINDLE_YAW,
   closeTheta, cloudBands, cloudCurl, cloudOutline, cloudStrip, cloudWrapT, cloudX, curlOutline, hazedRidgeColor, normaliseRidge,
-  ridgeContrast, ridgeEdge, ridgeHaze, ridgeHazeLaw, siloLinePoints, spindleSlipPoses,
+  ridgeContrast, ridgeEdge, ridgeHaze, ridgeHazeLaw, siloLinePoints, spindleSlipExtent, spindleSlipPanels, spindleSlipPoses,
 } from './horizon';
 import { SKY } from '../materials/SkyDome';
 import {
   CLEARANCE_MIN, IMPRINT_ACROSS, IMPRINT_DROPOUT, OUTCOME_INKS, ROAD_COUNT, ROAD_L0, ROAD_W, ROAD_Y, SCORE_END_CLEAR, SCORE_PITCH,
   SCORE_STAMP_CLEAR, TEAR_DEPTH, TEAR_TEETH,
+  ROAD_PATCH_ANCHORS, patchRoadShader,
   roadClearance, roadEndShift, roadGeometry, roadMatrix, roadOutline2D, roadRows, roadToWorld, roadY, scoreLinesAt, speckleAlpha,
   stampHalfLength,
 } from './oldRoads';
+import {
+  AZ_0, AZ_1, AZ_PIN, DRIFT_T0, DRIFT_T1, ELEV_0, ELEV_1, azimuthClock, driftEase, sunAt, sunDirection, sunDirectionAt,
+} from '../camera/light';
+import { CUT_CLOSE_P, CUT_OPEN_P, CUT_SETKEY_P, createLadder } from '../timeline/ladder';
+import { INKPAPER_FRAG, INKPAPER_VERT, TERMINATOR, TERMINATOR_WIDTH } from '../materials/inkpaper.glsl';
 import { FILM_GAUGE, KEYS, aspectLens, upOf } from '../camera/keys';
 import { lcg } from '../textures/worley';
 import {
@@ -836,11 +842,14 @@ describe('horizon: the cloud placements (art direction POLISH "cloud re-seed")',
     ['K7', 46.2, {}], ['K7', 51.0, {}],
   ];
   // The spindle's upper half, pile top and point included, 3 m over the point for margin; the
-  // half-width is the 1b-b slip's 8.6 m reach, which the kitC4 slip (7.3 m) sits inside.
-  const tops = (lo: number, hi: number) => SPINDLE_TABLE.map(([x, z]) => corners(x, (lo + hi) / 2, z, 8.6, (hi - lo) / 2, 8.6));
+  // half-width is the 1b-b slip's 8.6 m reach, which the kitC4 folded slip (8.54 m) sits inside.
+  const tops = (lo: number, hi: number, table: ReadonlyArray<readonly number[]> = SPINDLE_TABLE) =>
+    table.map(([x, z]) => corners(x, (lo + hi) / 2, z, 8.6, (hi - lo) / 2, 8.6));
   const spinTops = tops(SPINDLE.h / 2, SPINDLE.h + SPINDLE_TIP);
-  /** The 1b-b 60 m spindle's top half (y 30–63): what the cloud table was first solved against. */
-  const spinTops60 = tops(30, 63);
+  /** The 1b-b spindles where they stood (rows 0 and 2 were moved in the kitC4 polish)... */
+  const SPIN_1BB = [[-175.76, -250], [261.68, -375], [-292.9, -500]] as const;
+  /** ...and their 60 m top half (y 30–63): what the cloud table was first solved against. */
+  const spinTops60 = tops(30, 63, SPIN_1BB);
   const spindleHits = (rows: ReadonlyArray<readonly number[]>, spinTops_ = spinTops): string[] => {
     const hits: string[] = [];
     for (const [id, T, r] of SPIN_SHOTS) for (const [w, h] of ARTS) {
@@ -866,6 +875,27 @@ describe('horizon: the cloud placements (art direction POLISH "cloud re-seed")',
     expect(spindleHits(OLD_1BB, spinTops60).length).toBeGreaterThan(0);
   });
 
+  /** The smallest angle, degrees, between the T 0 sun and any point of a cloud's box, from K0's eye. */
+  const sunGap = (row: readonly number[]): number => {
+    const eye = new THREE.Vector3(...KEYS.K0.pos);
+    const sun = sunDirectionAt(0);
+    let min = Infinity;
+    for (let i = 0; i <= 10; i += 1) for (const dy of [-4.4, 4.4]) {
+      const d = new THREE.Vector3(row[0] - row[3] / 2 + (row[3] * i) / 10, row[1] + dy, row[2]).sub(eye).normalize();
+      min = Math.min(min, (Math.acos(Math.min(1, d.dot(sun))) * 180) / Math.PI);
+    }
+    return min;
+  };
+
+  it('keeps every cloud >= 5° off the K0 sun (ERRATA 01:13: az −15.4°, el 8.2°)', () => {
+    for (const r of CLOUD_TABLE) expect(sunGap(r)).toBeGreaterThanOrEqual(5);
+    expect(sunGap(CLOUD_TABLE[1])).toBeGreaterThan(9.5);
+  });
+
+  it('POSITIVE CONTROL: cloud 1 where it stood before the polish (x0 −360) was under 2° from the sun', () => {
+    expect(sunGap([-360, 200, -1500, 60])).toBeLessThan(2);
+  });
+
   it('stays inside DESIGN §1.5\'s 60–90 m length and y 120–200', () => {
     for (const [, y, , w] of CLOUD_TABLE) {
       expect(w).toBeGreaterThanOrEqual(CLOUD.wMin);
@@ -879,26 +909,56 @@ describe('horizon: the cloud placements (art direction POLISH "cloud re-seed")',
 
 describe('horizon: the spindles are receipt spikes, not masts (ERRATA 2026-12-04 01:18 e)', () => {
   const poses = spindleSlipPoses();
-  const reach = Math.hypot(SPINDLE_PILE.w, SPINDLE_PILE.d) / 2;
+  const { reach, drop } = spindleSlipExtent();
+  const rad = (deg: number) => (deg * Math.PI) / 180;
+  /** How far a tilted slip's long edge lifts or sinks over half its depth. */
+  const lift = (p: { tiltDeg: number }) => Math.sin(rad(Math.abs(p.tiltDeg))) * (SPINDLE_PILE.d / 2);
 
-  it('is shortened: 34 m to the point, where the 1b-b mast stood 60', () => {
-    expect(SPINDLE.h).toBe(34);
-    expect(SPINDLE.h).toBeLessThan(60 * 0.6);
+  it('is shortened under the ruling\'s 30 m: 24 m to the point, where the 1b-b mast stood 60', () => {
+    expect(SPINDLE.h).toBe(24);
+    expect(SPINDLE.h).toBeLessThan(30);
+    expect(SPINDLE.h + SPINDLE_TIP).toBeLessThan(30);
   });
 
-  it('piles nine slips 2 m apart on the pin\'s lower two thirds and leaves the pin bare above', () => {
+  it('piles nine slips 1.25 m apart on the pin\'s lower two thirds and leaves the pin bare above', () => {
     expect(poses).toHaveLength(SPINDLE.slips);
     expect(SPINDLE.slips).toBe(9);
     for (let j = 1; j < poses.length; j += 1) expect(poses[j].y - poses[j - 1].y).toBeCloseTo(SPINDLE_PILE.pitch, 12);
-    // A tilted slip's highest corner: its centre plus the tilt's lift over half its depth.
-    const top = Math.max(...poses.map((p) => p.y + Math.sin((Math.abs(p.tiltDeg) * Math.PI) / 180) * (SPINDLE_PILE.d / 2)));
-    const bottom = Math.min(...poses.map((p) => p.y - Math.sin((Math.abs(p.tiltDeg) * Math.PI) / 180) * (SPINDLE_PILE.d / 2)));
-    expect(bottom).toBeGreaterThan(SPINDLE_BASE.h + 3);
+    // A tilted slip's highest corner is its middle panel's lifted edge; its lowest, a wing end's sunk edge.
+    const top = Math.max(...poses.map((p) => p.y + lift(p)));
+    const bottom = Math.min(...poses.map((p) => p.y - drop - lift(p)));
+    expect(bottom).toBeGreaterThan(SPINDLE_BASE.h + 0.5);     // the lowest wing end clears the base disc
     expect(top).toBeLessThan(SPINDLE.h * (2 / 3));
     // The bare pin and its point: at least a third of the spindle.
     expect((SPINDLE.h - top) / SPINDLE.h).toBeGreaterThan(1 / 3);
-    // A slip covers more than its gap to the next when seen 10–16° off its plane: a pile, not yards.
-    expect(SPINDLE_PILE.d * Math.sin((10 * Math.PI) / 180)).toBeGreaterThan(SPINDLE_PILE.pitch * 0.5);
+  });
+
+  it('folds every slip over the pin, so it shows paper and not an edge, and every wing hangs past the slip below', () => {
+    const panels = spindleSlipPanels();
+    expect(panels).toHaveLength(3);
+    expect(panels[0]).toEqual({ len: SPINDLE_PILE.mid, x: 0, y: 0, rollDeg: 0, outer: 0 });
+    for (const side of [1, -1] as const) {
+      const w = panels.find((q) => q.outer === side)!;
+      const a = rad(w.rollDeg);
+      // The wing's inner end is ON the middle panel's end (the fold), its outer end `drop` below it.
+      const end = (s: number) => ({ x: w.x + s * (w.len / 2) * Math.cos(a), y: w.y + s * (w.len / 2) * Math.sin(a) });
+      expect(end(-side).x).toBeCloseTo(side * SPINDLE_PILE.mid / 2, 9);
+      expect(end(-side).y).toBeCloseTo(0, 9);
+      expect(end(side).y).toBeCloseTo(-drop, 9);
+      expect(Math.abs(end(side).x)).toBeCloseTo(SPINDLE_PILE.mid / 2 + SPINDLE_PILE.wing * Math.cos(rad(SPINDLE_PILE.fold)), 9);
+    }
+    // Seen from the side a slip stands `drop` tall: more than 10 × the card's own edge.
+    expect(drop).toBeCloseTo(2.2795, 3);
+    expect(drop / SPINDLE_PILE.t).toBeGreaterThan(10);
+    // ...and hangs past the next slip down: a pile, not yards.
+    expect(drop).toBeGreaterThan(SPINDLE_PILE.pitch * 1.5);
+  });
+
+  it('POSITIVE CONTROL: a FLAT slip (the first kitC4 pile, fold 0) hangs nowhere and shows only its edge', () => {
+    const flat = spindleSlipExtent({ mid: 6, wing: 3.5, fold: 0, d: 6.5 });
+    expect(flat.drop).toBe(0);
+    expect(flat.drop).toBeLessThan(2);                        // the 34 m pile's own 2 m pitch: gaps, not a pile
+    for (const q of spindleSlipPanels({ mid: 6, wing: 3.5, fold: 0 })) { expect(q.y).toBeCloseTo(0, 12); expect(Math.abs(q.rollDeg)).toBe(0); }
   });
 
   it('POSITIVE CONTROL: the 1b-b mast spaced its 4 slips 12.5 m apart to its top — the "yards"', () => {
@@ -928,6 +988,20 @@ describe('horizon: the spindles are receipt spikes, not masts (ERRATA 2026-12-04
     expect(SPINDLE_RIM.proud).toBeGreaterThan(0);
     expect(SPINDLE_RIM.w).toBeGreaterThan(SPINDLE_RIM.score);
     expect(SPINDLE_RIM.w * 2).toBeLessThan(SPINDLE_PILE.d * 0.1);
+  });
+
+  it('stands every spindle at DESIGN §1.5\'s 250–500 m and every roll at its 380–620 m', () => {
+    for (const [x, z] of SPINDLE_TABLE) { const r = Math.hypot(x, z); expect(r).toBeGreaterThanOrEqual(SPINDLE.near); expect(r).toBeLessThanOrEqual(SPINDLE.far); }
+    // The roll table reads §1.5's 380–620 m as |z| (its header); row 3, moved in the polish, is held to the
+    // stricter reading as well: 480 m from the origin.
+    SILO_TABLE.forEach(([x, z], n) => {
+      const r = n === 3 ? Math.hypot(x, z) : Math.abs(z);
+      expect(r).toBeGreaterThanOrEqual(SILO.near);
+      expect(r).toBeLessThanOrEqual(SILO.far);
+    });
+    expect(Math.hypot(...SILO_TABLE[3])).toBeCloseTo(480, 0);
+    expect(SPINDLE_TABLE).toHaveLength(SPINDLE.count);
+    expect(SILO_TABLE).toHaveLength(SILO.count);
   });
 });
 
@@ -1525,5 +1599,144 @@ describe('coins: the two-segment path (art direction BLOCKER "coins")', () => {
       const at = Array.from({ length: COIN_COUNT }, (_, i) => coinPose(i, k)).filter((p) => p.s === 0);
       for (const p of at) expect(p.scale).toBe(0);
     }
+  });
+});
+
+describe('light: the 01:13 sun and the azimuth pin across K3', () => {
+  const { lead, dwell, band, t0, at, cut } = AZ_PIN;
+  /** N·L on a +Z face — the printer's front and the gate's — at path time T. */
+  const nl = (T: number) => sunDirectionAt(T).z;
+  const az = (T: number) => sunAt(T).azDeg;
+  const drift = (T: number) => driftEase(Math.min(Math.max((T - DRIFT_T0) / (DRIFT_T1 - DRIFT_T0), 0), 1));
+  /** First T in [a, b] (step 0.001) at which f rises through `level`. */
+  const rises = (f: (T: number) => number, level: number, a: number, b: number): number => {
+    for (let T = a; T <= b; T += 0.001) if (f(T) < level && f(T + 0.001) >= level) return T + 0.001;
+    return NaN;
+  };
+
+  it('starts at az −15.4°, el 8.2° and holds there through the hero', () => {
+    expect(AZ_0).toBe(-15.4);
+    expect(ELEV_0).toBe(8.2);
+    for (const T of [0, 1.2, DRIFT_T0]) expect(sunAt(T)).toEqual({ azDeg: -15.4, elevDeg: 8.2 });
+    const d = sunDirectionAt(0);
+    expect(d.distanceTo(sunDirection(-15.4, 8.2))).toBeLessThan(1e-12);
+    expect(sunAt(DRIFT_T1).azDeg).toBeCloseTo(AZ_1, 9);
+    expect(sunAt(DRIFT_T1).elevDeg).toBeCloseTo(ELEV_1, 9);
+  });
+
+  it('is the plain drift outside the window: the clock is the identity for T <= lead and T >= cut', () => {
+    for (const T of [0, 2.4, 9, 17.7, lead]) expect(azimuthClock(T)).toBe(T);
+    for (const T of [cut, cut + 1e-9, 28.2, 34, 51]) expect(azimuthClock(T)).toBe(T);
+    // ...and the elevation is never pinned: it is the drift at T itself, inside the window too.
+    for (let T = 0; T <= 51; T += 0.37) expect(sunAt(T).elevDeg).toBeCloseTo(ELEV_0 + (ELEV_1 - ELEV_0) * drift(T), 12);
+  });
+
+  it('holds the azimuth still from K3\'s first frame to the feed cut\'s shut frame', () => {
+    const held = az(t0);
+    expect(held).toBeCloseTo(-102.3906, 3);
+    for (let T = t0; T < cut; T += 0.01) { expect(azimuthClock(T)).toBe(at); expect(az(T)).toBe(held); }
+    expect(az(cut - 1e-9)).toBe(held);
+  });
+
+  it('lets go ON the cut\'s setKey frame, while the window is shut, on both ladders', () => {
+    for (const mode of ['desktop', 'mobile'] as const) {
+      const ch = createLadder(mode).chapters.find((c) => c.id === '4c')!;
+      const len = ch.t1 - ch.t0;
+      expect(cut).toBeCloseTo(ch.t0 + CUT_SETKEY_P * len, 12);
+      expect(cut).toBeGreaterThan(ch.t0 + CUT_CLOSE_P * len);
+      expect(cut).toBeLessThan(ch.t0 + CUT_OPEN_P * len);
+    }
+    // One step, the size of the drift it skipped, and nothing left to catch up after it.
+    expect(az(cut - 1e-9) - az(cut)).toBeCloseTo(8.68, 1);
+    expect(az(cut)).toBeCloseTo(AZ_0 + (AZ_1 - AZ_0) * drift(cut), 12);
+  });
+
+  it('never runs backwards, and is C1 at every joint the viewer can see', () => {
+    let prev = -Infinity;
+    for (let T = 0; T <= 51; T += 0.005) { const c = azimuthClock(T); expect(c).toBeGreaterThanOrEqual(prev); prev = c; }
+    const slope = (T: number, side: -1 | 1) => (azimuthClock(T + side * 1e-4) - azimuthClock(T)) / (side * 1e-4);
+    for (const T of [lead, dwell[0], dwell[1], t0]) expect(Math.abs(slope(T, 1) - slope(T, -1))).toBeLessThan(2e-3);
+    for (const T of [lead, dwell[0], dwell[1], t0]) expect(Math.abs(azimuthClock(T + 1e-9) - azimuthClock(T - 1e-9))).toBeLessThan(1e-6);
+    expect(azimuthClock(dwell[0])).toBeCloseTo(band[0], 12);
+    expect(azimuthClock(dwell[1])).toBeCloseTo(band[1], 12);
+  });
+
+  it('keeps the +Z fronts lit across K3: N·L above the terminator from T 24 to the cut', () => {
+    let min = Infinity;
+    for (let T = t0; T < cut; T += 0.01) min = Math.min(min, nl(T));
+    expect(min).toBeGreaterThan(TERMINATOR + TERMINATOR_WIDTH);
+    expect(min).toBeGreaterThan(0.18);
+  });
+
+  it('takes the terminator across the +Z fronts INSIDE the dwell, over >= 0.6 T (180 px of scroll at 900)', () => {
+    const a = rises(nl, TERMINATOR, lead, t0);
+    const b = rises(nl, TERMINATOR + TERMINATOR_WIDTH, lead, t0);
+    expect(a).toBeGreaterThan(dwell[0]);
+    expect(b).toBeLessThan(dwell[1]);
+    expect(b - a).toBeGreaterThanOrEqual(0.6);
+    expect(a).toBeCloseTo(22.327, 2);
+    expect(b).toBeCloseTo(23.04, 2);
+    // Once lit it stays lit: no second crossing before the cut.
+    for (let T = b; T < cut; T += 0.005) expect(nl(T)).toBeGreaterThanOrEqual(TERMINATOR + TERMINATOR_WIDTH - 1e-9);
+  });
+
+  it('POSITIVE CONTROL: the first kitC4 pin (one Hermite, T 20.7 → 24) crossed it in under 0.2 T', () => {
+    const hermite = (u: number, p0: number, p1: number, m0: number, m1: number) =>
+      (2 * u ** 3 - 3 * u ** 2 + 1) * p0 + (u ** 3 - 2 * u ** 2 + u) * m0 + (-2 * u ** 3 + 3 * u ** 2) * p1 + (u ** 3 - u ** 2) * m1;
+    const clock = (T: number) => (T <= 20.7 ? T : T >= 24 ? 25.6 : hermite((T - 20.7) / 3.3, 20.7, 25.6, 3.3, 0));
+    const nlOld = (T: number) => {
+      const azR = ((AZ_0 + (AZ_1 - AZ_0) * drift(clock(T))) * Math.PI) / 180;
+      const elR = ((ELEV_0 + (ELEV_1 - ELEV_0) * drift(T)) * Math.PI) / 180;
+      return -Math.cos(elR) * Math.cos(azR);
+    };
+    const a = rises(nlOld, TERMINATOR, 20.7, 24);
+    const b = rises(nlOld, TERMINATOR + TERMINATOR_WIDTH, 20.7, 24);
+    expect(b - a).toBeLessThan(0.2);
+    expect(b - a).toBeGreaterThan(0.1);
+  });
+
+  it('bounds how fast the azimuth runs inside the window', () => {
+    let inside = 0; let outside = 0;
+    for (let T = 0; T < 51; T += 0.005) {
+      if (T < cut && T + 0.005 >= cut) continue;              // the step behind the shut window
+      const r = Math.abs(az(T + 0.005) - az(T)) / 0.005;
+      if (T >= lead && T < cut) inside = Math.max(inside, r); else outside = Math.max(outside, r);
+    }
+    expect(outside).toBeLessThan(4.5);
+    expect(inside).toBeLessThan(14.2);
+    expect(inside).toBeGreaterThan(outside);
+  });
+});
+
+describe('oldRoads: the shader patch cannot be dropped silently (kitC4 polish)', () => {
+  const inVertex = (k: keyof typeof ROAD_PATCH_ANCHORS) => k === 'vertexMain' || k === 'beginVertex';
+  const keys = Object.keys(ROAD_PATCH_ANCHORS) as Array<keyof typeof ROAD_PATCH_ANCHORS>;
+
+  it('finds every anchor in the InkPaper shader it patches', () => {
+    expect(keys).toHaveLength(5);
+    for (const k of keys) expect((inVertex(k) ? INKPAPER_VERT : INKPAPER_FRAG).includes(ROAD_PATCH_ANCHORS[k])).toBe(true);
+  });
+
+  it('patches InkPaper\'s shipped shaders: every one of the five replacements lands', () => {
+    const p = patchRoadShader(INKPAPER_VERT, INKPAPER_FRAG);
+    for (const m of ['attribute vec2 aRoad;', 'attribute vec4 aCell;', 'attribute vec3 aInk;', 'varying vec2 vRoadP;']) expect(p.vertexShader).toContain(m);
+    for (const m of ['uniform sampler2D uRoadMap;', 'uniform vec3 uRoadStandIn;', 'uniform float uRoadOutcome;', 'uniform vec3 uRoadLine;', 'float gRoadEdge = 0.0;']) expect(p.fragmentShader).toContain(m);
+    // The tape's line is mixed in on the line before the output, which is kept.
+    const mixAt = p.fragmentShader.indexOf('color = mix(color, uRoadLine, gRoadEdge);');
+    expect(mixAt).toBeGreaterThan(0);
+    expect(p.fragmentShader.indexOf(ROAD_PATCH_ANCHORS.out)).toBeGreaterThan(mixAt);
+    expect(p.fragmentShader.length).toBeGreaterThan(INKPAPER_FRAG.length);
+    expect(p.vertexShader.length).toBeGreaterThan(INKPAPER_VERT.length);
+    expect(p.vertexShader).toContain(ROAD_PATCH_ANCHORS.beginVertex);
+  });
+
+  it('POSITIVE CONTROL: throws, naming the anchor, when any one of the five is gone from the source', () => {
+    for (const k of keys) {
+      const gone = (src: string) => src.split(ROAD_PATCH_ANCHORS[k]).join('/* moved */');
+      const v = inVertex(k) ? gone(INKPAPER_VERT) : INKPAPER_VERT;
+      const f = inVertex(k) ? INKPAPER_FRAG : gone(INKPAPER_FRAG);
+      expect(() => patchRoadShader(v, f)).toThrow(new RegExp(`\\(${k}\\)`));
+    }
+    expect(() => patchRoadShader(INKPAPER_VERT, INKPAPER_FRAG)).not.toThrow();
   });
 });

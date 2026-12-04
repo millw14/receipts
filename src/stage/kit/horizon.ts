@@ -226,7 +226,7 @@ export const SILO_SINK = 3;
 /**
  * THE FIXED PLACEMENT TABLE (art direction 1b-b-r, replacing the seeded scatter that put two
  * rolls into the K0 frame as one blob beside the Caller). Each row is (x, z) in metres; |z| is
- * §1.5's 380–620 m. Chosen by `scratchpad/kitC2p/silo-search2.mjs`, which projects every roll
+ * §1.5's 380–620 m (row 3, moved since, is 480 m from the origin instead). Chosen by `scratchpad/kitC2p/silo-search2.mjs`, which projects every roll
  * through K0 (×1.00 and ×0.97 dolly), K2, K3, K5, K7 at 1440 × 900, 1920 × 1080, 1366 × 768 and
  * 1280 × 800 and through M0 at 375–430 px wide, and rejects any layout where:
  *   - more than ONE roll is in the K0 frame, or that one is within 4 cells + 40 px of a frame
@@ -236,15 +236,34 @@ export const SILO_SINK = 3;
  *     silhouette by >= 40 CSS px or sit wholly behind it);
  *   - two rolls overlap or touch (< 20 px) in any frame.
  * Row 0 is the HERO roll: the one roll in the K0 frame, 4.0° right of K0's look line
- * (CSS x 1146–1338 at 1440 × 900), 15.1° clear of the Caller at −11.1° and 198 px clear of the
+ * (CSS x 1158–1325 at 1440 × 900), 15.1° clear of the Caller at −11.1° and 210 px clear of the
  * printer. It sits wholly behind the printer at K2. Rows 1–4 are out of the K0 frame and
  * dress K2, K3, K5 and K7.
+ *
+ * ROW 0 WAS MOVED BACK in the kitC4 polish, from (46.7, −420.0) to (52.2, −498.5): ×1.15 along
+ * the ray from K0's eye (10.10, 2.70, 103.26), so it stands on the same screen column at K0. At
+ * 420 m its top edge lay ALONG the front ridge's crest for 90 px at 1440 × 900 — 0.7 px under
+ * the ridge line at x 1200, 6 px at the apex (x 1242, ridge y 523, roll y 529) and 6 px at
+ * x 1290 — so the roll and the hill read as one outline. At 498.5 m its top is at y 549: 26 px
+ * under the apex, and the roll stands in front of the hill's face. It is in and out of the same
+ * frames as before at every dumped camera of both key sets.
+ *
+ * ROW 3 WAS MOVED in the kitC4 polish, from (−271.6, −416.8) to (−407.1, −254.4): 480 m out at
+ * 302° (−58° from −Z). Where it stood, spindle 0 stood in front of it at K3 and K5 (the roll at
+ * CSS x 449–575 and the spindle at 448–523 at K3, 1440 × 900) and cam4's K5 cut it at the hole's
+ * left edge at all four artboards (roll x 375–539, edge at 480). `scr/out/kitC4/p1/tools/
+ * search.mjs` projected every (r 380–620 step 10, azimuth step 1°) through the 129 hold cameras
+ * of BOTH key sets (the keys at 80d6cdb and cam4's at b8b0cf0: four desktop artboards each, and
+ * the mobile ladder) under the rules above. No position is whole and clear at K5 in either key
+ * set — the Caller, the desk and the Auditor fill K5's horizon — so the roll now stands where
+ * cam4's K3 sees it whole through the gate (x 498–627 at 1440) and mobile M3 sees it whole, and
+ * is out of every other hold frame.
  */
 export const SILO_TABLE: ReadonlyArray<readonly [number, number]> = [
-  [46.7, -420.0],
+  [52.2, -498.5],
   [-499.6, -601.3],
   [137.1, -522.9],
-  [-271.6, -416.8],
+  [-407.1, -254.4],
   [235.8, -410.9],
 ];
 /**
@@ -256,6 +275,13 @@ export const SILO_TABLE: ReadonlyArray<readonly [number, number]> = [
  * and the cap 4.8 L* off ridgeFront as drawn (79.6).
  */
 export const SILO_BODY = '#E6E1EC';
+/**
+ * The distance the rolls' haze is taken at, metres: the hero roll's 422.6 m as first placed. The
+ * rolls' tones as drawn (body L* 91.5, cap 84.4, line 63.3) were solved and graded at this haze,
+ * so it stays where it was when the hero roll moved back to 501 m in the kitC4 polish: moving a
+ * roll does not repaint all five.
+ */
+export const SILO_HAZE_M = Math.hypot(46.7, 420.0);
 export const SILO_CAP = '#C6BDD6';
 /** The roll's core tube, in the body tone, inside the spiral: what makes it a roll of paper. */
 export const SILO_CORE_R = 2.6;
@@ -265,44 +291,82 @@ export const SILO_SPIRAL = { rOut: 13.6, rIn: 3.0, turns: 8 } as const;
  * DESIGN §1.5's 3 spindles at 250–500 m, SHORTENED and given a receipt spike's pile (ERRATA
  * 2026-12-04 01:18 (e): "spindles reading as masts from 30 m or more: shorten, or give them a
  * receipt-spike head"). The 1b-b spindle was a 60 m pin with 4 slips 12.5 m apart, each pitched
- * to show its face: a mast with four yards. It is now 34 m to the point with NINE slips piled
- * 2 m apart in its lower two thirds and a bare pin above them, which is the hero spike's own
+ * to show its face: a mast with four yards. The first kitC4 spindle was 34 m with nine FLAT
+ * slips 2 m apart; a flat slip 0.15 m thick seen from 2° below is a line, so it still read as a
+ * mast with yards. It is now 24 m to the point — under the ruling's 30 — with nine FOLDED slips
+ * 1.25 m apart on its lower two thirds and a bare pin above them, which is the hero spike's own
  * silhouette (§1.3: 25 slips on the lower 70 % of a 15 m pin).
  */
-export const SPINDLE = { count: 3, h: 34, r: 0.45, near: 250, far: 500, slips: 9 } as const;
+export const SPINDLE = { count: 3, h: 24, r: 0.45, near: 250, far: 500, slips: 9 } as const;
 /**
- * The spindles' (x, z), unchanged from the 1b-b seeded draw (written out so the silo table
- * no longer shifts them through the shared generator). At K3 and K5 rows 0 and 2 stand left of
- * the printer; at K2 row 1 stands right of it; none is in the K0, K7 or M0 frame. kitC4 did
- * NOT move them: cam4 was solving K3 and K5 against these positions in the same round.
+ * The spindles' (x, z). Row 1 is the 1b-b seeded draw's and stands right of the printer at K2.
+ * ROWS 0 AND 2 WERE MOVED in the kitC4 polish. Where they stood — (−175.76, −250) and (−292.9,
+ * −500) — row 0 stood in front of silo 3 at K3 and K5 and row 2's pin rose from behind the
+ * Auditor's hat at K5. `scr/out/kitC4/p1/tools/search.mjs` projected every (r 250–500 step 10,
+ * azimuth step 1°) through the 129 hold cameras of both key sets (see SILO_TABLE) and kept only
+ * positions that are, at every hold: wholly inside the hole (16 px) or wholly out of it; >= 24 px
+ * clear of every roll, figure and the desk; clear of the printer's silhouette or wholly behind
+ * it; clear of the clouds; and out of the K0, K7 and M0 frames. No position is whole and clear
+ * at K5, or at K3 under the 80d6cdb keys. So:
+ *   - row 0 (400 m at 288°) stands where cam4's K3 sees it whole through the gate, left of the
+ *     stamp (CSS x 125–204 at 1440 × 900), 294 px left of silo 3, and where mobile M3 sees it;
+ *   - row 2 (430 m at 44°) is in NO hold frame of either key set: it passes behind the printer
+ *     on the travels, 9° right of row 1.
+ * None is in the K0, K7 or M0 frame.
  */
 export const SPINDLE_TABLE: ReadonlyArray<readonly [number, number]> = [
-  [-175.76, -250],
+  [-380.4, -123.6],
   [261.68, -375],
-  [-292.9, -500],
+  [298.7, -309.3],
 ];
 /** Each spindle turned about its pin, degrees, so the three piles are not one die stamped thrice. */
 export const SPINDLE_YAW: readonly number[] = [0, 137, 251];
 /**
  * Each spindle is a SPIKE: a base disc r 4.8 × 1.2 (the hero's r 1.2 × 0.3 at ×4), the pin, and
- * a 3 m taper to a point.
+ * a 2.5 m taper to a point.
  */
 export const SPINDLE_BASE = { r: 4.8, h: 1.2 } as const;
-export const SPINDLE_TIP = 3;
+export const SPINDLE_TIP = 2.5;
 /**
- * The pile. A slip is 13 × 6.5 m of card 0.15 m thick (the hero slip's 3.0 × 1.6 at ×4), the
- * first at y 5 and one every 2 m, by §1.3's spike law: yaw 18°·j ± 7° (seeded), pitch about X
- * −6° − 1°·j, so from eye height each shows a sliver of its underside and the pile reads as
- * loose sheets on a pin, not as one block.
+ * The pile. A slip is a card 7.5 m deep and 0.15 m thick, pushed down over the pin and FOLDED
+ * over it: a flat middle panel `mid` long with the pin through its centre and, either side, a
+ * wing `wing` long hanging `fold` degrees below it. A wing's end hangs 2.28 m under the middle,
+ * so from eye height a slip shows 2.3 m of paper where a flat one showed its 0.15 m edge, and
+ * with the slips 1.25 m apart every wing hangs past the slip below it: the nine read as one
+ * pile of paper. The first at y 4.6, by §1.3's spike law: yaw 18°·j ± 7° (seeded), pitch about X
+ * −6° − 1°·j. The farthest corner is 8.54 m from the pin, inside the 1b-b slip's 8.6 m.
  */
-export const SPINDLE_PILE = { w: 13, d: 6.5, t: 0.15, y0: 5, pitch: 2, yawStep: 18, yawJitter: 7, tilt0: -6, tiltStep: -1 } as const;
+export const SPINDLE_PILE = { mid: 6, wing: 5.2, fold: 26, d: 7.5, t: 0.15, y0: 4.6, pitch: 1.25, yawStep: 18, yawJitter: 7, tilt0: -6, tiltStep: -1 } as const;
 /**
- * ERRATA 2026-12-04 04:41's cut edges and score lines on the slips: every slip is rimmed by a
- * strip this wide in the PIN's ink and scored once across at 22 % of its length, the strips
- * standing `proud` of both faces. They are boxes merged into the pin's own geometry, so the
- * rims cost no draw: the pin, its base and 45 strips are one instance.
+ * ERRATA 2026-12-04 04:41's cut edges and score lines on the slips: every panel of every slip is
+ * rimmed along its cut edges by a strip this wide in the PIN's ink and scored along both folds,
+ * the strips standing `proud` of both faces. They are boxes merged into the pin's own geometry,
+ * so the rims cost no draw: the pin, its base and 90 strips are one instance.
  */
 export const SPINDLE_RIM = { w: 0.24, score: 0.16, proud: 0.03 } as const;
+
+/**
+ * A folded slip's three panels in the slip's own frame (pin through the origin, +Y up, the
+ * slip's length along X): each `len` long, centred at (x, y), turned `rollDeg` about Z, and
+ * `outer` says which of its ends is a cut edge (0 for the middle panel, whose ends are folds).
+ * Pure.
+ */
+export function spindleSlipPanels(pile: { mid: number; wing: number; fold: number } = SPINDLE_PILE): Array<{ len: number; x: number; y: number; rollDeg: number; outer: -1 | 0 | 1 }> {
+  const f = (pile.fold * Math.PI) / 180;
+  const wing = (side: -1 | 1) => ({
+    len: pile.wing,
+    x: side * (pile.mid / 2 + (pile.wing / 2) * Math.cos(f)),
+    y: -(pile.wing / 2) * Math.sin(f),
+    rollDeg: -side * pile.fold,
+    outer: side,
+  });
+  return [{ len: pile.mid, x: 0, y: 0, rollDeg: 0, outer: 0 }, wing(1), wing(-1)];
+}
+/** How far a slip's farthest corner stands from the pin, and how far its wing ends hang, metres. Pure. */
+export function spindleSlipExtent(pile: { mid: number; wing: number; fold: number; d: number } = SPINDLE_PILE): { reach: number; drop: number } {
+  const f = (pile.fold * Math.PI) / 180;
+  return { reach: Math.hypot(pile.mid / 2 + pile.wing * Math.cos(f), pile.d / 2), drop: pile.wing * Math.sin(f) };
+}
 
 /** One spindle's nine slips in its own frame: height on the pin, yaw about it, tilt about X. Pure. */
 export function spindleSlipPoses(): Array<{ y: number; yawDeg: number; tiltDeg: number }> {
@@ -358,25 +422,36 @@ export const CLOUD_SHADE = '#D2C9E3';
  * projecting every (x0 step 20, y step 20, z step 100, w step 10) through the real keys:
  *   - K0 at 1280 × 800, 1366 × 768, 1440 × 900, 1920 × 1080, dolly 1 and 0.97, T 0 and 2.4:
  *     clouds 1 and 2 wholly in frame (16 px clear of every edge, clear of the printer), cloud
- *     0 wholly out; 1 and 2 differ by >= 120 CSS px in height (cloud 2 high right, cloud 1 low
- *     left) and the short one is <= 0.48 of the long one's length, at every artboard;
- *   - M0 at 390 × 844, T 0: cloud 2 wholly in (>= 24 px clear), clouds 0 and 1 wholly out;
+ *     0 wholly out; 1 and 2 differ by >= 113 CSS px in height (cloud 2 high right, cloud 1 low,
+ *     left of it) and the short one is <= 0.49 of the long one's length, at every artboard;
+ *   - M0 at 390 × 844, T 0: cloud 2 wholly in (>= 24 px clear), cloud 0 wholly out, cloud 1
+ *     wholly behind the printer;
  *   - K2, K3, K5 and K7 across their holds (T, pan, tilt and dolly of each hold's ends), at
  *     the same four artboards: no cloud within 16 px of a spindle's top half (y 30–63, the
  *     top slips and the tip);
  *   - cloud 1's lower edge at >= 6.3° elevation from K0's eye, where the sky as drawn is
- *     L* >= 88 and the shade's dL* >= 5 holds with margin; every cloud >= 5° off the 21:26 sun
- *     (az −13°, el 10°). ERRATA 01:13's sun (az −15.4°, el 8.2°) stands 2.7° from cloud 1's
- *     centre, the cloud's nearest point 0.75° (41 CSS px at 1440) off the disc's edge: seen whole
- *     and clear in the nav-state hole, but no longer 5°. Moving cloud 1 to restore it cuts the
- *     cloud at M0's frame edge (tried at x0 −280), so it is reported and not moved;
+ *     L* >= 88 and the shade's dL* >= 5 holds with margin; every cloud >= 5° off the sun
+ *     (ERRATA 01:13: az −15.4°, el 8.2°);
  *   - <= 0.45 CSS px per 0.25 path-s of drift at K0 1440 × 900 (the 0.48 px motion bound).
  * All within DESIGN §1.5's 60–90 m length and y 120–200 m, and none reaches the wrap seam
  * before T 1233 (cloud 2's `cloudWrapT`).
+ *
+ * ROW 1 WAS MOVED in the kitC4 polish, from x0 −360 to x0 −110. At −360 its nearest point stood
+ * 1.85° from the 01:13 sun's centre, 41 CSS px off the disc at 1440: a line under the sun. It was
+ * also cut by the hero-state hole's top edge at 1440 × 900 and 1280 × 800 (cloud y 297–315, edge
+ * at 312) and by K5's right hole edge at the same two artboards. `scr/out/kitC4/p1/tools/
+ * cloud4.mjs` projected every (x0 step 10, y step 10, z step 50, w 60 / 70) through every camera
+ * dumped from the page — the hold ends of every chapter, both key sets (80d6cdb's and cam4's
+ * b8b0cf0), four desktop artboards and the mobile ladder — and x0 −110 is the row with the
+ * fewest edge flags among those in the K0 nav-state hole at all four artboards and out of the
+ * hero-state hole at all four: two, both at M2 under the 80d6cdb mobile keys, where it stands
+ * whole but 14 px under the hole's top edge (the search asks 16). It is cut by no hole edge
+ * anywhere and stands 10.0° from the sun at its nearest point; x0 −250 is the nearest row that
+ * is 5° off it, and the rows between are cut at cam4's K5 (x0 −250 … −180) or flagged at M7.
  */
 export const CLOUD_TABLE: ReadonlyArray<readonly [number, number, number, number]> = [
   [-620, 120, -1500, 90],
-  [-360, 200, -1500, 60],
+  [-110, 200, -1500, 60],
   [60, 200, -1100, 90],
 ];
 /**
@@ -918,8 +993,7 @@ function cloudGeometry(rows: Array<{ w: number; seed: number; curl: { end: -1 | 
  * pass, on an object half a kilometre away.
  */
 export function siloSpiralColor(): THREE.Color {
-  const [x, z] = SILO_TABLE[0];
-  return new THREE.Color(OUTLINE_HEX).lerp(new THREE.Color(SKY.hor), hazeAt(Math.hypot(x, z)));
+  return new THREE.Color(OUTLINE_HEX).lerp(new THREE.Color(SKY.hor), hazeAt(SILO_HAZE_M));
 }
 
 /**
@@ -933,7 +1007,7 @@ export const SILO_SHEET_DEG: readonly number[] = [152, 24, 141, 33, 163];
 /** The silos' line segments as a flat (x, y, z) pair list: spirals, rims, core mouths, sheet ends. Pure. */
 export function siloLinePoints(places: ReadonlyArray<{ x: number; y: number; z: number }>): number[] {
   const { rOut, rIn, turns } = SILO_SPIRAL;
-  // 72 steps a turn: the hero roll's cap is ~190 CSS px across at 1440, so a step is < 3 px.
+  // 72 steps a turn: the hero roll's cap is ~167 CSS px across at 1440, so a step is < 3 px.
   const steps = turns * 72;
   const pts: number[] = [];
   places.forEach((p, n) => {
@@ -1033,9 +1107,27 @@ function slipPose(p: { y: number; yawDeg: number; tiltDeg: number }, out = new T
   return out.compose(new THREE.Vector3(0, p.y, 0), q, new THREE.Vector3(1, 1, 1));
 }
 
+/** A slip panel's place in its slip as a matrix: turned about Z, then set at (x, y). */
+function panelPose(p: { x: number; y: number; rollDeg: number }, out = new THREE.Matrix4()): THREE.Matrix4 {
+  return out.makeRotationZ((p.rollDeg * Math.PI) / 180).setPosition(p.x, p.y, 0);
+}
+
+/** One folded slip (SPINDLE_PILE) as one geometry: its three panels, in the slip's own frame. */
+function slipGeometry(): THREE.BufferGeometry {
+  const mx = new THREE.Matrix4();
+  const panels = spindleSlipPanels().map((p) => {
+    const g = new THREE.BoxGeometry(p.len, SPINDLE_PILE.t, SPINDLE_PILE.d);
+    g.applyMatrix4(panelPose(p, mx));
+    return g;
+  });
+  const g = mergeGrouped([panels]);
+  g.clearGroups();
+  return g;
+}
+
 /**
  * One receipt spindle as ONE geometry (one material, so the three are one instanced draw):
- * the base disc, the pin, the 3 m taper to a point, and every slip's rim and score line
+ * the base disc, the pin, the taper to a point, and every slip's rims and fold lines
  * (SPINDLE_RIM) in the slip's own pose. Origin at the base centre, +Y up.
  */
 function spindleGeometry(): THREE.BufferGeometry {
@@ -1047,26 +1139,31 @@ function spindleGeometry(): THREE.BufferGeometry {
   const tip = new THREE.ConeGeometry(SPINDLE.r, SPINDLE_TIP, 8, 1, true);
   tip.translate(0, SPINDLE.h - SPINDLE_TIP / 2, 0);
 
-  const { w, d, t } = SPINDLE_PILE;
+  const { d, t } = SPINDLE_PILE;
   const { w: e, score, proud } = SPINDLE_RIM;
   const th = t + 2 * proud;
   const out = 0.02;                                // the rim stands this far past the slip's cut edge
   const strips: THREE.BufferGeometry[] = [];
-  const mx = new THREE.Matrix4();
-  spindleSlipPoses().forEach((p, j) => {
-    slipPose(p, mx);
-    const add = (sx: number, sz: number, x: number, z: number) => {
-      const g = new THREE.BoxGeometry(sx, th, sz);
-      g.translate(x, 0, z);
-      g.applyMatrix4(mx);
-      strips.push(g);
-    };
-    add(w + 2 * out, e, 0, d / 2 - e / 2 + out);
-    add(w + 2 * out, e, 0, -(d / 2 - e / 2 + out));
-    add(e, d, w / 2 - e / 2 + out, 0);
-    add(e, d, -(w / 2 - e / 2 + out), 0);
-    add(score, d, (j % 2 === 0 ? 1 : -1) * w * 0.22, 0);     // the fold, on alternate sides up the pile
-  });
+  const slip = new THREE.Matrix4();
+  const panel = new THREE.Matrix4();
+  const panels = spindleSlipPanels();
+  for (const p of spindleSlipPoses()) {
+    slipPose(p, slip);
+    for (const q of panels) {
+      panelPose(q, panel).premultiply(slip);
+      const add = (sx: number, sz: number, x: number, z: number) => {
+        const g = new THREE.BoxGeometry(sx, th, sz);
+        g.translate(x, 0, z);
+        g.applyMatrix4(panel);
+        strips.push(g);
+      };
+      // The two long cut edges of the panel.
+      add(q.len, e, 0, d / 2 - e / 2 + out);
+      add(q.len, e, 0, -(d / 2 - e / 2 + out));
+      if (q.outer !== 0) add(e, d, q.outer * (q.len / 2 - e / 2 + out), 0);     // a wing's cut end
+      else { add(score, d, q.len / 2, 0); add(score, d, -q.len / 2, 0); }       // the two folds
+    }
+  }
   const g = mergeGrouped([[base, pin, tip, ...strips]]);
   g.clearGroups();
   return g;
@@ -1161,10 +1258,10 @@ export const createHorizon = ((m: Mats, ridge: number[] | null, seed: number): K
 
   // --- 5 thermal-roll silos ------------------------------------------------
   const siloPlaces = SILO_TABLE.map(([x, z]) => ({ x, y: SILO.r - SILO_SINK, z }));
-  // 64 sides: the hero cap is ~190 CSS px across at 1440, and a 16-gon's facets read on the
+  // 64 sides: the hero cap is ~167 CSS px across at 1440, and a 16-gon's facets read on the
   // silhouette as a low-poly blockout. Axis along Z, cap toward +Z: see the header.
   const siloGeo = siloGeometry();
-  const siloHaze = hazeAt(Math.hypot(SILO_TABLE[0][0], SILO_TABLE[0][1]));
+  const siloHaze = hazeAt(SILO_HAZE_M);
   const siloTone = (hex: string) => ({
     lit: new THREE.Color(hex).lerp(new THREE.Color(SKY.hor), siloHaze),
     unlit: true,
@@ -1227,7 +1324,7 @@ export const createHorizon = ((m: Mats, ridge: number[] | null, seed: number): K
 
   // The impaled slips: paper seen from below, hazed and unlit like every other horizon surface.
   // Nine per spindle, one instanced draw for all 27; their rims ride in the pin's geometry.
-  const slipGeo = new THREE.BoxGeometry(SPINDLE_PILE.w, SPINDLE_PILE.t, SPINDLE_PILE.d);
+  const slipGeo = slipGeometry();
   const slipMat = m.make({
     lit: new THREE.Color(SPINDLE_SLIP).lerp(new THREE.Color(SKY.hor), spinHaze),
     unlit: true,
