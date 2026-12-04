@@ -20,6 +20,15 @@ export const TIER_DPR: Record<Tier, number> = { high: 2, mid: 1.5, low: 1.25, mo
  * the probe's control, 20 ms of main-thread work per frame, reads p5 29.9), and a forced
  * shadow-plus-frame render 2.1–2.9 ms at 1024 against 1.7–3.6 ms at 2048 (8192: 5.9 ms). At 1024
  * the M1 shadow texel is 2.56 cm, and the desk and Auditor shadows drew as lumpy blobs.
+ *
+ * 2048 IS NOT ENOUGH AT M1 (mat5 polish r2, sent for a ruling: cam's box fit or a 4096 cap). On
+ * /dev/stage?world=road&figures=1 --mobile 390 × 844 dpr 2 at scroll 2659 the box is 26.25 m, the
+ * texel 1.282 cm, and the trestle's diagonal-leg and stretcher shadows step in rounded notches
+ * where the 8192 control draws straight bars. Ink-mask XOR against that control over
+ * [0,900,780,1300]: 2048 4.8 %, 4096 2.2 % (control vs itself 0). The forced shadow-plus-frame
+ * render on /?shot=1 at the same stop: 2.87 / 2.98 ms at 2048, 4.30 / 4.30 ms at 4096 (first
+ * runs 3.97 / 4.96; fps 59.9 at both, headless, advisory). The filter cannot recover it: see
+ * SHADOW_PCF_TAPS.
  */
 export const TIER_SHADOW_RES: Record<Tier, number> = { high: 2048, mid: 2048, low: 1024, mobile: 2048 };
 

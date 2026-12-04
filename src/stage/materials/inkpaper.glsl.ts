@@ -78,6 +78,13 @@ export const SHADOW_HARD_HI = 0.65;
  * the texel staircase. A 4 cm desk leg on the Mobile tier's 1024 map (2.56 cm texel at M1) covers
  * 63 % of the kernel at its centre line (s ≈ 0.37), so its shadow survives the hardening; the
  * cost is 9 fetches per lookup instead of 5.
+ *
+ * A WIDER KERNEL DOES NOT STRAIGHTEN M1 (mat5 polish r2). The 2048 map's notches on the trestle
+ * shadows at M1 are the texel staircase of a diagonal edge, several texels long per step; a tent
+ * wide enough to average a step out also rounds the corners and erodes the chair legs' 2 cm
+ * shadows below the hardening. Measured as ink-mask XOR against the 8192 control (see
+ * TIER_SHADOW_RES): this 3 × 3 tent 4.8 %, a 5 × 5 tent [1, 2, 3, 2, 1]² / 81 5.7 % (rounder
+ * blobs, thin bars fading). Only texel density moves it (4096: 2.2 %).
  */
 export const SHADOW_PCF_TAPS = 9;
 
