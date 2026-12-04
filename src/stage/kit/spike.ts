@@ -254,6 +254,26 @@ export const SLIP_TOP_ARM = Math.hypot(
   SLIP_TOP_REST[0] - SPIKE_AT[0], SLIP_TOP_REST[2] - SPIKE_AT[2],
 );
 
+/**
+ * THE SLIPS CAST NO SHADOW; THE PIN AND THE BASE DO (kitB4 polish 2; ERRATA 2026-12-04 01:18 (d)'s
+ * remainder, the verifier's "straight violet bar" across the ground under the M4 candles).
+ *
+ * Measured by toggling each part's `castShadow` on the rendered frame (`scr/out/kitB4/tools/
+ * spikecast.js`, positive control: hiding the whole spike). At M4 (390 × 844, scroll 8200) the
+ * bar is the SLIP STACK's shadow — 833 changed px, deep-violet share of the frame 0.553 % →
+ * 0.443 % — and the pin and base only 60. At K7 (head's key, 1440 × 900) the stack's shadow is
+ * 9463 px, a violet slab on the road beside the base and violet bands striped down the pin where
+ * each slip shades it (deep violet 1.322 % → 0.603 %); the pin and base, 76. A slip is a 2 cm
+ * paper card 92 m down the road: its shadow says nothing the slip does not, and from M4 and the
+ * crane it lays a second, long violet stroke under the chart. The pin keeps its thin shadow line
+ * and the base its contact crescent, which is what grounds the spike.
+ *
+ * After, on the dpr-2 M4 frame: the strip under the candles, (400, 700)–(520, 730), is 20.69 %
+ * deep violet in the verifier's frame and 5.31 % now. What is left is the PIN's own line, which
+ * the shadow map's texel at M4 breaks into dashes: a resolution matter for `mat`, not a kit one.
+ */
+export const SLIPS_CAST_SHADOW = false;
+
 /** DESIGN §1.8: `printer` `#D8D3CC` (L* 84.8) — the base disc and the pin. */
 export const PRINTER_LIT = '#D8D3CC';
 /** DESIGN §1.8: `stub` `#E6E1EC` (L* 90.2) — die-cut card, the slips' albedo. */
@@ -283,6 +303,29 @@ const PX_PER_M_Z = CELL_H / SLIP_D;
  */
 export const TEAR_TEETH = 12;
 export const TEAR_DEPTH = 0.07;
+
+/**
+ * THE UNDERSIDE IS THE BACK OF THE SAME SHEET (kitB4 polish 2; the verifier's M4 must-fix).
+ *
+ * The slips lean toward K7 and M7 on the +z side, so M4 — at (−10, 9.5, 30.5), 62 m down the
+ * road on the −z side — looks UP at the undersides of every slip above its eye. With a −y normal
+ * each underside faces away from the sun, the law takes it to `stub`'s back-face shade
+ * (`#423C70`, L* 28.3), and the twelve of them stacked 0.42 m apart drew the spike as one solid
+ * deep-violet slab. Measured on the 390 × 844 dpr-2 M4 frame (scroll 8200), spike crop
+ * (400, 360)–(700, 920), `L* < 45 && b − r > 30`: 6.90 % in the verifier's frame, 2.32 % with
+ * this underside and `SLIPS_CAST_SHADOW` off; the whole frame 1.17 % → 0.57 %.
+ *
+ * A slip is 2 cm paper, not a slab: lit from above, its back reads as paper, not as the ink.
+ * So the bottom strip is shaded WITH THE TOP'S NORMAL (+1 here, in the slip's own frame): the
+ * law gives the underside exactly the tone its own lit face has — the paper's back, blank,
+ * because every non-top vertex samples the atlas's blank texel — and the stack reads as sheets
+ * of paper from either side. From K7 and M7 nothing changes: they see the tops. Over the T the
+ * spike is on screen the tops face the sun — n·l 0.615 to 0.748 for all 25 slips from T 32.0
+ * to 48.6 (`scr/out/kitB4/tools/slipsun.ts`, the rest poses against light.ts's sun) — so "the
+ * top's normal" and "toward the light" are the same choice, and the underside is never put in
+ * shade by the terminator.
+ */
+export const UNDERSIDE_NORMAL_Y = 1;
 
 /**
  * `loop.ts`'s `SKIP.springV`: "|v| above which a spring is still moving". Copied as a
@@ -374,8 +417,9 @@ function slipLocal(): SlipLocal {
     face.push(top ? x : NaN, top ? z : NaN);
     return pos.length / 3 - 1;
   };
-  // top (+y) and bottom (−y): a column per tear segment, back edge straight above it.
-  for (const [y, n, top] of [[HY, [0, 1, 0], true], [-HY, [0, -1, 0], false]] as const) {
+  // top (+y) and bottom (−y): a column per tear segment, back edge straight above it. The
+  // BOTTOM carries the TOP's normal (`UNDERSIDE_NORMAL_Y`): see the note there.
+  for (const [y, n, top] of [[HY, [0, 1, 0], true], [-HY, [0, UNDERSIDE_NORMAL_Y, 0], false]] as const) {
     const base = pos.length / 3;
     for (const [x, z] of tear) { put(x, y, HZ, n as [number, number, number], top); put(x, y, z, n as [number, number, number], top); }
     for (let k = 0; k < tear.length - 1; k += 1) {
@@ -408,6 +452,8 @@ function slipLocal(): SlipLocal {
 }
 
 const LOCAL = slipLocal();
+/** One slip's local mesh, read-only, for `spike.test.ts` (the underside's normal). */
+export const SLIP_LOCAL: Readonly<Pick<SlipLocal, 'pos' | 'nrm' | 'index'>> = LOCAL;
 const VERTS_PER_SLIP = LOCAL.pos.length / 3;
 /** Triangles per slip. `faceIndex / FACES_PER_SLIP` is the slip index. */
 export const FACES_PER_SLIP = LOCAL.index.length / 3;
@@ -730,13 +776,13 @@ export const createSpike = ((m: Mats, names: string[], seed: number): KitBSpikeP
   });
   const slipMesh = new THREE.Mesh(slipGeo, slipMat);
   slipMesh.name = 'spike.slips';
-  slipMesh.castShadow = true;
+  slipMesh.castShadow = SLIPS_CAST_SHADOW;
   /**
-   * The slips cast (the stack's shadow on the road is the spike's) but do not RECEIVE. kitB4,
-   * shot at K7 and looked at: leaning 26–30° toward the eye, each slip lies in the shadow of
-   * the one 0.42 m above it, and the stack read as 13 violet bands with a white hairline each
-   * — the "violet fins" again, from shadow instead of from edge-on geometry. Unshadowed, each
-   * slip is paper with its print, shaded only by its own terminator.
+   * The slips do not RECEIVE. kitB4, shot at K7 and looked at: leaning 26–30° toward the eye,
+   * each slip lies in the shadow of the one 0.42 m above it, and the stack read as 13 violet
+   * bands with a white hairline each — the "violet fins" again, from shadow instead of from
+   * edge-on geometry. Unshadowed, each slip is paper with its print, shaded only by its own
+   * terminator. Since polish 2 they do not CAST either: see `SLIPS_CAST_SHADOW`.
    */
   slipMesh.receiveShadow = false;
   root.add(slipMesh);

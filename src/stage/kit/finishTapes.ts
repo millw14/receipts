@@ -50,17 +50,32 @@
  * ONE COLOURED LINE PER RIBBON. The ribbons are 0.12 m bands seen nearly edge-on; with all
  * twelve box edges outlined each drew as a coloured strip between two ink lines, and the
  * x ±4.4 pair drew a four-line wireframe box around the chart. Only the near (x −4.4)
- * pieces carry outlines now, and only their short END CAPS; the far (x +4.4) pieces draw one
- * renderOrder behind with no outline at all; and a half that has settled hides its caps.
+ * pieces carry outlines now, and only their short END CAPS; the far (x +4.4) pieces carry no
+ * outline at all; and a half that has settled hides its caps.
+ *
+ * ONE DRAW (kitB4 polish 2; DESIGN §9.3 item 3, "finish tapes 1 instanced", and item 7's
+ * "finish ribbons and poles (10)"). The four poles, the six ribbon pieces and the 24 cap edges
+ * are 34 instances of ONE unit box under candles.ts's `inkLineMaterial`: per-instance ink for
+ * the green, red and pole inks and the flash, a law-shaded pole beside explicitly shaded
+ * ribbons (`setLawShade`), and the caps as line instances. It was 12 objects (poles 1, pieces 6,
+ * caps 5) and 8–12 main-pass calls at K4. Two things changed with it, neither on screen:
+ *   - a pole is a square post 0.24 m across, not an 8-sided cylinder (one geometry carries
+ *     the ribbons and the poles: the r 0.12 is its half-width), turned 22.5° so its four faces
+ *     are four of the cylinder's eight facets: from the K4 stations a broad lit face and a
+ *     one-pixel shaded one, as before. Square to the road it lost that dark edge; turned 45°
+ *     the shaded face was as wide as the lit one and the pole read as a violet stick;
+ *   - the far pieces no longer draw one renderOrder behind the near ones. Opaque and
+ *     depth-tested, the order never changed a pixel; the outline it was paired with is gone.
  * ---------------------------------------------------------------------------------------
  */
 import * as THREE from 'three';
 import { EASE } from '../../design/tokens';
-import { BITE, GRAIN, shadeOf } from '../materials/InkPaperMaterial';
-import { OUTLINE_HEX, THRESHOLD_PROP_DEG, WIDTH, outlineMaterial } from '../materials/EdgeLines';
-import { LineSegments2 } from '../materials/lines/LineSegments2';
-import { LineSegmentsGeometry } from '../materials/lines/LineSegmentsGeometry';
-import { GREEN, RED, STAND_IN, candleZ, type OutcomeInk } from './candles';
+import { BITE, GRAIN, setInstanceInk, shadeOf } from '../materials/InkPaperMaterial';
+import { OUTLINE_HEX, WIDTH } from '../materials/EdgeLines';
+import {
+  GREEN, RED, STAND_IN, candleZ, inkLineMaterial, setLawShade, setLineAt, setLineFlag, unitInkBox,
+  type OutcomeInk,
+} from './candles';
 import { FIRST_TOUCH } from '../story';
 import type { CreateFinishTapes, FinishTapesProp, Mats } from '../types';
 
@@ -217,6 +232,11 @@ export interface KitBFinishTapesProp extends FinishTapesProp {
    * `candles.setOutcomeInk`. Flagged in REQUESTS as a one-line contract addition.
    */
   setOutcomeInk(k: number): void;
+  /**
+   * Each TARGET half's box as it is drawn, in world space, in the frame the ribbon piece was
+   * authored in: x ±0.01, y ±0.06, z 0 (hinge) → 1 (free end). For the dev world's crossing test.
+   */
+  targetHalves(): Array<{ name: string; matrix: THREE.Matrix4 }>;
   state(): {
     raise: number; snap: number;
     targetY: number; stopY: number;
@@ -226,7 +246,29 @@ export interface KitBFinishTapesProp extends FinishTapesProp {
       fullLength: number; offset: number; capsVisible: boolean;
     }>;
     draws: number;
+    instances: number;
   };
+}
+
+/** The instance layout of the one draw. */
+const N_POLES = 4;
+const I_HALF0 = 4;             // four target halves: L near, L far, R near, R far
+const I_STOP0 = 8;             // two stop ribbons: L, R
+const I_CAP0 = 10;             // 24 cap edges: L near hinge, L near free, L far hinge, L far free, stop L both
+const N_INSTANCES = I_CAP0 + 24;
+
+/** A pole's square section: the r 0.12 as half-width. */
+const POLE_SIDE = 2 * POLE_R;
+/** The ribbon box in its authored frame: x ±RIBBON_T/2, y ±RIBBON_H/2, z 0 → 1. */
+const RIBBON_FROM_UNIT = new THREE.Matrix4()
+  .makeTranslation(0, -RIBBON_H / 2, 0.5)
+  .multiply(new THREE.Matrix4().makeScale(RIBBON_T, RIBBON_H, 1));
+/** The four edges of a ribbon box's end face at z = `z` (0 the hinge end, 1 the free end). */
+function capEdges(z: number): Array<[THREE.Vector3, THREE.Vector3]> {
+  const x = RIBBON_T / 2;
+  const y = RIBBON_H / 2;
+  const c = [[-x, -y], [x, -y], [x, y], [-x, y]].map(([a, b]) => new THREE.Vector3(a, b, z));
+  return c.map((p, k) => [p, c[(k + 1) % 4]] as [THREE.Vector3, THREE.Vector3]);
 }
 
 /**
@@ -235,105 +277,80 @@ export interface KitBFinishTapesProp extends FinishTapesProp {
  * read-outs. Annotating the const would widen every caller back to the contract.
  */
 export const createFinishTapes = ((m: Mats): KitBFinishTapesProp => {
+  // The material is a patched variant that must never be shared through the cache: see
+  // candles.ts's `inkLineMaterial`.
+  void m;
   const root = new THREE.Object3D();
   root.name = 'finishTapes';
 
-  const uOutcomeInk = { value: 0 };
+  let outcomeInk = 0;
 
-  const ribbonMat = (ink: OutcomeInk) => m.make({
-    lit: ink.lit,
-    shade: ink.shade,
-    bite: BITE.explicit,          // §1.8: the candle/outcome inks carry an explicit shade
+  // `lit` WHITE (instanceColor is each instance's lit). `shade` only switches the law off for
+  // the ribbons' authored shades; the poles take the law back per instance at BITE.structure.
+  const mat = inkLineMaterial({
+    lit: '#ffffff',
+    shade: GREEN.shade,
+    bite: BITE.structure,         // the poles' row; the ribbons carry explicit shades (§1.8)
     grain: GRAIN.clean,
-    outcome: { standIn: STAND_IN, uOutcomeInk },
-  });
-  // `outcome` materials are never cached by `m.make`, so the flash below repaints the four
-  // target halves and nothing else in the world.
-  const greenMat = ribbonMat(GREEN);
-  const redMat = ribbonMat(RED);
-  const poleMat = m.make({ lit: POLE_LIT, bite: BITE.structure, grain: GRAIN.clean });
+  }, { widthPx: WIDTH.prop });
+  const unit = unitInkBox();
+  const mesh = new THREE.InstancedMesh(unit, mat, N_INSTANCES);
+  mesh.name = 'finishTapes.instanced';
+  mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  mesh.castShadow = RIBBONS_CAST_SHADOW || POLES_CAST_SHADOW;
+  mesh.receiveShadow = true;
+  mesh.frustumCulled = false;
+  mesh.visible = false;
+  root.add(mesh);
 
   // The flash's two colours, linear. Its shade is what the shade law gives a highlighter
   // surface (BITE.highlighter), so a sun-turned face of the flashing tape stays yellow.
-  const greenLit = (greenMat.uniforms.uLit.value as THREE.Color).clone();
-  const greenShade = (greenMat.uniforms.uShade.value as THREE.Color).clone();
+  const greenLit = new THREE.Color(GREEN.lit);
+  const greenShade = new THREE.Color(GREEN.shade);
+  const redLit = new THREE.Color(RED.lit);
   const hiLit = new THREE.Color(HI_WORLD);
   const hiShade = new THREE.Color().setRGB(...shadeOf({ lit: HI_WORLD, bite: BITE.highlighter }));
+  const standIn = new THREE.Color(STAND_IN);
 
-  // ---- the four poles, one instanced draw ------------------------------------------------
-  // Authored as a unit cylinder from y 0..1 so one geometry carries the rise.
-  const poleGeo = new THREE.CylinderGeometry(POLE_R, POLE_R, 1, 8, 1, true);
-  poleGeo.translate(0, 0.5, 0);
-  const poles = new THREE.InstancedMesh(poleGeo, poleMat, 4);
-  poles.name = 'finishTapes.poles';
-  poles.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-  poles.castShadow = POLES_CAST_SHADOW;
-  poles.receiveShadow = true;
-  poles.frustumCulled = false;
-  root.add(poles);
+  for (let i = 0; i < N_POLES; i += 1) {
+    setInstanceInk(mesh, i, { lit: POLE_LIT });
+    setLawShade(mesh, i);
+    setLineFlag(mesh, i, false);
+  }
+  for (let i = I_HALF0; i < I_CAP0; i += 1) {
+    const ink: OutcomeInk = i >= I_STOP0 ? RED : GREEN;
+    setInstanceInk(mesh, i, { lit: ink.lit, shade: ink.shade });
+    setLineFlag(mesh, i, false);
+  }
+  for (let i = I_CAP0; i < N_INSTANCES; i += 1) {
+    setInstanceInk(mesh, i, { lit: OUTLINE_HEX, shade: OUTLINE_HEX });
+    setLineFlag(mesh, i, true);
+  }
+
   const POLE_AT: Array<[number, number]> = [[-POLE_X, Z0], [POLE_X, Z0], [-POLE_X, Z1], [POLE_X, Z1]];
 
   // ---- the ribbons ------------------------------------------------------------------------
   /**
    * Six pieces: the two stop ribbons run the whole span, and each of the two target ribbons
    * is cut at z 68.1 into a NEAR half (z 33.5 → 68.1) and a FAR half (z 68.1 → 80.0). Each
-   * half is authored as a unit box in z, parented to a hinge at its own pole's top, so the
-   * recoil is the mesh's z scale and the hang is the hinge's pitch.
+   * half hangs from a hinge at its own pole's top, so the recoil is its z length and the hang
+   * is the hinge's pitch. The hinges are plain nodes under the root; each piece's instance
+   * matrix is hinge × length × the authored box.
    */
   interface Half {
     side: number; which: 'near' | 'far';
-    hinge: THREE.Object3D; mesh: THREE.Mesh; length: number;
-    /** Near (x −4.4) halves only: the cap at the pole end and the cap at the free end. */
-    caps: { hinge: LineSegments2; free: LineSegments2 } | null;
+    hinge: THREE.Object3D; length: number; len: number;
+    /** Near (x −4.4) halves only: the first cap-edge instance (hinge end, then free end). */
+    cap0: number;
+    capsVisible: boolean;
   }
   const halves: Half[] = [];
-  const stops: THREE.Mesh[] = [];
   const stopHinges: THREE.Object3D[] = [];
-
-  const unit = new THREE.BoxGeometry(RIBBON_T, RIBBON_H, 1);
-  unit.translate(0, 0, 0.5);        // origin at the piece's hinge end
-
-  /**
-   * The END CAPS of a unit ribbon box: the eight edges that lie in its z = 0 and z = 1 faces,
-   * i.e. the short 0.12 m ticks at each end. The four long edges are dropped (kitB3), so the
-   * ribbon reads as one coloured line with a crisp end, not as a strip between two ink lines.
-   * Built in the UNIT box's frame and parented to the mesh, so the caps ride the mesh's
-   * z scale wherever the recoil takes the free end.
-   *
-   * A target half's two caps are SEPARATE objects: its free-end cap sits at z 68.1, in the
-   * middle of the unbroken ribbon, and drawn before the break it was a dark tick on the
-   * target line exactly where candle 31 lands. It shows only while the half is moving.
-   */
-  const capPositions = (face: 0 | 1 | 'both') => {
-    const edges = new THREE.EdgesGeometry(unit, THRESHOLD_PROP_DEG);
-    const a = edges.attributes.position;
-    const pts: number[] = [];
-    for (let i = 0; i < a.count; i += 2) {
-      const z0 = a.getZ(i);
-      const z1 = a.getZ(i + 1);
-      if (Math.abs(z0 - z1) > 1e-6) continue;          // a long edge: dropped
-      if (face !== 'both' && Math.abs(z0 - face) > 1e-6) continue;
-      pts.push(a.getX(i), a.getY(i), z0, a.getX(i + 1), a.getY(i + 1), z1);
-    }
-    edges.dispose();
-    return pts;
-  };
-  const capGeos: LineSegmentsGeometry[] = [];
-  function capsOn(mesh: THREE.Mesh, name: string, face: 0 | 1 | 'both'): LineSegments2 {
-    const geo = new LineSegmentsGeometry().setPositions(capPositions(face));
-    capGeos.push(geo);
-    const lines = new LineSegments2(geo, outlineMaterial(WIDTH.prop, OUTLINE_HEX));
-    lines.name = name;
-    lines.renderOrder = 1;
-    lines.frustumCulled = false;
-    mesh.add(lines);
-    return lines;
-  }
+  let capNext = I_CAP0;
 
   for (const side of [-1, 1]) {
-    // The FAR ribbon (x +4.4, behind the chart from every K4 station) draws one renderOrder
-    // behind the near one and carries no outline: from x −175 the pair projects a few px
-    // apart, and two outlined strips read as a wireframe box rather than one tape.
+    // The FAR ribbon (x +4.4, behind the chart from every K4 station) carries no outline: from
+    // x −175 the pair projects a few px apart, and two outlined strips read as a wireframe box.
     const far = side > 0;
     for (const which of ['near', 'far'] as const) {
       const hinge = new THREE.Object3D();
@@ -346,43 +363,22 @@ export const createFinishTapes = ((m: Mats): KitBFinishTapesProp => {
       if (which === 'far') hinge.rotation.y = Math.PI;
       root.add(hinge);
       const length = which === 'near' ? SNAP_Z - Z0 : Z1 - SNAP_Z;
-      const mesh = new THREE.Mesh(unit, greenMat);
-      mesh.name = `finishTapes.target.${side < 0 ? 'L' : 'R'}.${which}`;
-      mesh.scale.set(1, 1, length);
-      // NO CAST SHADOW (kitB4, ERRATA 2026-12-04 01:18 (d)): see `RIBBONS_CAST_SHADOW`.
-      mesh.castShadow = RIBBONS_CAST_SHADOW;
-      mesh.receiveShadow = true;
-      mesh.renderOrder = far ? -1 : 0;
-      hinge.add(mesh);
-      const caps = far ? null : {
-        hinge: capsOn(mesh, `${mesh.name}.capHinge`, 0),
-        free: capsOn(mesh, `${mesh.name}.capFree`, 1),
-      };
-      halves.push({ side, which, hinge, mesh, length, caps });
+      let cap0 = -1;
+      if (!far) { cap0 = capNext; capNext += 8; }
+      halves.push({ side, which, hinge, length, len: length, cap0, capsVisible: !far });
     }
-
+  }
+  const stopCap0 = capNext;
+  for (const side of [-1, 1]) {
     /**
-     * THE STOP RIBBON GETS A HINGE TOO, AND IT HAS TO. The first version hung the stop mesh
-     * straight off `root` at y 3.4 and baked its outline into root space beside it; `apply`
-     * then moved the MESH and left the OUTLINE at full height. Shot at K3/T 26.4, with the
-     * ribbons still down: a 46 m outlined bar hung in mid-air at y 3.4 and cut diagonally
-     * across the Mark board. Mesh and outline now share one node, so one `position.y` and one
-     * `visible` move both.
+     * THE STOP RIBBON GETS A HINGE TOO (kitB3): mesh and caps share one node, so one
+     * `position.y` moves both. Shot at K3/T 26.4 before that, a 46 m outlined bar hung in
+     * mid-air at y 3.4 and cut diagonally across the Mark board.
      */
     const stopHinge = new THREE.Object3D();
     stopHinge.name = `finishTapes.hinge.stop.${side < 0 ? 'L' : 'R'}`;
     stopHinge.position.set(side * POLE_X, 0, Z0);
     root.add(stopHinge);
-
-    const stop = new THREE.Mesh(unit, redMat);
-    stop.name = `finishTapes.stop.${side < 0 ? 'L' : 'R'}`;
-    stop.scale.set(1, 1, Z1 - Z0);
-    stop.castShadow = RIBBONS_CAST_SHADOW;
-    stop.receiveShadow = true;
-    stop.renderOrder = far ? -1 : 0;
-    stopHinge.add(stop);
-    if (!far) capsOn(stop, `${stop.name}.caps`, 'both');
-    stops.push(stop);
     stopHinges.push(stopHinge);
   }
 
@@ -401,36 +397,67 @@ export const createFinishTapes = ((m: Mats): KitBFinishTapesProp => {
   // ---- state --------------------------------------------------------------------------------
   let raise = 0;
   let snap = 0;
-  let flashNow = 0;
+  let flashNow = -1;
   const _mat4 = new THREE.Matrix4();
-  const _q = new THREE.Quaternion();
+  const _piece = new THREE.Matrix4();
+  const _len = new THREE.Matrix4();
+  // 22.5°: the square's four faces are four of the old 8-sided cylinder's eight facets.
+  const _q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI / 8);
   const _p = new THREE.Vector3();
   const _s = new THREE.Vector3();
+  const _a = new THREE.Vector3();
+  const _b = new THREE.Vector3();
+  const _lit = new THREE.Color();
+  const _flashLit = new THREE.Color();
+  const _shade = new THREE.Color();
+
+  /** Write a piece's box (hinge × z length) and, when `cap0` ≥ 0, its two caps' eight edges. */
+  function writePiece(i: number, hinge: THREE.Object3D, len: number, cap0: number, hingeCap: boolean, freeCap: boolean): void {
+    hinge.updateMatrix();
+    _piece.copy(hinge.matrix).multiply(_len.makeScale(1, 1, len));
+    mesh.setMatrixAt(i, _mat4.copy(_piece).multiply(RIBBON_FROM_UNIT));
+    if (cap0 < 0) return;
+    [[0, hingeCap], [1, freeCap]].forEach(([z, on], c) => {
+      capEdges(z as number).forEach(([a, b], e) => {
+        const k = cap0 + c * 4 + e;
+        if (!on) { setLineAt(mesh, k, 0, -1, 0, 0, -1, 0); return; }
+        _a.copy(a).applyMatrix4(_piece);
+        _b.copy(b).applyMatrix4(_piece);
+        setLineAt(mesh, k, _a.x, _a.y, _a.z, _b.x, _b.y, _b.z);
+      });
+    });
+  }
+
+  /** The ribbons' lit, mixed toward the violet stand-in until beat 4 (OUTCOME_INK's linear mix, on the CPU). */
+  function writeInk(flash: number): void {
+    _shade.copy(greenShade).lerp(hiShade, flash);
+    _lit.copy(standIn).lerp(_flashLit.copy(greenLit).lerp(hiLit, flash), outcomeInk);
+    for (let i = I_HALF0; i < I_STOP0; i += 1) setInstanceInk(mesh, i, { lit: _lit, shade: _shade });
+    _lit.copy(standIn).lerp(redLit, outcomeInk);
+    for (let i = I_STOP0; i < I_CAP0; i += 1) setInstanceInk(mesh, i, { lit: _lit, shade: RED.shade });
+  }
 
   function apply(): void {
     const k = THREE.MathUtils.clamp(raise, 0, 1);
     const sn = THREE.MathUtils.clamp(snap, 0, 1);
+    mesh.visible = k > 0;
 
     // The poles rise with the ribbons, to the TARGET height: one pole carries both levels.
-    _q.identity();
     POLE_AT.forEach(([x, z], i) => {
       _p.set(x, 0, z);
-      _s.set(1, Math.max(TARGET_Y * k, 1e-4), 1);
-      poles.setMatrixAt(i, _mat4.compose(_p, _q, _s));
+      _s.set(POLE_SIDE, Math.max(TARGET_Y * k, 1e-4), POLE_SIDE);
+      mesh.setMatrixAt(i, _mat4.compose(_p, _q, _s));
     });
-    poles.instanceMatrix.needsUpdate = true;
-    poles.visible = k > 0;
 
-    // The stop ribbons just rise to y 3.4, mesh and caps together on one hinge.
-    for (const h of stopHinges) {
+    // The stop ribbons just rise to y 3.4, box and caps together on one hinge.
+    stopHinges.forEach((h, j) => {
       h.position.y = STOP_Y * k;
-      h.updateMatrix();
-      h.visible = k > 0;
-    }
+      writePiece(I_STOP0 + j, h, Z1 - Z0, j === 0 ? stopCap0 : -1, true, true);
+    });
 
     // The target halves rise to y 14.2 with the poles; after the break each one recoils to its
     // own pole top and hangs there (`halfPose`). The hinge never leaves the pole top.
-    for (const h of halves) {
+    halves.forEach((h, j) => {
       const pose = halfPose(sn, h.length);
       const dir = h.which === 'near' ? 1 : -1;           // toward the break, in world z
       h.hinge.position.set(
@@ -439,33 +466,30 @@ export const createFinishTapes = ((m: Mats): KitBFinishTapesProp => {
         (h.which === 'near' ? Z0 : Z1) + dir * pose.offset,
       );
       h.hinge.rotation.x = THREE.MathUtils.degToRad(pose.pitchDeg);
-      h.hinge.updateMatrix();
-      h.hinge.visible = k > 0;
-      h.mesh.scale.z = Math.max(pose.len, 1e-3);
-      h.mesh.updateMatrix();
+      h.len = Math.max(pose.len, 1e-3);
       // The free cap exists only between the break and the settle; a settled half hides
       // both, so the hanging tail is one green line.
-      if (h.caps) {
-        h.caps.hinge.visible = sn < 1;
-        h.caps.free.visible = sn > 0 && sn < 1;
-      }
-    }
+      const hingeCap = sn < 1;
+      const freeCap = sn > 0 && sn < 1;
+      h.capsVisible = h.cap0 >= 0 && (hingeCap || freeCap);
+      writePiece(I_HALF0 + j, h.hinge, h.len, h.cap0, hingeCap, freeCap);
+    });
+    mesh.instanceMatrix.needsUpdate = true;
 
-    // The flash repaints the target ribbon's own material (never cached: see `greenMat`).
+    // The flash repaints the four target halves' instance ink.
     const w = halfPose(sn, 1).flash;
     if (w !== flashNow) {
       flashNow = w;
-      (greenMat.uniforms.uLit.value as THREE.Color).copy(greenLit).lerp(hiLit, w);
-      (greenMat.uniforms.uShade.value as THREE.Color).copy(greenShade).lerp(hiShade, w);
-      greenMat.uniformsNeedUpdate = true;
+      writeInk(w);
     }
   }
 
+  const _world = new THREE.Matrix4();
   const prop: KitBFinishTapesProp = {
     root,
     anchors: { tpStart, tpEnd, slStart },
-    // The contract's one `outlines` object: the near target half's pole-end cap.
-    outlines: (halves[0].caps as { hinge: LineSegments2 }).hinge,
+    // The end caps are instances of `finishTapes.instanced` (one draw): no separate line object.
+    outlines: null,
     setRaise(k: number) {
       raise = THREE.MathUtils.clamp(k, 0, 1);
       apply();
@@ -476,36 +500,44 @@ export const createFinishTapes = ((m: Mats): KitBFinishTapesProp => {
     },
     /** DESIGN §4.8: "Ribbons show outcome ink only from beat 4". */
     setOutcomeInk(k: number) {
-      uOutcomeInk.value = THREE.MathUtils.clamp(k, 0, 1);
+      const v = THREE.MathUtils.clamp(k, 0, 1);
+      if (v === outcomeInk) return;
+      outcomeInk = v;
+      writeInk(flashNow < 0 ? 0 : flashNow);
+    },
+    targetHalves() {
+      root.updateWorldMatrix(true, false);
+      return halves.map((h) => {
+        h.hinge.updateMatrix();
+        _world.copy(root.matrixWorld).multiply(h.hinge.matrix).multiply(_len.makeScale(1, 1, h.len));
+        return { name: `${h.side < 0 ? 'L' : 'R'}.${h.which}`, matrix: _world.clone() };
+      });
     },
     state() {
       return {
         raise,
         snap,
         targetY: halves[0].hinge.position.y,
-        // The stop ribbon rides its hinge, so the height is read there and not off the mesh,
-        // which sits at the hinge origin.
         stopY: stopHinges[0].position.y,
-        flash: flashNow,
+        flash: Math.max(flashNow, 0),
         halves: halves.map((h) => ({
           side: h.side,
           which: h.which,
           y: h.hinge.position.y,
           pitchDeg: THREE.MathUtils.radToDeg(h.hinge.rotation.x),
-          length: h.mesh.scale.z,
+          length: h.len,
           fullLength: h.length,
           offset: Math.abs(h.hinge.position.z - (h.which === 'near' ? Z0 : Z1)),
-          capsVisible: (h.caps?.hinge.visible || h.caps?.free.visible) ?? false,
+          capsVisible: h.capsVisible,
         })),
-        // poles 1, target halves 4, stops 2, caps on the near pieces 2 + 2 + 1.
-        draws: 1 + 4 + 2 + 5,
+        draws: mesh.visible ? 1 : 0,
+        instances: N_INSTANCES,
       };
     },
     dispose() {
-      poleGeo.dispose();
-      poles.dispose();
       unit.dispose();
-      for (const g of capGeos) g.dispose();
+      mesh.dispose();
+      mat.dispose();
       root.clear();
     },
   };

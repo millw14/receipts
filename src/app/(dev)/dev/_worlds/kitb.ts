@@ -45,8 +45,8 @@ import { createGate } from '@/stage/kit/gate';
 import { createStamp, SLAM, slamDrop, slamSquash } from '@/stage/kit/stamp';
 import { createBoard } from '@/stage/kit/board';
 import { createPlumb } from '@/stage/kit/plumb';
-import { createCandles } from '@/stage/kit/candles';
-import { createFinishTapes } from '@/stage/kit/finishTapes';
+import { INSTANCE_LINE_ATTRIBUTE, createCandles } from '@/stage/kit/candles';
+import { createFinishTapes, type KitBFinishTapesProp } from '@/stage/kit/finishTapes';
 import { createSpike, type KitBSpikeProp } from '@/stage/kit/spike';
 import type { WorldOpts } from './test';
 
@@ -648,21 +648,16 @@ export default function createWorld(opts: WorldOpts): World {
         }
         return hull(pts);
       };
-      const tapes = parts.finishTapes as { root: THREE.Object3D };
-      const halfMeshes: THREE.Mesh[] = [];
-      tapes.root.traverse((ob) => {
-        // Ribbon boxes only: the caps are `LineSegments2`, which is a Mesh too.
-        const isLine = (ob as { isLineSegments2?: boolean }).isLineSegments2 === true;
-        if ((ob as THREE.Mesh).isMesh && !isLine && ob.name.startsWith('finishTapes.target.')) halfMeshes.push(ob as THREE.Mesh);
-      });
+      // kitB4 polish 2: the ribbons are instances of one mesh; the prop reads its halves back.
+      const tapes = parts.finishTapes as KitBFinishTapesProp;
 
       function frame(T: number): { halves: Array<[string, P2[]]>; els: Array<[string, P2[]]> } {
         applyPose(T);
         scene.updateMatrixWorld(true);
         camera.updateMatrixWorld(true);
-        const halves: Array<[string, P2[]]> = halfMeshes.map((h) => [
-          h.name.replace('finishTapes.target.', ''),
-          corners(h.matrixWorld, -0.01, 0.01, -0.06, 0.06, 0, 1),
+        const halves: Array<[string, P2[]]> = tapes.targetHalves().map((h) => [
+          h.name,
+          corners(h.matrix, -0.01, 0.01, -0.06, 0.06, 0, 1),
         ]);
         const els: Array<[string, P2[]]> = [];
         const c = candles;
@@ -672,27 +667,24 @@ export default function createWorld(opts: WorldOpts): World {
         c.root.traverse((ob) => {
           const mesh = ob as THREE.InstancedMesh;
           if (!mesh.isInstancedMesh) return;
+          // kitB4 polish 2: the body edges and drop lines are LINE instances of the same mesh
+          // (`instanceLine`.x 1): origin → tip of the y column, drawn 1.1 device px wide.
+          const flag = mesh.geometry.getAttribute(INSTANCE_LINE_ATTRIBUTE) as THREE.InstancedBufferAttribute | undefined;
           for (let i = 0; i < mesh.count; i += 1) {
             mesh.getMatrixAt(i, im);
             wm.multiplyMatrices(mesh.matrixWorld, im);
             const base = new THREE.Vector3().setFromMatrixPosition(wm);
             if (base.y < -0.5) continue;                       // parked: not yet popped
+            if (flag && flag.getX(i) > 0.5) {
+              const tip = new THREE.Vector3(0, 1, 0).applyMatrix4(wm);
+              if (base.distanceTo(tip) < 1e-4) continue;
+              // The edges lie on their boxes and add no new crossing: drops only, as before.
+              if (flag.getY(i) > 0.5) els.push([`drop#${i}`, fatSegment(proj(base), proj(tip), lineHw)]);
+              continue;
+            }
             els.push([`${mesh.name}#${i}`, corners(wm, -0.5, 0.5, 0, 1, -0.5, 0.5)]);
           }
         });
-        // kitB4: the body edges and the drop dashes are ONE merged line object; every live
-        // segment of it is tested (the edges lie on their boxes, so they add no new crossing).
-        const drops = c.root.getObjectByName('candles.lines') as THREE.Mesh | undefined;
-        if (drops) {
-          const s = drops.geometry.attributes.instanceStart as THREE.InterleavedBufferAttribute;
-          const e = drops.geometry.attributes.instanceEnd as THREE.InterleavedBufferAttribute;
-          for (let i = 0; i < s.count; i += 1) {
-            const a = new THREE.Vector3(s.getX(i), s.getY(i), s.getZ(i)).applyMatrix4(drops.matrixWorld);
-            const b = new THREE.Vector3(e.getX(i), e.getY(i), e.getZ(i)).applyMatrix4(drops.matrixWorld);
-            if (a.y < -0.5 || a.distanceTo(b) < 1e-4) continue;
-            els.push([`drop#${i}`, fatSegment(proj(a), proj(b), lineHw)]);
-          }
-        }
         return { halves, els };
       }
 

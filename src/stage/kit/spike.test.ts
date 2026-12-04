@@ -22,10 +22,10 @@ import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { KEYS } from '../camera/keys';
 import {
-  BASE_H, BASE_R, SLIP_COUNT, SLIP_CZ, SLIP_D, SLIP_REST_YAW, SLIP_T, SLIP_TOP_ARM,
+  BASE_H, BASE_R, SLIPS_CAST_SHADOW, SLIP_COUNT, SLIP_CZ, SLIP_D, SLIP_LOCAL, SLIP_REST_YAW, SLIP_T, SLIP_TOP_ARM,
   SLIP_TOP_INDEX, SLIP_TOP_LOCAL, SLIP_TOP_OFFSET, SLIP_TOP_REST, SLIP_W, SLIP_YAW_DEG,
   SLIP_YAW_JITTER_DEG, SPIKE_AT, TEAR_DEPTH, slipCz, slipLeanDeg, slipPitch, slipY,
-  splitName,
+  UNDERSIDE_NORMAL_Y, splitName,
 } from './spike';
 
 const TOP = SLIP_COUNT - 1;
@@ -275,5 +275,51 @@ describe('slipTop (DESIGN 4.11, AMENDED 2026-12-03)', () => {
     expect(swing(PLAIN, 37.549)).toBeCloseTo(0.05251111172395771, 12);
     expect(swing(PLAIN, 5)).toBeCloseTo(0.007116802060643009, 12);
     expect(swing(PLAIN, 5)).toBeLessThan(0.02);
+  });
+});
+
+describe('the slip underside and the stack shadow (kitB4 polish 2, the verifier M4 must-fixes)', () => {
+  const ys = (sign: number) => {
+    const out: number[] = [];
+    for (let v = 0; v < SLIP_LOCAL.pos.length / 3; v += 1) {
+      const y = SLIP_LOCAL.pos[v * 3 + 1];
+      if (Math.sign(y) === sign && SLIP_LOCAL.nrm[v * 3 + 1] !== 0) out.push(SLIP_LOCAL.nrm[v * 3 + 1]);
+    }
+    return out;
+  };
+
+  it('shades the underside with the TOP face normal, so no slip face points down', () => {
+    expect(UNDERSIDE_NORMAL_Y).toBe(1);
+    const top = ys(1);
+    const bottom = ys(-1);
+    // Positive control: the top strip is there and faces up, so the read finds the strips.
+    expect(top.length).toBeGreaterThan(0);
+    expect(top.every((n) => n === 1)).toBe(true);
+    // The bottom strip has as many vertices as the top, all carrying +y.
+    expect(bottom.length).toBe(top.length);
+    expect(bottom.every((n) => n === UNDERSIDE_NORMAL_Y)).toBe(true);
+    let minY = Infinity;
+    for (let v = 1; v < SLIP_LOCAL.nrm.length; v += 3) minY = Math.min(minY, SLIP_LOCAL.nrm[v]);
+    expect(minY).toBeGreaterThanOrEqual(0);
+  });
+
+  it('keeps the bottom strip wound to face down, so only the normal changed, not the cull', () => {
+    const P = SLIP_LOCAL.pos;
+    const a = new THREE.Vector3(); const b = new THREE.Vector3(); const c = new THREE.Vector3();
+    let up = 0; let down = 0;
+    for (let t = 0; t < SLIP_LOCAL.index.length; t += 3) {
+      const [i, j, k] = [SLIP_LOCAL.index[t], SLIP_LOCAL.index[t + 1], SLIP_LOCAL.index[t + 2]];
+      a.fromArray(P, i * 3); b.fromArray(P, j * 3); c.fromArray(P, k * 3);
+      if (a.y !== b.y || b.y !== c.y) continue;                 // walls
+      const ny = b.clone().sub(a).cross(c.clone().sub(a)).y;
+      if (a.y > 0 && ny > 0) up += 1;
+      if (a.y < 0 && ny < 0) down += 1;
+    }
+    expect(up).toBeGreaterThan(0);
+    expect(down).toBe(up);
+  });
+
+  it('the slips cast no shadow; the pin and base still do (they are not the slip mesh)', () => {
+    expect(SLIPS_CAST_SHADOW).toBe(false);
   });
 });
