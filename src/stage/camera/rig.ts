@@ -32,7 +32,7 @@
  */
 import * as THREE from 'three';
 import {
-  aspectLens, distanceOf, EYE_LINE_MIN_Y, FILM_GAUGE, HUMAN_KEYS, KEYS, nearFor, upOf,
+  aspectLens, distanceOf, EYE_LINE_MIN_Y, FILM_GAUGE, holeFracY, HUMAN_KEYS, HW_16_10, HW_16_9, KEYS, nearFor, upOf,
 } from './keys';
 import { fitShadow, sunDirectionAt } from './light';
 import {
@@ -163,12 +163,14 @@ export function refinementOn(ladder: LadderArg, V: number): Refinement {
  * it needed ~47° more yaw by V 4.77 than §3.0's 90 deg/V cap allows. cam4's 2a knots (peak −16° of
  * yaw at V 5.0; the composite's own peak 66.80 deg/V at V 5.205 — THE DELETED 2a's, not 1a's) put
  * the gate's near leg in frame at V 5.0 at the price of the printer face's headline, cropped to
- * 'PTS' / 'ALL'. Without them the headline is whole at V 5.0 at 1440 × 900 (9.9 px clear of the
- * nav hole, padded 0.1 m) and the standing gate's first pixels come at V 5.05 (V 5.04 at 1920),
- * on the ladder's own straight pull-back. On the 16:9 boards the lens K1 → K2 lerps (KEY_DFY_16_9
- * −.0242 → −.0320, content up) leaves RECEIPTS' top 5.1 / 3.7 px of ink above the nav hole at
- * V 5.0 (1920 / 1366; whole from V 5.013) — FILED in `tools/solve.mjs`, which grades both halves
- * of the re-ruling and keeps cam4's knots as the positive control that crops the headline.
+ * 'PTS' / 'ALL'. Without them the headline is whole at V 5.0 at 1440 × 900 (RECEIPTS' real cap
+ * tops 3.1 px under the nav hole's tear teeth) and the standing gate's first pixels come at V 5.05
+ * (V 5.04 at 1920), on the ladder's own straight pull-back. On the 16:9 boards the lens K1 → K2
+ * lerps (KEY_DFY_16_9 −.0242 → −.0320, content up) alone left those cap tops 14.9 / 10.7 px above
+ * the nav hole at V 5.0 (1920 / 1366; 22.9 / 16.4 px into the teeth). `NAV_LIFT_2A` below — a
+ * lens term on 2a's nav span, 16:9 only, no rotation — makes it whole at V 5.0: RECEIPTS' real ink
+ * 5.2 / 3.6 px under the teeth. `tools/solve.mjs` grades both halves of the re-ruling, with cam4's
+ * knots and the lift at 0 / +.0200 as its controls.
  */
 export interface LookWaypoint { readonly knots: ReadonlyArray<readonly [number, number, number]> }
 export const LOOK_WAYPOINTS: Partial<Record<Mode, Partial<Record<ChapterId, LookWaypoint>>>> = {
@@ -380,6 +382,76 @@ export function aspectLensFor(id: KeyId, aspect: number): AspectLens {
   return aspectLens(id, w, w / aspect);
 }
 
+/**
+ * MOVE 2a's NAV LIFT, 16:9 ONLY (cam5 polish; ERRATA 2026-12-04 18:10, 04:38 (a) re-ruled: "the
+ * whole headline reads at V 5.0"). With the 2a waypoint deleted the headline is whole at V 5.0 on
+ * 1440 × 900, but on the 16:9 boards the K1 → K2 lens lerp (KEY_DFY_16_9 −.0242 → −.0320, content
+ * UP) left RECEIPTS' cap tops ABOVE the nav hole's tear teeth at 1920 × 1080 / 1366 × 768 — the
+ * R, E, C, E sliced. K1's 16:9 dfy cannot carry it alone (any value that clears the teeth pushes
+ * K1's head past ± .02) and K2's is framing-locked.
+ *
+ * So the lens gets one more term, confined to the move's NAV SPAN (the ladder's own `nav → nav`
+ * window of chapter '2a', V 4.6 → 5.3 desktop): a principal-point lift of `dfy` hole fractions
+ * (+ = content DOWN, `aspectAdaptation`'s sign), smoothstep up from the span's start to `peakV`,
+ * smoothstep down to the span's end — so it is 0 with zero slope at V 4.6 and V 5.3 and flat at
+ * the peak. It rides `aspectAdaptation`'s 16:10 → 16:9 ramp (0 at h/w ≥ 0.625, whole at ≤ 0.5625),
+ * so 1440 × 900 and 1280 × 800 are untouched. It is NOT a look waypoint: it rotates nothing and
+ * moves no `pos`, so the §3.0 audit and the eye-line floor cannot see it. The K1 and K2 holds,
+ * `KEY_DFY_16_9` and the mobile / reduced ladders (no `nav → nav` span in their 2a) are untouched.
+ *
+ * `dfy` +.0300: 28.1 px at 1920 × 1080 (nav hole 936 px) and 20.0 px at 1366 × 768 (665.6 px).
+ * Sized on the header's REAL ink (Martian Mono: cap 0.80–0.818 em, advance 0.7 em, measured in the
+ * page; the solver's older 0.7-em-cap box sat 0.1 m low) against the hole's tear teeth (8u =
+ * 8 × w / 1920 px below its top): RECEIPTS' cap tops clear the teeth by 5.2 / 3.6 px at V 5.0
+ * (1440 × 900, unlifted: 3.1 px). The +.0200 first tried (the verifier's 14 / 10 px) still let the
+ * teeth cut the R by 4.2 px at 1920, as rendered ($SCR/out/cam5/p1/lift2.mjs sweeps it).
+ */
+export interface NavLift { readonly chapter: ChapterId; readonly peakV: number; readonly dfy: number }
+export const NAV_LIFT_2A: NavLift = { chapter: '2a', peakV: 5.0, dfy: 0.0300 };
+
+const smooth01 = (x: number) => { const u = clamp01(x); return u * u * (3 - 2 * u); };
+
+/**
+ * `NAV_LIFT_2A`'s lift at V on a w × h viewport, in HOLE FRACTIONS of the nav hole (+ = content
+ * down). 0 off the '2a' nav span, on portrait / non-cell viewports and at 16:10 and taller.
+ */
+export function navLift2aDfy(ladder: Parameters<typeof chapterAt>[0], V: number, w: number, h: number, lift: NavLift = NAV_LIFT_2A): number {
+  if (!(w > 0 && h > 0) || h > w || lift.dfy === 0) return 0;
+  const ch = chapterAt(ladder, V);
+  if (ch.id !== lift.chapter || ch.cut) return 0;
+  const span = ch.window.find((s) => s.from === 'nav' && s.to === 'nav');
+  if (!span || !(V > span.v0 && V < span.v1) || !(lift.peakV > span.v0 && lift.peakV < span.v1)) return 0;
+  const ramp = clamp01((HW_16_10 - h / w) / (HW_16_10 - HW_16_9));
+  if (ramp === 0) return 0;
+  const bump = V <= lift.peakV
+    ? smooth01((V - span.v0) / (lift.peakV - span.v0))
+    : smooth01((span.v1 - V) / (span.v1 - lift.peakV));
+  return lift.dfy * ramp * bump;
+}
+
+/**
+ * The lens the rig writes at V on a w × h viewport — pure, so the tests and `tools/solve.mjs`
+ * grade what is drawn: on a hold (or a cut) the key's own `aspectLens`; across a move each end
+ * key's lens lerped on the SAME remapped t `shadowBoxAt` uses, so a 16:9 viewport never sees the
+ * aim offset jump at a chapter boundary; plus `NAV_LIFT_2A` on 2a's nav span (frame-height shift
+ * `−dfy × holeH / h`, the conversion `aspectLens` uses).
+ */
+export function lensOnLadder(ladder: Parameters<typeof chapterAt>[0], V: number, w: number, h: number): AspectLens {
+  const ch = chapterAt(ladder, V);
+  const own = aspectLens(keyAt(ladder, V), w, h);
+  if (!ch.from || ch.cut || !ch.to || ch.to === ch.from) return own;
+  const t = remapMove(ladder.at(V).p, ch.v1 - ch.v0);
+  const from = aspectLens(ch.from, w, h);
+  const to = aspectLens(ch.to, w, h);
+  const lens = { zoom: from.zoom + (to.zoom - from.zoom) * t, shiftY: from.shiftY + (to.shiftY - from.shiftY) * t };
+  const lift = navLift2aDfy(ladder, V, w, h);
+  if (lift !== 0) {
+    const nav = holeFracY('nav', w, h);
+    if (nav && nav.height > 0) lens.shiftY -= lift * nav.height;
+  }
+  return lens;
+}
+
 /** Parallax and the refinements orbit about the lookAt, which moves `pos.y`; §3.0's floor caps it. */
 const HUMAN = new Set<KeyId>(HUMAN_KEYS);
 
@@ -474,16 +546,14 @@ export const createCameraRig: CreateCameraRig = (ladder) => {
   /**
    * The lens follows the pose: on a hold it is the key's own, and across a move it is lerped
    * on the SAME remapped t `shadowBoxAt` uses, so a 16:9 viewport never sees the aim offset
-   * jump at a chapter boundary. A cut switches it with the pose, behind the shut window.
+   * jump at a chapter boundary. A cut switches it with the pose, behind the shut window. On
+   * move 2a's nav span it adds `NAV_LIFT_2A` (16:9 only). `lensOnLadder` is the whole of it;
+   * this only reads the viewport the way `aspectLensFor` does.
    */
   function lensAt(V: number): AspectLens {
-    const ch = chapterAt(ladder, V);
-    const a = aspectLensFor(keyAt(ladder, V), camera.aspect);
-    if (!ch.from || ch.cut || !ch.to || ch.to === ch.from) return a;
-    const t = remapMove(ladder.at(V).p, ch.v1 - ch.v0);
-    const from = aspectLensFor(ch.from, camera.aspect);
-    const to = aspectLensFor(ch.to, camera.aspect);
-    return { zoom: from.zoom + (to.zoom - from.zoom) * t, shiftY: from.shiftY + (to.shiftY - from.shiftY) * t };
+    if (typeof window === 'undefined' || !(camera.aspect > 0)) return NO_LENS;
+    const w = window.innerWidth;
+    return lensOnLadder(ladder, V, w, w / camera.aspect);
   }
 
   /**

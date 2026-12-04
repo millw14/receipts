@@ -7,15 +7,18 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import {
-  aspectLens, DESKTOP_KEY_IDS, EYE_LINE_MIN_Y, FILM_GAUGE, hFovDeg, HUMAN_KEYS, KEYS, MOBILE_KEY_IDS,
-  TEXEL_2048_CM, texelCm,
+  aspectLens, DESKTOP_KEY_IDS, EYE_LINE_MIN_Y, FILM_GAUGE, hFovDeg, holeFracY, HUMAN_KEYS, KEY_DFY_16_9, KEYS,
+  MOBILE_KEY_IDS, TEXEL_2048_CM, texelCm,
 } from '../camera/keys';
 import {
   auditLadder, cameraAt, CAP_DEG_PER_V, CAP_DOUBLINGS_PER_V, chapterAt, createLadder, cubicBezier, cutJump,
   CUT_CHAPTERS, EXPECTED_EXCLUDED_WINDOWS, gateTanHalfV, HORIZON_GATE_HW, lookAtAt, movePlan, quatSlerp,
   RAIL_LONG, RAIL_LONG_PEAK, remapMove, TOTAL_V, type Quat,
 } from './ladder';
-import { auditComposite, auditWaypoints, composedPoseAt, LOOK_WAYPOINTS, lookWaypointAt } from '../camera/rig';
+import {
+  auditComposite, auditWaypoints, composedPoseAt, createCameraRig, lensOnLadder, LOOK_WAYPOINTS, lookWaypointAt,
+  NAV_LIFT_2A, navLift2aDfy,
+} from '../camera/rig';
 import type { CameraKey, ChapterId, Ladder, Mode } from '../types';
 
 const MODES: Mode[] = ['desktop', 'mobile', 'reduced'];
@@ -464,13 +467,19 @@ function horizonInFrame(q: Quat, f: number, w: number, h: number, lens: { zoom: 
   return Math.max(a, b) >= 0 && Math.min(a, b) <= 1;
 }
 
-/** The lens rig.ts's `lensAt` applies on a move: each end key's `aspectLens`, lerped on the remapped t. */
-function lensOnMove(ladder: Ladder, V: number, w: number, h: number) {
+/**
+ * The lens rig.ts's `lensAt` applies on a move: each end key's `aspectLens`, lerped on the remapped
+ * t, plus move 2a's 16:9 nav lift (`NAV_LIFT_2A`, a frame shift of −dfy × the nav hole's height).
+ * `lift: false` is the lens without it (cam5's first pass; the positive control below).
+ */
+function lensOnMove(ladder: Ladder, V: number, w: number, h: number, lift = true) {
   const ch = chapterAt(ladder, V);
   const t = remapMove(ladder.at(V).p, ch.v1 - ch.v0);
   const a = aspectLens(ch.from!, w, h);
   const b = aspectLens(ch.to!, w, h);
-  return { zoom: a.zoom + (b.zoom - a.zoom) * t, shiftY: a.shiftY + (b.shiftY - a.shiftY) * t };
+  const navH = holeFracY('nav', w, h)?.height ?? 0;
+  const dfy = lift ? navLift2aDfy(ladder, V, w, h) : 0;
+  return { zoom: a.zoom + (b.zoom - a.zoom) * t, shiftY: a.shiftY + (b.shiftY - a.shiftY) * t - dfy * navH };
 }
 
 /** A key's pose by three.js's own look-at, independent of ladder.ts's basis code. */
@@ -813,5 +822,70 @@ describe('the drawn pose — refinements carried across the boundary, waypoints 
       expect(t).toBeLessThan(16.5);
     } finally { delete LOOK_WAYPOINTS.desktop!['2a']; }
     expect(LOOK_WAYPOINTS.desktop?.['2a']).toBeUndefined();
+  });
+
+  it('ERRATA 04:38 (a) re-ruled 18:10, 16:9: NAV_LIFT_2A is a lens lift confined to 2a\'s nav span, peaking at V 5.0', () => {
+    // "the whole headline reads at V 5.0" on 1920 × 1080 and 1366 × 768 (the glyph rows are graded
+    // on the kit in tools/solve.mjs §2a: RECEIPTS' real ink 5.2 / 3.6 px under the hole's tear teeth,
+    // 22.9 / 16.4 px into them without the lift).
+    expect(NAV_LIFT_2A).toEqual({ chapter: '2a', peakV: 5.0, dfy: 0.03 });
+    // KEY_DFY_16_9 is not what moves: K1's and K2's 16:9 aims are cam4's / cam5's.
+    expect(KEY_DFY_16_9.K1).toBe(-0.0242);
+    expect(KEY_DFY_16_9.K2).toBe(-0.0320);
+    const d = createLadder('desktop');
+    const ch = d.chapters.find((c) => c.id === '2a')!;
+    const span = ch.window.find((s) => s.from === 'nav' && s.to === 'nav')!;
+    expect([span.v0, span.v1]).toEqual([4.6, 5.3]);
+    const B169: Array<[number, number]> = [[1920, 1080], [1366, 768], [2560, 1440]];
+    const B1610: Array<[number, number]> = [[1440, 900], [1280, 800]];
+    let lifted = 0;
+    for (const mode of MODES) {
+      const l = createLadder(mode);
+      for (let V = 0; V <= l.totalV + 1e-9; V += 0.005) {
+        for (const [w, h] of [...B169, ...B1610, [390, 844] as [number, number]]) {
+          const x = navLift2aDfy(l, V, w, h);
+          const inSpan = mode === 'desktop' && V > 4.6 && V < 5.3 && h / w < 0.625;
+          if (!inSpan) expect(x, `${mode} V ${V.toFixed(3)} ${w}x${h}`).toBe(0);
+          else { expect(x).toBeGreaterThan(0); expect(x).toBeLessThanOrEqual(NAV_LIFT_2A.dfy + 1e-12); lifted += 1; }
+          // On the two holds either side, the drawn lens is the key's own aspectLens, bit for bit.
+          const c = chapterAt(l, V);
+          if (mode === 'desktop' && (c.id === '1b' || c.id === '2b')) expect(lensOnLadder(l, V, w, h)).toEqual(aspectLens(c.to!, w, h));
+        }
+      }
+    }
+    expect(lifted).toBeGreaterThan(400); // not vacuous: 139 V samples × 3 boards
+    // The peak: content moves DOWN by dfy × the nav hole, >= 14 px at 1920 × 1080 and >= 10 px at 1366 × 768.
+    const px = (w: number, h: number) => navLift2aDfy(d, 5.0, w, h) * holeFracY('nav', w, h)!.height * h;
+    expect(px(1920, 1080)).toBeCloseTo(28.08, 2);
+    expect(px(1366, 768)).toBeCloseTo(19.97, 2);
+    expect(px(1440, 900)).toBe(0);
+    // Smooth: zero slope at both ends of the span and at the peak; no step anywhere in 4.55 → 5.35.
+    let step = 0;
+    for (let V = 4.55; V < 5.35; V += 0.001) step = Math.max(step, Math.abs(navLift2aDfy(d, V + 0.001, 1920, 1080) - navLift2aDfy(d, V, 1920, 1080)));
+    // (the smoothstep's own peak slope, 1.5 × dfy over the 0.3 V fall: 0.14 px per 0.001 V at 1920 — no step)
+    expect(step).toBeLessThanOrEqual((1.5 * NAV_LIFT_2A.dfy * 0.001) / 0.3 + 1e-9);
+    expect(navLift2aDfy(d, 4.601, 1920, 1080)).toBeLessThan(1e-6);
+    expect(navLift2aDfy(d, 5.299, 1920, 1080)).toBeLessThan(1e-5);
+    expect(navLift2aDfy(d, 4.99, 1920, 1080)).toBeGreaterThan(0.0299);
+    // The rig draws it: through `createCameraRig` with a 1920-wide window, V 5.0's view offset is the
+    // lerped lens's shift minus the lift (frame fraction), and the 1440 × 900 rig sees none.
+    const g = globalThis as { window?: { innerWidth: number } };
+    const before = g.window;
+    try {
+      for (const [w, h] of [[1920, 1080], [1440, 900]] as Array<[number, number]>) {
+        g.window = { innerWidth: w };
+        const rig = createCameraRig(d);
+        rig.camera.aspect = w / h;
+        rig.setTime(d.at(5.0).T, 'desktop');
+        const want = lensOnLadder(d, 5.0, w, h);
+        // (three.js's clearViewOffset only disables the view, so read the offset through `enabled`.)
+        const v = rig.camera.view;
+        expect(v && v.enabled ? v.offsetY : 0).toBeCloseTo(want.shiftY, 12);
+        expect(want.shiftY).toBeCloseTo(lensOnMove(d, 5.0, w, h).shiftY, 12);
+        // POSITIVE CONTROL: the lens without the lift differs by exactly the lift at 16:9, and not at all at 16:10.
+        const off = lensOnMove(d, 5.0, w, h, false).shiftY - want.shiftY;
+        if (w === 1920) expect(off * h).toBeCloseTo(28.08, 2); else expect(off).toBe(0);
+      }
+    } finally { if (before === undefined) delete g.window; else g.window = before; }
   });
 });
