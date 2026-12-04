@@ -5,9 +5,12 @@ import { useNavClick } from "@/components/ui/useNavClick";
 import { DotoNum } from "@/design/DotoNum";
 import { Glyph } from "@/design/glyphs/Glyph";
 import { PaperLink } from "@/design/PaperLink";
+import { fetchCandles } from "@/lib/client/api";
 import { fmtUtc, horizonWords } from "@/lib/client/format";
 import { explorerTx, solscanTx } from "@/lib/client/links";
-import type { Bar, CallView } from "@/lib/types";
+import { useApi } from "@/lib/client/useApi";
+import type { Bar, BarTimeframe, CallView } from "@/lib/types";
+import { entryInCandle, stampCandle, stampMinute } from "./entryCheck";
 import { NumText, Price } from "./NumText";
 import { s } from "./styles";
 
@@ -55,13 +58,49 @@ function P({ v }: { v: number | null | undefined }) {
   );
 }
 
-export function VerifyPanel({ call, bars }: { call: CallView; bars: Bar[] }) {
+/** The spacing of a bar series, in ms (the detail route picks a coarser timeframe for a longer span). */
+function stepOf(bars: Bar[], timeframe: BarTimeframe | undefined): number | null {
+  if (timeframe) return TF_MS[timeframe];
+  let step = Infinity;
+  for (let i = 1; i < bars.length; i++) step = Math.min(step, bars[i].t - bars[i - 1].t);
+  return Number.isFinite(step) ? step : null;
+}
+const TF_MS: Record<BarTimeframe, number> = {
+  "1m": 60_000,
+  "5m": 300_000,
+  "15m": 900_000,
+  "30m": 1_800_000,
+  "1h": 3_600_000,
+  "4h": 14_400_000,
+  "1d": 86_400_000,
+};
+
+/**
+ * The one-minute mark candle of the stamp's minute: the candle the entry check is about
+ * (ERRATA 2026-12-04 19:45). The call's detail carries one-minute bars only while its span is
+ * under a day; past that its bars are 5 or 15 minutes wide, and the check used to fall through to
+ * the FIRST of those bars after the stamp, a different candle (measured on the demo seed: 11 of 15
+ * receipts checked against a :00 bar for a :57 stamp, 3 of them failing). So when the detail is
+ * coarser than a minute, the stamp minute's own candle is read from the candles route.
+ */
+function useStampCandle(call: CallView, bars: Bar[], timeframe: BarTimeframe | undefined): Bar | null {
+  const t0 = new Date(call.createdAt).getTime();
+  const m = stampMinute(t0);
+  const oneMinute = stepOf(bars, timeframe) === 60_000;
+  const { data } = useApi<Bar[]>(
+    oneMinute || bars.length === 0 ? null : `candle1m:${call.market}:${m}`,
+    () => fetchCandles(call.market, m, m + 60_000),
+    { maxAgeMs: 10 * 60_000 },
+  );
+  return stampCandle(oneMinute ? bars : (data ?? []), t0);
+}
+
+export function VerifyPanel({ call, bars, timeframe }: { call: CallView; bars: Bar[]; timeframe?: BarTimeframe }) {
   const toCaller = useNavClick(`/u/${call.caller}`);
   const t0 = new Date(call.createdAt).getTime();
   const sorted = [...bars].sort((a, b) => a.t - b.t);
-  const entryBar = sorted.find((b) => b.t === minute(t0)) ?? sorted.find((b) => b.t >= minute(t0)) ?? null;
-  const entryInBar =
-    call.entry != null && entryBar ? call.entry >= entryBar.l - 1e-9 && call.entry <= entryBar.h + 1e-9 : null;
+  const entryBar = useStampCandle(call, sorted, timeframe);
+  const entryInBar = call.entry != null && entryBar ? entryInCandle(call.entry, entryBar) : null;
 
   let touch: { bar: Bar; level: number; kind: "target" | "stop" } | null = null;
   if (call.status === "target" || call.status === "stopped") {

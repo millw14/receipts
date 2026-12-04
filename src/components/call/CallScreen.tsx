@@ -3,7 +3,7 @@
 import { motion } from "motion/react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { useCallback, useEffect, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useState } from "react";
 import { fromCall } from "@/components/receipt/model";
 import { Printer } from "@/components/receipt/Printer";
 import { Receipt } from "@/components/receipt/Receipt";
@@ -237,6 +237,29 @@ function Figures({
   );
 }
 
+/**
+ * The torn NO SUCH RECEIPT sheet under the `{?}` id row: what /c/<id> shows for an id that is
+ * malformed or that no call has. The page draws it for an id the server found missing (ERRATA
+ * 2026-12-04 19:45), and this screen's client fallback for one the API calls missing: one sheet.
+ * `children` replaces the sheet (the VOID slip of a load that failed).
+ */
+export function MissingReceipt({ id, children }: { id: string; children?: ReactNode }) {
+  return (
+    <div className="shell py-16 lg:py-24">
+      <div className="mb-10 flex items-center justify-between gap-3 sm:gap-4">
+        <p className="label min-w-0 [overflow-wrap:anywhere]">
+          <span className="label-idx">{"{?}"}</span>&nbsp;&nbsp;<span className="max-[399.98px]:sr-only">Receipt </span>
+          {id}
+        </p>
+        <Link href="/app" className="label shrink-0 whitespace-nowrap hover:text-bone">
+          ← The tape
+        </Link>
+      </div>
+      {children ?? <ErrorVoid notFound message="No receipt with that number. Check the link, or browse the tape." />}
+    </div>
+  );
+}
+
 export function CallScreen({ id }: { id: string }) {
   const params = useSearchParams();
   const fresh = params.get("fresh") === "1";
@@ -262,24 +285,12 @@ export function CallScreen({ id }: { id: string }) {
 
   if (noSuch || failed) {
     // a malformed id is the same NO SUCH RECEIPT as a missing one (ERRATA 2026-12-04 05:34)
-    const notFound = noSuch;
-    return (
-      <div className="shell py-16 lg:py-24">
-        <div className="mb-10 flex items-center justify-between gap-3 sm:gap-4">
-          <p className="label min-w-0 [overflow-wrap:anywhere]">
-            <span className="label-idx">{"{?}"}</span>&nbsp;&nbsp;<span className="max-[399.98px]:sr-only">Receipt </span>
-            {id}
-          </p>
-          <Link href="/app" className="label shrink-0 whitespace-nowrap hover:text-bone">
-            ← The tape
-          </Link>
-        </div>
-        {notFound ? (
-          <ErrorVoid notFound message="No receipt with that number. Check the link, or browse the tape." />
-        ) : (
-          <ErrorVoid message={couldntLoad("this receipt", detail.error?.message)} onRetry={detail.refresh} />
-        )}
-      </div>
+    return noSuch ? (
+      <MissingReceipt id={id} />
+    ) : (
+      <MissingReceipt id={id}>
+        <ErrorVoid message={couldntLoad("this receipt", detail.error?.message)} onRetry={detail.refresh} />
+      </MissingReceipt>
     );
   }
 
@@ -458,7 +469,7 @@ export function CallScreen({ id }: { id: string }) {
                 </span>
               }
             />
-            <VerifyPanel call={call} bars={bars} />
+            <VerifyPanel call={call} bars={bars} timeframe={detail.data.timeframe} />
           </section>
         </div>
       </div>

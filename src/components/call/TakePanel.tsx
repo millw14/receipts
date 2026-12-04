@@ -288,14 +288,22 @@ export function TakePanel({
   else if (q?.needsDeposit) steps.push({ key: "deposit", label: "Approve USDC deposit" });
   steps.push({ key: "trade", label: "Approve the order" });
 
-  const bps = q?.builderFeeBps ?? 0;
-  const stubText = !q
-    ? "Quoting the builder fee…"
-    : q.builderIsCaller
+  // The stub's builder line (ERRATA 2026-12-04 19:45). Who earns the builder fee, and at how many
+  // bps, is the call's and the platform's, not the size's: the LAST quote's line stays true while
+  // the margin or leverage changes, so it holds until the next quote lands. It says it is quoting
+  // only while a quote is actually on its way; an invalid margin, a closed market or a failed quote
+  // asks for none, and then a ticket that never had a quote prints the plain line.
+  const lineQ = q ?? quote;
+  const bps = lineQ?.builderFeeBps ?? 0;
+  const stubText = lineQ
+    ? lineQ.builderIsCaller
       ? `Caller earns ${bps} bps on this copy`
-      : q.builder
+      : lineQ.builder
         ? `Builder fee ${bps} bps on this copy`
-        : "No builder fee on this copy";
+        : "No builder fee on this copy"
+    : valid && !closed && !quoteErr
+      ? "Quoting the builder fee…"
+      : "Builder fee on the quote";
 
   return (
     <div className={s.ticketWrap}>

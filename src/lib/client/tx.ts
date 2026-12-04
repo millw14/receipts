@@ -33,7 +33,7 @@ export function useSignAndSend() {
   return useCallback(
     async (txsB64: string[], onStage?: (s: SendStage) => void): Promise<string[]> => {
       if (!publicKey) throw new Error("Connect a wallet first");
-      if (!signTransaction) throw new Error("This wallet can't sign transactions");
+      if (!signTransaction) throw new Error("This wallet can’t sign transactions");
       const txs = txsB64.map((t) => VersionedTransaction.deserialize(b64ToBytes(t)));
       onStage?.("signing");
       const signed =

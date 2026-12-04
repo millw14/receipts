@@ -1,48 +1,56 @@
-// DEMO DATA for local development ONLY. Every row it writes has demo = true and is hidden from
-// the API unless ?demo=1 (or SHOW_DEMO=1). Wallets and signatures are random and fake — these are
-// NOT real receipts and must never be presented as such.
+// DEMO DATA. Every row it writes has demo = true and is hidden from the API unless ?demo=1 (or
+// SHOW_DEMO=1). Wallets and signatures are random and fake — these are NOT real receipts and must
+// never be presented as such.
 //
-// Entries and outcomes are scored against REAL Phoenix mark-price history, so the scoreboard
-// mechanics can be shown before any real calls exist.
+// Entries and outcomes come from REAL Phoenix mark-price history, so the scoreboard mechanics can
+// be shown before any real calls exist. Each entry is the close of the real Phoenix one-minute mark
+// candle of its stamp minute, and is checked to lie inside that candle with the receipt's own rule
+// (`call/entryCheck`, which VerifyPanel prints), so the receipt's "Entry matches Phoenix's mark"
+// check passes on demo data for the same reason it passes on a live call (ERRATA 2026-12-04 19:45).
+// If any candle cannot be fetched, the seed fails loudly and writes NOTHING: no unverifiable entry,
+// and on --refresh the old demo rows stay.
 //
-//   pnpm tsx scripts/seed-demo.ts            # adds ~15 demo calls to the local PGlite DB (3 stay open for a week)
+//   pnpm tsx scripts/seed-demo.ts            # adds ~15 demo calls (3 stay open for a week)
 //   pnpm tsx scripts/seed-demo.ts --clear    # removes all demo rows
-//   pnpm tsx scripts/seed-demo.ts --refresh  # --clear, then seed: the open calls' week starts again now
+//   pnpm tsx scripts/seed-demo.ts --refresh  # seed, then swap: the old demo rows go only once the
+//                                            # new ones are verified; the open calls' week restarts
 //   pnpm tsx scripts/seed-demo.ts --check    # lists the open demo calls and when each expires; exits 1
-//                                            # when fewer than 2 stay open for the next 24 h
+//                                            # when fewer than 2 stay open for the next 24 h (read-only)
+//
+// WHERE IT WRITES. The local PGlite dev DB (PGLITE_DATA_DIR, default .data/pglite). When
+// DATABASE_URL is set it REFUSES to write (seed, --clear, --refresh) unless --allow-database-url is
+// passed as well; then it writes to that Postgres database, every row flagged demo = true like the
+// PGlite ones. --check only reads, so it runs against DATABASE_URL without the flag.
+//
+//   DATABASE_URL=… pnpm tsx scripts/seed-demo.ts --refresh --allow-database-url
 //
 // RUNBOOK. The open calls are what show TakePanel's order ticket and the time-left header in demo
 // mode (ERRATA 2026-12-04 14:55), and they are open for 7 days from the seed (168 h is the longest
 // horizon a memo allows). A database seeded earlier than that shows settled receipts only. So:
-//   - run `--refresh` within 24 h of submitting, and again before each judging window;
+//   - run `--refresh` within 24 h of submitting, and again before each judging window (on the
+//     judged Postgres deploy: with DATABASE_URL set and --allow-database-url);
 //   - run `--check` as a pre-start step (`pnpm tsx scripts/seed-demo.ts --check && pnpm start`), so a
-//     host whose open calls have run out refuses to start instead of quietly hiding the Take flow.
+//     host whose open calls have run out refuses to start instead of quietly hiding the Take flow;
+//   - a seed that fails ("no Phoenix one-minute mark candle …") changed nothing: Phoenix's candle
+//     API was unreachable or had a gap at a stamp minute. Re-run it a minute later.
 // Every seed prints the open calls' expiry and the date to refresh by.
-//
-// Refuses to run against DATABASE_URL (remote/production Postgres).
 import { Keypair } from "@solana/web3.js";
 import bs58 from "bs58";
-import { closeDb, getDb, pgliteDataDir } from "@/lib/server/db";
+import { entryInCandle, stampCandle, stampMinute } from "@/components/call/entryCheck";
+import { closeDb, getDb, pgliteDataDir, type Db } from "@/lib/server/db";
 import { encodeCallMemo, roundPrice } from "@/lib/server/memo";
 import { getMarkBars, getMarketConfig } from "@/lib/server/phoenix";
 import { settle, voidIfPastLevels } from "@/lib/server/score";
-import { insertCall, insertTake } from "@/lib/server/store";
-import type { Dir } from "@/lib/types";
-
-if (process.env.DATABASE_URL) {
-  console.error("seed-demo only writes to the local PGlite dev DB. Unset DATABASE_URL to run it.");
-  process.exit(1);
-}
+import { insertCall, insertTake, type NewCall, type NewTake } from "@/lib/server/store";
+import type { Bar, Dir } from "@/lib/types";
 
 const H = 3600_000;
 const MIN = 60_000;
 
-// deterministic pseudo-random so reruns look alike
-let seed = 42;
-const rand = () => ((seed = (seed * 1103515245 + 12345) % 2 ** 31) / 2 ** 31);
-const fakeSig = () => bs58.encode(Uint8Array.from({ length: 64 }, () => Math.floor(rand() * 256)));
+/** The flag that lets the seed write to the database DATABASE_URL names. */
+export const ALLOW_DATABASE_URL = "--allow-database-url";
 
-const PLAN: { market: string; dir: Dir; hoursAgo: number; horizonH: number; tpPct: number; slPct: number; note: string }[] = [
+export const PLAN: { market: string; dir: Dir; hoursAgo: number; horizonH: number; tpPct: number; slPct: number; note: string }[] = [
   { market: "SOL", dir: "long", hoursAgo: 70, horizonH: 24, tpPct: 4, slPct: 2.5, note: "Demo: reclaiming the range high" },
   { market: "BTC", dir: "short", hoursAgo: 66, horizonH: 24, tpPct: 2.5, slPct: 1.5, note: "Demo: failed breakout" },
   { market: "ETH", dir: "long", hoursAgo: 52, horizonH: 4, tpPct: 1.5, slPct: 1, note: "Demo: funding reset" },
@@ -58,7 +66,7 @@ const PLAN: { market: string; dir: Dir; hoursAgo: number; horizonH: number; tpPc
   // Still OPEN days after the seed runs (ERRATA 2026-12-04 14:55), so demo mode shows a live
   // call's order ticket and time left, not only settled receipts. 7D horizons, and exits 16–30 %
   // away so an ordinary week touches none of them. Appended last, so every id above keeps the
-  // fake signature it had (the sequence is seeded). Re-run with --clear first to restart the week.
+  // fake signature it had (the sequence is seeded). Re-run with --refresh to restart the week.
   { market: "SOL", dir: "long", hoursAgo: 2, horizonH: 168, tpPct: 30, slPct: 20, note: "Demo: weekly range reclaim, room to run" },
   { market: "ETH", dir: "long", hoursAgo: 6, horizonH: 168, tpPct: 26, slPct: 18, note: "Demo: base built above the old high" },
   { market: "BTC", dir: "short", hoursAgo: 4, horizonH: 168, tpPct: 22, slPct: 16, note: "Demo: distribution under the high" },
@@ -76,67 +84,93 @@ const span = (ms: number) => {
   return `${Math.floor(h / 24)}d ${h % 24}h left`;
 };
 
-/**
- * Prints every open demo call and when it expires, and says when to refresh. Returns how many
- * stay open for the next `CHECK_WINDOW_H` hours.
- */
-async function reportOpen(db: Awaited<ReturnType<typeof getDb>>): Promise<number> {
-  const now = Date.now();
-  const rows = await db.query<{ id: string; market: string; dir: string; expires_at: string | Date }>(
-    "SELECT id, market, dir, expires_at FROM calls WHERE demo AND status IN ('open','pending') ORDER BY expires_at ASC",
-  );
-  const open = rows
-    .map((r) => ({ ...r, exp: new Date(r.expires_at).getTime() }))
-    .filter((r) => r.exp > now);
-  console.log(`\nOpen demo calls (they show the order ticket on /c/<id>?demo=1): ${open.length}`);
-  for (const r of open) console.log(`  ${r.id}  ${r.market.padEnd(5)} ${r.dir.padEnd(5)} expires ${utc(r.exp)}  (${span(r.exp - now)})`);
-  const lasting = open.filter((r) => r.exp - now > CHECK_WINDOW_H * H).length;
-  if (open.length >= MIN_OPEN) {
-    // The Take flow shows while MIN_OPEN calls are open: the second-to-last expiry is the cliff.
-    const cliff = open[open.length - MIN_OPEN].exp;
-    console.log(`Refresh (--refresh) before ${utc(cliff - CHECK_WINDOW_H * H)}; after ${utc(cliff)} fewer than ${MIN_OPEN} stay open.`);
-  } else {
-    console.log(`Fewer than ${MIN_OPEN} demo calls are open: run --refresh to restart the week.`);
-  }
-  return lasting;
+/** A seed that cannot verify an entry: it writes nothing and exits 1 with this message. */
+export class SeedError extends Error {}
+
+/** What the seed reads and writes, injectable so the write path can be tested with the DB mocked. */
+export interface SeedDeps {
+  getDb: () => Promise<Pick<Db, "kind" | "query">>;
+  closeDb: () => Promise<void>;
+  getMarketConfig: (symbol: string) => Promise<{ symbol: string } | null>;
+  getMarkBars: (symbol: string, fromMs: number, toMs: number, tf: "1m") => Promise<Bar[]>;
+  insertCall: (c: NewCall) => Promise<boolean>;
+  insertTake: (t: NewTake) => Promise<boolean>;
+  now: () => number;
+  wallet: () => string;
+  log: (line: string) => void;
+  error: (line: string) => void;
 }
 
-async function main() {
-  const db = await getDb();
-  console.log(`DB: ${db.kind} at ${pgliteDataDir()}`);
-  if (process.argv.includes("--check")) {
-    const lasting = await reportOpen(db);
-    if (lasting < MIN_OPEN) {
-      console.error(`CHECK FAILED: ${lasting} open demo call(s) outlive the next ${CHECK_WINDOW_H} h; need ${MIN_OPEN}. Run --refresh.`);
-      process.exitCode = 1;
-    }
-    return;
-  }
-  if (process.argv.includes("--clear") || process.argv.includes("--refresh")) {
-    await db.query("DELETE FROM takes WHERE demo");
-    await db.query("DELETE FROM calls WHERE demo");
-    console.log("Removed all demo rows.");
-    if (!process.argv.includes("--refresh")) return;
-  }
-  const callers = Array.from({ length: 4 }, () => Keypair.generate().publicKey.toBase58());
-  const followers = Array.from({ length: 6 }, () => Keypair.generate().publicKey.toBase58());
-  const now = Date.now();
-  let n = 0;
+export const realDeps: SeedDeps = {
+  getDb,
+  closeDb,
+  getMarketConfig,
+  getMarkBars,
+  insertCall,
+  insertTake,
+  now: () => Date.now(),
+  wallet: () => Keypair.generate().publicKey.toBase58(),
+  log: (line) => console.log(line),
+  error: (line) => console.error(line),
+};
+
+/**
+ * Whether this run may touch the database it would open. PGlite always; a DATABASE_URL database
+ * only for `--check` (read-only) or with `--allow-database-url`. Never prints the URL itself.
+ */
+export function databaseGuard(env: Record<string, string | undefined>, argv: readonly string[]): { ok: true } | { ok: false; message: string } {
+  if (!env.DATABASE_URL || argv.includes("--check") || argv.includes(ALLOW_DATABASE_URL)) return { ok: true };
+  return {
+    ok: false,
+    message:
+      `seed-demo refuses to write to the DATABASE_URL database without ${ALLOW_DATABASE_URL}. ` +
+      `Unset DATABASE_URL to seed the local PGlite dev DB, or pass ${ALLOW_DATABASE_URL} to seed that database (every row is flagged demo = true).`,
+  };
+}
+
+export interface DemoRow {
+  call: NewCall;
+  takes: NewTake[];
+  line: string;
+}
+
+/**
+ * Builds every demo row from real Phoenix one-minute mark candles and checks each entry against
+ * its stamp minute's candle. Throws `SeedError` on the first candle it cannot fetch or confirm, so
+ * nothing is written. Draws its pseudo-random numbers in the same order as every earlier seed, so
+ * the ids stay stable.
+ */
+export async function planDemo(deps: SeedDeps): Promise<DemoRow[]> {
+  // deterministic pseudo-random so reruns look alike
+  let seed = 42;
+  const rand = () => ((seed = (seed * 1103515245 + 12345) % 2 ** 31) / 2 ** 31);
+  const fakeSig = () => bs58.encode(Uint8Array.from({ length: 64 }, () => Math.floor(rand() * 256)));
+
+  const callers = Array.from({ length: 4 }, () => deps.wallet());
+  const followers = Array.from({ length: 6 }, () => deps.wallet());
+  const now = deps.now();
+  const rows: DemoRow[] = [];
   for (const [i, p] of PLAN.entries()) {
-    const m = await getMarketConfig(p.market);
+    const m = await deps.getMarketConfig(p.market);
     if (!m) {
-      console.log(`skip ${p.market}: not listed`);
+      deps.log(`skip ${p.market}: not listed on Phoenix (no row written for it)`);
       continue;
     }
     const createdMs = Math.floor((now - p.hoursAgo * H) / MIN) * MIN + 17_000; // mid-minute, like a real receipt
     const expiresMs = createdMs + p.horizonH * H;
-    const bars = await getMarkBars(m.symbol, createdMs - 2 * MIN, Math.min(now, expiresMs) + MIN, "1m");
-    const entryBar = bars.find((b) => b.t === Math.floor(createdMs / MIN) * MIN);
-    if (!entryBar) {
-      console.log(`skip ${m.symbol}: no mark history at ${new Date(createdMs).toISOString()}`);
-      continue;
+    const at = new Date(stampMinute(createdMs)).toISOString().slice(0, 16).replace("T", " ");
+    let bars: Bar[];
+    try {
+      bars = await deps.getMarkBars(m.symbol, createdMs - 2 * MIN, Math.min(now, expiresMs) + MIN, "1m");
+    } catch (e) {
+      throw new SeedError(`no Phoenix one-minute mark candle for ${m.symbol} at ${at} UTC: the candle API failed (${(e as Error)?.message ?? e})`);
     }
-    const entry = entryBar.c;
+    const candle = stampCandle(bars, createdMs);
+    if (!candle) throw new SeedError(`no Phoenix one-minute mark candle for ${m.symbol} at ${at} UTC: Phoenix returned none for that minute`);
+    const entry = candle.c;
+    if (!entryInCandle(entry, candle)) {
+      throw new SeedError(`${m.symbol} entry ${entry} lies outside its ${at} UTC candle (${candle.l}–${candle.h})`);
+    }
     const up = (pct: number) => roundPrice(entry * (1 + pct / 100));
     const dn = (pct: number) => roundPrice(entry * (1 - pct / 100));
     const tp = p.dir === "long" ? up(p.tpPct) : dn(p.tpPct);
@@ -145,12 +179,11 @@ async function main() {
       ? { status: "closed" as const, exitPrice: entry, exitAtMs: createdMs, returnPct: 0, final: true }
       : settle({ dir: p.dir, entry, tp, sl, startMs: createdMs, expiresMs }, bars, now);
     const sig = fakeSig();
-    const caller = callers[i % callers.length];
     const memo = encodeCallMemo({ market: m.symbol, dir: p.dir, tp, sl, horizonSecs: p.horizonH * 3600, note: p.note });
-    await insertCall({
+    const call: NewCall = {
       id: sig.slice(0, 12),
       sig,
-      caller,
+      caller: callers[i % callers.length],
       market: m.symbol,
       dir: p.dir,
       tp,
@@ -168,16 +201,17 @@ async function main() {
       exitPrice: s.final ? s.exitPrice : null,
       exitAt: s.final && s.exitAtMs != null ? new Date(s.exitAtMs) : null,
       returnPct: s.final ? s.returnPct : null,
-      settledAt: s.final ? new Date() : null,
+      settledAt: s.final ? new Date(now) : null,
       demo: true,
-    });
-    const takes = Math.floor(rand() * 4);
-    for (let k = 0; k < takes; k++) {
+    };
+    const takes: NewTake[] = [];
+    const n = Math.floor(rand() * 4);
+    for (let k = 0; k < n; k++) {
       const margin = [10, 25, 50, 100][Math.floor(rand() * 4)];
       const lev = [2, 3, 5][Math.floor(rand() * 3)];
-      await insertTake({
+      takes.push({
         sig: fakeSig(),
-        callId: sig.slice(0, 12),
+        callId: call.id,
         taker: followers[Math.floor(rand() * followers.length)],
         marginUsd: margin,
         leverage: lev,
@@ -189,18 +223,83 @@ async function main() {
         demo: true,
       });
     }
-    n++;
-    console.log(`demo ${m.symbol.padEnd(5)} ${p.dir.padEnd(5)} entry ${entry} → ${s.final ? `${s.status} ${s.returnPct}%` : "open"} (${takes} takes)`);
+    const verdict = s.final ? `${s.status} ${s.returnPct}%` : "open";
+    rows.push({
+      call,
+      takes,
+      line: `demo ${m.symbol.padEnd(5)} ${p.dir.padEnd(5)} entry ${entry} inside ${at} UTC candle ${candle.l}–${candle.h} → ${verdict} (${n} takes)`,
+    });
   }
-  console.log(`\nSeeded ${n} DEMO calls (demo=true). View them with ?demo=1 or SHOW_DEMO=1.`);
-  await reportOpen(db);
+  return rows;
 }
 
-main()
-  .then(() => closeDb())
-  .then(() => process.exit(process.exitCode ?? 0))
-  .catch(async (e) => {
-    console.error("FAILED:", (e as Error)?.message ?? e);
-    await closeDb().catch(() => {});
-    process.exit(1);
-  });
+/**
+ * Prints every open demo call and when it expires, and says when to refresh. Returns how many
+ * stay open for the next `CHECK_WINDOW_H` hours.
+ */
+async function reportOpen(db: Pick<Db, "query">, deps: SeedDeps): Promise<number> {
+  const now = deps.now();
+  const rows = await db.query<{ id: string; market: string; dir: string; expires_at: string | Date }>(
+    "SELECT id, market, dir, expires_at FROM calls WHERE demo AND status IN ('open','pending') ORDER BY expires_at ASC",
+  );
+  const open = rows.map((r) => ({ ...r, exp: new Date(r.expires_at).getTime() })).filter((r) => r.exp > now);
+  deps.log(`\nOpen demo calls (they show the order ticket on /c/<id>?demo=1): ${open.length}`);
+  for (const r of open) deps.log(`  ${r.id}  ${r.market.padEnd(5)} ${r.dir.padEnd(5)} expires ${utc(r.exp)}  (${span(r.exp - now)})`);
+  const lasting = open.filter((r) => r.exp - now > CHECK_WINDOW_H * H).length;
+  if (open.length >= MIN_OPEN) {
+    // The Take flow shows while MIN_OPEN calls are open: the second-to-last expiry is the cliff.
+    const cliff = open[open.length - MIN_OPEN].exp;
+    deps.log(`Refresh (--refresh) before ${utc(cliff - CHECK_WINDOW_H * H)}; after ${utc(cliff)} fewer than ${MIN_OPEN} stay open.`);
+  } else {
+    deps.log(`Fewer than ${MIN_OPEN} demo calls are open: run --refresh to restart the week.`);
+  }
+  return lasting;
+}
+
+/** The whole run. Returns the exit code; never calls process.exit itself. */
+export async function runSeed(argv: readonly string[], env: Record<string, string | undefined>, deps: SeedDeps = realDeps): Promise<number> {
+  const guard = databaseGuard(env, argv);
+  if (!guard.ok) {
+    deps.error(guard.message);
+    return 1;
+  }
+  try {
+    const db = await deps.getDb();
+    deps.log(db.kind === "postgres" ? "DB: postgres at DATABASE_URL (every row flagged demo = true)" : `DB: ${db.kind} at ${pgliteDataDir()}`);
+    if (argv.includes("--check")) {
+      const lasting = await reportOpen(db, deps);
+      if (lasting < MIN_OPEN) {
+        deps.error(`CHECK FAILED: ${lasting} open demo call(s) outlive the next ${CHECK_WINDOW_H} h; need ${MIN_OPEN}. Run --refresh.`);
+        return 1;
+      }
+      return 0;
+    }
+    const clearOnly = argv.includes("--clear") && !argv.includes("--refresh");
+    // Plan (and verify) before deleting anything: a failed candle leaves the old rows in place.
+    const rows = clearOnly ? [] : await planDemo(deps);
+    if (clearOnly || argv.includes("--refresh")) {
+      await db.query("DELETE FROM takes WHERE demo");
+      await db.query("DELETE FROM calls WHERE demo");
+      deps.log("Removed all demo rows.");
+      if (clearOnly) return 0;
+    }
+    for (const r of rows) {
+      await deps.insertCall({ ...r.call, demo: true });
+      for (const t of r.takes) await deps.insertTake({ ...t, demo: true });
+      deps.log(r.line);
+    }
+    deps.log(`\nSeeded ${rows.length} DEMO calls (demo=true), each entry inside its stamp minute's Phoenix one-minute candle. View them with ?demo=1 or SHOW_DEMO=1.`);
+    await reportOpen(db, deps);
+    return 0;
+  } catch (e) {
+    deps.error(e instanceof SeedError ? `SEED FAILED, nothing written: ${e.message}` : `FAILED: ${(e as Error)?.message ?? e}`);
+    return 1;
+  } finally {
+    await deps.closeDb().catch(() => {});
+  }
+}
+
+// Run only as a script (`pnpm tsx scripts/seed-demo.ts`), not when a test imports it.
+if (/seed-demo\.[cm]?[jt]s$/.test(process.argv[1] ?? "")) {
+  runSeed(process.argv.slice(2), process.env).then((code) => process.exit(code));
+}

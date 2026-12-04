@@ -223,7 +223,10 @@ describe("polish round 1: the docked tab carries Exit demo", () => {
   it("hover opens the slip only on hover devices, and a click's focus does not hold it open", () => {
     const css = code("src/components/chrome/chrome.css");
     expect(css).not.toMatch(/\.r-demo-tab\[data-docked="1"\]:is\(:hover, :focus-within/);
-    expect(css).toMatch(/@media \(hover: hover\) \{\s*\.r-demo-tab\[data-docked="1"\]:is\(:has\(\.r-demo-tab-btn:hover\)/);
+    // ERRATA 2026-12-04 19:45: Escape's `data-dismissed` outranks the hover too.
+    expect(css).toMatch(
+      /@media \(hover: hover\) \{\s*\.r-demo-tab\[data-docked="1"\]:not\(\[data-dismissed="1"\]\):is\(:has\(\.r-demo-tab-btn:hover\)/,
+    );
   });
 
   it("no ribbon, fold or hit target reaches past the 48 px compact strip", () => {
@@ -243,10 +246,13 @@ describe("polish round 1: the docked tab carries Exit demo", () => {
 describe("polish round 1: the demo seed says when its open calls run out", () => {
   it("prints the open calls' expiry after a seed, and --check fails a host that needs a refresh", () => {
     const src = read("scripts/seed-demo.ts");
-    expect(src).toMatch(/process\.argv\.includes\("--check"\)/);
-    expect(src).toMatch(/process\.argv\.includes\("--refresh"\)/);
-    expect(src).toMatch(/Seeded \$\{n\} DEMO calls[\s\S]*?await reportOpen\(db\);/);
-    expect(src).toMatch(/process\.exitCode = 1/);
+    // ERRATA 2026-12-04 19:45: the run is `runSeed(argv, env, deps)`, which returns the exit code
+    // (scripts/seed-demo.test.ts drives it with the database mocked).
+    expect(src).toMatch(/argv\.includes\("--check"\)/);
+    expect(src).toMatch(/argv\.includes\("--refresh"\)/);
+    expect(src).toMatch(/Seeded \$\{rows\.length\} DEMO calls[\s\S]*?await reportOpen\(db, deps\);/);
+    expect(src).toMatch(/CHECK FAILED[^\n]*\n\s*return 1;/);
+    expect(src).toMatch(/runSeed\(process\.argv\.slice\(2\), process\.env\)\.then\(\(code\) => process\.exit\(code\)\)/);
   });
 });
 

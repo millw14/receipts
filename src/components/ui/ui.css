@@ -464,6 +464,11 @@
     opacity: 0;
   }
 }
+/* Entered through the intro's hand-off: the sheet already printed these, so they start solid
+   (LoadingSlot.tsx, ERRATA 2026-12-04 19:45). */
+.r-load[data-entry="handoff"] .r-skel-card {
+  animation: none;
+}
 @media (prefers-reduced-motion: reduce) {
   .r-load-head {
     animation: none;

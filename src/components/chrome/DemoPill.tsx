@@ -258,25 +258,62 @@ export function DemoTab() {
   const on = useDemoOn();
   const isDocked = useDocked();
   const [open, setOpen] = useState(false);
+  // Escape folds the slip however it came down (ERRATA 2026-12-04 19:45, WCAG 1.4.13): a tap
+  // (`open`), the pointer on the ribbon or the slip, or keyboard focus on them. Hover and focus
+  // are CSS states, so Escape sets `dismissed`, which outranks both, and leaves the pointer and
+  // the focus where they are. It lifts once neither the pointer nor focus is on the tab any more
+  // (moving the mouse away from a focused ribbon keeps it folded), or when the slip is asked for
+  // afresh: the mouse comes back onto the tab, focus arrives from outside, or the ribbon is pressed.
+  const [dismissed, setDismissed] = useState(false);
   const box = useRef<HTMLDivElement | null>(null);
+  const ribbon = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
     if (!open) return;
     const away = (e: PointerEvent) => {
       if (!box.current?.contains(e.target as Node)) setOpen(false);
     };
-    const esc = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      setOpen(false);
-      if (box.current?.contains(document.activeElement)) (document.activeElement as HTMLElement).blur();
-    };
     document.addEventListener("pointerdown", away);
-    document.addEventListener("keydown", esc);
-    return () => {
-      document.removeEventListener("pointerdown", away);
-      document.removeEventListener("keydown", esc);
-    };
+    return () => document.removeEventListener("pointerdown", away);
   }, [open]);
+
+  useEffect(() => {
+    const el = box.current;
+    if (!on || !isDocked || !el) return;
+    const slip = el.querySelector<HTMLElement>(".r-demo-slip");
+    const esc = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || !slip || getComputedStyle(slip).visibility !== "visible") return;
+      // Focus in the slip would be left on a hidden element: it steps back to the ribbon.
+      if (slip.contains(document.activeElement)) ribbon.current?.focus({ preventScroll: true });
+      setOpen(false);
+      setDismissed(true);
+    };
+    const outside = (n: EventTarget | null) => !el.contains(n as Node | null);
+    const leave = () => {
+      if (outside(document.activeElement)) setDismissed(false);
+    };
+    const focusOut = (e: FocusEvent) => {
+      if (outside(e.relatedTarget) && !el.matches(":hover")) setDismissed(false);
+    };
+    const enter = (e: PointerEvent) => {
+      if (e.pointerType === "mouse") setDismissed(false);
+    };
+    const focusIn = (e: FocusEvent) => {
+      if (outside(e.relatedTarget)) setDismissed(false);
+    };
+    document.addEventListener("keydown", esc);
+    el.addEventListener("pointerleave", leave);
+    el.addEventListener("focusout", focusOut);
+    el.addEventListener("pointerenter", enter);
+    el.addEventListener("focusin", focusIn);
+    return () => {
+      document.removeEventListener("keydown", esc);
+      el.removeEventListener("pointerleave", leave);
+      el.removeEventListener("focusout", focusOut);
+      el.removeEventListener("pointerenter", enter);
+      el.removeEventListener("focusin", focusIn);
+    };
+  }, [on, isDocked]);
 
   if (!on) return null;
   return (
@@ -285,16 +322,22 @@ export function DemoTab() {
       className="r-demo-tab"
       data-docked={isDocked ? "1" : "0"}
       data-open={open ? "1" : undefined}
+      data-dismissed={dismissed ? "1" : undefined}
       inert={!isDocked || undefined}
     >
       <span className="r-demo-tab-clip">
         <button
+          ref={ribbon}
           type="button"
           className="r-demo-tab-btn"
           aria-expanded={open}
           aria-controls="r-demo-slip"
           aria-describedby="r-demo-slip-line"
-          onClick={() => setOpen((o) => !o)}
+          onClick={() => {
+            // A press that folds it also outranks the hover it was pressed under.
+            setDismissed(open);
+            setOpen(!open);
+          }}
         >
           <span className="r-demo-tab-word">Demo</span>
           <span className="r-demo-tab-word">Data</span>
