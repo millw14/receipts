@@ -370,34 +370,69 @@ export const GRAIN_COMP_SQUEEZE_MAX = 6;
 
 /**
  * Grain: the SHEET GRAIN — what a grazing surface draws where the world grain has faded
- * (ERRATA 2026-12-04 01:12, "the flat tape keeps its paper grain"; mat4). 1 = at the world
- * grain's own sigma, 0 = off (the 1b-d build: a grazing surface is flat colour).
+ * (ERRATA 2026-12-04 01:12, "the flat tape keeps its paper grain"; mat4), as a gain on the
+ * world grain's own sigma. 0 = off (the 1b-d build: a grazing surface is flat colour).
  *
  * THE PROBLEM IT ANSWERS. GRAIN_GRAZE's note above ends "the fix belongs in the grain model":
- * a world-stuck tile cannot be isotropic on screen past a few cells of squeeze, so the fade
- * takes it away, and at K0 EVERYTHING flat is past it — the lens is 2.7 m up with the frame's
- * bottom edge 4.8° under the horizon, so the nearest ground pixel is already squeezed 11.9:1.
- * The whole road tape and the ground drew as flat cream and flat grey (01:12's "flat cream").
+ * a world-stuck ISOTROPIC tile cannot be isotropic on screen past a few cells of squeeze, so the
+ * fade takes it away, and at K0 EVERYTHING flat is past it — the lens is 2.7 m up with the
+ * frame's bottom edge 4.8° under the horizon, so the nearest ground pixel is already squeezed
+ * 11.9:1. The whole road tape and the ground drew as flat cream and flat grey.
  *
- * WHAT IT IS. The same grain tile, read on the SPHERE OF DIRECTIONS around the lens instead of
- * on the surface: coordinate normalize(vWorld - cameraPosition), triplanar on that direction,
- * one tile a fixed angle (0.012 rad x 2^floor(log2(F_REF / focal)), 37 CSS px at the start of
- * a lens octave — the world grain's own size on screen), two octaves crossfaded like the world
- * grain's and normalised by the same footprint model at squeeze 1. It is mixed in by
- * sqrt(1 - graze^2), the complement of the world grain's fade for two independent fields, so
- * sigma is the material's uGrainK at every tilt and a FACING surface (squeeze under 6, graze
- * exactly 1) does not read it at all: its pixels are the 1b-d build's, bit for bit.
+ * WHAT IT IS: THE SAME TILE, STUCK TO THE SURFACE, STRETCHED ALONG THE LINE OF SIGHT. A pixel's
+ * footprint on a surface seen at a squeeze S is 1 wide and S long, the long way lying along the
+ * view ray's own trace on the surface. So the tile is read in the surface's plane (the
+ * triplanar plane its normal picks), turned to that direction and made 2^k times longer along
+ * it, k = log2 S: the lens squeezes it back and the blob is round on screen. Direction and
+ * stretch are QUANTISED — stretch to whole octaves (two crossfaded by fract, like depth), the
+ * direction to buckets GRAIN_SHEET_BUCKET / 2^k radians wide (two crossfaded), so the widest
+ * mis-aim shears a blob by under half its own width — and every bucket is a fixed function of
+ * the world point: its angle, its stretch and its offset are constants. Only the crossfade
+ * WEIGHTS read the camera. The pattern therefore travels with the tape under any camera move
+ * (§1.7's "world-space"), and what a move changes is which buckets a point is fading between:
+ * a slow dissolve, never a slide. Eight single fetches (2 depth octaves x 2 stretches x 2
+ * directions); the hex re-tiling is not needed, because a stretched tile repeats every 37 CSS px
+ * on screen in both axes — the facing grain's own period — not every 37 / S.
  *
- * WHAT IT COSTS, STATED PLAINLY. A direction from the lens is a property of the world point AND
- * the lens position. Pan, tilt and roll leave it alone (the grain turns with the world); a
- * zoom crossfades octaves, as depth does for the world grain; but a TRANSLATION of the camera
- * slides a grazing surface under its grain by exactly its own image motion — on those pixels it
- * behaves as the DOM's grain does (src/design/grain.ts is a fixed full-viewport tile), which is
- * also why 04:41's "one paper finish" is closer with it than without. §1.7's "world-space"
- * therefore holds for surfaces squeezed under 6:1 and is traded for an isotropic tooth past
- * 14:1, crossfaded between. If the orchestrator rules that trade the wrong way, set this to 0.
+ * WHAT IT REPLACES. mat4's first build read the tile on the sphere of directions around the
+ * lens. That is isotropic too, but it is anchored to the LENS: a camera translation slid every
+ * grazing surface under its grain by its whole image motion (the verifier's K1 -> K2 pair: the
+ * print moves 40 device px over 8 px of scroll and the grain stayed put). Unruled against §1.7,
+ * so it is gone.
+ *
+ * It is mixed in by sqrt(1 - graze^2), the complement of the world grain's fade for two
+ * independent fields, so sigma is the material's uGrainK at every tilt and a FACING surface
+ * (squeeze under 6, graze exactly 1) does not read it at all: its pixels are the 1b-d build's,
+ * bit for bit.
+ *
+ * 1.27 IS MEASURED, like GRAIN_AMP, against ERRATA 21:25's row for paper (sigma_L* 4 ± 20 %,
+ * 3.2–4.8) on the two flat reads at 1440 d2: K0's lying tape, /?shot=1 device rect
+ * [300,1690,1000,1740], and K1's desk top, world=road rect [650,1145,820,1185]. At 1 the
+ * eight-way blend read 3.03 and 2.75 (the footprint model treats a stretched tap as a facing
+ * one, and the mip chain takes a little more from a tile read off-axis); at 1.18, 3.46 and
+ * 3.10 — the tape level with the lab tapeFace's 3.50, the desk top still under the row,
+ * because it sits in the crossfade (squeeze 6–14) where the world grain has already lost
+ * sigma to the squeeze before its fade is done. 1.27 brings that dip inside the row: 3.67 and
+ * 3.29, with K0's heroHole census at 21.1 / 15.9 / 63.1.
  */
-export const GRAIN_SHEET = 1;
+export const GRAIN_SHEET = 1.27;
+
+/**
+ * Sheet grain: the direction bucket's width at stretch 1, in radians — a bucket at stretch 2^k
+ * is this / 2^k wide. A tile mis-aimed by d at squeeze S is sheared by S·sin d blobs; with two
+ * buckets crossfaded the worst case is half a bucket, so 1.0 keeps every blob's shear under
+ * 0.5 of its width. Smaller is rounder and dissolves faster under a camera move.
+ */
+export const GRAIN_SHEET_BUCKET = 1.0;
+
+/**
+ * Sheet grain: the FAR FADE, as the squeeze over which it fades to none. Paper tooth belongs to
+ * paper you could touch: on the ground toward the horizon it read as television static (mat4's
+ * verifier, M4 / M0 / K4 / K7), a band of speckle exactly where the dome and the far ground are
+ * meant to melt. K0's nearest tape is at 11.9:1 and keeps all of it; the horizon band keeps none.
+ */
+export const GRAIN_FAR_START = 20;
+export const GRAIN_FAR_END = 56;
 
 /**
  * Grain: the FOOTPRINT MODEL — what keeps §1.8's "σ ≈ 4 on paper" true of paper seen at 12°,
@@ -753,6 +788,35 @@ float grainOctave(vec3 p, vec3 w, float tile, uint salt) {
 }
 
 // ---------------------------------------------------------------------------
+// THE SHEET GRAIN'S TAPS (GRAIN_SHEET). p is the fragment's position in its triplanar plane and
+// px / py its screen derivatives, taken by the caller in uniform control flow. One tap reads the
+// tile turned to the axis ang and made 1 / invStretch times longer along it; a level blends the
+// two direction buckets nearest th, sigma-preserving. Everything but the weight w is a constant
+// of the world point, so the pattern is stuck to the surface.
+// ---------------------------------------------------------------------------
+float sheetTap(vec2 p, vec2 px, vec2 py, float ang, float invTile, float invStretch, vec2 off) {
+  vec2 along = vec2(cos(ang), sin(ang));
+  vec2 across = vec2(-along.y, along.x);
+  vec2 q  = vec2(dot(p, across),  dot(p, along)  * invStretch) * invTile;
+  vec2 qx = vec2(dot(px, across), dot(px, along) * invStretch) * invTile;
+  vec2 qy = vec2(dot(py, across), dot(py, along) * invStretch) * invTile;
+  return textureGrad(uGrainTex, q + off, qx, qy).r - 0.5;
+}
+
+float sheetLevel(vec2 p, vec2 px, vec2 py, float th, float k, float invTile, float salt) {
+  float n = ceil(PI * exp2(k) / ${GRAIN_SHEET_BUCKET.toFixed(4)});
+  float x = th * n / PI - 0.5;
+  float j0 = floor(x);
+  float w = x - j0;
+  float ja = mod(j0 + n, n);                 // th is an AXIS in [0, pi): bucket -1 is bucket n - 1
+  float jb = mod(j0 + 1.0, n);
+  vec2 base = vec2(0.7548777, 0.5698403) * salt;
+  float a = sheetTap(p, px, py, (ja + 0.5) * PI / n, invTile, exp2(-k), fract(base + vec2(0.6180340, 0.4142136) * (ja + 1.0)));
+  float b = sheetTap(p, px, py, (jb + 0.5) * PI / n, invTile, exp2(-k), fract(base + vec2(0.6180340, 0.4142136) * (jb + 1.0)));
+  return ((1.0 - w) * a + w * b) * inversesqrt((1.0 - w) * (1.0 - w) + w * w);
+}
+
+// ---------------------------------------------------------------------------
 // One PCF shadow lookup at an arbitrary WORLD position, through the same shadow matrix and
 // the same getShadow() the standard path uses. This is what measures the distance to the
 // shadow edge in metres rather than in pixels.
@@ -1059,10 +1123,9 @@ void main() {
   // s = 2^floor(log2 depth) x 0.012 m. vGrainDepth is that depth on the reference lens (see
   // GRAIN_F_REF_CSS), so the blob is the same CSS-px size on every key and artboard.
   if (uGrainK > 0.001) {
-    // The sheet grain's coordinate and its derivatives, taken here in uniform control flow.
-    vec3 sheetDir = normalize(vWorld - cameraPosition);
-    vec3 sheetDx = dFdx(sheetDir);
-    vec3 sheetDy = dFdy(sheetDir);
+    // The sheet grain's derivatives, taken here in uniform control flow.
+    vec3 sheetDx = dFdx(vWorld);
+    vec3 sheetDy = dFdy(vWorld);
     float o = log2(max(vGrainDepth, 0.05));
     float lo = floor(o);
     float t = o - lo;
@@ -1094,29 +1157,50 @@ void main() {
     float graze = smoothstep(${(1 / GRAIN_GRAZE_END).toFixed(6)}, ${(1 / GRAIN_GRAZE_START).toFixed(6)}, ndv);
 
     // THE SHEET GRAIN (GRAIN_SHEET): what a grazing surface draws INSTEAD of the faded world
-    // grain — the same tile, read on the sphere of directions around the lens, so it is
-    // isotropic on screen whatever the surface's tilt. The two are independent fields, so
-    // sqrt(1 - graze^2) keeps sigma: a facing surface (graze 1) is the world grain alone,
-    // bit for bit, and a surface past the fade is the sheet grain alone at the same sigma.
-    float sheetK = ${GRAIN_SHEET.toFixed(4)} * sqrt(max(1.0 - graze * graze, 0.0));
+    // grain — the same tile, stuck to the surface, stretched 2^k along the view ray's trace so
+    // the squeeze makes it round again. The two are independent fields, so sqrt(1 - graze^2)
+    // keeps sigma: a facing surface (graze 1) is the world grain alone, bit for bit, and a
+    // surface past the fade is the sheet grain alone at the same sigma — until the far fade
+    // (GRAIN_FAR_START/END) lets it go toward the horizon.
+    float farK = smoothstep(${(1 / GRAIN_FAR_END).toFixed(6)}, ${(1 / GRAIN_FAR_START).toFixed(6)}, ndv);
+    float sheetK = ${GRAIN_SHEET.toFixed(4)} * sqrt(max(1.0 - graze * graze, 0.0)) * farK;
     float gAmp = graze;
     if (sheetK > 0.001) {
-      // The lens octave: the tile is a fixed ANGLE inside an octave of focal length, so the
-      // grain turns with the world when the camera pans and only crossfades when it zooms.
-      float of = log2(max(vGrainDepth / max(vViewDepth, 1e-4), 1e-4));
-      float lf = floor(of);
-      float tf = of - lf;
-      float a0 = ${GRAIN_S0_M.toFixed(4)} * exp2(lf);
-      vec3 wd = triWeights(sheetDir);
-      uint lvf = uint(int(lf) + 96);
-      float m0 = grainOctaveD(sheetDir / a0, sheetDx / a0, sheetDy / a0, wd, lvf * 3u + 1000u);
-      float m1 = grainOctaveD(sheetDir / (2.0 * a0), sheetDx / (2.0 * a0), sheetDy / (2.0 * a0), wd, (lvf + 1u) * 3u + 1000u);
-      float j0 = 1.0 / (${(GRAIN_RHO * GRAIN_BLOB0_CSS).toFixed(6)} * exp2(-tf) * dpr);
-      float j1 = 0.5 * j0;
-      float q0 = 1.0 / ((1.0 + j0) * (1.0 + j0));
-      float q1 = 1.0 / ((1.0 + j1) * (1.0 + j1));
-      float realisedS = length(wd) * sqrt((1.0 - tf) * (1.0 - tf) * q0 + tf * tf * q1);
-      float gs = ((1.0 - tf) * m0 + tf * m1) * ${Math.sqrt(GRAIN_R_REF).toFixed(6)} / max(realisedS, 1e-4);
+      // The fragment in its triplanar plane, and the view ray's trace on the surface there.
+      vec3 vw = vWorld - cameraPosition;
+      vec3 vt = vw - dot(vw, N) * N;
+      vec3 an = abs(N);
+      vec2 sp; vec2 sx; vec2 sy; vec2 sv;
+      if (an.y >= an.x && an.y >= an.z) { sp = vWorld.xz; sx = sheetDx.xz; sy = sheetDy.xz; sv = vt.xz; }
+      else if (an.x >= an.z)            { sp = vWorld.zy; sx = sheetDx.zy; sy = sheetDy.zy; sv = vt.zy; }
+      else                              { sp = vWorld.xy; sx = sheetDx.xy; sy = sheetDy.xy; sv = vt.xy; }
+      float th = atan(sv.y, sv.x);
+      if (th < 0.0) th += PI;
+      // The stretch octave: level kk is 2^kk long and still squeezed e0 = 2^tk (1..2) on screen,
+      // level kk + 1 is squeezed e1 = e0 / 2 (0.5..1), i.e. a little tall.
+      float kap = log2(1.0 / max(ndv, 1e-3));
+      float kk = floor(kap);
+      float tk = kap - kk;
+      float e0 = exp2(tk);
+      float e1 = 0.5 * e0;
+      float inv0 = 1.0 / s0;
+      float inv1 = 0.5 * inv0;
+      // Salts follow the depth level (lo, lo + 1) and the stretch level, like the world grain's.
+      float m00 = sheetLevel(sp, sx, sy, th, kk,       inv0, lo * 7.0 + kk);
+      float m01 = sheetLevel(sp, sx, sy, th, kk + 1.0, inv0, lo * 7.0 + kk + 1.0);
+      float m10 = sheetLevel(sp, sx, sy, th, kk,       inv1, (lo + 1.0) * 7.0 + kk);
+      float m11 = sheetLevel(sp, sx, sy, th, kk + 1.0, inv1, (lo + 1.0) * 7.0 + kk + 1.0);
+      // The footprint model again, with each level's own residual squeeze.
+      float q00 = 1.0 / ((1.0 + k0) * (1.0 + k0 * e0));
+      float q01 = 1.0 / ((1.0 + k0) * (1.0 + k0 * e1));
+      float q10 = 1.0 / ((1.0 + k1) * (1.0 + k1 * e0));
+      float q11 = 1.0 / ((1.0 + k1) * (1.0 + k1 * e1));
+      float a00 = (1.0 - t) * (1.0 - tk);
+      float a01 = (1.0 - t) * tk;
+      float a10 = t * (1.0 - tk);
+      float a11 = t * tk;
+      float realisedS = sqrt(a00 * a00 * q00 + a01 * a01 * q01 + a10 * a10 * q10 + a11 * a11 * q11);
+      float gs = (a00 * m00 + a01 * m01 + a10 * m10 + a11 * m11) * ${Math.sqrt(GRAIN_R_REF).toFixed(6)} / max(realisedS, 1e-4);
       g = graze * g + sheetK * gs;
       gAmp = 1.0;
     }

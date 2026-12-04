@@ -1,25 +1,51 @@
 /**
- * src/stage/materials/finish.test.ts — mat4's three shader-side rulings, pinned in node. Owner `mat`.
+ * src/stage/materials/finish.test.ts — mat4's shader-side rulings, pinned in node. Owner `mat`.
  *
  * These read the shader SOURCE: what a frame looks like is measured in the browser (the lane's
  * stills and instruments), what must not silently change is pinned here.
  */
 import { describe, expect, it } from 'vitest';
 import {
-  GRAIN_GRAZE_END, GRAIN_GRAZE_START, GRAIN_SHEET, INKPAPER_FRAG, STIPPLE_FALLOFF, STIPPLE_FRINGE_CSS,
+  GRAIN_FAR_END, GRAIN_FAR_START, GRAIN_GRAZE_END, GRAIN_GRAZE_START, GRAIN_SHEET, GRAIN_SHEET_BUCKET,
+  INKPAPER_FRAG, STIPPLE_FALLOFF, STIPPLE_FRINGE_CSS,
 } from './inkpaper.glsl';
 import { DEPTH_PULL, outlineMaterial, WIDTH } from './EdgeLines';
+import { createGroundMaterial } from './GroundMaterial';
+import { createInkPaperMaterial } from './InkPaperMaterial';
+import { silhouetteMaterial } from './Silhouette';
 
 describe('the sheet grain (ERRATA 01:12)', () => {
   it('leaves ERRATA 01:17 (3) alone: the world grain still fades 6 -> 14', () => {
     expect([GRAIN_GRAZE_START, GRAIN_GRAZE_END]).toEqual([6, 14]);
-    expect(GRAIN_SHEET).toBe(1);
+    expect(GRAIN_SHEET).toBe(1.27);
   });
 
-  it('is the complement of the world grain\'s fade, read on the direction from the lens', () => {
-    expect(INKPAPER_FRAG).toContain('vec3 sheetDir = normalize(vWorld - cameraPosition);');
-    expect(INKPAPER_FRAG).toContain('* sqrt(max(1.0 - graze * graze, 0.0));');
+  it('is the complement of the world grain\'s fade', () => {
+    expect(INKPAPER_FRAG).toContain('* sqrt(max(1.0 - graze * graze, 0.0))');
     expect(INKPAPER_FRAG).toContain('g = graze * g + sheetK * gs;');
+  });
+
+  it('is read at the SURFACE point, never on the direction from the lens (mat4 polish)', () => {
+    // The first build's coordinate was normalize(vWorld - cameraPosition): the grain slid over
+    // the print under every camera translation. Every tap now takes the world point.
+    expect(INKPAPER_FRAG).not.toContain('sheetDir');
+    expect(INKPAPER_FRAG).not.toMatch(/dFd[xy]\(\s*normalize\(\s*vWorld - cameraPosition/);
+    const taps = INKPAPER_FRAG.match(/sheetLevel\(sp, sx, sy, th, /g) ?? [];
+    expect(taps.length).toBe(4);                    // 2 depth octaves x 2 stretch octaves
+    for (const plane of ['sp = vWorld.xz;', 'sp = vWorld.zy;', 'sp = vWorld.xy;']) {
+      expect(INKPAPER_FRAG).toContain(plane);
+    }
+    // The camera sets only the crossfade weights: the direction and the stretch are quantised.
+    expect(INKPAPER_FRAG).toContain('float kk = floor(kap);');
+    expect(INKPAPER_FRAG).toMatch(/float n = ceil\(PI \* exp2\(k\) \/ [0-9.]+\);/);
+    expect(GRAIN_SHEET_BUCKET).toBe(1);
+  });
+
+  it('fades out toward the horizon, past every K0 tape pixel', () => {
+    // K0's nearest tape is squeezed 11.9:1 (GRAIN_SHEET's note) and must keep all of it.
+    expect(GRAIN_FAR_START).toBeGreaterThan(11.9);
+    expect(GRAIN_FAR_END).toBeGreaterThan(GRAIN_FAR_START);
+    expect(INKPAPER_FRAG).toContain('* farK;');
   });
 
   it('keeps a facing surface on the 1b-d expression, term for term', () => {
@@ -28,8 +54,8 @@ describe('the sheet grain (ERRATA 01:12)', () => {
     expect(INKPAPER_FRAG).toMatch(/color \*= max\(1\.0 \+ [0-9.]+ \* uGrainK \* gAmp \* \(2\.0 \* g\), 0\.0\);/);
   });
 
-  it('takes the lens direction\'s derivatives outside the per-pixel branch', () => {
-    const d = INKPAPER_FRAG.indexOf('vec3 sheetDx = dFdx(sheetDir);');
+  it('takes the surface point\'s derivatives outside the per-pixel branch', () => {
+    const d = INKPAPER_FRAG.indexOf('vec3 sheetDx = dFdx(vWorld);');
     const branch = INKPAPER_FRAG.indexOf('if (sheetK > 0.001) {');
     expect(d).toBeGreaterThan(0);
     expect(branch).toBeGreaterThan(d);
@@ -58,5 +84,18 @@ describe('outlines (ERRATA 23:39 (a))', () => {
     }
     // A clone (kitB's candle wicks clone the shared material) keeps the pull.
     expect(outlineMaterial(WIDTH.prop).clone().uniforms.depthPull.value).toBe(DEPTH_PULL);
+  });
+
+  it('leave the fills where they are: no polygon offset on a fill or a hull (mat4 polish)', () => {
+    // Stepping the fills back instead of pulling the lines was tried and withdrawn: it shifts
+    // two fills against each other where they meet and took the lab's stipple-band accept (4a)
+    // from 100 % to 91.39 % (EdgeLines.ts, DEPTH_PULL's note).
+    const fills = [
+      createInkPaperMaterial({ lit: '#ffffff' }),
+      createInkPaperMaterial({ lit: '#ffffff', shade: '#000000' }),
+      createGroundMaterial(),
+      silhouetteMaterial(),
+    ];
+    for (const m of fills) expect(m.polygonOffset).toBe(false);
   });
 });

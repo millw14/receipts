@@ -67,6 +67,28 @@ export const OUTLINE_RENDER_ORDER = 1;
  * up to DEPTH_PULL : 1 at full width. 8 is a face seen at 7.2 degrees. It is 2.2 cm at M1's
  * desk (3.3 m) and 7 cm at K0's printer (100 m) — less than any gap between two props, so no
  * outline shows through what stands in front of it.
+ *
+ * KNOWN DEFECT, OPEN (mat4 polish; the verifier's must-fix 1). The pull is larger than the
+ * thinnest props: the desk's 8 mm legal pad is sunk 3 mm into the desk top and draws its buried
+ * bottom edge as a second, dashed near edge, and the headphone cup draws a far-side edge as a
+ * tick in its face (M1, 390 x 844). No uniform pull can do both jobs — M1's desk top needs
+ * 4 to 5 half-widths to draw solid and the pad shows through above about 1.
+ *
+ * TRIED AND WITHDRAWN: `polygonOffset(0.25, 0.25)` on every FILL (InkPaper, ground, hull) with
+ * the pull at 0, so each face steps back by a quarter pixel of its own depth slope. It drew
+ * M1's lines as solid as the pull does (column coverage 100 % / 98.3 %; 0.2 gave 98 / 96.7, no
+ * offset 92 / 90 with 4 gaps), removed the cup's tick and took the pad's near-edge rects from
+ * 52 and 156 dark px to 27 and 111. But two fills of different slope then shift against each
+ * other where they meet, and at a prop's base the ground UNDER the prop — lit, because back
+ * faces cast — shows through the face in front of it as a pale dashed seam. The stipple inks
+ * that seam, and the lab's settled accept (4a) reads it as stipple outside its band:
+ * `stippleBand().withinPct` 100 % -> 91.39 % (205 of 2381 px, to 3.4 m). So it is out.
+ *
+ * WHAT WOULD WORK: the line has to know its own faces. Carry each edge's two face normals as
+ * instanced attributes (the edge walk in `edgeLinesFor` has them before `EdgesGeometry` drops
+ * them) and move each quad vertex along its view ray only as far as the plane of a
+ * FRONT-facing neighbour, capped at this constant: no pull for an edge both of whose faces
+ * turn away, no shift between fills.
  */
 export const DEPTH_PULL = 8;
 
