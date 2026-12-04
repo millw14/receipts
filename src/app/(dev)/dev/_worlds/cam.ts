@@ -11,6 +11,13 @@
  *
  * `window.__cam` reports what was applied ({ id, zoom, shiftY, aspect, innerWidth }), so a
  * shotkit `--eval` can prove the lens is on in the browser and not only in node.
+ *
+ * `&base=both` (cam3, 2026-12-03): kitC's world (printer, tape, blocks, desk, horizon, crowd,
+ * coins) WITH kitB's seven props (gate, stamp, board, plumb, candles, finish tapes, spike)
+ * under kitC's ONE camera, sun and passes, so a re-solved key is judged against everything it
+ * frames rather than half of it. Both worlds are built and timed as they are; after the build
+ * kitB's prop roots are re-parented into kitC's scene (kitB's own ground, flat tape and sun
+ * stay behind). Neither world builds the figures; heads are checked on `/dev/figure`.
  */
 import type * as THREE from 'three';
 import { KEYS } from '@/stage/camera/keys';
@@ -22,10 +29,42 @@ declare global {
   var __cam: { id: KeyId; zoom: number; shiftY: number; aspect: number; innerWidth: number } | undefined;
 }
 
+/** `&base=both`: kitC's world with kitB's props re-parented into its scene (see the header). */
+async function createBoth(opts: WorldOpts): Promise<World> {
+  const c: World = await (await import('./kitC')).default(opts);
+  const b: World = await (await import('./kitb')).default(opts);
+  const KEEP = new Set(['ground', 'tape', 'sun']);
+  const both: World = {
+    ...c,
+    get anchors() { return new Map([...c.anchors, ...b.anchors]); },
+    get parts() { return { ...c.parts, ...b.parts }; },
+    async build(ctx) {
+      await c.build(ctx);
+      await b.build(ctx);
+      for (const o of [...b.scene.children]) {
+        if (KEEP.has(o.name) || (o as THREE.Light).isLight || o === (b.scene.getObjectByName('sun') as THREE.DirectionalLight | undefined)?.target) continue;
+        c.scene.add(o);
+      }
+    },
+    setTime(T) { c.setTime(T); b.setTime(T); },
+    update(dt, norm, pointer) { const x = c.update(dt, norm, pointer); const y = b.update(dt, norm, pointer); return x || y; },
+    render(r) { c.render(r); },
+    resize(w, h, dpr, mode) { c.resize(w, h, dpr, mode); b.resize(w, h, dpr, mode); },
+    setTier(t) { c.setTier(t); b.setTier(t); },
+    setData(d) { c.setData(d); b.setData(d); },
+    start() { c.start(); b.start(); },
+    stop() { c.stop(); b.stop(); },
+    dispose() { c.dispose(); b.dispose(); },
+  };
+  return both;
+}
+
 export default async function createWorld(opts: WorldOpts): Promise<World> {
   const q = new URLSearchParams(typeof window === 'undefined' ? '' : window.location.search);
-  const mod = q.get('base') === 'kitb' ? await import('./kitb') : await import('./kitC');
-  const world: World = await mod.default(opts);
+  const base = q.get('base');
+  const world: World = base === 'both'
+    ? await createBoth(opts)
+    : await (base === 'kitb' ? await import('./kitb') : await import('./kitC')).default(opts);
   const k = q.get('key');
   const id = (k && k in KEYS ? k : 'K0') as KeyId;
   const camera: THREE.PerspectiveCamera = world.camera;

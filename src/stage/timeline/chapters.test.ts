@@ -11,8 +11,8 @@ import { TICK_COUNT as KIT_TICK_COUNT, TICK_EVERY as KIT_TICK_EVERY } from '../k
 import { CANDLE_COUNT, FIRST_TOUCH } from '../story';
 import type { World } from '../types';
 import {
-  BOARD_OVERSHOOT, CANDLE_31_T, CANDLE_END_T, CANDLE_POP_DUR, CANDLE_STAGGER, CANDLE_T0, GATE_OVERSHOOT,
-  OUTCOME_PARTS, OUTCOME_T0, OUTCOME_T1, TICK_COUNT, TICK_EVERY,
+  BOARD_OVERSHOOT, CANDLE_31_T, CANDLE_END_T, CANDLE_POP_DUR, CANDLE_STAGGER, CANDLE_T0, ENTRY_T0, ENTRY_T1,
+  GATE_OVERSHOOT, OUTCOME_PARTS, OUTCOME_T0, OUTCOME_T1, RESULT_T0, RESULT_T1, SNAP_DUR, TICK_COUNT, TICK_EVERY,
   buildWorldTimeline, overshoot, tickWindow,
 } from './chapters';
 import { createLadder } from './ladder';
@@ -276,6 +276,122 @@ describe('chapters.ts — DESIGN §1.4 "Each tick reveals with its own candle"',
     // And at T 30.0 exactly ticks 0–3 are in (candle 20 lands 30.358; tick 4 starts 30.108).
     tl.time(30.0);
     expect(tick.map((k) => (k >= 1 ? 1 : 0))).toEqual([1, 1, 1, 1, 0, 0, 0, 0]);
+    tl.kill();
+  });
+});
+
+describe('chapters.ts — ERRATA 2026-12-03 21:21: the target ribbon BREAKS over 0.6 s', () => {
+  /**
+   * The snap ran CANDLE_31_T → +0.4 while kitB's harness and DESIGN §4.8 ran 0.6, so every K4
+   * frame an art director judged was timed differently from production. The flash and the
+   * EASE.slam recoil are finishTapes's own; the timeline drives `setSnap(k)` LINEARLY over
+   * the 0.6 s, and the ease must not be applied twice. Restore `+ 0.4` and the 31.7 / 31.9
+   * assertions fail.
+   */
+  it('drives setSnap linearly T 31.3 → 31.9, landing inside B4\'s hold', () => {
+    expect(SNAP_DUR).toBe(0.6);
+    let snap: number | undefined;
+    const finishTapes = { setRaise: () => {}, setSnap: (k: number) => { snap = k; }, setOutcomeInk: () => {} };
+    const tl = buildWorldTimeline({ parts: {} } as unknown as World, createLadder('desktop'), { finishTapes });
+    tl.time(31.25);
+    expect(snap ?? 0).toBe(0);
+    tl.time(31.3 + 0.1);
+    // gsap rounds its tween values to 1e-6, so 5 dp here.
+    expect(snap).toBeCloseTo(0.1 / 0.6, 5);
+    tl.time(31.6);
+    expect(snap).toBeCloseTo(0.5, 5);
+    tl.time(31.7);
+    expect(snap).toBeLessThan(1);
+    tl.time(31.9);
+    expect(snap).toBe(1);
+    tl.time(32.4);
+    expect(snap).toBe(1);
+    expect(CANDLE_31_T + SNAP_DUR).toBeLessThanOrEqual(32.4);
+    tl.kill();
+  });
+});
+
+describe('chapters.ts — the ENTRY line prints T 25.6 → 26.2 (§1.4, BUILD-PLAN kitB row)', () => {
+  /** It ran 25.4 → 26.3 against its own header; core2's art director caught it. */
+  it('reveals entry over exactly [25.6, 26.2]', () => {
+    expect([ENTRY_T0, ENTRY_T1]).toEqual([25.6, 26.2]);
+    let entry: number | undefined;
+    const blocks = {
+      setImprint: () => {},
+      setReveal: (block: string, k: number) => { if (block === 'entry') entry = k; },
+    };
+    const tl = buildWorldTimeline({ parts: {} } as unknown as World, createLadder('desktop'), { blocks });
+    tl.time(25.5);
+    expect(entry ?? 0).toBe(0);
+    tl.time(25.9);
+    expect(entry).toBeCloseTo(0.5, 5);
+    tl.time(26.2);
+    expect(entry).toBe(1);
+    tl.time(26.25);
+    expect(entry).toBe(1);
+    tl.kill();
+  });
+});
+
+describe('chapters.ts — ERRATA 2026-12-03 21:17: the 3D result print leaves 4b', () => {
+  /**
+   * From the re-solved K4 the result block straddles the hole's right edge, so cam3 decided the
+   * print runs behind feed cut 5c (T 32.4 → 33.6) and is first seen at K6. Restore
+   * `reveal('result', 31.5, 32.1)` and the T 32.4 assertion fails.
+   */
+  it('reveals result inside 5c only: 0 through B4\'s hold, 1 by the end of the cut', () => {
+    expect([RESULT_T0, RESULT_T1]).toEqual([32.7, 33.3]);
+    const l = createLadder('desktop');
+    const cut = l.chapters.find((c) => c.id === '5c');
+    expect([cut?.t0, cut?.t1]).toEqual([32.4, 33.6]);
+    expect(RESULT_T0).toBeGreaterThan(32.4);
+    expect(RESULT_T1).toBeLessThan(33.6);
+    let result: number | undefined;
+    const blocks = {
+      setImprint: () => {},
+      setReveal: (block: string, k: number) => { if (block === 'result') result = k; },
+    };
+    const tl = buildWorldTimeline({ parts: {} } as unknown as World, l, { blocks });
+    tl.time(32.1);
+    expect(result ?? 0).toBe(0);
+    tl.time(32.4);
+    expect(result ?? 0).toBe(0);
+    tl.time(33.0);
+    expect(result).toBeCloseTo(0.5, 5);
+    tl.time(33.6);
+    expect(result).toBe(1);
+    tl.kill();
+  });
+});
+
+describe('chapters.ts — ERRATA 2026-12-04 04:38 (a): ONE writer for the imprint', () => {
+  /**
+   * A second ramp called `setImprint(1 - k)` over the same T 18.9 → 19.4 as `reveal('imprint')`,
+   * into the same field: the imprint read 1 before the stamp slammed and inverted on a scrub
+   * back. Restore `ramp('blocks', 'setImprint', 18.9, 19.4, …)` and `imprintCalls` is no longer 0.
+   */
+  it('drives the imprint through setReveal only: 0 before T 18.9, 1 from 19.4, forward and back', () => {
+    let imprint: number | undefined;
+    let imprintCalls = 0;
+    const blocks = {
+      setImprint: () => { imprintCalls += 1; },
+      setReveal: (block: string, k: number) => { if (block === 'imprint') imprint = k; },
+    };
+    const tl = buildWorldTimeline({ parts: {} } as unknown as World, createLadder('desktop'), { blocks });
+    tl.time(18.8);
+    expect(imprint ?? 0).toBe(0);
+    tl.time(19.15);
+    expect(imprint).toBeCloseTo(0.5, 5);
+    tl.time(19.4);
+    expect(imprint).toBe(1);
+    tl.time(21.0);
+    expect(imprint).toBe(1);
+    // scrubbing back un-prints it, and never through a second, inverted writer
+    tl.time(19.15);
+    expect(imprint).toBeCloseTo(0.5, 5);
+    tl.time(18.5);
+    expect(imprint).toBe(0);
+    expect(imprintCalls).toBe(0);
     tl.kill();
   });
 });
