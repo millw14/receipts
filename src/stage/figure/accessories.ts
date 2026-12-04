@@ -227,10 +227,14 @@ export const LOCK = { over: 0.0005, wide: 0.0006, up: 0.0022, down: 0.0032, root
 /**
  * fig7, ERRATA 12-04 22:20 — "a hair silhouette break at the hood edge". The bob's hem ran dead
  * level round the jaw and met the window in a square corner each side, so the hood's lower edge
- * read as a helmet's rim. Each window corner now ends in a TIP: a blade of the curtain's own card
- * that hangs `drop` below the hem at the corner, `fwd` forward and `in` toward the chin, closing
- * to a point over the curtain's last hem edge (corner → the next curtain vertex back). Its top is
- * the hem rim itself, so the tip is watertight with the bob and adds four triangles a side.
+ * read as a helmet's rim. The NEAR window corner (her right, −x, the side K1 and M1 look across)
+ * now ends in a TIP: a blade of the curtain's own card that hangs `drop` below the hem at the
+ * corner, `fwd` forward and `in` toward the chin, closing to a point over the curtain's last hem
+ * edge (corner → the next curtain vertex back). Its top is the hem rim itself, so the tip is
+ * watertight with the bob and adds four triangles.
+ *
+ * fig7 polish: the far corner's tip is gone. From K1 it hung on the chin line and read as a dark
+ * beard notch at T 9.0 (verifier note); the near one reads as the bob's pointed end.
  */
 export const TIP = { drop: 0.024, fwd: 0.006, in: 0.004 } as const;
 
@@ -383,25 +387,35 @@ export const bobWindowX = (y: number): number => BOB_WINDOW_K * headSurfaceR(y);
  *
  * `far` is the cut on her LEFT (+x): from both human holds' cameras (K1 and M1 stand 34–41° to her
  * right) it is the face plane's far edge, the one a face in three-quarter view shows its profile
- * on — brow, the notch at the root of the nose, the nose, the lip, the chin. A far cut moved
+ * on — brow, the notch at the root of the nose, the nose, the mouth, the chin. A far cut moved
  * OUTWARD past the head's k1 vertex (x = 0.707 r) turns away from those cameras and projects
- * inward, so it reads as nothing: the far side is instead pulled in 4–30 mm all the way down, and
- * the nose is the one row left near 23:32's line, standing proud of the pulled-in brow and lip.
+ * inward, so it reads as nothing: the far side is instead pulled in all the way down, and the
+ * brow, nose and chin are the rows left near 23:32's line (the nose at the k1 limit).
  * `near` is her RIGHT (−x), the edge those cameras see across: the ear cue, a tab of skin where
- * the bob is tucked behind the ear under the cup. The near side is 23:32's line at the fringe and
- * hem; the rims and score lines follow every row.
+ * the bob is tucked behind the ear, level with the cup's lower half. The near side is 23:32's
+ * line at the fringe and from the bridge down; the rims and score lines follow every row.
+ *
+ * fig7 polish (verifier MF2): graded on the B1 part mask (/dev/figure K1 T 10.8, 1440 × 900 dpr 2),
+ * not in cut space. K1 compresses a far cut to ~0.48 device px per mm and the face plane's own far
+ * edge already runs inward ~0.56 px a row going down, and a cut pulled in drops ~0.18 rows per mm
+ * on screen. So each feature is a pair of rows a few mm apart: the brow (0.012) sits 2 mm over the
+ * notch (0.010, 34 mm further in) for a step, not a slant; the bridge row (−0.004, 43 mm in from
+ * the nose) lands ~9 rows over the nose and the under-nose row (−0.034) ~11 under it, so the nose
+ * stands out of the edge on both sides. The lip row is gone: it never cleared the inward run (0 px
+ * on the mask) and only added jogs — the "torn hole" read. The ear tab moved up from the jaw (rows
+ * −0.004…−0.036) to 0.020…0.010, beside the cup rather than under it.
  */
 export const WINDOW_PROFILE: ReadonlyArray<{ y: number; far: number; near: number }> = [
   { y: FRINGE_Y, far: -0.010, near: 0 },
-  { y: 0.028, far: -0.004, near: 0 },
-  { y: 0.010, far: -0.030, near: 0 },
-  { y: -0.004, far: -0.022, near: 0.012 },
-  { y: -0.030, far: 0.0046, near: 0.015 },
-  { y: -0.036, far: -0.024, near: 0.012 },
-  { y: -0.050, far: -0.010, near: 0 },
-  { y: -0.060, far: -0.016, near: 0 },
-  { y: -0.078, far: -0.004, near: 0 },
-  { y: SHELL.hemY, far: -0.022, near: 0 },
+  { y: 0.020, far: -0.006, near: 0.024 },       // the ear tab, beside the cup
+  { y: 0.012, far: 0.006, near: 0.022 },        // brow
+  { y: 0.010, far: -0.028, near: 0.020 },       // the notch at the root of the nose
+  { y: -0.004, far: -0.036, near: 0 },          // the bridge
+  { y: -0.030, far: 0.0067, near: 0 },          // nose, at the k1 limit (0.087 r = 6.78 mm here)
+  { y: -0.034, far: -0.034, near: 0 },          // under the nose
+  { y: -0.062, far: -0.030, near: 0 },          // mouth
+  { y: -0.084, far: 0.004, near: 0 },           // chin
+  { y: SHELL.hemY, far: -0.030, near: 0 },
 ];
 
 /** `WINDOW_PROFILE` at `y`, linear between its rows, 0 outside them. */
@@ -464,10 +478,14 @@ export interface BobCut {
  * C+ when they fall inside the window), v0, the back, v(n/2), the front vertices on the −x side
  * (clamped to C−), C−. A clamped pair is a zero-area quad, which `triOut` drops.
  */
-export function bobCut(ring: ShellRing, sides = HEAD_SIDES, proud = 0): BobCut {
+export function bobCut(
+  ring: ShellRing, sides = HEAD_SIDES, proud = 0,
+  xs: { plus: number; minus: number } = bobWindowXs(ring.y),
+): BobCut {
   const half = sides / 2;
-  // fig7: the two sides are cut apart (`bobWindowXs`): `c` on +x, `cn` on −x.
-  const { plus: c, minus: cn } = bobWindowXs(ring.y);
+  // fig7: the two sides are cut apart (`bobWindowXs`): `c` on +x, `cn` on −x. `xs` lets a test
+  // cut the same ring on another line (23:32's straight one) as a control.
+  const { plus: c, minus: cn } = xs;
   const S = (k: number) => shellPoint(ring, k, sides, proud);
   const H = (k: number) => headInner(ring.y, k, sides);
   const cp = frontCrossing(S, sides, c); const cm = frontCrossing(S, sides, -cn);
@@ -559,10 +577,11 @@ export function hairMesh(sides = HEAD_SIDES, lock = true): THREE.Mesh {
     for (let i = 0; i + 1 < S.length; i += 1) quad(S[i], S[i + 1], H[i], H[i + 1], ref);
   };
   strip(cuts[0].shell, cuts[0].head, down);
-  // fig7: the hem's two TIPS (`TIP`), one at each window corner, closed by the hem rim above.
+  // fig7: the hem's TIP (`TIP`) at the near (−x) window corner, closed by the hem rim above. The
+  // far (+x, index 0) corner has none since the polish (it read as a beard notch at K1).
   {
     const S = cuts[0].shell; const H = cuts[0].head;
-    for (const [i, step, sx] of [[0, 1, 1], [S.length - 1, -1, -1]] as const) {
+    for (const [i, step, sx] of [[S.length - 1, -1, -1]] as const) {
       // The corner, and the first curtain vertex behind it along the hem (clamped duplicates skipped).
       let j = i + step;
       while (j > 0 && j < S.length - 1 && S[j].distanceTo(S[i]) < 1e-9) j += step;
