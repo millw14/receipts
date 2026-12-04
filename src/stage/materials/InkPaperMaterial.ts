@@ -80,8 +80,10 @@ export const GRAIN = {
    * 0.765 (mat2, 2026-12-03) 0.44 read 1.15–1.2, at the band's top, so it is **0.36**:
    * `printerFace` 0.989 at 1440 × 900 DPR 1.8, 1.026 at 1920 × 1080 DPR 1.42, 1.008 and
    * 1.014 at DPR 1 — all inside (4c)'s 0.8–1.2. Since ERRATA 2026-12-04 18:10 the shade side
-   * reads its grain coarser (SHADE_GRAIN_* in inkpaper.glsl.ts) and the same four read 0.928 /
-   * 1.044 / 1.017 / 0.943 (1440 DPR 1.8, 1440 DPR 1, 1920 DPR 1, 1920 DPR 1.42), still inside.
+   * reads its grain half an octave finer at 0.84 (SHADE_GRAIN_* in inkpaper.glsl.ts, mat5
+   * polish) and the same four read 0.848 / 0.855 / 0.841 / 0.848 (1440 DPR 1.8, 1920 DPR 1.42,
+   * 1440 DPR 1, 1920 DPR 1), still inside: the band's floor is where 18:10's fibre band and
+   * this row meet (see SHADE_GRAIN_OCTAVES).
    *
    * It is the PRINTER ROW's number and moves nothing else graded: `tapeFace` and
    * `callerFigure` are on GRAIN.paper and GRAIN.figure. The two readings §1.7 and §1.8 give for this row cannot both be literal —

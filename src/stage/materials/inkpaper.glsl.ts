@@ -329,37 +329,55 @@ export const GRAIN_AMP = 0.765;
  * SHADE FIBRE (ERRATA 2026-12-04 18:10, "04:41 fibre half"): on world props in shade the paper's
  * fine structure — band-pass 3–12 device px at dpr 2 — reads 60–140 % of the DOM card's paper at
  * the same scale and tone, while lit faces keep §1.7's ±20 % and printerFace (a SHADE patch, see
- * GRAIN_AMP's note) keeps 0.8–1.2.
+ * GRAIN_AMP's note) keeps 0.8–1.2 — and ERRATA 2026-12-03 20:34 still holds every blob to
+ * 1–1.5 CSS px. THE THREE DO NOT MEET (mat5 polish, sent for a ruling); this is the point that
+ * holds the two older rows and comes nearest the band.
  *
- * THE REFERENCE. The intro's own DOM cards are flat (band-pass σ 0.000 on /?shot=1 at 5000), so
- * the DOM paper with a fine structure is §5.7's grain (src/design/grain.ts) as the (app) layout
- * draws it: flat patches at the world's measured shade colours under #r-grain on /leaderboard at
- * dpr 2 read σ_L* 0.255–0.259 at L* 22.6–50.6 (0.291 at --r-paper-hi), and 0.000 with the
- * layer hidden.
+ * THE METRIC. mat5v's annulus (an ideal 2D band-pass, periods 3–12 device px, 64 px Hann tiles,
+ * median of the clean tiles; validated on synthetic sinusoids) on 1440 × 900 dpr 2. The DOM
+ * reference is §5.7's grain under #r-grain on /leaderboard at the props' tones: 0.353 at L* 23.4,
+ * 0.359 at 29.2, 0.345 at 30.4. (The first mat5 pass read a difference of Gaussians that passed
+ * 82 % of a 2 px period and 43 % of a 10 px one; its 1.5-octave COARSER shade grain only moved
+ * energy to where that filter was blind, and drew 2.8 CSS px blobs, against 20:34.)
  *
- * WHY NOT A GAIN ALONE. The world grain's blob is 1.2–2.5 CSS px, so its energy sits IN the
- * 3–12 px band, where the DOM tile's sits mostly above it (48 / 12 CSS px value noise): the
- * props read 0.52–0.64 (199–249 % of the DOM) at printerFace's 0.98. A gain that brings the band
- * to 100 % takes printerFace to ≈ 0.5. So a FACING prop's shade grain is read SHADE_GRAIN_OCTAVES
- * coarser (the footprint model told, so σ stays a property of the gain at every DPR) at
- * SHADE_GRAIN_GAIN; band-pass and printerFace then land together.
+ * WHY THEY DO NOT MEET. printerFace is the TOTAL σ_L* of the same kind of surface the band
+ * measures. A 1–1.5 CSS px blob puts 75–80 % of its σ inside periods of 1.5–6 CSS px (lab
+ * printerFace: band 0.788 of total 0.983 at the old grain), so a band ≤ 140 % of 0.353 = 0.494
+ * caps printerFace near 0.62, and printerFace ≥ 0.8 floors the band near 160 %. The DOM paper
+ * itself carries only 0.35 of its 0.53 in-tile σ in the band: the rest is its 12–48 CSS px
+ * cloud, which 20:34 calls mottling on a world surface.
  *
- * WHY THE GROUND AND GRAZING FACES ARE DIFFERENT. Coarsened, the sheet grain on a grazing face
- * draws blurred streaks (K0's road and tape in the printer's shadow, viewed), and the ground's
- * cast shadows are the crane's and the aerial's "flat ink-paper shade". There the fine grain is
- * kept at SHADE_GRAIN_GAIN_FLAT.
+ * THE LEVERS (each measured, 1440 × 900 dpr 2, band as % of the DOM at that tone; printerFace at
+ * 1440 d2 / 1920 d1.42 / 1440 d1 / 1920 d1; blob = the K0 printer face's ACF half-width in
+ * device px at dpr 2, i.e. CSS px of blob — 20:34 allows 1–1.5):
+ *   old grain (shift 0, gain 1)          K0 210, 2a 214, 3a board 241, 3a post 248 · PF 0.983 · blob 1.67
+ *   mat5 pass 1 (+1.5 coarser, 1.1)      K0 152, 2a 148, 3a board 169, 3a post 204 · PF 0.928 · blob 2.76
+ *   +0.5 coarser at 0.75                 K0 158, 2a 151, 3a board 179, 3a post 178 · PF 0.723 · blob 1.76
+ *   −0.25 finer at 0.85                  K0 173, 2a 180, 3a board 196, 3a post 203 · PF 0.854 / 0.866 / 0.802 / 0.852 · blob 1.46
+ *   −0.5 finer at 0.82, every DPR        K0 156, 2a 160, 3a board 176, 3a post 184 · PF 0.829 / 0.825 / 0.736 / 0.806 · blob 1.15
+ *   SHIPPED: −0.5 finer from DPR 1.6 (none at ≤ 1.2), at 0.84
+ *                                        K0 159, 2a 163, 3a board 180, 3a post 188 · PF 0.848 / 0.855 / 0.841 / 0.848 · blob 1.15
+ *   (σ_band 0.562 / 0.576 / 0.647 / 0.675 against the DOM's 0.353 / 0.353 / 0.359 / 0.359; the
+ *   3a post on 32 px tiles beside its score line, the DOM on the same; the lab's printerFace
+ *   rect reads 0.638 of a 0.684 total.)
+ * A finer blob sends σ past the band's 3 px end, which is the one direction that lowers the
+ * band at a fixed printerFace, and 20:34's 1 CSS px floor stops it at −0.5. On a DPR 1 display a
+ * 1.16 CSS px blob is 1.16 device px, under the pixel's own footprint, where the footprint model
+ * (GRAIN_RHO) over-promises and printerFace fell to 0.736; there the shift is not taken
+ * (SHADE_GRAIN_DPR_LO/HI), the blob stays the old grain's and the gain alone applies.
  *
- * Measured at 1440 × 900 dpr 2 (bp.mjs, before → after, DOM 0.259 / 0.257 / 0.255 at that tone):
- *   2a printer side 0.516 → 0.268, 3a board 0.565 → 0.301, 3a post 0.604 → 0.338,
- *   lab printerFace 0.551 → 0.284, K0 printer shade 0.482 → 0.258,
- *   ground in shadow: K0 1.084 → 0.337, aerial 0.836 → 0.268,
- *   lit: tape 2.416, K0 tape 1.472, aerial ground 1.648 — unchanged, bit for bit.
- * printerFace (patch σ_L*): 0.928 / 0.943 / 1.044 / 1.017 at 1440 DPR 1.8, 1920 DPR 1.42,
- * 1440 DPR 1, 1920 DPR 1; tapeFace and callerFigure unchanged.
+ * WHY THE GROUND AND GRAZING FACES ARE DIFFERENT. On a grazing face the sheet grain draws
+ * streaks, and the ground's cast shadows are the crane's and the aerial's "flat ink-paper
+ * shade". There the shift is not taken and the grain is kept at SHADE_GRAIN_GAIN_FLAT.
+ *
+ * Lit faces keep shadeK 0 and are bit for bit the old grain: tapeFace 3.499 and callerFigure
+ * 7.606 at 1440 d2 in every row above.
  */
-export const SHADE_GRAIN_OCTAVES = 1.5;
-export const SHADE_GRAIN_GAIN = 1.1;
+export const SHADE_GRAIN_OCTAVES = -0.5;
+export const SHADE_GRAIN_GAIN = 0.84;
 export const SHADE_GRAIN_GAIN_FLAT = 0.3;
+export const SHADE_GRAIN_DPR_LO = 1.2;
+export const SHADE_GRAIN_DPR_HI = 1.6;
 
 /**
  * Grain: DESIGN §5.7's world scale, verbatim — `s = 2^floor(log2(viewDepth)) × 0.012 m`, the
@@ -605,6 +623,17 @@ export const CUT_FACE_NARROW_LO = 14;
 export const CUT_FACE_NARROW_HI = 22;
 export const CUT_NARROW_LO = 3;
 export const CUT_NARROW_HI = 5;
+/**
+ * ...and only on a THIN MEMBER (mat5 polish, the verifier's over-reach finding): the face's
+ * narrow pair is at most CUT_NARROW_M apart in the WORLD, fading out by CUT_NARROW_M_HI — the
+ * 0.06 m of mat4's thin-side rule (CUT_THIN_M, ERRATA 2026-12-04 18:10). On screen alone the
+ * window could not tell a K1 desk leg (0.04 m square, faces 7 and 11 hairlines) from the 3a
+ * gate's 0.70 m legs seen from afar (front 15.7, side 9.4 hairlines at 1440 dpr 2): 14 -> 22 by
+ * aspect alone took the gate's rims from 67.8 / 68.2 L* to 28.4 / 29.8. The desk's legs and
+ * stretchers are 0.04; the next widest long member, the board's posts, is 0.30.
+ */
+export const CUT_NARROW_M = 0.06;
+export const CUT_NARROW_M_HI = 0.09;
 
 /**
  * The vertex shader.
@@ -1282,7 +1311,23 @@ void main() {
     float sepA = (cv.x + cv.y) * cinv.x;
     float sepB = (cv.z + cv.w) * cinv.z;
     float aspect = (pairA && pairB) ? max(sepA, sepB) / max(min(sepA, sepB), 1e-3) : 1.0;
-    float narrowK = smoothstep(${CUT_NARROW_LO.toFixed(1)}, ${CUT_NARROW_HI.toFixed(1)}, aspect);
+    // ...and its WORLD width (CUT_NARROW_M): the same pairs' separations in metres. A slot is
+    // linear over the face, so its world gradient follows from its screen gradient and the
+    // face's own screen-to-world Jacobian (G = J^T J): |grad_w s|^2 = g^T G^-1 g. A pair's
+    // distances sum to its separation in slot units, and 1 / |grad_w s| is a slot unit in metres.
+    vec3 pdx = dFdx(vWorld);
+    vec3 pdy = dFdy(vWorld);
+    float j00 = dot(pdx, pdx);
+    float j01 = dot(pdx, pdy);
+    float j11 = dot(pdy, pdy);
+    float jdet = max(j00 * j11 - j01 * j01, 1e-30);
+    float wgA = (j11 * cgx.x * cgx.x - 2.0 * j01 * cgx.x * cgy.x + j00 * cgy.x * cgy.x) / jdet;
+    float wgB = (j11 * cgx.z * cgx.z - 2.0 * j01 * cgx.z * cgy.z + j00 * cgy.z * cgy.z) / jdet;
+    float widthM = (pairA && pairB)
+      ? min((cv.x + cv.y) * inversesqrt(max(wgA, 1e-20)), (cv.z + cv.w) * inversesqrt(max(wgB, 1e-20)))
+      : 1e3;
+    float narrowK = smoothstep(${CUT_NARROW_LO.toFixed(1)}, ${CUT_NARROW_HI.toFixed(1)}, aspect)
+      * (1.0 - smoothstep(${CUT_NARROW_M.toFixed(4)}, ${CUT_NARROW_M_HI.toFixed(4)}, widthM));
     // A face only a few hairlines across keeps its shade (CUT_FACE_LO/HI): a trestle leg at M1; a
     // long narrow one needs more (CUT_FACE_NARROW_LO/HI): the same leg at K1.
     float smallLo = mix(${CUT_FACE_LO.toFixed(1)}, ${CUT_FACE_NARROW_LO.toFixed(1)}, narrowK);
@@ -1366,18 +1411,22 @@ void main() {
     // drawn as streaks and converging column means, so it is faded rather than drawn wrong.
     float graze = smoothstep(${(1 / GRAIN_GRAZE_END).toFixed(6)}, ${(1 / GRAIN_GRAZE_START).toFixed(6)}, ndv);
 
+    float dpr = uCssHeight > 1.0 ? uResolution.y / uCssHeight : ${GRAIN_REF_DPR.toFixed(4)};
+
     // SHADE FIBRE (SHADE_GRAIN_*, ERRATA 2026-12-04 18:10). shadeK is 1 where the law has put
     // the paper in shade; paper that reads as paper — lit, unlit flats, the backlit glow, the
     // cut edge's lifted paper — keeps shadeK 0 and is the old grain bit for bit. A prop face
-    // that FACES the lens reads its shade grain SHADE_GRAIN_OCTAVES coarser at SHADE_GRAIN_GAIN;
-    // a grazing face and the ground keep the fine grain at SHADE_GRAIN_GAIN_FLAT.
+    // that FACES the lens reads its shade grain SHADE_GRAIN_OCTAVES FINER (a negative shift) at
+    // SHADE_GRAIN_GAIN, on a display dense enough to draw it (SHADE_GRAIN_DPR_LO/HI); a grazing
+    // face and the ground keep the fine grain at SHADE_GRAIN_GAIN_FLAT.
     float shadeK = 1.0 - clamp(max(max(f, uUnlit), max(uGlow * back * (1.0 - inkCov), cutK)), 0.0, 1.0);
 #ifdef GROUND
     float faceK = 0.0;
 #else
     float faceK = graze;
 #endif
-    float shadeShift = ${SHADE_GRAIN_OCTAVES.toFixed(4)} * shadeK * faceK;
+    float dprK = smoothstep(${SHADE_GRAIN_DPR_LO.toFixed(4)}, ${SHADE_GRAIN_DPR_HI.toFixed(4)}, dpr);
+    float shadeShift = ${SHADE_GRAIN_OCTAVES.toFixed(4)} * shadeK * faceK * dprK;
     float shadeGain = mix(1.0, mix(${SHADE_GRAIN_GAIN_FLAT.toFixed(4)}, ${SHADE_GRAIN_GAIN.toFixed(4)}, faceK), shadeK);
     float o = log2(max(vGrainDepth, 0.05)) + shadeShift;
     float lo = floor(o);
@@ -1396,9 +1445,8 @@ void main() {
     // and multiplying by the reference case's makes sigma a property of uGrainK alone: the
     // same at DPR 1 and 2, at 1440 and 1920, at the start of an octave and its middle, and on
     // paper seen face-on or at 12 degrees.
-    float dpr = uCssHeight > 1.0 ? uResolution.y / uCssHeight : ${GRAIN_REF_DPR.toFixed(4)};
     float squeeze = min(1.0 / max(ndv, 1e-3), ${GRAIN_COMP_SQUEEZE_MAX.toFixed(1)});
-    // The blob is 2^shadeShift larger on screen in shade, and the footprint model has to know.
+    // The blob is 2^shadeShift the size on screen in shade, and the footprint model has to know.
     float k0 = 1.0 / (${(GRAIN_RHO * GRAIN_BLOB0_CSS).toFixed(6)} * exp2(shadeShift - t) * dpr);
     float k1 = 0.5 * k0;
     float r0 = 1.0 / ((1.0 + k0) * (1.0 + k0 * squeeze));

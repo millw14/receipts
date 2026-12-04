@@ -12,7 +12,8 @@ import { AZ_0, ELEV_0, sunAt, sunDirection, sunDirectionAt } from '../camera/lig
 import { TIER_SHADOW_RES } from '../quality';
 import {
   CUT_FACE_HI, CUT_FACE_LO, CUT_FACE_NARROW_HI, CUT_FACE_NARROW_LO, CUT_NARROW_HI, CUT_NARROW_LO,
-  INKPAPER_FRAG, SHADE_GRAIN_GAIN, SHADE_GRAIN_GAIN_FLAT, SHADE_GRAIN_OCTAVES, SHADOW_HARD_HI,
+  CUT_NARROW_M, CUT_NARROW_M_HI, INKPAPER_FRAG, SHADE_GRAIN_DPR_HI, SHADE_GRAIN_DPR_LO,
+  SHADE_GRAIN_GAIN, SHADE_GRAIN_GAIN_FLAT, SHADE_GRAIN_OCTAVES, SHADOW_HARD_HI,
   SHADOW_HARD_LO, SHADOW_PCF_TAPS, STIPPLE_OVERHEAD_END, STIPPLE_OVERHEAD_START,
 } from './inkpaper.glsl';
 import { inkUniforms } from './InkPaperMaterial';
@@ -90,8 +91,35 @@ describe('item 5: long narrow faces take a wider small-face window', () => {
     for (const px of [18, 28]) expect(px / hair).toBeLessThan(CUT_FACE_NARROW_HI);
     expect(70 / hair).toBeGreaterThan(CUT_FACE_NARROW_HI);
     expect(CUT_NARROW_HI).toBeGreaterThan(CUT_NARROW_LO);
-    expect(INKPAPER_FRAG).toContain(`float narrowK = smoothstep(${CUT_NARROW_LO.toFixed(1)}, ${CUT_NARROW_HI.toFixed(1)}, aspect);`);
+    expect(INKPAPER_FRAG).toContain(`float narrowK = smoothstep(${CUT_NARROW_LO.toFixed(1)}, ${CUT_NARROW_HI.toFixed(1)}, aspect)`);
     expect(INKPAPER_FRAG).toContain('float small = smoothstep(smallLo, smallHi, faceInv / wPx);');
+  });
+
+  it('only on a thin member: the narrow pair at most 0.06 m apart in the world (mat4\'s thin-side metre)', () => {
+    // The 3a gate's 0.70 m legs read 15.7 and 9.4 hairlines from afar, inside the narrow window
+    // by screen alone; the desk's legs and stretchers are 0.04 m, the board's posts 0.30 m.
+    expect(CUT_NARROW_M).toBe(0.06);
+    expect(CUT_NARROW_M_HI).toBeGreaterThan(CUT_NARROW_M);
+    expect(CUT_NARROW_M_HI).toBeLessThan(0.3);
+    expect(INKPAPER_FRAG).toContain(`* (1.0 - smoothstep(${CUT_NARROW_M.toFixed(4)}, ${CUT_NARROW_M_HI.toFixed(4)}, widthM));`);
+    // A pair's world separation: its slot-unit sum over the slot's world gradient, recovered from
+    // the screen gradient and the face's own Jacobian.
+    expect(INKPAPER_FRAG).toContain('float jdet = max(j00 * j11 - j01 * j01, 1e-30);');
+    expect(INKPAPER_FRAG).toContain('float wgA = (j11 * cgx.x * cgx.x - 2.0 * j01 * cgx.x * cgy.x + j00 * cgy.x * cgy.x) / jdet;');
+  });
+
+  it('recovers a slot\'s world gradient from screen derivatives (the shader\'s algebra, in JS)', () => {
+    // A face plane spanned by two world vectors per screen px; a slot s = a . p with a in-plane.
+    const pdx = new THREE.Vector3(0.002, 0.0003, -0.0011);
+    const pdy = new THREE.Vector3(-0.0004, 0.0019, 0.0006);
+    const n = new THREE.Vector3().crossVectors(pdx, pdy).normalize();
+    const a = new THREE.Vector3(17, -9, 4);
+    a.sub(n.clone().multiplyScalar(a.dot(n)));             // in the plane
+    const gx = a.dot(pdx), gy = a.dot(pdy);
+    const j00 = pdx.dot(pdx), j01 = pdx.dot(pdy), j11 = pdy.dot(pdy);
+    const det = j00 * j11 - j01 * j01;
+    const w2 = (j11 * gx * gx - 2 * j01 * gx * gy + j00 * gy * gy) / det;
+    expect(Math.sqrt(w2)).toBeCloseTo(a.length(), 6);
   });
 });
 
@@ -137,19 +165,34 @@ describe('item 1: shade fibre', () => {
   it('leaves lit paper on the old grain bit for bit', () => {
     // shadeK 0 => shadeShift 0.0 and shadeGain mix(1.0, x, 0.0) = 1.0 exactly.
     expect(INKPAPER_FRAG).toContain('float shadeK = 1.0 - clamp(max(max(f, uUnlit), max(uGlow * back * (1.0 - inkCov), cutK)), 0.0, 1.0);');
-    expect(INKPAPER_FRAG).toContain(`float shadeShift = ${SHADE_GRAIN_OCTAVES.toFixed(4)} * shadeK * faceK;`);
+    expect(INKPAPER_FRAG).toContain(`float shadeShift = ${SHADE_GRAIN_OCTAVES.toFixed(4)} * shadeK * faceK * dprK;`);
     expect(INKPAPER_FRAG).toContain(`float shadeGain = mix(1.0, mix(${SHADE_GRAIN_GAIN_FLAT.toFixed(4)}, ${SHADE_GRAIN_GAIN.toFixed(4)}, faceK), shadeK);`);
   });
 
-  it('tells the footprint model the shade blob is larger', () => {
+  it('tells the footprint model the shade blob\'s size', () => {
     expect(INKPAPER_FRAG).toMatch(/float k0 = 1\.0 \/ \([0-9.]+ \* exp2\(shadeShift - t\) \* dpr\);/);
   });
 
-  it('coarsens only facing props; the ground and grazing faces keep the fine grain, quieter', () => {
-    expect(SHADE_GRAIN_OCTAVES).toBe(1.5);
-    expect(SHADE_GRAIN_GAIN).toBe(1.1);
+  it('draws the shade grain FINER, never coarser: ERRATA 2026-12-03 20:34 holds blobs to 1-1.5 CSS px', () => {
+    // mat5 pass 1 read it 1.5 octaves COARSER (2.8 CSS px blobs, the 20:34 regression). Half an
+    // octave finer takes the K0 printer face's blob from 1.67 to 1.15 CSS px; a full one would
+    // pass 20:34's 1 CSS px floor.
+    expect(SHADE_GRAIN_OCTAVES).toBe(-0.5);
+    expect(SHADE_GRAIN_OCTAVES).toBeLessThanOrEqual(0);
+    expect(SHADE_GRAIN_OCTAVES).toBeGreaterThan(-1);
+    expect(SHADE_GRAIN_GAIN).toBe(0.84);
     expect(SHADE_GRAIN_GAIN_FLAT).toBe(0.3);
     const block = INKPAPER_FRAG.slice(INKPAPER_FRAG.indexOf('float shadeK = '), INKPAPER_FRAG.indexOf('float shadeShift = '));
     expect(block).toMatch(/#ifdef GROUND\s+float faceK = 0\.0;\s+#else\s+float faceK = graze;\s+#endif/);
+  });
+
+  it('takes the finer blob only on a display dense enough to draw it', () => {
+    // At DPR 1 a 1.16 CSS px blob is under the pixel's footprint, the footprint model over-promises
+    // and printerFace fell to 0.736 at 1440 x 900; the stage's 1.8 takes the whole shift.
+    expect([SHADE_GRAIN_DPR_LO, SHADE_GRAIN_DPR_HI]).toEqual([1.2, 1.6]);
+    expect(INKPAPER_FRAG).toContain(`float dprK = smoothstep(${SHADE_GRAIN_DPR_LO.toFixed(4)}, ${SHADE_GRAIN_DPR_HI.toFixed(4)}, dpr);`);
+    // dpr is computed once, before the shift reads it.
+    expect(INKPAPER_FRAG.indexOf('float dpr = uCssHeight')).toBeLessThan(INKPAPER_FRAG.indexOf('float dprK = '));
+    expect(INKPAPER_FRAG.split('float dpr = uCssHeight').length).toBe(2);
   });
 });
