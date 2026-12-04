@@ -3,11 +3,26 @@
  * src/intro/IntroFooter.tsx — the end of the roll. Owner `domC`. DESIGN §4.14.
  *
  * The last run of a thermal roll: a `--r-paper` field with the dot grid, one Doto line, one
- * button, four lines of small print, and the tear. Nothing is below the tear — the document
- * ends there. ERRATA 19:19 removed §4.14's end-of-roll warning stripes (two `--r-endroll`
- * bands, 28u and 14u): two saturated salmon bars were the loudest colour on the page, outside
- * the palette of paper, violet ink, and green/red for outcome only. The small print stays at
- * its authored y.
+ * button, four lines of small print, and the end of the roll itself.
+ *
+ * END OF ROLL (ERRATA 2026-12-04 03:52, amended by 04:40 (d)). ERRATA 19:19 removed §4.14's two
+ * `--r-endroll` warning stripes: two saturated salmon bars were the loudest colour on the page,
+ * outside the palette of paper, violet ink, and green/red for outcome only. 03:52 restored the
+ * warning in a pale tint of the ballpoint violet, and 04:40 (d) fixed its form: ONE band, the
+ * paper's last 54u, tinted, printed `END OF ROLL` along its length under a perforation line —
+ * and under its torn edge, the cardboard core the paper was wound on. The teeth are cut from
+ * the band, so the roll ends in the tint; the core is the last thing in the document.
+ *
+ * `--r-endroll` is declared in `src/design/tokens.css` (and mapped in `app/globals.css`), which
+ * are not this file's: there it is still §5's salmon. The footer is the token's only consumer,
+ * so it re-points the token on its own root — `--r-endroll: var(--r-endroll-band)` — and the
+ * tint itself is `--r-endroll-band`, a mix of `--r-violet` into `--r-paper`. REQUESTS asks the
+ * tokens' owner to carry the value there.
+ *
+ * THE COLUMN. §4.14's stripes stood between the button and the small print (68u + 28u + 20u +
+ * 14u + 34u = 164u). The band now closes the roll instead, so the small print moves up to 92u
+ * under the button and the board keeps §4.14's 630u: 312u of title and button, 92u, the print,
+ * free paper, then the 54u band.
  *
  * IN FLOW, NOT IN V. Like the plies it is a normal-flow sibling after the spacer column and
  * owns exactly ONE ScrollTrigger, `id: 'footer'` (§4.13's documented exception), which
@@ -36,7 +51,14 @@ export interface IntroFooterCopy {
   cta: string;
   /** Four lines, in order. */
   smallPrint: readonly [string, string, string, string];
+  /** The band's printed line, `END OF ROLL` (ERRATA 04:40 (d)). Default: that. */
+  endOfRoll?: string;
 }
+
+/** The label a caller that passes none gets. */
+export const END_OF_ROLL_DEFAULT = 'END OF ROLL';
+/** How many times the band prints its line along its length (fewer show on a phone, by CSS). */
+export const END_REPEATS = 5;
 
 export interface IntroFooterProps {
   copy: IntroFooterCopy;
@@ -121,9 +143,14 @@ export function IntroFooter({ copy, onOpenApp, href = '/app' }: IntroFooterProps
   const words = stop ? copy.title.slice(0, -1) : copy.title;
   assertDotoText(words, 'IntroFooter title');
 
+  const end = copy.endOfRoll ?? END_OF_ROLL_DEFAULT;
+
   return (
     <footer className="r-foot" ref={rootRef} data-trigger-id={FOOTER_TRIGGER_ID}>
       <style href="rcpt-domc-footer" precedence="rcpt-intro">{CSS}</style>
+      {/* The core the roll was wound on: under the paper's last edge, before the board in the
+          tree so the board lands on top of it. */}
+      <div className="r-foot-core" aria-hidden="true" />
       <div className="r-foot-board">
         <div className="r-foot-col">
           <h2 className="r-foot-title" aria-label={copy.title}>
@@ -145,7 +172,12 @@ export function IntroFooter({ copy, onOpenApp, href = '/app' }: IntroFooterProps
         <div className="r-foot-print">
           {copy.smallPrint.map((line) => <p key={line}>{keepHyphens(bindSeparators(line))}</p>)}
         </div>
-        <div className="r-foot-tear" aria-hidden="true" />
+        <div className="r-foot-end" aria-hidden="true" data-label={end}>
+          <i className="r-foot-end-perf" />
+          <div className="r-foot-end-run">
+            {Array.from({ length: END_REPEATS }, (_, i) => <span key={i} className="r-foot-end-k">{end}</span>)}
+          </div>
+        </div>
       </div>
     </footer>
   );
@@ -213,6 +245,14 @@ const CSS = String.raw`
   overflow: clip;
   overflow-clip-margin: calc(12 * var(--f-u));
   color: var(--r-ink);
+  /* ERRATA 03:52: the end-of-roll tint, a pale mix of the ballpoint violet into the paper. The
+     token it replaces is re-pointed here, on the only surface that uses it (see the header). */
+  --r-endroll-band: color-mix(in oklab, var(--r-violet) 15%, var(--r-paper));
+  --r-endroll: var(--r-endroll-band);
+  /* The core shows for 40u under the paper's teeth. */
+  --f-core-show: max(calc(40 * var(--f-u)), 30px);
+  --f-teeth: calc(10 * var(--f-u));
+  padding-bottom: var(--f-core-show);
   /* A hairline under the teeth, and a hard --r-sh-2-weight drop under that, so the torn edge
      reads as an edge of paper even where the page beneath is paper too. */
   filter: drop-shadow(0 max(calc(1 * var(--f-u)), 1px) 0 var(--r-hair-2)) drop-shadow(0 calc(3 * var(--f-u)) 0 rgb(34 29 43 / .08));
@@ -227,7 +267,6 @@ const CSS = String.raw`
   display: flex;
   flex-direction: column;
   box-sizing: border-box;
-  padding-bottom: calc(10 * var(--f-u));     /* the tear's own band */
   transform-origin: 0% 0%;
   will-change: transform;
   /* §4.0's paper: --r-paper with the 16u dot grid, dot r 1u. */
@@ -292,10 +331,10 @@ const CSS = String.raw`
 
 .r-foot-print {
   width: min(var(--r-content-w), 100% - 32 * var(--f-u));
-  /* §4.14's y for the small print: the stripes' 68u + 28u + 20u + 14u and the 34u after them.
-     The stripes are gone (ERRATA 19:19); the paper they stood on is kept, so the tear and the
-     footer's trigger land where they did. */
-  margin: calc(164 * var(--f-u)) auto 0;
+  /* 92u under the button. §4.14's 164u here was the two stripes and their gaps; the warning is
+     now the band that closes the roll (ERRATA 04:40 (d)), and its 54u plus the paper above it
+     come out of that slot, so the board keeps its 630u. */
+  margin: calc(92 * var(--f-u)) auto max(calc(40 * var(--f-u)), 28px);
   display: grid;
   row-gap: calc(15 * var(--f-u));
   font-family: var(--r-ff-mono), ui-monospace, monospace;
@@ -328,11 +367,76 @@ const CSS = String.raw`
 .r-foot-nb { white-space: nowrap; }
 .r-foot-print p:first-child { letter-spacing: 0.08em; color: var(--r-ink-2); }
 
-/* The tear band. The teeth are cut by the board's own mask; the footer's drop-shadow is
-   what draws their hairline, so the tear reads even where the page below is paper too. */
-.r-foot-tear {
-  margin-top: auto;
-  height: calc(24 * var(--f-u));
+/* END OF ROLL (ERRATA 03:52 + 04:40 (d)). The paper's last 54u, in the tint: a perforation line
+   along its top, the line printed along its length, and its bottom 10u cut into the tear's teeth
+   by the board's own mask, so the roll ends in pale violet. At least 40u of free paper is kept
+   between the small print and the band. */
+.r-foot-end {
+  position: relative;
   flex: 0 0 auto;
+  margin-top: auto;
+  height: max(calc(54 * var(--f-u)), 44px);
+  box-sizing: border-box;
+  padding-bottom: var(--f-teeth);
+  display: flex;
+  align-items: center;
+  background: var(--r-endroll);
+}
+/* The perforation: slits 6u long at a 10u pitch, in the ballpoint violet, on the band's top edge. */
+.r-foot-end-perf {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: calc(-0.75 * var(--f-u));
+  height: max(calc(1.5 * var(--f-u)), 1px);
+  background: repeating-linear-gradient(90deg, var(--r-violet) 0 calc(6 * var(--f-u)), transparent calc(6 * var(--f-u)) calc(10 * var(--f-u)));
+  opacity: .62;
+}
+.r-foot-end-run {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-around;
+  overflow: hidden;
+  padding: 0 calc(48 * var(--f-u));
+}
+.r-foot-end-k {
+  flex: none;
+  font-family: var(--r-ff-mono), ui-monospace, monospace;
+  font-variation-settings: "wdth" 100;
+  font-size: var(--r-fs-label);
+  line-height: 1;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  color: var(--r-violet);
+}
+@media (max-width: 1239.98px) {
+  .r-foot-end-run { padding: 0 calc(16 * var(--f-u)); }
+  .r-foot-end-k:nth-child(n + 3) { display: none; }
+}
+
+/* The core tube: what the roll was wound on, lying under the paper's last edge. Flat tones of
+   the violet family, top to bottom (no ramps: this page prints in flats) — the strip in the
+   paper's shadow behind the teeth, the lit shoulder and its one highlight, the body, the turn-under — crossed by the
+   spiral seam a wound core has, and closed by an ink line. It is the end of the document. */
+.r-foot-core {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: calc(var(--f-core-show) + var(--f-teeth));
+  box-sizing: border-box;
+  border-bottom: max(calc(2 * var(--f-u)), 1.5px) solid var(--r-outline);
+  background:
+    repeating-linear-gradient(108deg, transparent 0 calc(148 * var(--f-u)), rgb(23 16 56 / .5) calc(148 * var(--f-u)) calc(150 * var(--f-u))),
+    linear-gradient(to bottom,
+      var(--r-violet-night) 0 calc(var(--f-teeth) + 3 * var(--f-u)),
+      var(--r-violet) 0 calc(var(--f-teeth) + 7 * var(--f-u)),
+      color-mix(in oklab, var(--r-violet) 72%, var(--r-paper)) 0 calc(var(--f-teeth) + 9.5 * var(--f-u)),
+      var(--r-violet) 0 calc(var(--f-teeth) + 16 * var(--f-u)),
+      var(--r-world-ink) 0 calc(var(--f-teeth) + 24 * var(--f-u)),
+      var(--r-violet-deep) 0 calc(var(--f-teeth) + 34 * var(--f-u)),
+      var(--r-violet-night) 0 100%);
 }
 `;

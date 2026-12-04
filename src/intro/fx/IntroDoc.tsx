@@ -26,7 +26,8 @@ import { PaperButton } from '@/design/PaperButton';
 import { LEDGER_LEAN_PATH } from '@/design/tokens';
 import type { ChapterId } from '@/stage/types';
 import { AERIAL, B1, B2, B3, B4, B5, HERO, LOADER, SPIKE, fill, inlineRuns, plainText, type BeatCopy } from '@/intro/copy';
-import type { BeatValues } from '@/intro/fx/introCopy';
+import { ExampleTag } from '@/intro/ExampleTag';
+import { EXAMPLE_TAG, quotesExample, type BeatValues } from '@/intro/fx/introCopy';
 
 // ---------------------------------------------------------------------------
 // shared
@@ -95,6 +96,7 @@ export function DocSection({ chapter, values, featuredId, onFocusChapter }: DocS
         <p className="r-doc-sr">{b.eyebrow}</p>
         <h2 id={`beat-${b.n}-title`} className="r-doc-sr">{b.title.join(' ')}</h2>
         <p className="r-doc-sr">{b.body}</p>
+        {quotesExample(b) ? <p className="r-doc-sr">{EXAMPLE_TAG}</p> : null}
         <ul className="r-doc-sr">
           {b.lines.map((l) => <li key={l.label}>{`${l.label}: ${fill(l.value, values)}`}</li>)}
         </ul>
@@ -164,9 +166,11 @@ function StillHero() {
   );
 }
 
-function StillCard({ side, eyebrow, title, titleId, body, lines, cta }: {
+function StillCard({ side, eyebrow, title, titleId, body, lines, cta, example }: {
   side: 'L' | 'R'; eyebrow: string; title: readonly string[]; titleId: string; body: string;
   lines: ReadonlyArray<{ label: string; value: string }>; cta: Cta;
+  /** ERRATA 04:30: `EXAMPLE · 2026-12-02` when the rows quote the example call. */
+  example?: string;
 }) {
   const n = Math.max(...title.map((t) => t.length));
   return (
@@ -178,7 +182,8 @@ function StillCard({ side, eyebrow, title, titleId, body, lines, cta }: {
           {title.map((t, i) => <span key={i} className="r-rd-tl">{t}</span>)}
         </h2>
         <p className="r-rd-body"><Runs s={body} /></p>
-        <ul className="r-rd-lines">
+        {example ? <p className="r-rd-ex"><ExampleTag tag={example} /></p> : null}
+        <ul className="r-rd-lines" data-example={example ? '' : undefined}>
           {lines.map((l) => (
             <li key={l.label} className="r-rd-row">
               <span>{l.label}</span><span className="r-rd-lead" aria-hidden="true" /><span>{l.value}</span>
@@ -232,6 +237,7 @@ export function StillLayer({ chapter, values, featuredId, live, onFocusChapter }
       <StillCard
         side={SIDE[chapter] ?? 'L'} eyebrow={b.eyebrow} title={b.title} titleId={`beat-${b.n}-title`} body={b.body}
         lines={b.lines.map((l) => ({ label: l.label, value: fill(l.value, values) }))} cta={ctaOf(b, featuredId)}
+        example={quotesExample(b) ? EXAMPLE_TAG : undefined}
       />
     );
   } else if (chapter === '6h') inner = <StillAerial />;
@@ -261,7 +267,9 @@ export function StillLayer({ chapter, values, featuredId, live, onFocusChapter }
 /** For tests and the dev harness: the plain text the stills document prints, in order. */
 export function stillsDocText(values: BeatValues): string[] {
   const out: string[] = [HERO.title, HERO.line2, HERO.subline];
-  for (const b of [B1, B2, B3, B4, B5]) out.push(b.eyebrow, b.title.join(' '), b.body, ...b.lines.map((l) => `${l.label} ${fill(l.value, values)}`));
+  for (const b of [B1, B2, B3, B4, B5]) {
+    out.push(b.eyebrow, b.title.join(' '), b.body, ...(quotesExample(b) ? [EXAMPLE_TAG] : []), ...b.lines.map((l) => `${l.label} ${fill(l.value, values)}`));
+  }
   out.push(AERIAL.line1, AERIAL.line3, SPIKE.title.join(' '), plainText(SPIKE.body));
   return out;
 }
@@ -309,6 +317,9 @@ export const DOC_CSS = `
 .r-rd-lines{margin:calc(20 * var(--r-u)) 0 0;padding:0;list-style:none;font-family:var(--r-ff-mono),ui-monospace,monospace;
   font-size:var(--r-fs-receipt);line-height:1.71;letter-spacing:.04em;font-variant-numeric:tabular-nums}
 .r-rd-row{display:flex;align-items:baseline;gap:.6em;white-space:nowrap}
+/* ERRATA 04:30: the rows of a card that quotes the example call are captioned EXAMPLE + its date. */
+.r-rd-ex{margin:calc(20 * var(--r-u)) 0 0;line-height:1}
+.r-rd-ex + .r-rd-lines{margin-top:calc(4 * var(--r-u))}
 .r-rd-lead{flex:1;align-self:stretch;min-width:1em;opacity:.75;
   background:radial-gradient(circle,var(--r-ink-3) calc(0.75 * var(--r-u) + .35px),transparent calc(0.75 * var(--r-u) + .6px)) 0 calc(100% - .45em)/calc(4 * var(--r-u) + 1px) 3px repeat-x}
 .r-rd-cta{margin-top:calc(28 * var(--r-u));--r-k:max(var(--r-u), calc(40px / 48))}

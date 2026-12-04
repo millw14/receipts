@@ -7,7 +7,13 @@
  *
  *   p 0.00 – 0.045   the slip prints up into the hole (stepped clip, feed(6))
  *   p 0.05 – 0.85    `LONG SOL · TP {tp} · SL {sl} · 24H` types, one glyph per step
- *   p 0.88           Sign takes `--r-sh-press`; `SIGNED` slams (stencil, −8°, speckle)
+ *   p 0.88           Sign takes `--r-sh-press`; `SIGNED` slams (stencil, −8°, speckle) on
+ *                    the signature block, the slip's lower-left corner: the signer label
+ *                    gives way as it lands (§8's "the stamp replaces the status text"), and
+ *                    its box clears every glyph left (ERRATA 19:00) — the wallet line among
+ *                    them, which NEVER fades (ERRATA 2026-12-04 03:51): `SIGN IN` /
+ *                    `SOLFLARE · PHANTOM · BACKPACK` stays printed, opacity 1, from its first
+ *                    print until the card exits
  *   p 0.94 – 1.00    the card tears out: rot 7° about the top-left, y +40u, on toss
  *
  * The three numbers are §4.5's derived ordering — write, THEN sign, THEN tear: the pen stops
@@ -30,10 +36,24 @@
  * width tween in `ch` cannot, because 1ch is the unspaced "0" while the field sets
  * letter-spacing −0.01em, so the clip drifted into half glyphs by the end of the line.
  *
- * FRAME. §4.5's rows — header 20u · field 40u · sign 44u · footer 2 × 14u = 132u — with no
- * padding beyond them. Below 1920 the type floors (`--r-fs-label` 11 px, the field's 14 px,
- * the 40 px-floored button at its 28 px intro scale) hold some rows above their u size, so
- * the frame is 132u only at ≥ 1920; the per-row floors are in the CSS and the report.
+ * EXAMPLE (ERRATA 2026-12-04 04:30). The call on the slip is an example and says so: the header
+ * carries the EXAMPLE tag and its date, and the last footer line quotes the example's own
+ * entry, target and result (`ENTRY 142.31 · TARGET 153.69 · +8.00%`). Both arrive as props from
+ * fx/introCopy; nothing here computes against the live mark.
+ *
+ * FRAME. §4.5's rows — header 20u · field 40u · sign 44u — then a footer of THREE 14u lines, not
+ * §4.5's two, and one more 14u of paper under the last of them: 160u. The third line is what two
+ * rulings cost together. ERRATA 19:00 wants SIGNED's border box clear of every glyph; ERRATA
+ * 03:51 wants the wallet line printed until the card exits. On one line the wallet line is
+ * 289 px of a 360 px measure at 1440, which leaves no 124 px seat anywhere on the slip (measured:
+ * best seat −4.00 px, the stamp across `SIGN IN`). So the wallet line is set as a key over its
+ * value — `SIGN IN` / `SOLFLARE · PHANTOM · BACKPACK`, the same string and the same glyphs,
+ * flush right, the three wallets together on one row and no separator left hanging at a line's
+ * end — the example line sits under it, and the slip's lower-left corner is paper for the stamp.
+ * The foot margin is the paper a printed slip keeps under its last line: without it the example
+ * line's descender box sat on the cut edge. Below 1920 the type floors (`--r-fs-label` 11 px, the
+ * field's 14 px, the 40 px-floored button at its 28 px intro scale) hold some rows above their u
+ * size, so the frame is 160u only at ≥ 1920; the per-row floors are in the CSS and the report.
  */
 import { useMemo, type CSSProperties, type ReactNode } from 'react';
 import { gsap } from 'gsap';
@@ -41,8 +61,9 @@ import { PaperButton } from '@/design/PaperButton';
 import { StampMark } from '@/design/StampMark';
 import type { ChapterId } from '@/stage/types';
 import { COMPOSER } from './copy';
+import { ExampleTag } from './ExampleTag';
 import { feedEase } from './eases';
-import { HoleLayer, RING_REACH, clamp, ringOf, useCard, useChapterTrack, useDock, useLayoutKey } from './Marginalia';
+import { HoleLayer, RING_REACH, clamp, ringOf, seatStamp, useCard, useChapterTrack, useDock, useLayoutKey } from './Marginalia';
 
 /** BUILD-PLAN's `ComposerCardProps`, verbatim (absent from the frozen `src/stage/types.ts`). */
 export interface ComposerCardProps {
@@ -51,6 +72,8 @@ export interface ComposerCardProps {
   signP: number;
   tearP: [number, number];
   anchor: 'pad';
+  /** ERRATA 04:30: the tag (`EXAMPLE · 2026-12-02`) and the line quoting the example's numbers. */
+  example?: { tag: string; line: string };
 }
 
 /** §4.5's three derived numbers. Pinned by `copy.test.ts`. */
@@ -76,6 +99,19 @@ export function composerSchedule(t: Pick<ComposerCardProps, 'typeP' | 'signP' | 
   };
 }
 
+/**
+ * The wallet line as its two printed rows: the key over its value, broken at the space before the
+ * first name of the ` · ` list (`SIGN IN` / `SOLFLARE · PHANTOM · BACKPACK`), so the list stays
+ * whole on one row and no separator is left at a row's end or start. Joined by one space the two
+ * are the string again, so the copy is §4's, verbatim. A line with no list, or with no key before
+ * it, is one row. Pure.
+ */
+export function walletLines(line: string): [string, string] {
+  const sep = line.indexOf(' · ');
+  const cut = sep < 0 ? -1 : line.lastIndexOf(' ', sep - 1);
+  return cut <= 0 ? [line, ''] : [line.slice(0, cut), line.slice(cut + 1)];
+}
+
 /** Clear air between the pad's drawn ring and the card's serrated top (u). */
 const RING_GAP_U = 8;
 /** The ring's tilt is −7° ± 2° (`solveLeader`); its vertical half-extent is taken at the worst. */
@@ -92,7 +128,7 @@ const CSS = `
   --r-cc-lh:max(calc(14 * var(--r-u)),13px)}
 .r-cc-shadow{filter:drop-shadow(4px 4px 0 rgb(34 29 43 / .10))}
 .r-cc-sheet{position:relative;box-sizing:border-box;width:100%;background:var(--r-paper-hi);
-  padding:0 calc(20 * var(--r-u));
+  padding:0 calc(20 * var(--r-u)) var(--r-cc-lh);
   --r-tooth:calc(8 * var(--r-u));
   -webkit-mask:linear-gradient(#000,#000) bottom/100% calc(100% - var(--r-tooth) / 2 + 1px) no-repeat,
     conic-gradient(from 135deg at top,#0000,#000 1deg 89deg,#0000 90deg) top/var(--r-tooth) calc(var(--r-tooth) / 2) repeat-x;
@@ -114,22 +150,30 @@ const CSS = `
   border-bottom:max(var(--r-u),1px) dashed var(--r-rule);
   --r-k:max(calc(0.75 * var(--r-u)), calc(28px / 48))}
 .r-cc-sign .btn{flex:none}
-.r-cc-foot > div{height:var(--r-cc-lh);line-height:var(--r-cc-lh)}
-/* SIGNED takes the signer label's place (the label goes as it lands): seated on the sign
-   row's centre line at the content's left edge, clear of the typed call and the button. */
-.r-cc-stamp.r-stamp{position:absolute;left:calc(20 * var(--r-u));top:calc(var(--r-cc-hh) + var(--r-cc-fh) + var(--r-cc-sh) / 2);
-  translate:0 -50%;rotate:-8deg;opacity:0;pointer-events:none}
+/* The footer is set flush right under the Sign button, at Martian's wdth 87.5 (DESIGN §5's
+   machine-label range), so the slip's lower-left corner is paper: that is where SIGNED lands. */
+.r-cc-foot > div{height:var(--r-cc-lh);line-height:var(--r-cc-lh);text-align:right;font-variation-settings:"wdth" 87.5}
+/* The wallet line is set on two rows (see FRAME): its key, then its three names, flush right. */
+.r-cc-foot > .r-cc-wallet{height:calc(2 * var(--r-cc-lh))}
+.r-cc-wallet > span{display:block}
+/* SIGNED lands on the signature block — the signer label gives way as it does — and is seated
+   by seatStamp() so its border box clears every glyph left, all three footer rows included
+   (ERRATA 19:00; the wallet line never fades, ERRATA 03:51). left/top are written by the
+   solver; these are only its pre-measure defaults. */
+.r-cc-stamp.r-stamp{position:absolute;left:calc(20 * var(--r-u));top:calc(var(--r-cc-hh) + var(--r-cc-fh));
+  rotate:-8deg;opacity:0;pointer-events:none}
 /* speckle-sm, not the full .55 cut: at 28-40 px the full mask eats the letterforms (style
    tile note 12). The size, ink and rotation stay §4.5's. */
 .r-cc-stamp .stamp{-webkit-mask-image:var(--r-speckle-sm);mask-image:var(--r-speckle-sm)}
 @media (prefers-reduced-motion: reduce){.r-cc-caret{animation:none}}
 `;
 
-export function ComposerCard({ text, typeP, signP, tearP, anchor }: ComposerCardProps): ReactNode {
+export function ComposerCard({ text, typeP, signP, tearP, anchor, example }: ComposerCardProps): ReactNode {
   const card = useCard();
   const hold: ChapterId = card?.hold ?? '1b';
   const layoutKey = useLayoutKey();
   const glyphs = [...text].length;
+  const wallet = walletLines(COMPOSER.footer[0]);
   const range = useMemo<[number, number]>(() => [0, 1], []);
 
   const dockRef = useDock<HTMLDivElement>(anchor, ({ hole, a, w, h, u }) => {
@@ -162,12 +206,43 @@ export function ComposerCard({ text, typeP, signP, tearP, anchor }: ComposerCard
     const u = window.innerWidth / 1920;
     const chars = Array.from(el.querySelectorAll<HTMLElement>('.r-cc-c'));
     const caret = el.querySelector<HTMLElement>('.r-cc-caret');
-    const signer = el.querySelector<HTMLElement>('.r-cc-signer');
+    // The signer label gives way as SIGNED lands on it. The wallet line does NOT (ERRATA 03:51:
+    // it names Solflare, and stays printed until the card exits), so the stamp is seated clear of
+    // it like any other glyph on the slip.
+    const yields = Array.from(el.querySelectorAll<HTMLElement>('.r-cc-signer'));
     const btn = el.querySelector<HTMLElement>('.r-cc-sign .btn');
     const stamp = el.querySelector<HTMLElement>('.r-cc-stamp');
     const sch = composerSchedule({ typeP, signP, tearP }, chars.length);
     const tl = gsap.timeline({ paused: true, defaults: { immediateRender: false } });
     gsap.set(el, { visibility: 'hidden', clipPath: 'inset(-20% -12% 100% -12%)', rotate: 0, y: 0, opacity: 1, transformOrigin: '0% 0%' });
+    // Seat SIGNED against the slip as it stands at signP — every glyph of the call typed — in
+    // the lower-left corner the flush-right footer leaves as paper (ERRATA 19:00). Its authored
+    // seat is the middle of the signature block: between the field and the example line, which
+    // runs most of the measure and so is the row the stamp has to stay above.
+    const sheet = el.querySelector<HTMLElement>('.r-cc-sheet');
+    const field = el.querySelector<HTMLElement>('.r-cc-field');
+    const note = el.querySelector<HTMLElement>('.r-cc-note');
+    if (stamp && sheet && field) {
+      chars.forEach((c) => { c.style.display = 'inline'; });
+      const o = el.getBoundingClientRect();
+      const sr = sheet.getBoundingClientRect();
+      const fb = field.getBoundingClientRect().bottom - o.top;
+      const box = { l: sr.left - o.left, t: sr.top - o.top, r: sr.right - o.left, b: sr.bottom - o.top };
+      const nt = note ? note.getBoundingClientRect().top - o.top : box.b;
+      const sw = stamp.offsetWidth;
+      seatStamp({
+        root: el,
+        host: stamp,
+        rot: -8,
+        // below the serrated top edge (teeth 4u deep)
+        paper: [{ ...box, t: box.t + 4 * u }],
+        avoid: [sheet],
+        yields,
+        area: { l: box.l, t: fb - 20 * u, r: box.l + (box.r - box.l) * 0.6, b: box.b },
+        prefer: { x: box.l + 20 * u + sw / 2, y: (fb + nt) / 2 },
+        want: 4,
+      });
+    }
     tl.fromTo(el, { visibility: 'hidden' }, { visibility: 'visible', duration: 0.0005, ease: 'none' }, 0);
     tl.fromTo(el, { clipPath: 'inset(-20% -12% 100% -12%)' }, { clipPath: 'inset(-20% -12% -20% -12%)', duration: 0.045, ease: feedEase(6) }, 0);
     // One whole glyph per step at its real advance: the span leaves `display: none`.
@@ -178,9 +253,9 @@ export function ComposerCard({ text, typeP, signP, tearP, anchor }: ComposerCard
       tl.fromTo(caret, { visibility: 'visible' }, { visibility: 'hidden', duration: 0.0005, ease: 'none' }, sch.sign);
     }
     if (btn) tl.set(btn, { attr: { 'data-force': 'press' } }, sch.sign);
-    if (signer) {
-      gsap.set(signer, { opacity: 1 });
-      tl.fromTo(signer, { opacity: 1 }, { opacity: 0, duration: sch.slamS * 0.5, ease: 'none' }, sch.sign);
+    if (yields.length) {
+      gsap.set(yields, { opacity: 1 });
+      tl.fromTo(yields, { opacity: 1 }, { opacity: 0, duration: sch.slamS * 0.5, ease: 'none' }, sch.sign);
     }
     if (stamp) {
       gsap.set(stamp, { opacity: 0, scale: 1.45 });
@@ -192,17 +267,18 @@ export function ComposerCard({ text, typeP, signP, tearP, anchor }: ComposerCard
     tl.fromTo(el, { opacity: 1 }, { opacity: 0, duration: (t1 - t0) * 0.45, ease: 'none' }, t1 - (t1 - t0) * 0.45);
     tl.set({}, {}, 1);
     return tl;
-  }, `${layoutKey}:${text}`);
+  }, `${layoutKey}:${text}:${example?.line ?? ''}`);
 
   return (
     <HoleLayer>
       <style href="rcpt-domb-composer" precedence="medium">{CSS}</style>
       <div ref={dockRef} className="r-cc-dock" data-glyphs={glyphs}>
-        <div ref={ref} className="r-cc" role="img" aria-label={`${COMPOSER.header}. ${text}. ${COMPOSER.signer}.`}>
+        <div ref={ref} className="r-cc" role="img" aria-label={`${COMPOSER.header}. ${example ? `${example.tag}. ` : ''}${text}. ${COMPOSER.signer}.`}>
           <div className="r-cc-shadow" aria-hidden="true" inert>
             <div className="r-cc-sheet">
               <div className="r-cc-head r-cc-lab">
                 <span>{COMPOSER.header}</span>
+                {example ? <ExampleTag tag={example.tag} className="r-cc-ex" /> : null}
               </div>
               <div className="r-cc-field">
                 <span className="r-cc-typed" style={{ '--n': glyphs } as CSSProperties}>
@@ -215,8 +291,8 @@ export function ComposerCard({ text, typeP, signP, tearP, anchor }: ComposerCard
                 <PaperButton label={COMPOSER.button} variant="primary" />
               </div>
               <div className="r-cc-foot r-cc-lab">
-                <div>{COMPOSER.footer[0]}</div>
-                <div>{COMPOSER.footer[1]}</div>
+                <div className="r-cc-wallet"><span>{wallet[0]}</span>{wallet[1] ? <> <span>{wallet[1]}</span></> : null}</div>
+                <div className="r-cc-note">{example ? example.line : COMPOSER.footer[1]}</div>
               </div>
             </div>
           </div>

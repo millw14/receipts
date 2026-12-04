@@ -19,7 +19,6 @@ import { createBus } from '@/stage/bus';
 import { startLoop, stopLoop } from '@/stage/loop';
 import { createLadder } from '@/stage/timeline/ladder';
 import { BUS_PRIORITY, INTRO_SHOT, type ChapterId, type KeyId, type WindowState } from '@/stage/types';
-import { storyFrom } from '@/stage/story';
 import { configureDirector, disposeDirector, getDirector } from '@/intro/director';
 import { Handoff, delegateHandoff } from '@/intro/Handoff';
 import { HudTape } from '@/intro/HudTape';
@@ -33,11 +32,11 @@ import { Plies } from '@/intro/Plies';
 import { StillsFallback } from '@/intro/StillsFallback';
 import { useIntroFeed } from '@/intro/useIntroData';
 import { IntroExperience } from '@/intro/IntroExperience';
-import { FOOTER_COPY, HUD, MANIFESTO_LINES, NAV_CHAPTERS, NAV_COPY, PLIES_COPY, beatValues } from '@/intro/fx/introCopy';
+import { FOOTER_COPY, HUD, MANIFESTO_LINES, NAV_CHAPTERS, NAV_COPY, PLIES_COPY, exampleValues } from '@/intro/fx/introCopy';
 import { noteIntroCommit } from '@/intro/fx/commitSink';
 import { holdIntroBoot, readIntroBoot, readIntroBootServer, subscribeIntroBoot, type IntroBoot } from '@/intro/fx/introBoot';
 import { DOC_CSS, SkipLink, StillLayer } from '@/intro/fx/IntroDoc';
-import { reducedPx } from '@/intro/fx/scroll';
+import { keepVPx, reducedPx } from '@/intro/fx/scroll';
 
 export interface IntroRootProps {
   /** The existing `ProofExplorer`, rendered by the server page with its theorem sources. */
@@ -79,9 +78,10 @@ function IntroStills({ boot, proofExplorer }: { boot: IntroBoot; proofExplorer?:
   const [engine, setEngine] = useState<PaperWindowEngine | null>(null);
   const [handoffFrom, setHandoffFrom] = useState<HTMLElement | null>(null);
 
-  // The beat values the cards print (`?shot` pins the data set, §5.8 rule 4).
-  const data = start.shot ? INTRO_SHOT : feed.data;
-  const values = useMemo(() => beatValues(storyFrom(data.solMark, Date.parse(INTRO_SHOT.at)), data.slot, data.solMark), [data.solMark, data.slot]);
+  // The beat values the cards print: the EXAMPLE call's own numbers (ERRATA 04:30) beside the one
+  // live read, the slot (`?shot` pins the data set, §5.8 rule 4).
+  const slot = start.shot ? INTRO_SHOT.slot : feed.data.slot;
+  const values = useMemo(() => exampleValues(slot), [slot]);
   const featuredId = feed.data.featuredId ?? null;
 
   // ---- the Director on the reduced ladder, fed by the native scroll ----------------------------
@@ -92,7 +92,11 @@ function IntroStills({ boot, proofExplorer }: { boot: IntroBoot; proofExplorer?:
       bus.emit('progress', reduced.at(window.scrollY / Math.max(start.rvh.px(), 1)));
     }, BUS_PRIORITY.ladder);
     startLoop(bus);
-    return () => { off(); stopLoop(); disposeDirector(); };
+    // ERRATA 04:40 (a): a height change of ≥ 120 px rewrites `--r-vh`; keep the reader's V.
+    const offRvh = start.rvh.onChange((next, prev) => {
+      window.scrollTo({ top: keepVPx(window.scrollY, prev, next, reduced.totalV), behavior: 'instant' });
+    });
+    return () => { off(); offRvh(); stopLoop(); disposeDirector(); };
   }, [reduced, start]);
 
   // ---- the cut: window state and card, at the still's dark instant -----------------------------

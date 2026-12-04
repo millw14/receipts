@@ -24,8 +24,11 @@
   --r-win-b: calc(2 * var(--r-hole-cell));
   --r-win-l: var(--r-hole-gutter);
 
-  /* Stacking, bottom to top. The world canvas is 0. */
+  /* Stacking, bottom to top. The world canvas is 0. The CARD layer (ERRATA 2026-12-04 04:36) is
+     everything printed on the paper margin beside the hole — the beat cards (.r-bc), the proof
+     card (.r-spike) and the manifesto (.r-mf) read it — over the window, under the hero. */
   --r-z-window: 10;
+  --r-z-card: 11;
   --r-z-hero: 12;
   --r-z-hud: 14;
   --r-z-nav: 20;
@@ -198,9 +201,10 @@ html[data-r-win="covered"] .r-hud { opacity: 0; }
 
 .r-hud-tape {
   --t: calc(6 * var(--u));
+  --r-hud-gap: calc(10 * var(--u));
   display: flex;
   align-items: center;
-  gap: calc(10 * var(--u));
+  gap: var(--r-hud-gap);
   /* 32u, floored at 24 px so the 18 px Doto floor keeps air above and below it at 1280. */
   height: max(calc(32 * var(--u)), 24px);
   padding: 0 calc(18 * var(--u));
@@ -328,6 +332,144 @@ html[data-r-win="covered"] .r-hud { opacity: 0; }
 .r-hud[data-locked="1"] .r-hud-chip-live,
 .r-hud[data-locked="1"] .r-hud-dot { display: none; }
 .r-hud[data-locked="1"] .r-hud-chip-lock { display: inline; }
+
+/* ========================================================================== *
+ * FEED-CUT SLIT (§3.5, ERRATA 2026-12-04 04:33)
+ * ========================================================================== */
+
+/* A feed cut shuts the window to the slot line for 0.4 V. The slit is never empty: one ink line,
+   set like the HUD's keys, rides the paper under the hole's BOTTOM edge (the HUD tapes ride the
+   top edge down to the same line), then a perforation whose tick is the reader's place in the cut.
+   CutSlit.tsx writes --r-slit-p (the cut chapter's p) from the frame and nothing else: the line
+   comes up as the window starts to shut and is gone before it has reopened, and the tick's x is
+   that same p, so it moves only when the reader scrolls. No clock anywhere.
+
+   The line is [label][perforation]: the tick runs the perforation, which starts where the label
+   ends, so no p puts the tick behind the label's paper. Shut, the line shares the HUD tapes' row:
+   it is inset by each tape's width (--r-slit-tl / --r-slit-tr, kept by CutSlit) plus the tape's
+   own 10u gap, so it starts where the left tape ends and stops where the right one begins. */
+.r-slit {
+  --u: var(--r-u);
+  --r-slit-p: 0;
+  --r-slit-gap: calc(10 * var(--u));
+  position: fixed;
+  z-index: calc(var(--r-z-hud) - 1);
+  left: calc(var(--r-win-l) + 48 * var(--u) + var(--r-slit-tl, 0px) + var(--r-slit-gap));
+  right: calc(var(--r-win-r) + 48 * var(--u) + var(--r-slit-tr, 0px) + var(--r-slit-gap));
+  top: calc(100% - var(--r-win-b) + 14 * var(--u));
+  height: max(calc(32 * var(--u)), 24px);
+  display: none;
+  align-items: center;
+  gap: var(--r-slit-gap);
+  pointer-events: none;
+  opacity: clamp(0, min(calc((var(--r-slit-p) - 0.08) * 6), calc((0.92 - var(--r-slit-p)) * 6)), 1);
+}
+html[data-r-cut] .r-slit[data-on="1"] { display: flex; }
+/* The line: Martian caps like `.r-hud-k`, in the ink, on its own paper so the page's dot grid
+   does not run through the glyphs. */
+.r-slit-k {
+  flex: none;
+  padding: 0.35em 0.8em;
+  background: var(--r-paper);
+  font-family: var(--r-ff-mono), ui-monospace, monospace;
+  font-variation-settings: "wdth" 100;
+  font-weight: 500;
+  font-size: var(--r-fs-label);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  line-height: 1;
+  white-space: nowrap;
+  color: var(--r-ink);
+}
+/* The rule: what is left of the line. The perforation and the tick's run are both its full box. */
+.r-slit-rule {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+  align-self: stretch;
+}
+/* The perforation: punched dots on the band's mid-line, end to end (`round`: whole dots only). */
+.r-slit-perf {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: max(calc(3 * var(--u)), 2px);
+  translate: 0 -50%;
+  background:
+    radial-gradient(circle, var(--r-ink-3) calc(1 * var(--u) + 0.3px), transparent calc(1 * var(--u) + 0.8px))
+    0 50% / max(calc(8 * var(--u)), 6px) 100% round no-repeat;
+  opacity: 0.7;
+}
+/* The tick: a full-width run translated by its own width, so p 0 → 1 is the rule's left end → its
+   right end with no layout, and the mark itself is a 2u ink bar across the perforation. */
+.r-slit-run {
+  position: absolute;
+  inset: 0;
+  transform: translate3d(calc((var(--r-slit-p) - 1) * 100%), 0, 0);
+  will-change: transform;
+}
+.r-slit-tick {
+  position: absolute;
+  right: 0;
+  top: 50%;
+  width: max(calc(2 * var(--u)), 2px);
+  height: max(calc(14 * var(--u)), 11px);
+  translate: 50% -50%;
+  background: var(--r-ink);
+}
+/* Mobile: the one HUD tape (right) is nearly as wide as the hole, so no row is shared. The line
+   spans the hole less 8u_m a side and takes the LOWER of two seats: 14u_m under the hole's bottom
+   edge, or one row under the tape. The tape hangs 10 px under the hole's TOP edge and is 28 px
+   tall (below), so its row ends 38 px under that edge and the line's seat is 8 px on, at
+   --r-win-t + 46 px. Both seats are the hole's own edges in px, so the line is 8 px clear of the
+   tape at every hole height: while the hole is taller than 46 px − 14u_m (32 px at 390) the line
+   rides its bottom edge, and under that it rides down with the tape to the shut line, where the
+   two seats are the same 46 px. No ramp to tune. (The drop used to read --r-win-open, whose ramp
+   is 72 DESKTOP u — 14.6 px on a 390 px phone — so the line only began to drop once the hole was
+   under 17 px tall, after the tape had reached the label at about 22 px.) */
+@media (max-width: 1239.98px) {
+  .r-slit {
+    --u: var(--r-um);
+    --r-slit-gap: calc(8 * var(--u));
+    left: calc(var(--r-win-l) + 8 * var(--u));
+    right: calc(var(--r-win-r) + 8 * var(--u));
+    top: max(calc(100% - var(--r-win-b) + 14 * var(--u)), calc(var(--r-win-t) + 46px));
+  }
+}
+
+/* THE FIGURE'S OWN TAG (ERRATA 2026-12-04 04:30 and 03:57 (3)). The mark on this tape is a read of
+   Phoenix and always says which kind. Unlocked, the chip beside it carries the word (LIVE, or
+   STALE for a figure held under a cache answer). While the chip says LOCKED the figure keeps the
+   word itself, so the live mark is never untagged and a cache answer that lands during the lock
+   still reads STALE. HudTape renders no tag beside a dash. */
+.r-hud-tag {
+  display: none;
+  align-items: center;
+  font-family: var(--r-ff-mono), ui-monospace, monospace;
+  font-variation-settings: "wdth" 100;
+  font-weight: 600;
+  font-size: max(calc(11 * var(--u)), 11px);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  line-height: 1;
+  white-space: nowrap;
+  color: var(--r-violet);
+}
+.r-hud-tag[data-state="stale"] { color: var(--r-ink-2); }
+/* LIVE beside a LOCKED chip read as two states of one thing. The word is the figure's and the chip
+   is the tape's, so the tag is drawn in to its figure (half the tape's gap) and a hairline the
+   height of the chip stands between the two: `SOL-PERP 142.31 LIVE | LOCKED`. */
+.r-hud[data-locked="1"] .r-hud-tag { display: inline-flex; margin-left: calc(var(--r-hud-gap) / -2); }
+.r-hud-tag::after {
+  content: "";
+  flex: none;
+  width: max(1px, calc(1 * var(--u)));
+  height: 1.9em;
+  margin-left: var(--r-hud-gap);
+  background: var(--r-ink-3);
+  opacity: 0.6;
+}
 /* LOCKED freezes the figure as printed: the live number hides, its clone stands in. */
 .r-hud-frozen { display: none; }
 .r-hud[data-locked="1"] .r-hud-live { display: none; }
@@ -395,7 +537,7 @@ html[data-r-win="covered"] .r-hud { opacity: 0; }
     --r-fs-label: min(max(calc(11 * var(--r-um)), 11px), 12.1px);
   }
   .r-hud[data-side="R"] { right: calc(var(--r-win-r) + 12px); }
-  .r-hud-tape { height: 28px; padding: 0 12px; gap: 8px; }
+  .r-hud-tape { --r-hud-gap: 8px; height: 28px; padding: 0 12px; }
 }
 
 /* ========================================================================== *
@@ -575,7 +717,7 @@ button.r-link[aria-expanded="true"] .r-navcard-chev { transform: rotate(180deg);
   .r-navcard {
     --r-k: 0.7px;
     /* The furniture is authored in --r-k; the type roles are capped at their 430 px values so a
-       tablet on the mobile artboard does not print a 33 px label in a 40 px pill. */
+       tablet on the mobile artboard does not print a 33 px label in a 44 px pill. */
     --r-fs-label: min(max(calc(11 * var(--r-um)), 11px), 12.1px);
     top: 0;
     left: 0;
@@ -587,10 +729,10 @@ button.r-link[aria-expanded="true"] .r-navcard-chev { transform: rotate(180deg);
   .r-navcard-links { display: none; }
   /* 44 px tall hit area; the mark and the wordmark are unchanged. */
   .r-navcard-brand { width: auto; min-height: 44px; }
-  /* §9.1 / §9.4: the CTA pill is EXCLUDED from the strip's 0.7 px --r-k and keeps 40 px, the
-     touch-target floor. */
+  /* §9.1 / §9.4: the CTA pill is EXCLUDED from the strip's 0.7 px --r-k and keeps 44 px, the
+     touch-target floor (ERRATA 2026-12-03 19:14 and 2026-12-04 03:57 (1): 44, not 40). */
   .r-navcard-cta { align-items: center; }
-  .r-navcard-cta .btn { --r-k: calc(40px / 48); min-width: 0; }
+  .r-navcard-cta .btn { --r-k: calc(44px / 48); min-width: 0; }
   /* A 44 × 44 target around the 22 px glyph. */
   .r-navcard-menu {
     display: inline-flex;
@@ -699,6 +841,13 @@ button.r-link[aria-expanded="true"] .r-navcard-chev { transform: rotate(180deg);
     --r-fs-hand: max(calc(46 * var(--u)), 30px);
   }
 }
+
+/* The hero is on the page in chapter H only (ERRATA 2026-12-04 04:36): Hero.tsx writes
+   data-live on its three roots on the chapter edge. Past H its torn print rides the top paper and
+   came back into frame wherever that paper grew tall (the feed cuts). */
+.r-hero[data-live="0"],
+.r-hero-over[data-live="0"],
+.r-hero-strap[data-live="0"] { visibility: hidden; }
 
 /* Clipped to the top paper; the content RIDES that paper as the window moves from `hero`. */
 .r-hero {
@@ -830,6 +979,22 @@ button.r-link[aria-expanded="true"] .r-navcard-chev { transform: rotate(180deg);
 }
 /* §4.3 rotates the annotation −3.5°, half a degree past the caller voice's −3°. */
 .r-hero-over .r-hero-annot .r-hand { rotate: -3.5deg; transform-origin: 0 100%; }
+/* THE PEN TIP HAS NO REST STATE (ERRATA 2026-12-04 03:55). Its opacity is 0 here whatever
+   attribute `Hand`'s timers set (this selector outranks paper.css's `[data-writing]` rule), and
+   the only thing that ever raises it is ONE animation pair that starts when the write does: on
+   for the write, a 0.2 s fade, gone. No JS timer holds it up or takes it down, so it cannot be
+   left resting on the line. Scroll-driven hands (the marginalia) draw no tip at all. */
+.r-hero-over .r-hero-annot .r-hand .r-hand-tip { opacity: 0; transition: left var(--r-hand-dur, 0.6s) var(--r-ease-pen); }
+.r-hero-over .r-hero-annot .r-hand[data-revealed="1"] .r-hand-tip {
+  animation:
+    r-hero-tip-on var(--r-hand-dur, 0.6s) linear 0s 1,
+    r-hero-tip-off 0.2s linear var(--r-hand-dur, 0.6s) 1;
+}
+@keyframes r-hero-tip-on { from, to { opacity: 1; } }
+@keyframes r-hero-tip-off { from { opacity: 1; } to { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .r-hero-over .r-hero-annot .r-hand[data-revealed="1"] .r-hand-tip { animation: none; }
+}
 
 .r-hero-arrow {
   position: absolute;

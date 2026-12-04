@@ -19,7 +19,8 @@ import type { DotoTitleRun, PliesCopy } from '@/intro/Plies';
 import type { SpikeCardCopy } from '@/intro/SpikeCard';
 import type { IntroFooterCopy } from '@/intro/IntroFooter';
 import type { FaqItem } from '@/intro/Faq';
-import type { LoadLine, StoryValues } from '@/stage/types';
+import { storyFrom } from '@/stage/story';
+import { INTRO_SHOT, type IntroData, type LoadLine, type StoryValues } from '@/stage/types';
 import { PROOF_ORDER, PROOF_PLAIN } from './proofRows';
 
 const words = (s: string) => s.split(' ');
@@ -29,6 +30,9 @@ export const SLOT_ABSENT = 'Solana slot unavailable'; // DESIGN §7.13's own exa
 export const MARK_ABSENT = `${COPY.hud.market} mark unavailable`; // PROPOSED
 export const FALLBACK = 'FALLBACK'; // types.ts's term
 export const STALE = 'STALE'; // ERRATA 2026-12-03 19:10
+export const LIVE = COPY.hud.live; // ERRATA 2026-12-04 04:30: the HUD's live mark carries this tag
+export const FEEDING = 'FEEDING PAPER'; // ERRATA 2026-12-04 04:33: the feed cut's slit label
+export const END_OF_ROLL = 'END OF ROLL'; // ERRATA 2026-12-04 04:40 (d): the footer's last band
 
 export const HERO: HeroCopy = COPY.hero;
 
@@ -61,6 +65,8 @@ export const HUD: HudTapeCopy = {
     error: 'OFFLINE', // PROPOSED
   },
   locked: COPY.hud.locked,
+  liveTag: LIVE,
+  staleTag: STALE,
   time: CROSSHAIR[0],
   price: CROSSHAIR[3],
 };
@@ -80,7 +86,7 @@ export const LOADER: LoaderCopy = {
 
 // ---- beats ------------------------------------------------------------------------------------
 
-export type BeatValues = Record<'slot' | 'mark' | 't31' | 'h31' | 'tp' | 'sl', string>;
+export type BeatValues = Record<'slot' | 'mark' | 't31' | 'h31' | 'tp' | 'sl' | 'ret', string>;
 
 export function beatValues(story: StoryValues, slot: number, mark: number): BeatValues {
   return {
@@ -90,8 +96,57 @@ export function beatValues(story: StoryValues, slot: number, mark: number): Beat
     h31: story.h31.toFixed(2),
     tp: story.tp.toFixed(2),
     sl: story.sl.toFixed(2),
+    ret: `+${(story.ret * 100).toFixed(2)}%`,
   };
 }
+
+// ---- the example call (ERRATA 2026-12-04 04:30) -------------------------------------------------
+//
+// The intro's one illustrative call is an EXAMPLE and says so. It has its OWN entry and its own
+// day — the pinned 142.31 of 2026-12-02 — so its target (153.69) and its result (+8.00 %) are
+// the example's, never a figure computed against whatever the live mark is on the day a reader
+// arrives (the composer once quoted a target 2.24× the live price). The live mark is the HUD's,
+// under its LIVE tag; the only live value a card prints is the Solana slot.
+
+export const EXAMPLE = 'EXAMPLE';
+/** The example's entry and clock: §9.6's pinned dataset, which every acceptance still already shows. */
+export const EXAMPLE_CALL = { mark: INTRO_SHOT.solMark, at: INTRO_SHOT.at } as const;
+/** `2026-12-02`, the example's day (UTC), as the cards print it. */
+export const EXAMPLE_DATE = EXAMPLE_CALL.at.slice(0, 10);
+/** What the composer and every card that quotes the example carry. */
+export const EXAMPLE_TAG = `${EXAMPLE} · ${EXAMPLE_DATE}`;
+
+/** The example's story: forty candles from its own entry on its own day. Pure. */
+export const exampleStory = (): StoryValues => storyFrom(EXAMPLE_CALL.mark, Date.parse(EXAMPLE_CALL.at));
+
+/**
+ * The data the 3D world is built on: today's slot, featured call, top five and ridge, with the
+ * mark and the clock replaced by the example's, so the tape and the board print the same call
+ * the cards quote (ERRATA 01:11's TARGET 153.69 / ENTRY 142.31 / RESULT +8.00 %).
+ */
+export function exampleData(d: IntroData): IntroData {
+  return { ...d, solMark: EXAMPLE_CALL.mark, at: EXAMPLE_CALL.at };
+}
+
+/** The values the DOM cards print: the example's numbers beside the one live read, the slot. */
+export function exampleValues(slot: number): BeatValues {
+  return beatValues(exampleStory(), slot, EXAMPLE_CALL.mark);
+}
+
+/** True when a beat's receipt rows quote a number of the example (its entry, bar, high or result). */
+export function quotesExample(b: BeatCopy): boolean {
+  return b.lines.some((l) => /\{(mark|tp|sl|t31|h31)\}|\d%/.test(l.value));
+}
+
+/**
+ * The composer's last footer line: the example's own entry, target and result, in ERRATA 04:30's
+ * words (`entry`, `target`) and the tape imprint's (01:11: TARGET 153.69 / ENTRY 142.31), not the
+ * field's order-ticket shorthand `TP`. The slip's header carries the EXAMPLE tag and its date.
+ * 37 glyphs: the row SIGNED is seated above (ComposerCard).
+ */
+export const composerExampleLine = (v: BeatValues): string => `ENTRY ${v.mark} · TARGET ${v.tp} · ${v.ret}`;
+/** The scorer slip's caption under the hole: the candles are the example's, from its entry. */
+export const scorerExampleCaption = (v: BeatValues): string => `${EXAMPLE_TAG} · ILLUSTRATIVE CANDLES · ENTRY ${v.mark}`;
 
 /** One BeatCard's props from its §4 beat (domB's helper). */
 export function beatProps(
@@ -112,6 +167,7 @@ export function beatProps(
     ],
     cta: { ...b.cta, featuredId: b.cta.fallback ? (featuredId ?? undefined) : undefined },
     marginalia: b.marginalia,
+    example: quotesExample(b) ? EXAMPLE_TAG : undefined,
   };
 }
 
@@ -140,7 +196,7 @@ export const SPIKE_COPY: SpikeCardCopy = {
   marginalia: COPY.spike.marginalia,
 };
 
-export const FOOTER_COPY: IntroFooterCopy = COPY.footer;
+export const FOOTER_COPY: IntroFooterCopy = { ...COPY.footer, endOfRoll: END_OF_ROLL };
 export const MANIFESTO_LINES: readonly string[] = COPY.manifesto;
 const FAQ: readonly FaqItem[] = COPY.faq.map(({ q, a }) => ({ q, a: runs(a) }));
 

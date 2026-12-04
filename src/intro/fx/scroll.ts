@@ -3,7 +3,9 @@
  *
  *   - `--r-vh`: a px string on `<html>`, rewritten on ANY width change and on a height change of
  *     ≥ 120 px only, so a mobile URL bar showing or hiding never re-lays the 17-V ladder out.
- *     `visualViewport` resizes are ignored (pinch zoom is not a layout change).
+ *     `visualViewport` resizes are ignored (pinch zoom is not a layout change). A rewrite tells
+ *     its subscribers the old and the new value, so the scroll owner can put the reader back on
+ *     the V they were reading (ERRATA 2026-12-04 04:40 (a), `keepVPx`).
  *   - The anchor map of DESIGN §4.16: `#top`, `#how`, `#proof` through `ladder.vOf`; `#leaderboard`,
  *     `#faq`, `#open-app` through the element's rect, because past V 17 is measured flow.
  *   - The re-entry read: `sessionStorage[RETURN_KEY]` is read once and deleted on read.
@@ -28,6 +30,11 @@ export function rvhShouldUpdate(prev: Size | null, next: Size): boolean {
 export interface Rvh {
   /** The px value `--r-vh` currently holds. */
   px(): number;
+  /**
+   * Called after `--r-vh` is REWRITTEN to a different height (never on the first write), with the
+   * new and the previous px. Runs inside the resize event, before any debounced re-measure.
+   */
+  onChange(fn: (next: number, prev: number) => void): () => void;
   dispose(): void;
 }
 
@@ -35,22 +42,57 @@ export interface Rvh {
 export function installRvh(onChange?: (px: number) => void): Rvh {
   const root = document.documentElement;
   let held: Size | null = null;
+  const subs = new Set<(next: number, prev: number) => void>();
   const write = () => {
     const next = { w: window.innerWidth, h: window.innerHeight };
     if (!rvhShouldUpdate(held, next)) return;
+    const prev = held;
     held = next;
     root.style.setProperty(RVH_VAR, `${next.h}px`);
     onChange?.(next.h);
+    if (prev && prev.h !== next.h) for (const fn of [...subs]) fn(next.h, prev.h);
   };
   write();
   window.addEventListener('resize', write, { passive: true });
   return {
     px: () => held?.h ?? window.innerHeight,
+    onChange(fn) {
+      subs.add(fn);
+      return () => { subs.delete(fn); };
+    },
     dispose() {
       window.removeEventListener('resize', write);
+      subs.clear();
       root.style.removeProperty(RVH_VAR);
     },
   };
+}
+
+/**
+ * ERRATA 2026-12-04 04:40 (a): the scroll px that keeps the reader where they were when `--r-vh`
+ * goes from `prev` to `next`. Pure.
+ *
+ * On the ladder (`y ≤ totalV × prev`) the reader's place IS a V, so the same V is `y / prev × next`.
+ * Past it the page is measured flow (the plies, the footer), which does not scale with the
+ * viewport: the px already scrolled into the flow is kept, so the line at the viewport's bottom
+ * edge stays there. The two meet at V = totalV.
+ */
+export function keepVPx(y: number, prev: number, next: number, totalV: number): number {
+  if (!(prev > 0) || !(next > 0) || prev === next || !(y > 0)) return Math.max(0, y);
+  const end = totalV * prev;
+  return y <= end ? (y / prev) * next : totalV * next + (y - end);
+}
+
+/**
+ * ERRATA 2026-12-04 04:40 (b), the keyboard half: true while the loader holds the document — the
+ * spacer column's sections and the plies are `inert`, so Tab cannot walk focus into them and
+ * scroll the page under the loader. Held from the moment the visit has started (never in the
+ * server render or the first client render, where `started` is false and the document is whole)
+ * until the loader lets go on the cue that unlocks the scroll; never under `?shot` with no
+ * loader. Pure.
+ */
+export function loaderHoldsDoc(s: { started: boolean; skipLoader: boolean; released: boolean }): boolean {
+  return s.started && !s.skipLoader && !s.released;
 }
 
 // ---------------------------------------------------------------------------

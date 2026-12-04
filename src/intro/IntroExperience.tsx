@@ -17,7 +17,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react';
 import ScrollTrigger from 'gsap/ScrollTrigger';
 import { LEDGER_LEAN_PATH } from '@/design/tokens';
-import { storyFrom } from '@/stage/story';
 import { createLadder } from '@/stage/timeline/ladder';
 import type { ChapterId, IntroData, LeaderRow, Mode } from '@/stage/types';
 import { INTRO_SHOT } from '@/stage/types';
@@ -27,6 +26,7 @@ import { AerialCaption } from '@/intro/AerialCaption';
 import { BeatCard } from '@/intro/BeatCard';
 import { ComposerCard, COMPOSER_TIMING } from '@/intro/ComposerCard';
 import { CopyTicket } from '@/intro/CopyTicket';
+import { CutSlit } from '@/intro/CutSlit';
 import { Hero } from '@/intro/Hero';
 import { HudTape } from '@/intro/HudTape';
 import { IntroFooter } from '@/intro/IntroFooter';
@@ -40,17 +40,16 @@ import { NavCard, type NavJump } from '@/intro/NavCard';
 import { PaperWindow } from '@/intro/PaperWindow.tsx';
 import type { PaperWindowEngine } from '@/intro/paperWindow';
 import { Plies } from '@/intro/Plies';
-import { ScorerSlip, scorerCaption } from '@/intro/ScorerSlip';
+import { ScorerSlip } from '@/intro/ScorerSlip';
 import { SpikeCard } from '@/intro/SpikeCard';
 import { INITIAL_FEED, getIntroFeed, startIntroFeed, subscribeIntro } from '@/intro/useIntroData';
 import { Handoff, delegateHandoff } from '@/intro/Handoff';
 import { useLadder, type LadderControls, type LadderWiring } from '@/intro/useLadder';
-import { useFrame } from '@/intro/useDirector';
 import {
-  BEATS, FOOTER_COPY, HERO, HUD, LOADER, MANIFESTO_LINES, NAV_CHAPTERS, NAV_COPY, PLIES_COPY, SPIKE_COPY,
-  beatProps, beatValues,
+  BEATS, EXAMPLE_TAG, FEEDING, FOOTER_COPY, HERO, HUD, LOADER, MANIFESTO_LINES, NAV_CHAPTERS, NAV_COPY, PLIES_COPY, SPIKE_COPY,
+  beatProps, composerExampleLine, exampleData, exampleStory, exampleValues, scorerExampleCaption,
 } from '@/intro/fx/introCopy';
-import { CH_VAR, RVH_VAR, anchorPx, entryPx } from '@/intro/fx/scroll';
+import { CH_VAR, RVH_VAR, anchorPx, entryPx, loaderHoldsDoc } from '@/intro/fx/scroll';
 import { setCommitSink } from '@/intro/fx/commitSink';
 import { firstPoll, type IntroEntry } from '@/intro/fx/introBoot';
 import { DOC_CSS, DocSection, SkipLink } from '@/intro/fx/IntroDoc';
@@ -67,13 +66,6 @@ export interface IntroExperienceProps {
   proofExplorer?: ReactNode;
 }
 
-const STORY_DAY = (d: IntroData) => {
-  const t = Date.parse(d.at);
-  // An absent clock (INTRO_FALLBACK's epoch) takes the fixed shot clock: deterministic on the
-  // server render, and a story day is all it sets.
-  return Number.isFinite(t) && t > 0 ? t : Date.parse(INTRO_SHOT.at);
-};
-
 const featuredOf = () => getIntroFeed().data.featuredId ?? null;
 const featuredServer = () => INITIAL_FEED.data.featuredId ?? null;
 const top5KeyOf = () => JSON.stringify(getIntroFeed().data.top5 ?? []);
@@ -82,6 +74,11 @@ const top5Server = () => JSON.stringify(INITIAL_FEED.data.top5 ?? []);
 const ROOT_CSS = `
 html.lenis, html.lenis body { height: auto; }
 html.lenis.lenis-smooth { scroll-behavior: auto !important; }
+/* ERRATA 2026-12-04 04:40 (b): while the loader is up Lenis is stopped, which swallows the wheel
+   and touch but not the keyboard (Space, PageDown, the arrows scroll the document natively, under
+   the loader). clip, not hidden: it makes no scroll container, so position: fixed and sticky
+   are untouched, and script can still scroll (the entry jump, the shutter blink). */
+html.lenis.lenis-stopped { overflow: clip; }
 .r-intro-stage { position: fixed; inset: 0; z-index: 0; pointer-events: none; }
 .r-intro-stage > canvas { pointer-events: auto; }
 .r-intro-ladder { position: relative; pointer-events: none; }
@@ -95,12 +92,9 @@ html[data-r-cut] .r-intro .r-hud { opacity: 1; }
 /* §4.15: the hand-off's close swallows the paper's cards into the slot with the window: each
    full-viewport card layer is clipped to the window's four edges as they converge. */
 html[data-r-ho] .r-intro :is(.r-bc, .r-spike, .r-mf) { clip-path: inset(var(--r-win-t) var(--r-win-r) var(--r-win-b) var(--r-win-l)); }
-html[data-r-ho] .r-intro .r-hold { opacity: 0 !important; transition: opacity .3s linear; }
-/* Composition stacking. The cards print on the PAPER margin, so they sit over the window (10)
-   and under the hero (12); their harnesses ran over stand-in panels below z 6. intro.css's
-   stack lists no card layer: REQUESTS [domB][domC] adopt --r-z-card: 11. */
-.r-intro { --r-z-card: 11; }
-.r-intro .r-bc { z-index: 11; }
+/* The hero's three roots and the aerial caption go with it (they hide themselves outside their
+   chapters; this is the hand-off pressed while one is live). */
+html[data-r-ho] .r-intro :is(.r-hero, .r-hero-over, .r-hero-strap, .r-ac-dock) { opacity: 0 !important; transition: opacity .3s linear; }
 `;
 
 export function IntroExperience({ start, proofExplorer }: IntroExperienceProps) {
@@ -125,6 +119,9 @@ export function IntroExperience({ start, proofExplorer }: IntroExperienceProps) 
   const navIn = navCue || skipLoader;
   const [handoffFrom, setHandoffFrom] = useState<HTMLElement | null>(null);
   const [storySrc, setStorySrc] = useState<IntroData>(INITIAL_FEED.data);
+  // ERRATA 2026-12-04 04:40 (b), the keyboard half: the loader lets go of the document on the cue
+  // that unlocks the scroll (`unlock`, or `done` for the short loader). See `docHeld` below.
+  const [released, setReleased] = useState(false);
 
   const stageHost = useRef<HTMLDivElement | null>(null);
   // Elements the ladder is wired over, held as state (callback refs) so the wiring is derived
@@ -152,9 +149,13 @@ export function IntroExperience({ start, proofExplorer }: IntroExperienceProps) 
         if (cancelled) return;
         stageMod.current = mod;
         setCommitSink(mod.noteCommit);
-        const story = storyFrom(data.solMark, STORY_DAY(data));
+        // ERRATA 2026-12-04 04:30: the story the world prints is the EXAMPLE call — its own entry,
+        // its own day, so the tape's TARGET 153.69 / ENTRY 142.31 / RESULT +8.00 % (ERRATA 01:11)
+        // are the numbers the cards quote. Only the slot, the featured call, the top five and the
+        // ridge are today's.
         const b = await mod.bootStage({
-          host, registry, story, data, mode, shot, dolly: !skipLoader && !short, isCancelled: () => cancelled,
+          host, registry, story: exampleStory(), data: exampleData(data), mode, shot,
+          dolly: !skipLoader && !short, isCancelled: () => cancelled,
         });
         if (b && !cancelled) setBooted(b);
       } catch (e) {
@@ -228,11 +229,15 @@ export function IntroExperience({ start, proofExplorer }: IntroExperienceProps) 
   const onCue = useCallback((cue: LoaderCue) => {
     if (cue === 'title') setHeroPlay(true);
     if (cue === 'nav') setNavIn(true);
-    if (cue === 'unlock') withControls((c) => c.unlock());
+    if (cue === 'unlock') {
+      withControls((c) => c.unlock());
+      setReleased(true);
+    }
     if (cue === 'done' && short) {
       setHeroPlay(true);
       setNavIn(true);
       jumpToEntry();
+      setReleased(true);
     }
   }, [short, withControls, jumpToEntry]);
 
@@ -295,10 +300,11 @@ export function IntroExperience({ start, proofExplorer }: IntroExperienceProps) 
   }, [booted, engine, withControls, openFromNav]);
 
   // ---- data the cards print --------------------------------------------------------------------
-  const values = useMemo(() => {
-    const story = storyFrom(storySrc.solMark, STORY_DAY(storySrc));
-    return { story, v: beatValues(story, storySrc.slot, storySrc.solMark) };
-  }, [storySrc]);
+  // The EXAMPLE call's own numbers (ERRATA 2026-12-04 04:30), never a figure computed against the
+  // live mark; the one live read a card prints is the slot the stage booted on.
+  const slot = storySrc.slot;
+  const v = useMemo(() => exampleValues(slot), [slot]);
+  const composerExample = useMemo(() => ({ tag: EXAMPLE_TAG, line: composerExampleLine(v) }), [v]);
   const top5 = useMemo(() => JSON.parse(top5Key) as LeaderRow[], [top5Key]);
 
   // ---- the document layer (§9.4) ---------------------------------------------------------------
@@ -317,8 +323,17 @@ export function IntroExperience({ start, proofExplorer }: IntroExperienceProps) 
     });
   }, [start, ladder, withControls]);
 
+  // ---- the document under the loader (ERRATA 2026-12-04 04:40 (b)) ------------------------------
+  // While the loader is up Lenis is stopped and `overflow: clip` holds the scroll keys, but Tab is
+  // not a scroll key: focus walked into the sections of the spacer column and the plies, and the
+  // browser scrolled each one into view under the loader (9 090 px after six Tabs, measured). So
+  // the two document layers are `inert` for exactly as long as the loader holds the page; the skip
+  // link, the loader's own skip and the nav card stay in the tab order. The server render and the
+  // first client render carry no `inert` (`start` is null), so a reader with no script keeps the
+  // whole document.
+  const docHeld = loaderHoldsDoc({ started: start !== null && registry !== null, skipLoader, released });
+
   const { B1, B2, B3, B4, B5 } = BEATS;
-  const v = values.v;
 
   return (
     <div className="r-intro" data-r-intro="">
@@ -342,30 +357,31 @@ export function IntroExperience({ start, proofExplorer }: IntroExperienceProps) 
       <PaperWindow initial="closed" onReady={setEngine} />
       <HudTape side="L" copy={HUD} />
       <HudTape side="R" copy={HUD} />
-      <ChapterHold live={HERO_LIVE}><Hero copy={HERO} play={heroPlay} /></ChapterHold>
+      <Hero copy={HERO} play={heroPlay} />
+      <CutSlit label={FEEDING} />
       <NavCard copy={NAV_COPY} chapters={NAV_CHAPTERS} onJump={onJump} onOpenApp={openFromNav} entered={navIn} />
 
       {/* The scrubbed cards. Their copy is read from the sections in the spacer column below. */}
       <div ref={visRef} data-r-vis="" aria-hidden="true">
         <BeatCard {...beatProps(B1, 'R', '1a', '1b', v, featuredId)}>
-          <ComposerCard text={fill(COMPOSER.field, { tp: v.tp, sl: v.sl })} {...COMPOSER_TIMING} anchor="pad" />
+          <ComposerCard text={fill(COMPOSER.field, { tp: v.tp, sl: v.sl })} {...COMPOSER_TIMING} anchor="pad" example={composerExample} />
         </BeatCard>
         <BeatCard {...beatProps(B2, 'L', '2a', '2b', v, featuredId)} />
         <BeatCard {...beatProps(B3, 'R', '3a', '3b', v, featuredId)} />
         <BeatCard {...beatProps(B4, 'L', '4c', '4b', v, featuredId)}>
-          <ScorerSlip t31={v.t31} h31={v.h31} tp={v.tp} printP={0.79} stampP={0.86} caption={scorerCaption(v.mark)} />
+          <ScorerSlip t31={v.t31} h31={v.h31} tp={v.tp} printP={0.79} stampP={0.86} caption={scorerExampleCaption(v)} />
         </BeatCard>
         <BeatCard {...beatProps(B5, 'L', '5c', '5b', v, featuredId)}>
-          <CopyTicket presets={[10, 25, 50, 100]} lev={3} tp={v.tp} sl={v.sl} typeP={[0.05, 0.45]} copyP={0.5} tearP={0.9} />
+          <CopyTicket presets={[10, 25, 50, 100]} lev={3} tp={v.tp} sl={v.sl} typeP={[0.05, 0.45]} copyP={0.5} tearP={0.9} example={EXAMPLE_TAG} />
         </BeatCard>
-        <ChapterHold live={AERIAL_LIVE}><AerialCaption /></ChapterHold>
+        <AerialCaption />
         <SpikeCard featuredId={featuredId} leanPath={LEDGER_LEAN_PATH} copy={SPIKE_COPY} />
       </div>
       <ManifestoTape lines={MANIFESTO_LINES} />
 
       {/* §9.4: the spacer column carries the story as a document, each beat's section in its
           hold chapter, in reading order. */}
-      <div ref={setLadderEl} className="r-intro-ladder" data-r-ladder="">
+      <div ref={setLadderEl} className="r-intro-ladder" data-r-ladder="" inert={docHeld}>
         {ladder.chapters.map((c) => (
           <div key={c.id} className="r-ch" data-ch={c.id} style={{ [CH_VAR]: +(c.v1 - c.v0).toFixed(4) } as CSSProperties}>
             <DocSection chapter={c.id} values={v} featuredId={featuredId} onFocusChapter={onFocusChapter} />
@@ -375,7 +391,7 @@ export function IntroExperience({ start, proofExplorer }: IntroExperienceProps) 
         <div className="r-ch" data-ch="tail" style={{ [CH_VAR]: 1 } as CSSProperties} />
       </div>
 
-      <div ref={setFlowEl} className="r-intro-flow" data-r-flow="">
+      <div ref={setFlowEl} className="r-intro-flow" data-r-flow="" inert={docHeld}>
         <Plies leaderboard={top5} copy={PLIES_COPY} proofExplorer={proofExplorer} />
         <IntroFooter copy={FOOTER_COPY} onOpenApp={openFromFooter} href="/app" />
       </div>
@@ -390,35 +406,3 @@ export function IntroExperience({ start, proofExplorer }: IntroExperienceProps) 
     </div>
   );
 }
-
-/**
- * Holds a child hidden outside the chapters it belongs to, on the published frame, with no React
- * state. Opacity, not `visibility`: the caption's print track sets `visibility: visible` on its
- * own card, which beats an inherited `hidden`. The wrapper is an empty static block (every child
- * is `position: fixed`), and opacity makes no containing block for fixed children; at 1 it is
- * cleared, so the children's z-order (hero 12 over the window 10) is untouched while live.
- *
- *   - The hero's print is torn off by V 0.44 and rides the top paper; past chapter H a tall top
- *     paper (the `slot` cuts at 4c / 5c / 7c) brought the torn title back into frame.
- *   - The aerial caption's 7c tear ends at rot 4°, y −118 % of its own height, still inside the
- *     hole, so it stood over the spike when the hole reopened at 7b.
- *
- * REQUESTS [domA] [domB]: each component hides itself outside its chapters.
- */
-function ChapterHold({ live, children }: { live: readonly ChapterId[]; children: ReactNode }) {
-  const ref = useRef<HTMLDivElement | null>(null);
-  useFrame((s) => {
-    const el = ref.current;
-    if (!el) return;
-    const hide = !live.includes(s.chapter);
-    if ((el.dataset.held === '1') !== hide) {
-      el.dataset.held = hide ? '1' : '0';
-      el.style.opacity = hide ? '0' : '';
-      el.style.pointerEvents = hide ? 'none' : '';
-    }
-  });
-  return <div ref={ref} className="r-hold" data-held="0">{children}</div>;
-}
-
-const HERO_LIVE: readonly ChapterId[] = ['H'];
-const AERIAL_LIVE: readonly ChapterId[] = ['6', '6h', '7c'];

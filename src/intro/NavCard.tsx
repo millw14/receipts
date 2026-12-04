@@ -23,7 +23,8 @@
  * Every jump is the caller's: `onJump` receives a chapter's target V or an anchor, and `road`'s
  * IntroRoot runs the shutter blink (§4.16). The card never scrolls anything itself.
  *
- * MOBILE (§9.1). A 48 px strip: the mark, the 40 px CTA pill (excluded from the strip's --r-k)
+ * MOBILE (§9.1). A 48 px strip: the mark, the 44 px CTA pill (excluded from the strip's --r-k;
+ * 44 px is the touch-target floor, ERRATA 2026-12-03 19:14 and 2026-12-04 03:57 (1))
  * and a Menu button. The menu is a fed-down panel, `role="dialog"` `aria-modal`: the five chapter
  * rows first, then PROOFS · LEADERBOARD · FAQ, eight 48 px rows on one grid. It traps focus,
  * closes on Escape, on a scrim tap and on any jump, and returns focus to the Menu button.

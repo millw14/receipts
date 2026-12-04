@@ -96,6 +96,18 @@ export function raises(T: number): { gate: number; board: number; cleared: boole
   return { gate: g < 1e-4 ? 0 : g, board: b < 1e-4 ? 0 : b, cleared: T >= 27.0 };
 }
 
+/**
+ * ERRATA 2026-12-04 04:35: the flat gate and board are NOT DRAWN until 0.3 s of T before their
+ * raise starts (the gate rises from T 13.6, the board from T 21.0). Lying flat at K0 they read as
+ * debris on the road; before these T the foreground is the tape alone. Visibility only — the
+ * die-cut raise itself (`raises`) is unchanged.
+ */
+export const GATE_DRAW_T = 13.3;
+export const BOARD_DRAW_T = 20.7;
+export function drawnFlat(T: number): { gate: boolean; board: boolean } {
+  return { gate: T >= GATE_DRAW_T, board: T >= BOARD_DRAW_T };
+}
+
 /** The imprint's ramp (DESIGN §1.4, RULED 12-03: contact IS 18.9). */
 export const IMPRINT_T = [18.9, 19.4] as const;
 
@@ -371,8 +383,10 @@ export function createRoadWorld(opts: RoadWorldOpts = {}): RoadWorld {
 
   function applyVisibility(T: number): void {
     const r = raises(T);
-    gate.root.visible = !(r.cleared && r.gate <= 0);
-    board.root.visible = !(r.cleared && r.board <= 0);
+    // ERRATA 04:35: not drawn while still lying flat ahead of the raise (see `drawnFlat`).
+    const flat = drawnFlat(T);
+    gate.root.visible = flat.gate && !(r.cleared && r.gate <= 0);
+    board.root.visible = flat.board && !(r.cleared && r.board <= 0);
     plumb.root.visible = r.board > 0;
     stamp.root.visible = r.gate > 0;
     phone.visible = T >= PHONE_IN_HAND_T;
