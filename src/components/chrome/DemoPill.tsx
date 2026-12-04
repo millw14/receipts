@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { Glyph } from "@/design/glyphs/Glyph";
 import { PaperButton } from "@/design/PaperButton";
 import { demoOn, exitDemo } from "@/lib/client/demo";
 import { bottomBars, glides, liftOver, onBottomBarsChange } from "./bottomBars";
@@ -244,10 +245,14 @@ export function DemoPill() {
  * moves) until the whole note docks, when it unrolls down from the strip's
  * top edge.
  *
- * The slip under it holds the line and `Exit demo`. It shows while the
- * pointer is on the tab, while focus is inside it (Tab reaches the tab, then
- * Exit demo), and after a tap, until a tap elsewhere or Escape. It is a
- * disclosure: the tab is a button with `aria-expanded`.
+ * The tab CARRIES Exit demo (ERRATA 2026-12-04 14:55). On a desktop strip
+ * (≥ 1240 px) a second, shorter fold hangs beside the violet ribbon, `✕ EXIT`
+ * in violet on paper: one click, always in sight. The ribbon itself is a
+ * disclosure (a button with `aria-expanded`, a caret under DATA that turns
+ * when it opens): the slip under it holds the line and, on a phone strip,
+ * where there is no room for the fold, `Exit demo`. The slip shows while the
+ * pointer is on the ribbon (hover devices), while keyboard focus is on the
+ * ribbon or in the slip, and after a tap, until a tap elsewhere or Escape.
  */
 export function DemoTab() {
   const on = useDemoOn();
@@ -293,6 +298,14 @@ export function DemoTab() {
         >
           <span className="r-demo-tab-word">Demo</span>
           <span className="r-demo-tab-word">Data</span>
+          <span className="r-demo-tab-caret" aria-hidden="true" />
+        </button>
+      </span>
+      <span className="r-demo-tab-clip" data-fold="exit">
+        <button type="button" className="r-demo-tab-exit" aria-label="Exit demo" onClick={exitDemo}>
+          <span className="r-demo-tab-exit-in" aria-hidden="true" />
+          <Glyph name="close" size={11} className="r-demo-tab-x" />
+          <span className="r-demo-tab-word">Exit</span>
         </button>
       </span>
       <div id="r-demo-slip" className="r-demo-slip" role="group" aria-label="Demo mode">

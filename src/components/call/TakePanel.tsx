@@ -116,10 +116,14 @@ function Line({ k, v, sub, mark }: { k: string; v: ReactNode; sub?: ReactNode; m
   );
 }
 
-/** The leverage ruler's labelled ticks, derived from the market's max leverage. */
+/**
+ * The leverage ruler's labelled ticks, derived from the market's max leverage:
+ * five or six labels whatever the range (BTC's 40× labels every 10, the FX
+ * markets' 100× every 25).
+ */
 function majorTicks(maxLev: number): number[] {
   if (maxLev <= 1) return [1];
-  const step = maxLev <= 6 ? 1 : maxLev <= 12 ? 2 : maxLev <= 30 ? 5 : 10;
+  const step = maxLev <= 6 ? 1 : maxLev <= 12 ? 2 : maxLev <= 30 ? 5 : maxLev <= 60 ? 10 : 25;
   const out = [1];
   for (let v = step; v < maxLev; v += step) {
     if (v > 1 && maxLev - v >= step * 0.5) out.push(v);
@@ -142,7 +146,10 @@ export function TakePanel({
   const toast = useToast();
   const signAndSend = useSignAndSend();
   const toCaller = useNavClick(`/u/${call.caller}`);
-  const maxLev = Math.max(1, Math.min(market?.maxLeverage ?? 10, 25));
+  // The ruler runs to the market's own max (DESIGN §8: "range up to market.maxLeverage"): a
+  // hidden 25× cap printed "25× MAX" on BTC, whose Phoenix max is 40×. The server still checks
+  // the size tier (a large copy can allow less), and its reason shows as the quote's notice.
+  const maxLev = Math.max(1, Math.floor(market?.maxLeverage ?? 10));
   const [margin, setMargin] = useState("25");
   const [lev, setLev] = useState(Math.min(3, maxLev));
   const [quote, setQuote] = useState<TakeQuote | null>(null);

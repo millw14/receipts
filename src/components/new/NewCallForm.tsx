@@ -428,6 +428,13 @@ export function NewCallForm() {
                       aria-describedby={error ? `f-${key}-msg` : undefined}
                       onChange={(e) => set(e.target.value.replace(/[^0-9.,]/g, ""))}
                     />
+                    {/* The reason sits right under its well, above the % chips, so it reads
+                        as the field's and not the chips' (it printed 78 px down at 1440). */}
+                    {error && (
+                      <Msg id={`f-${key}-msg`}>
+                        <NumText text={error} size={12.5} />
+                      </Msg>
+                    )}
                     <div className={s.steps}>
                       {steps.map((st) => (
                         <button key={st} type="button" className="chip" onClick={() => setFromPct(key, st)}>
@@ -443,11 +450,6 @@ export function NewCallForm() {
                         </button>
                       )}
                     </div>
-                    {error && (
-                      <Msg id={`f-${key}-msg`}>
-                        <NumText text={error} size={12.5} />
-                      </Msg>
-                    )}
                   </div>
                 );
               })}

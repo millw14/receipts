@@ -132,6 +132,9 @@
   text-transform: uppercase;
   color: var(--rc-ink-2);
 }
+.rc-nowrap {
+  white-space: nowrap;
+}
 .rc-sub + .rc-sub {
   color: var(--rc-ink-3);
 }

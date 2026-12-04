@@ -234,7 +234,12 @@ export function Receipt({
         <div className="rc-brand-wrap">
           <span className="rc-doto-brand">RECEIPTS</span>
         </div>
-        <div className="rc-sub">Trade call · stamped on Solana</div>
+        {/* Two unbreakable halves: where the slip is narrow (the /c column at
+            1024, a 360 phone) the line breaks after the dot, never before a
+            one-word "SOLANA". */}
+        <div className="rc-sub">
+          <span className="rc-nowrap">Trade call ·</span> <span className="rc-nowrap">stamped on Solana</span>
+        </div>
         <div className="rc-sub">Priced by Phoenix perps</div>
       </header>
       <div className="rc-rule rc-rule--dbl" aria-hidden="true" />

@@ -235,13 +235,21 @@ describe("POLISH: the demo note jumps up, glides down, and folds", () => {
 
   it("docked, the note is the header's tab: its slip opens on hover, focus and tap, and never uses display", () => {
     const css = code("src/components/chrome/chrome.css");
-    const open = css.match(
-      /\.r-demo-tab\[data-docked="1"\]:is\(:hover, :focus-within, \[data-open="1"\]\) \.r-demo-slip\s*\{([^}]*)\}/,
+    // Tap (`data-open`) and keyboard focus (on the ribbon, or in the slip) in one rule; hover in a
+    // second, behind `(hover: hover)`, so a tap's sticky hover cannot hold the slip open (app6
+    // polish 1). Both show it by opacity and visibility, never `display`.
+    const tapFocus = css.match(
+      /\.r-demo-tab\[data-docked="1"\]:is\(\s*\[data-open="1"\],\s*:has\(\.r-demo-tab-btn:focus-visible\),\s*:has\(\.r-demo-slip:focus-within\)\s*\)\s*\.r-demo-slip\s*\{([^}]*)\}/,
     );
-    expect(open).not.toBeNull();
-    expect(open![1]).toMatch(/opacity:\s*1/);
-    expect(open![1]).toMatch(/visibility:\s*visible/);
-    expect(open![1]).not.toMatch(/display\s*:/);
+    const hover = css.match(
+      /@media \(hover: hover\) \{\s*\.r-demo-tab\[data-docked="1"\]:is\(:has\(\.r-demo-tab-btn:hover\), :has\(\.r-demo-slip:hover\)\) \.r-demo-slip\s*\{([^}]*)\}/,
+    );
+    for (const open of [tapFocus, hover]) {
+      expect(open).not.toBeNull();
+      expect(open![1]).toMatch(/opacity:\s*1/);
+      expect(open![1]).toMatch(/visibility:\s*visible/);
+      expect(open![1]).not.toMatch(/display\s*:/);
+    }
     const docked = css.match(/\.r-demo\[data-docked="1"\]\s*\{([^}]*)\}/);
     expect(docked).not.toBeNull();
     expect(docked![1]).toMatch(/visibility:\s*hidden/);

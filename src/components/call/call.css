@@ -903,6 +903,19 @@
   letter-spacing: 0.06em;
   text-transform: uppercase;
 }
+/* A phone: the row under the receipt is three across, set to the slip's own
+   edges (the 12 px inset is the receipt's paper), first link flush left,
+   last flush right. At 12 px and +.06em the three need 358 px and broke into
+   two centred rows at 390 and 360; at 11 px and +.02em they need 274 px, so
+   the 304 px slip at 360 leaves 15 px between links, twice a word space. */
+@media (max-width: 639.98px) {
+  .rc-share:not(.rc-ledeShare) {
+    justify-content: space-between;
+    column-gap: 10px;
+    font-size: 11px;
+    letter-spacing: 0.02em;
+  }
+}
 .rc-cellStamp {
   --r-stamp-rot: -4deg !important;
   margin: 2px 0 0 2px;

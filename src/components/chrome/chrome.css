@@ -855,7 +855,7 @@ a.r-menu-row[aria-current="page"]::after {
    A violet ribbon, reverse-printed in `--r-paper-hi` Stencil, hanging from
    the strip's TOP edge beside the HUD, swallowtail-notched at its foot like a
    bookmark. It is a status, so it stands with SLOT and SOL. It lives INSIDE
-   the strip's box (42 px of a 48 or 64 px strip), so whatever it overlaps is
+   the strip's box (46 px of a 48 or 64 px strip; the exit fold 38), so whatever it overlaps is
    already under the header: it covers no page content at any scroll.
 
    Before the dock it holds its place invisibly (`data-docked="0"`, inert):
@@ -863,14 +863,25 @@ a.r-menu-row[aria-current="page"]::after {
    auto`), so nothing moves when it appears. Docking unrolls it down out of
    the top edge, 0.4 s on `ink`, a beat after the corner note starts to sink.
 
-   The slip under it carries the rest of the note: the line and `Exit demo`.
-   It drops on hover, on keyboard focus (Tab lands on the tab, then on Exit)
-   and on a tap; a tap elsewhere or Escape folds it. On a desktop it hangs
-   from the tab's right edge; on a phone it spans the strip like the menu
-   does, 12 px in from each side. */
+   It CARRIES Exit demo. On the desktop strip a second, shorter fold hangs
+   4 px to the ribbon's right: `✕ EXIT`, violet ink on paper inside a 1.5 px
+   violet edge, the ghost to the ribbon's solid (status, then the way out).
+   The phone strip has no room for it (the ribbon clears the wordmark by 6 px
+   at 360), so there Exit lives in the slip, and the ribbon says it opens: a
+   caret under DATA, turned up while the slip is down.
+
+   The slip under the ribbon carries the rest of the note: the line, and on a
+   phone `Exit demo`. It drops on hover (hover devices only: a tap's sticky
+   hover would hold it open), on keyboard focus (Tab lands on the ribbon, then
+   in the slip) and on a tap; a tap elsewhere or Escape folds it. On a
+   desktop it hangs from the tab's right edge; on a phone it spans the strip
+   like the menu does, 12 px in from each side. */
 .r-demo-tab {
   position: relative;
   z-index: 1;
+  display: flex;
+  align-items: flex-start;
+  gap: 4px;
   flex: none;
   align-self: stretch;
   margin-left: auto;
@@ -887,9 +898,12 @@ a.r-menu-row[aria-current="page"]::after {
 }
 .r-demo-tab-btn {
   position: relative;
-  display: block;
+  /* a column from the top: a button centres its content by default */
+  display: flex;
+  flex-direction: column;
+  align-items: center;
   width: 44px;
-  height: 42px;
+  height: 46px;
   padding: 0;
   border: 0;
   background: none;
@@ -897,13 +911,14 @@ a.r-menu-row[aria-current="page"]::after {
   translate: 0 -101%;
   transition: translate 0.4s var(--r-ease-ink) 0.12s;
 }
-/* A 44 × 48 target: the ribbon, and the strip under its foot. */
+/* A 44 × 48 target: the ribbon, and the strip under its foot (the compact
+   strip is 48 px, so the target never reaches past the header). */
 .r-demo-tab-btn::after {
   content: "";
   position: absolute;
-  inset: 0 0 -6px;
+  inset: 0 0 -2px;
 }
-.r-demo-tab[data-docked="1"] .r-demo-tab-btn {
+.r-demo-tab[data-docked="1"] :is(.r-demo-tab-btn, .r-demo-tab-exit) {
   translate: 0 0;
 }
 .r-demo-tab-btn > span {
@@ -928,12 +943,44 @@ a.r-menu-row[aria-current="page"]::after {
   text-transform: uppercase;
   color: var(--r-paper-hi);
 }
-.r-demo-tab-word:first-of-type {
+.r-demo-tab-btn .r-demo-tab-word:first-of-type {
   margin-top: 6px;
 }
-.r-demo-tab-btn:hover::before,
-.r-demo-tab[data-open="1"] .r-demo-tab-btn::before {
+/* The caret: a small chevron in the ribbon's reverse ink, under DATA and
+   4 px clear of the swallowtail's apex. It turns up while the slip is down. */
+.r-demo-tab-btn > .r-demo-tab-caret {
+  position: relative;
+  flex: none;
+  width: 4px;
+  height: 4px;
+  margin-top: 2px;
+  border-right: 1.5px solid var(--r-paper-hi);
+  border-bottom: 1.5px solid var(--r-paper-hi);
+  rotate: 45deg;
+  transition: rotate 0.2s var(--r-ease-ink), translate 0.2s var(--r-ease-ink);
+}
+.r-demo-tab[data-docked="1"]:is(
+    [data-open="1"],
+    :has(.r-demo-tab-btn:focus-visible),
+    :has(.r-demo-slip:focus-within)
+  )
+  .r-demo-tab-caret {
+  rotate: 225deg;
+  translate: 0 1.5px;
+}
+@media (hover: hover) {
+  .r-demo-tab[data-docked="1"]:is(:has(.r-demo-tab-btn:hover), :has(.r-demo-slip:hover)) .r-demo-tab-caret {
+    rotate: 225deg;
+    translate: 0 1.5px;
+  }
+}
+.r-demo-tab-btn[aria-expanded="true"]::before {
   background: var(--r-violet-deep);
+}
+@media (hover: hover) {
+  .r-demo-tab-btn:hover::before {
+    background: var(--r-violet-deep);
+  }
 }
 /* Focus: a paper-hi ring INSIDE the ribbon — an outside ring would be cut by
    the strip's top edge, which the ribbon hangs from. */
@@ -943,6 +990,103 @@ a.r-menu-row[aria-current="page"]::after {
 .r-demo-tab-btn:focus-visible::before {
   background: var(--r-violet-deep);
   box-shadow: inset 0 0 0 2px var(--r-paper-hi);
+}
+
+/* The exit fold (desktop strip only): 40 × 38, eight short of the ribbon so
+   the status leads. The edge is the violet layer (`::before`) showing round a
+   paper layer (`.r-demo-tab-exit-in`) cut 1.5 px smaller to the same
+   swallowtail; it hangs from the strip's top edge, so it has no top rule. */
+.r-demo-tab-clip[data-fold="exit"] {
+  display: none;
+}
+.r-demo-tab-exit {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  align-content: start;
+  width: 40px;
+  height: 38px;
+  padding: 5px 0 0;
+  border: 0;
+  background: none;
+  color: var(--r-violet);
+  cursor: pointer;
+  translate: 0 -101%;
+  transition: translate 0.4s var(--r-ease-ink) 0.2s;
+}
+.r-demo-tab-exit::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--r-violet);
+  clip-path: polygon(0 0, 100% 0, 100% 100%, 50% calc(100% - 5px), 0 100%);
+}
+.r-demo-tab-exit-in {
+  position: absolute;
+  inset: 0 1.5px 1.5px;
+  background: var(--r-paper-hi);
+  clip-path: polygon(0 0, 100% 0, 100% 100%, 50% calc(100% - 5px), 0 100%);
+  transition: background-color 0.25s var(--r-ease-pen);
+}
+/* A 44 × 44 target over the 40 × 38 fold, inside the strip. */
+.r-demo-tab-exit::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: -2px;
+  width: 44px;
+  height: 44px;
+}
+.r-demo-tab-exit > .r-demo-tab-x,
+.r-demo-tab-exit > .r-demo-tab-word {
+  position: relative;
+  display: block;
+}
+/* The word in the label face, as on every Exit demo button: the ribbon's
+   stencil is the status's voice, not the action's. */
+.r-demo-tab-exit > .r-demo-tab-word {
+  margin-top: 3px;
+  margin-right: -0.08em;
+  font-family: var(--r-ff-mono), ui-monospace, monospace;
+  font-variation-settings: "wdth" 100;
+  font-weight: 600;
+  font-size: 10px;
+  line-height: 12px;
+  letter-spacing: 0.08em;
+  color: var(--r-violet);
+}
+@media (hover: hover) {
+  .r-demo-tab-exit:hover .r-demo-tab-exit-in {
+    background: var(--r-hi);
+  }
+}
+.r-demo-tab-exit:active {
+  translate: 0 1px;
+}
+.r-demo-tab-exit:focus-visible {
+  outline: none;
+}
+.r-demo-tab-exit:focus-visible .r-demo-tab-exit-in {
+  background: var(--r-hi);
+  box-shadow: inset 0 0 0 1.5px var(--r-violet);
+}
+@media (min-width: 1240px) {
+  .r-demo-tab-clip[data-fold="exit"] {
+    display: block;
+  }
+}
+/* The fold costs the strip 44 px. Past 1290 px the strip's free space holds
+   it; between 1240 and 1290 the strip has to make room, so in demo mode its
+   gaps close from 28 to 20 px and the links' from 22 to 16 (50 px). Only the
+   right-hand group (HUD, CTA) is pinned to the hand-off's frame, and the
+   hand-off never runs in demo mode. */
+@media (min-width: 1240px) and (max-width: 1289.98px) {
+  .r-nav-in:has(> .r-demo-tab) {
+    gap: 20px;
+  }
+  .r-nav-in:has(> .r-demo-tab) .r-nav-links {
+    gap: 16px;
+  }
 }
 
 .r-demo-slip {
@@ -980,7 +1124,16 @@ a.r-menu-row[aria-current="page"]::after {
   bottom: 100%;
   height: 18px;
 }
-.r-demo-tab[data-docked="1"]:is(:hover, :focus-within, [data-open="1"]) .r-demo-slip {
+/* Down while: tapped open; keyboard focus is on the ribbon or in the slip; or
+   (hover devices) the pointer is on the ribbon or the slip. Not on the exit
+   fold, and not on a click's focus: a mouse click focuses the button without
+   `:focus-visible`, so a second click folds it. */
+.r-demo-tab[data-docked="1"]:is(
+    [data-open="1"],
+    :has(.r-demo-tab-btn:focus-visible),
+    :has(.r-demo-slip:focus-within)
+  )
+  .r-demo-slip {
   opacity: 1;
   visibility: visible;
   translate: 0 0;
@@ -988,6 +1141,17 @@ a.r-menu-row[aria-current="page"]::after {
     opacity 0.16s var(--r-ease-ink),
     translate 0.22s var(--r-ease-ink),
     visibility 0s;
+}
+@media (hover: hover) {
+  .r-demo-tab[data-docked="1"]:is(:has(.r-demo-tab-btn:hover), :has(.r-demo-slip:hover)) .r-demo-slip {
+    opacity: 1;
+    visibility: visible;
+    translate: 0 0;
+    transition:
+      opacity 0.16s var(--r-ease-ink),
+      translate 0.22s var(--r-ease-ink),
+      visibility 0s;
+  }
 }
 .r-demo-slip-line {
   max-width: 31ch;
@@ -1009,9 +1173,33 @@ a.r-menu-row[aria-current="page"]::after {
 .r-demo-slip .btn-label {
   padding: 0 10px 0 7px;
 }
+/* PaperButton's print-on-hover tape feeds out of an icon square these Exit
+   buttons do not have (the cross is set into the label), and it hung past
+   the slip's and the note's bottom edge over the page. */
+.r-demo .btn-tape,
+.r-demo-slip .btn-tape {
+  display: none;
+}
 @media (pointer: coarse) {
   .r-demo-slip .btn {
     --r-btn-h: 44px;
+  }
+}
+/* The desktop strip: Exit is on the fold, so the slip carries the line alone,
+   and the line sets its width: two lines that each fill it ("Seeded rows,
+   overprinted" is 24 glyphs of a monospace). After the slip's own rules, which
+   it overrides. */
+@media (min-width: 1240px) {
+  .r-demo-slip {
+    grid-template-columns: minmax(0, 1fr);
+    padding-right: 14px;
+  }
+  .r-demo-slip .btn {
+    display: none;
+  }
+  .r-demo-slip-line {
+    max-width: 24.5ch;
+    text-wrap: wrap;
   }
 }
 /* A phone: the slip spans the strip (its containing block is the sticky
@@ -1069,10 +1257,14 @@ a.r-menu-row[aria-current="page"]::after {
   }
   .r-demo,
   .r-demo[data-glide="1"],
-  .r-demo[data-docked="1"],
-  .r-demo-tab-btn,
-  .r-demo-slip,
-  .r-demo-tab[data-docked="1"]:is(:hover, :focus-within, [data-open="1"]) .r-demo-slip {
+  .r-demo[data-docked="1"] {
     transition: none;
+  }
+  /* `!important`: the open states below outrank a plain selector here. */
+  .r-demo-tab-btn,
+  .r-demo-tab-exit,
+  .r-demo-tab-caret,
+  .r-demo-slip {
+    transition: none !important;
   }
 }

@@ -206,3 +206,68 @@ describe("item 7: app copy uses curly apostrophes", () => {
     expect(offenders).toEqual([]);
   });
 });
+
+describe("polish round 1: the docked tab carries Exit demo", () => {
+  it("a desktop fold beside the ribbon exits in one click, and the ribbon shows it opens", () => {
+    const src = read("src/components/chrome/DemoPill.tsx");
+    const tab = src.slice(src.indexOf("export function DemoTab"));
+    expect(tab).toMatch(/data-fold="exit"[\s\S]*?<button type="button" className="r-demo-tab-exit" aria-label="Exit demo" onClick=\{exitDemo\}>/);
+    expect(tab).toMatch(/className="r-demo-tab-caret" aria-hidden="true"/);
+    const css = code("src/components/chrome/chrome.css");
+    expect(rule(css, '.r-demo-tab-clip[data-fold="exit"]')).toMatch(/display: none/);
+    const desk = [...css.matchAll(/@media \(min-width: 1240px\) \{([\s\S]*?)\n\}/g)].map((m) => m[1]).join("\n");
+    expect(desk).toMatch(/\.r-demo-tab-clip\[data-fold="exit"\] \{\s*display: block;/);
+    expect(desk).toMatch(/\.r-demo-slip \.btn \{\s*display: none;/);
+  });
+
+  it("hover opens the slip only on hover devices, and a click's focus does not hold it open", () => {
+    const css = code("src/components/chrome/chrome.css");
+    expect(css).not.toMatch(/\.r-demo-tab\[data-docked="1"\]:is\(:hover, :focus-within/);
+    expect(css).toMatch(/@media \(hover: hover\) \{\s*\.r-demo-tab\[data-docked="1"\]:is\(:has\(\.r-demo-tab-btn:hover\)/);
+  });
+
+  it("no ribbon, fold or hit target reaches past the 48 px compact strip", () => {
+    const css = code("src/components/chrome/chrome.css");
+    const h = (sel: string) => Number(rule(css, sel)?.match(/\bheight: (\d+)px/)?.[1]);
+    expect(h(".r-demo-tab-btn")).toBeLessThanOrEqual(46);
+    expect(h(".r-demo-tab-exit")).toBeLessThanOrEqual(46);
+    expect(rule(css, ".r-demo-tab-btn::after")).toMatch(/inset: 0 0 -2px/);
+    expect(h(".r-demo-tab-exit::after")).toBeLessThanOrEqual(48);
+  });
+
+  it("the Exit buttons print no hover tape past the slip or the note", () => {
+    expect(rule(code("src/components/chrome/chrome.css"), ".r-demo .btn-tape,\n.r-demo-slip .btn-tape")).toMatch(/display: none/);
+  });
+});
+
+describe("polish round 1: the demo seed says when its open calls run out", () => {
+  it("prints the open calls' expiry after a seed, and --check fails a host that needs a refresh", () => {
+    const src = read("scripts/seed-demo.ts");
+    expect(src).toMatch(/process\.argv\.includes\("--check"\)/);
+    expect(src).toMatch(/process\.argv\.includes\("--refresh"\)/);
+    expect(src).toMatch(/Seeded \$\{n\} DEMO calls[\s\S]*?await reportOpen\(db\);/);
+    expect(src).toMatch(/process\.exitCode = 1/);
+  });
+});
+
+describe("polish round 1: small fixes", () => {
+  it("the leverage ruler runs to the market's own max, with no hidden 25× cap", () => {
+    const src = read("src/components/call/TakePanel.tsx");
+    expect(src).not.toMatch(/maxLeverage \?\? 10, 25\)/);
+    expect(src).toMatch(/const maxLev = Math\.max\(1, Math\.floor\(market\?\.maxLeverage \?\? 10\)\);/);
+  });
+
+  it("the receipt subtitle breaks only after its dot", () => {
+    expect(read("src/components/receipt/Receipt.tsx")).toMatch(
+      /<span className="rc-nowrap">Trade call ·<\/span> <span className="rc-nowrap">stamped on Solana<\/span>/,
+    );
+    expect(rule(code("src/components/receipt/receipt.css"), ".rc-nowrap")).toMatch(/white-space: nowrap/);
+  });
+
+  it("/new's exit reason prints under its field, before the % chips", () => {
+    const src = read("src/components/new/NewCallForm.tsx");
+    const at = (re: RegExp) => src.search(re);
+    expect(at(/<Msg id=\{`f-\$\{key\}-msg`\}>/)).toBeGreaterThan(at(/id=\{`f-\$\{key\}`\}/));
+    expect(at(/<Msg id=\{`f-\$\{key\}-msg`\}>/)).toBeLessThan(at(/<div className=\{s\.steps\}>/));
+  });
+});
