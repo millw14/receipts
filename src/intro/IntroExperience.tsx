@@ -53,6 +53,7 @@ import {
 import { CH_VAR, RVH_VAR, anchorPx, entryPx } from '@/intro/fx/scroll';
 import { setCommitSink } from '@/intro/fx/commitSink';
 import { firstPoll, type IntroEntry } from '@/intro/fx/introBoot';
+import { DOC_CSS, DocSection, SkipLink } from '@/intro/fx/IntroDoc';
 import type { Booted } from '@/intro/fx/stageBoot';
 
 type StageMod = typeof import('@/intro/fx/stageBoot');
@@ -83,9 +84,18 @@ html.lenis, html.lenis body { height: auto; }
 html.lenis.lenis-smooth { scroll-behavior: auto !important; }
 .r-intro-stage { position: fixed; inset: 0; z-index: 0; pointer-events: none; }
 .r-intro-stage > canvas { pointer-events: auto; }
-.r-intro-ladder { position: relative; z-index: 1; pointer-events: none; }
+.r-intro-ladder { position: relative; pointer-events: none; }
 .r-intro-ladder > .r-ch { height: calc(var(${CH_VAR}) * var(${RVH_VAR}, 100vh)); }
-.r-intro-flow { position: relative; z-index: 16; }
+/* The flow is the page under the receipt (ERRATA 19:19): an opaque --r-paper-lo sheet from the
+   first ply's top edge to the end, so the frozen stage never shows between plies as they feed. */
+.r-intro-flow { position: relative; z-index: 16; background: var(--r-paper-lo); }
+/* §3.5: through a feed cut the HUD tapes ride the top edge down to the slot line and stay there,
+   on the shut paper, instead of fading with the hole. */
+html[data-r-cut] .r-intro .r-hud { opacity: 1; }
+/* §4.15: the hand-off's close swallows the paper's cards into the slot with the window: each
+   full-viewport card layer is clipped to the window's four edges as they converge. */
+html[data-r-ho] .r-intro :is(.r-bc, .r-spike, .r-mf) { clip-path: inset(var(--r-win-t) var(--r-win-r) var(--r-win-b) var(--r-win-l)); }
+html[data-r-ho] .r-intro .r-hold { opacity: 0 !important; transition: opacity .3s linear; }
 /* Composition stacking. The cards print on the PAPER margin, so they sit over the window (10)
    and under the hero (12); their harnesses ran over stand-in panels below z 6. intro.css's
    stack lists no card layer: REQUESTS [domB][domC] adopt --r-z-card: 11. */
@@ -291,12 +301,30 @@ export function IntroExperience({ start, proofExplorer }: IntroExperienceProps) 
   }, [storySrc]);
   const top5 = useMemo(() => JSON.parse(top5Key) as LeaderRow[], [top5Key]);
 
+  // ---- the document layer (§9.4) ---------------------------------------------------------------
+  // The scrubbed cards are `aria-hidden`: the SR sections in the spacer column carry their copy
+  // and their CTAs, so the cards' own controls leave the tab order (a mouse still presses them).
+  const visRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    visRef.current?.querySelectorAll<HTMLElement>('a, button').forEach((el) => { el.tabIndex = -1; });
+  }, [featuredId]);
+  // A section's CTA took keyboard focus: bring its chapter on screen behind a shutter blink.
+  const onFocusChapter = useCallback((ch: ChapterId) => {
+    if (!start) return;
+    window.requestAnimationFrame(() => {
+      if (getDirector().state.chapter === ch) return;
+      withControls((c) => c.jump(Math.round(ladder.vOf(ch, 0.5) * start.rvh.px())));
+    });
+  }, [start, ladder, withControls]);
+
   const { B1, B2, B3, B4, B5 } = BEATS;
   const v = values.v;
 
   return (
     <div className="r-intro" data-r-intro="">
+      <SkipLink />
       <style href="rcpt-intro-root" precedence="rcpt-intro">{ROOT_CSS}</style>
+      <style href="rcpt-intro-doc" precedence="rcpt-intro">{DOC_CSS}</style>
       <div ref={stageHost} className="r-intro-stage" aria-hidden="true" />
 
       {start && registry && !skipLoader ? (
@@ -317,24 +345,31 @@ export function IntroExperience({ start, proofExplorer }: IntroExperienceProps) 
       <ChapterHold live={HERO_LIVE}><Hero copy={HERO} play={heroPlay} /></ChapterHold>
       <NavCard copy={NAV_COPY} chapters={NAV_CHAPTERS} onJump={onJump} onOpenApp={openFromNav} entered={navIn} />
 
-      <BeatCard {...beatProps(B1, 'R', '1a', '1b', v, featuredId)}>
-        <ComposerCard text={fill(COMPOSER.field, { tp: v.tp, sl: v.sl })} {...COMPOSER_TIMING} anchor="pad" />
-      </BeatCard>
-      <BeatCard {...beatProps(B2, 'L', '2a', '2b', v, featuredId)} />
-      <BeatCard {...beatProps(B3, 'R', '3a', '3b', v, featuredId)} />
-      <BeatCard {...beatProps(B4, 'L', '4c', '4b', v, featuredId)}>
-        <ScorerSlip t31={v.t31} h31={v.h31} tp={v.tp} printP={0.79} stampP={0.86} caption={scorerCaption(v.mark)} />
-      </BeatCard>
-      <BeatCard {...beatProps(B5, 'L', '5c', '5b', v, featuredId)}>
-        <CopyTicket presets={[10, 25, 50, 100]} lev={3} tp={v.tp} sl={v.sl} typeP={[0.05, 0.45]} copyP={0.5} tearP={0.9} />
-      </BeatCard>
-      <ChapterHold live={AERIAL_LIVE}><AerialCaption /></ChapterHold>
-      <SpikeCard featuredId={featuredId} leanPath={LEDGER_LEAN_PATH} copy={SPIKE_COPY} />
+      {/* The scrubbed cards. Their copy is read from the sections in the spacer column below. */}
+      <div ref={visRef} data-r-vis="" aria-hidden="true">
+        <BeatCard {...beatProps(B1, 'R', '1a', '1b', v, featuredId)}>
+          <ComposerCard text={fill(COMPOSER.field, { tp: v.tp, sl: v.sl })} {...COMPOSER_TIMING} anchor="pad" />
+        </BeatCard>
+        <BeatCard {...beatProps(B2, 'L', '2a', '2b', v, featuredId)} />
+        <BeatCard {...beatProps(B3, 'R', '3a', '3b', v, featuredId)} />
+        <BeatCard {...beatProps(B4, 'L', '4c', '4b', v, featuredId)}>
+          <ScorerSlip t31={v.t31} h31={v.h31} tp={v.tp} printP={0.79} stampP={0.86} caption={scorerCaption(v.mark)} />
+        </BeatCard>
+        <BeatCard {...beatProps(B5, 'L', '5c', '5b', v, featuredId)}>
+          <CopyTicket presets={[10, 25, 50, 100]} lev={3} tp={v.tp} sl={v.sl} typeP={[0.05, 0.45]} copyP={0.5} tearP={0.9} />
+        </BeatCard>
+        <ChapterHold live={AERIAL_LIVE}><AerialCaption /></ChapterHold>
+        <SpikeCard featuredId={featuredId} leanPath={LEDGER_LEAN_PATH} copy={SPIKE_COPY} />
+      </div>
       <ManifestoTape lines={MANIFESTO_LINES} />
 
-      <div ref={setLadderEl} className="r-intro-ladder" data-r-ladder="" aria-hidden="true">
+      {/* §9.4: the spacer column carries the story as a document, each beat's section in its
+          hold chapter, in reading order. */}
+      <div ref={setLadderEl} className="r-intro-ladder" data-r-ladder="">
         {ladder.chapters.map((c) => (
-          <div key={c.id} className="r-ch" data-ch={c.id} style={{ [CH_VAR]: +(c.v1 - c.v0).toFixed(4) } as CSSProperties} />
+          <div key={c.id} className="r-ch" data-ch={c.id} style={{ [CH_VAR]: +(c.v1 - c.v0).toFixed(4) } as CSSProperties}>
+            <DocSection chapter={c.id} values={v} featuredId={featuredId} onFocusChapter={onFocusChapter} />
+          </div>
         ))}
         {/* The last viewport: at V 17 the ladder's bottom meets the viewport's bottom. */}
         <div className="r-ch" data-ch="tail" style={{ [CH_VAR]: 1 } as CSSProperties} />

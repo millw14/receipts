@@ -45,6 +45,14 @@ export interface IntroEntry {
 }
 
 export interface IntroBoot {
+  /**
+   * 1 for the page's first visit, +1 for every visit opened after a real close. IntroRoot keys
+   * the experience on it: a client navigation back to `/` (Back, or the app's logo link) finds
+   * the old tree kept alive by Next's `Activity`, with its state — a pressed hand-off among it.
+   * A new visit must be a new tree, so a stale hand-off can never re-fire and a return re-enters
+   * through the short loader like any other (§4.16 rule 2).
+   */
+  id: number;
   start: IntroEntry;
   gate: GateVerdict;
 }
@@ -82,6 +90,7 @@ const shortClock = () => Date.now() + (LOADER_MIN_MS - SHORT_LOADER_MS);
 let current: IntroBoot | null = null;
 let close: (() => void) | null = null;
 let holders = 0;
+let visits = 0;
 
 function open(): IntroBoot {
   const prev = history.scrollRestoration;
@@ -101,7 +110,9 @@ function open(): IntroBoot {
     rvh.dispose();
     history.scrollRestoration = prev;
   };
+  visits += 1;
   return {
+    id: visits,
     gate: readGate(search),
     start: {
       entry, shot: flags.shot, mode: detectMode(search), reduced: prefersReducedMotion(), search, rvh,

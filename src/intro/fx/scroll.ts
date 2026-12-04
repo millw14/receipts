@@ -127,3 +127,51 @@ export function entryPx(e: Entry, ladder: Pick<Ladder, 'vOf'>, rvhPx: number): n
   if (e.kind === 'return') return Math.round(e.v * rvhPx);
   return null;
 }
+
+// ---------------------------------------------------------------------------
+// the reduced ladder (§9.2): eight stills, 4.6 V
+// ---------------------------------------------------------------------------
+
+/**
+ * The reduced chapter a desktop chapter stands for: an approach or a feed cut is read as the hold
+ * it leads into, which is what the reduced ladder keeps (its chapters reuse the hold ids).
+ */
+export const REDUCED_HOLD: Readonly<Record<ChapterId, ChapterId>> = {
+  H: 'H', '1a': '1b', '1b': '1b', '2a': '2b', '2b': '2b', '3a': '3b', '3b': '3b',
+  '4c': '4b', '4b': '4b', '5c': '5b', '5b': '5b', '6': '6h', '6h': '6h', '7c': '7b', '7b': '7b',
+};
+/** A hair inside a reduced chapter, so a jump lands in it and not on the boundary before it. */
+export const REDUCED_IN_V = 0.02;
+
+/** The reduced V that a DESKTOP V (a nav index row, a stored `RETURN_KEY`) stands for. Pure. */
+export function reducedVOf(vDesktop: number, desktop: Pick<Ladder, 'at' | 'totalV'>, reduced: Pick<Ladder, 'chapters' | 'totalV'>): number {
+  if (!(vDesktop > 0)) return 0;
+  if (vDesktop >= desktop.totalV) return reduced.totalV;
+  const id = REDUCED_HOLD[desktop.at(vDesktop).chapter];
+  if (id === 'H') return 0;
+  const c = reduced.chapters.find((x) => x.id === id);
+  return c ? c.v0 + REDUCED_IN_V : 0;
+}
+
+/** §9.2's reduced anchor values: `#top` V 0, `#how` V 0.5, `#proof` V 3.9 (the chapters' starts). */
+export function reducedAnchorV(hash: string, reduced: Pick<Ladder, 'chapters'>): number | null {
+  if (hash === '#top') return 0;
+  const id = hash === '#how' ? '1b' : hash === '#proof' ? '7b' : null;
+  const c = id ? reduced.chapters.find((x) => x.id === id) : undefined;
+  return c ? c.v0 + REDUCED_IN_V : null;
+}
+
+/** The document px a reduced-path entry or jump resolves to; flow anchors through the live rect. */
+export function reducedPx(
+  to: Entry | { kind: 'v'; v: number },
+  desktop: Pick<Ladder, 'at' | 'totalV'>, reduced: Pick<Ladder, 'chapters' | 'totalV'>, rvhPx: number,
+): number | null {
+  if (to.kind === 'cold') return null;
+  if (to.kind === 'v' || to.kind === 'return') return Math.round(reducedVOf(to.v, desktop, reduced) * rvhPx);
+  const v = reducedAnchorV(to.hash, reduced);
+  if (v !== null) return Math.round(v * rvhPx);
+  const sel = FLOW_ANCHORS[to.hash];
+  if (!sel || typeof document === 'undefined') return null;
+  const el = document.querySelector(sel);
+  return el ? Math.round(el.getBoundingClientRect().top + window.scrollY) : null;
+}

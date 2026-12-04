@@ -1,0 +1,332 @@
+'use client';
+/**
+ * src/intro/fx/IntroDoc.tsx — the intro as a DOCUMENT. Owner `road`. DESIGN §9.4, §9.2.
+ *
+ * The cards of the WebGL path are scrubbed by the Director and spend most of the page hidden, so
+ * on their own they leave the story out of the accessibility tree except while a chapter is live.
+ * This module is the copy as a document, server-rendered in reading order, in two forms:
+ *
+ *   `DocSection` (the WebGL path) — §9.4: each beat's copy is a `<section aria-labelledby=
+ *       "beat-{n}-title">` INSIDE its hold chapter's spacer, so the intro has real landmarks in
+ *       story order. Visually hidden; a CTA shows itself as a paper chip while it has keyboard
+ *       focus. The scrubbed cards it stands for are `aria-hidden` and out of the tab order, so
+ *       nothing is announced or tabbed twice.
+ *   `StillLayer` (the reduced / low-end path, §9.2) — the same sections made visible: the hero
+ *       over K0, the five beats, the aerial caption and the proof card, each in its window panel
+ *       over its still. One layer per reduced chapter, swapped at the still's dark instant with a
+ *       0.15 s opacity cross-fade: no transforms, nothing scroll-linked.
+ *
+ * `SkipLink` is the first tab stop of both: "Skip intro → Open the app" → `#open-app` (§9.4).
+ *
+ * Every string comes from copy.ts. Nothing here runs per frame.
+ */
+import { useEffect, useRef, type CSSProperties, type FocusEvent, type MouseEvent, type ReactNode } from 'react';
+import Link from 'next/link';
+import { PaperButton } from '@/design/PaperButton';
+import { LEDGER_LEAN_PATH } from '@/design/tokens';
+import type { ChapterId } from '@/stage/types';
+import { AERIAL, B1, B2, B3, B4, B5, HERO, LOADER, SPIKE, fill, inlineRuns, plainText, type BeatCopy } from '@/intro/copy';
+import type { BeatValues } from '@/intro/fx/introCopy';
+
+// ---------------------------------------------------------------------------
+// shared
+// ---------------------------------------------------------------------------
+
+/** The beat each hold chapter carries (desktop ids; the reduced ladder reuses them). */
+export const DOC_BEATS: Readonly<Partial<Record<ChapterId, BeatCopy>>> = { '1b': B1, '2b': B2, '3b': B3, '4b': B4, '5b': B5 };
+/** The panel each reduced chapter's card prints on (its window state's paper side). */
+const SIDE: Readonly<Partial<Record<ChapterId, 'L' | 'R'>>> = { '1b': 'R', '2b': 'L', '3b': 'R', '4b': 'L', '5b': 'L', '7b': 'L' };
+
+interface Cta { label: string; href: string; handoff: boolean; external: boolean }
+
+function ctaOf(b: BeatCopy, featuredId: string | null): Cta {
+  if (b.cta.handoff) return { label: b.cta.label, href: '/app', handoff: true, external: false };
+  if (b.cta.fallback && !featuredId) return { label: b.cta.fallback.label, href: b.cta.fallback.href, handoff: b.cta.fallback.href === '/app', external: false };
+  return { label: b.cta.label, href: fill(b.cta.href ?? '/app', { featuredId: featuredId ?? '' }), handoff: false, external: false };
+}
+
+function Runs({ s }: { s: string }) {
+  return (
+    <>
+      {inlineRuns(s).map((r, i) => (r.t === 'strong' ? <strong key={i}>{r.s}</strong>
+        : r.t === 'em' ? <em key={i}>{r.s}</em>
+          : r.t === 'code' ? <code key={i}>{r.s}</code>
+            : <span key={i}>{r.s}</span>))}
+    </>
+  );
+}
+
+function focusOpenApp(e: MouseEvent<HTMLAnchorElement>): void {
+  const target = document.querySelector<HTMLElement>('#open-app a, #open-app button');
+  if (!target) return; // no script yet: the browser follows the hash
+  e.preventDefault();
+  target.focus();
+}
+
+/** §9.4: the first tab stop. Visually hidden until focused. */
+export function SkipLink() {
+  return (
+    <a className="r-skip" href="#open-app" onClick={focusOpenApp}>
+      {LOADER.skip}
+    </a>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// the WebGL path: one hidden section per hold chapter
+// ---------------------------------------------------------------------------
+
+export interface DocSectionProps {
+  chapter: ChapterId;
+  values: BeatValues;
+  featuredId: string | null;
+  /** A CTA in this section took keyboard focus: show the reader the chapter it belongs to. */
+  onFocusChapter?: (ch: ChapterId) => void;
+}
+
+/** The section for `chapter`'s spacer, or null when that chapter carries no copy of its own. */
+export function DocSection({ chapter, values, featuredId, onFocusChapter }: DocSectionProps) {
+  const onFocus = onFocusChapter ? (e: FocusEvent<HTMLElement>) => { if (e.target instanceof HTMLAnchorElement) onFocusChapter(chapter); } : undefined;
+  const b = DOC_BEATS[chapter];
+  if (b) {
+    const cta = ctaOf(b, featuredId);
+    return (
+      <section className="r-doc" aria-labelledby={`beat-${b.n}-title`} onFocus={onFocus}>
+        <p className="r-doc-sr">{b.eyebrow}</p>
+        <h2 id={`beat-${b.n}-title`} className="r-doc-sr">{b.title.join(' ')}</h2>
+        <p className="r-doc-sr">{b.body}</p>
+        <ul className="r-doc-sr">
+          {b.lines.map((l) => <li key={l.label}>{`${l.label}: ${fill(l.value, values)}`}</li>)}
+        </ul>
+        <p className="r-doc-cta" data-rcpt-handoff={cta.handoff ? '' : undefined}>
+          <Link href={cta.href} prefetch={false}>{cta.label}</Link>
+        </p>
+      </section>
+    );
+  }
+  if (chapter === '6h') {
+    return (
+      <section className="r-doc" aria-labelledby="aerial-title">
+        <h2 id="aerial-title" className="r-doc-sr">{AERIAL.line1}</h2>
+        <p className="r-doc-sr">{AERIAL.line2}</p>
+        <p className="r-doc-sr">{AERIAL.line3}</p>
+      </section>
+    );
+  }
+  if (chapter === '7b') {
+    return (
+      <section className="r-doc" aria-labelledby="proof-title" onFocus={onFocus}>
+        <p className="r-doc-sr">{SPIKE.eyebrow}</p>
+        <h2 id="proof-title" className="r-doc-sr">{SPIKE.title.join(' ')}</h2>
+        <p className="r-doc-sr"><Runs s={SPIKE.body} /></p>
+        <ul className="r-doc-sr">
+          {SPIKE.lines.map((l) => <li key={l.label}>{`${l.label}: ${l.value}`}</li>)}
+        </ul>
+        <p className="r-doc-cta">
+          <a href={LEDGER_LEAN_PATH} target="_blank" rel="noreferrer">{SPIKE.cta}</a>
+        </p>
+      </section>
+    );
+  }
+  return null;
+}
+
+// ---------------------------------------------------------------------------
+// the stills path: the same document, visible, one layer per reduced chapter
+// ---------------------------------------------------------------------------
+
+function StillHero() {
+  const sub = /^(.+?[.!?])\s+(.+)$/.exec(HERO.subline);
+  const cue = HERO.cue.replace(/\s*↓\s*$/, '');
+  return (
+    <section className="r-rd-hero" aria-labelledby="hero-title">
+      <div className="r-hero" data-in="1" data-scrolled="1">
+        <div className="r-hero-ride">
+          <div className="r-hero-block">
+            <h1 className="r-hero-h1" id="hero-title">
+              <span className="r-hero-title r-rd-title" aria-hidden="true">{HERO.title}</span>
+              <span className="r-sr">{`${HERO.title} ${HERO.line2}`}</span>
+            </h1>
+            <p className="r-hero-l2" aria-hidden="true"><span className="r-hero-l2-main">{HERO.line2}</span></p>
+          </div>
+          <div className="r-hero-side">
+            <div>
+              <p className="r-hero-sub">
+                {sub ? (<><span className="r-hero-sub-l">{sub[1]}</span>{' '}<span className="r-hero-sub-l">{sub[2]}</span></>) : HERO.subline}
+              </p>
+              <p className="r-hero-cue"><span>{cue}</span></p>
+            </div>
+          </div>
+        </div>
+      </div>
+      <p className="r-hero-strap" data-in="1"><span>{HERO.strap}</span></p>
+    </section>
+  );
+}
+
+function StillCard({ side, eyebrow, title, titleId, body, lines, cta }: {
+  side: 'L' | 'R'; eyebrow: string; title: readonly string[]; titleId: string; body: string;
+  lines: ReadonlyArray<{ label: string; value: string }>; cta: Cta;
+}) {
+  const n = Math.max(...title.map((t) => t.length));
+  return (
+    <section className="r-rd-card" data-side={side} aria-labelledby={titleId}>
+      <div className="r-rd-slot" aria-hidden="true" />
+      <div className="r-rd-paper">
+        <p className="r-rd-eyebrow">{eyebrow}</p>
+        <h2 id={titleId} className="r-rd-h2" style={{ '--n': n } as CSSProperties}>
+          {title.map((t, i) => <span key={i} className="r-rd-tl">{t}</span>)}
+        </h2>
+        <p className="r-rd-body"><Runs s={body} /></p>
+        <ul className="r-rd-lines">
+          {lines.map((l) => (
+            <li key={l.label} className="r-rd-row">
+              <span>{l.label}</span><span className="r-rd-lead" aria-hidden="true" /><span>{l.value}</span>
+            </li>
+          ))}
+        </ul>
+        <div className="r-rd-cta" data-rcpt-handoff={cta.handoff ? '' : undefined}>
+          <PaperButton label={cta.label} variant="secondary" href={cta.href} external={cta.external} />
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function StillAerial() {
+  return (
+    <section className="r-rd-aerial" aria-labelledby="aerial-title">
+      <h2 id="aerial-title" className="r-rd-ac1">{AERIAL.line1}</h2>
+      <p className="r-rd-ac2">
+        {AERIAL.outcomes.map((o, i) => (
+          <span key={o.label}>
+            {i > 0 ? ' · ' : null}
+            <i className="r-rd-sw" data-tone={o.tone} aria-hidden="true" />
+            {o.label}
+          </span>
+        ))}
+      </p>
+      <p className="r-rd-ac3">{AERIAL.line3}</p>
+    </section>
+  );
+}
+
+export interface StillLayerProps {
+  chapter: ChapterId;
+  values: BeatValues;
+  featuredId: string | null;
+  /** The chapter on screen: its layer is the visible one. */
+  live: ChapterId;
+  /** A control in a hidden layer took focus (keyboard): scroll the reader to its chapter. */
+  onFocusChapter: (ch: ChapterId) => void;
+}
+
+/** The spacer content for one reduced chapter: its layer, or null for a chapter with no copy. */
+export function StillLayer({ chapter, values, featuredId, live, onFocusChapter }: StillLayerProps) {
+  const ref = useRef<HTMLDivElement | null>(null);
+  const b = DOC_BEATS[chapter];
+  let inner: ReactNode = null;
+  if (chapter === 'H') inner = <StillHero />;
+  else if (b) {
+    inner = (
+      <StillCard
+        side={SIDE[chapter] ?? 'L'} eyebrow={b.eyebrow} title={b.title} titleId={`beat-${b.n}-title`} body={b.body}
+        lines={b.lines.map((l) => ({ label: l.label, value: fill(l.value, values) }))} cta={ctaOf(b, featuredId)}
+      />
+    );
+  } else if (chapter === '6h') inner = <StillAerial />;
+  else if (chapter === '7b') {
+    inner = (
+      <StillCard
+        side="L" eyebrow={SPIKE.eyebrow} title={SPIKE.title} titleId="proof-title" body={SPIKE.body}
+        lines={SPIKE.lines} cta={{ label: SPIKE.cta, href: LEDGER_LEAN_PATH, handoff: false, external: true }}
+      />
+    );
+  }
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return undefined;
+    const onIn = () => { if (el.dataset.live === undefined) onFocusChapter(chapter); };
+    el.addEventListener('focusin', onIn);
+    return () => el.removeEventListener('focusin', onIn);
+  }, [chapter, onFocusChapter]);
+  if (!inner) return null;
+  return (
+    <div ref={ref} className="r-rd-layer" data-ch={chapter} data-live={live === chapter ? '' : undefined}>
+      {inner}
+    </div>
+  );
+}
+
+/** For tests and the dev harness: the plain text the stills document prints, in order. */
+export function stillsDocText(values: BeatValues): string[] {
+  const out: string[] = [HERO.title, HERO.line2, HERO.subline];
+  for (const b of [B1, B2, B3, B4, B5]) out.push(b.eyebrow, b.title.join(' '), b.body, ...b.lines.map((l) => `${l.label} ${fill(l.value, values)}`));
+  out.push(AERIAL.line1, AERIAL.line3, SPIKE.title.join(' '), plainText(SPIKE.body));
+  return out;
+}
+
+// ---------------------------------------------------------------------------
+// CSS (one block for both forms)
+// ---------------------------------------------------------------------------
+
+export const DOC_CSS = `
+.r-skip{position:fixed;left:16px;top:12px;z-index:90;padding:10px 14px;background:var(--r-paper-hi);color:var(--r-ink);
+  font-family:var(--r-ff-mono),ui-monospace,monospace;font-size:13px;letter-spacing:.06em;text-transform:uppercase;
+  border:1px solid var(--r-ink);box-shadow:3px 3px 0 rgb(34 29 43 / .12);text-decoration:none;
+  transform:translateY(calc(-100% - 24px))}
+.r-skip:focus,.r-skip:focus-visible{transform:none;outline:2px solid var(--r-ink);outline-offset:2px}
+.r-doc{position:relative;height:0;overflow:visible}
+.r-doc-sr,.r-doc-cta a{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0}
+.r-doc-cta{margin:0}
+.r-doc-cta a:focus-visible{position:fixed;left:24px;bottom:24px;width:auto;height:auto;margin:0;clip-path:none;overflow:visible;z-index:40;
+  padding:12px 16px;background:var(--r-paper-hi);color:var(--r-ink);border:1px solid var(--r-ink);box-shadow:3px 3px 0 rgb(34 29 43 / .12);
+  font-family:var(--r-ff-mono),ui-monospace,monospace;font-size:13px;letter-spacing:.08em;text-transform:uppercase;text-decoration:none;
+  outline:2px solid var(--r-ink);outline-offset:2px;pointer-events:auto}
+
+/* ---- the stills path (§9.2) ---- */
+.r-rd-layer{position:fixed;inset:0;z-index:12;pointer-events:none;opacity:0;transition:opacity .15s linear}
+.r-rd-layer[data-live]{opacity:1}
+.r-rd-layer[data-live] :is(a,button){pointer-events:auto}
+.r-rd-hero .r-hero{z-index:auto}
+.r-rd-title{font-variation-settings:"ROND" 40;font-weight:850}
+.r-rd-card{--pu:min(var(--r-u), calc(40 * var(--r-hole-cell) / 640));position:absolute;top:calc(7 * var(--r-hole-cell));
+  width:calc(560 * var(--pu));color:var(--r-ink)}
+.r-rd-card[data-side="L"]{left:calc(40 * var(--pu))}
+.r-rd-card[data-side="R"]{right:calc(40 * var(--pu))}
+.r-rd-slot{position:absolute;top:0;left:calc(-12 * var(--pu));right:calc(-12 * var(--pu));height:calc(10 * var(--r-u));background:var(--r-violet-deep)}
+.r-rd-paper{position:relative;margin-top:calc(10 * var(--r-u) - 1px);padding:calc(28 * var(--r-u)) calc(24 * var(--pu)) calc(40 * var(--r-u));
+  background:var(--r-paper-hi);filter:drop-shadow(4px 4px 0 rgb(34 29 43 / .10));--tooth:calc(8 * var(--r-u));
+  -webkit-mask:linear-gradient(#000,#000) top/100% calc(100% - var(--tooth) / 2 + 1px) no-repeat,conic-gradient(from -45deg at bottom,#0000,#000 1deg 89deg,#0000 90deg) bottom/var(--tooth) calc(var(--tooth) / 2) repeat-x;
+  mask:linear-gradient(#000,#000) top/100% calc(100% - var(--tooth) / 2 + 1px) no-repeat,conic-gradient(from -45deg at bottom,#0000,#000 1deg 89deg,#0000 90deg) bottom/var(--tooth) calc(var(--tooth) / 2) repeat-x}
+.r-rd-eyebrow{margin:0;font-family:var(--r-ff-hand),cursive;font-size:var(--r-fs-eyebrow);line-height:1.05;color:var(--r-violet);rotate:-2deg;transform-origin:0 60%}
+.r-rd-h2{margin:calc(16 * var(--r-u)) 0 0;font-family:var(--r-ff-doto),ui-monospace,monospace;font-weight:820;font-variation-settings:"ROND" 0;
+  --fit:calc(512 * var(--pu) / (0.62 * var(--n)));font-size:max(min(var(--r-fs-beat-title),var(--fit)),40px);line-height:.96;letter-spacing:-.01em}
+.r-rd-tl{display:block;white-space:nowrap}
+.r-rd-body{margin:calc(24 * var(--r-u)) 0 0;font-family:var(--r-ff-news),Georgia,serif;font-size:min(var(--r-fs-body),max(calc(24 * var(--pu)),16px));
+  line-height:1.3;color:var(--r-ink-2);text-wrap:pretty}
+.r-rd-body code{font-family:var(--r-ff-mono),ui-monospace,monospace;font-size:.82em}
+.r-rd-lines{margin:calc(20 * var(--r-u)) 0 0;padding:0;list-style:none;font-family:var(--r-ff-mono),ui-monospace,monospace;
+  font-size:var(--r-fs-receipt);line-height:1.71;letter-spacing:.04em;font-variant-numeric:tabular-nums}
+.r-rd-row{display:flex;align-items:baseline;gap:.6em;white-space:nowrap}
+.r-rd-lead{flex:1;align-self:stretch;min-width:1em;opacity:.75;
+  background:radial-gradient(circle,var(--r-ink-3) calc(0.75 * var(--r-u) + .35px),transparent calc(0.75 * var(--r-u) + .6px)) 0 calc(100% - .45em)/calc(4 * var(--r-u) + 1px) 3px repeat-x}
+.r-rd-cta{margin-top:calc(28 * var(--r-u));--r-k:max(var(--r-u), calc(40px / 48))}
+.r-rd-cta .btn{white-space:nowrap}
+.r-rd-aerial{position:absolute;left:calc(var(--r-win-l) + 48 * var(--r-u));bottom:calc(var(--r-win-b) + 48 * var(--r-u));
+  width:calc(420 * var(--r-u));min-width:300px;padding:calc(20 * var(--r-u)) calc(24 * var(--r-u));background:var(--r-paper-hi);
+  border:1px solid var(--r-hair);box-shadow:4px 4px 0 rgb(34 29 43 / .10);color:var(--r-ink)}
+.r-rd-ac1{margin:0;font-family:var(--r-ff-doto),ui-monospace,monospace;font-weight:820;font-size:var(--r-fs-caption);line-height:1.2}
+.r-rd-ac2,.r-rd-ac3{margin:calc(12 * var(--r-u)) 0 0;font-family:var(--r-ff-mono),ui-monospace,monospace;font-size:var(--r-fs-label);letter-spacing:.04em;line-height:1.5}
+.r-rd-ac3{color:var(--r-ink-3)}
+.r-rd-sw{display:inline-block;width:calc(10 * var(--r-u));min-width:8px;aspect-ratio:1;margin-right:.4em;vertical-align:-.05em}
+.r-rd-sw[data-tone="long"]{background:var(--r-stamp-long,#0E6B45)}
+.r-rd-sw[data-tone="short"]{background:var(--r-stamp-short,#B5301C)}
+.r-rd-sw[data-tone="void"]{background:var(--r-stamp-void,#2B2633)}
+.r-rd-sw[data-tone="violet"]{background:var(--r-stamp-violet,#443493)}
+@media (max-width: 1239.98px){
+  .r-rd-card{--pu:var(--r-um);left:16px !important;right:16px !important;width:auto;top:auto;bottom:16px}
+  .r-rd-h2{font-size:var(--r-fs-beat-title)}
+  .r-rd-aerial{left:16px;right:16px;width:auto;bottom:16px}
+}
+`;

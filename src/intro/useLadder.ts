@@ -51,6 +51,9 @@ export interface LadderControls {
   teardown(): void;
 }
 
+/** Set on `<html>` while the ladder is inside a feed-cut chapter (4c, 5c, 7c). */
+export const CUT_ATTR = 'data-r-cut';
+
 let registered = false;
 function ensurePlugin(): void {
   if (registered) return;
@@ -98,6 +101,9 @@ export function wireLadder(w: LadderWiring): LadderControls {
 
   let lastV = Number.NaN;
   let covered = false;
+  // §3.5: the HUD tapes stay on the shut paper through a feed cut (IntroExperience's ROOT_CSS).
+  const html = document.documentElement;
+  let inCut = false;
   const offRaf = stage.bus.on('raf', () => {
     const px = rvh.px();
     const V = Math.max(0, (lenis.scroll || 0) / Math.max(px, 1));
@@ -107,9 +113,12 @@ export function wireLadder(w: LadderWiring): LadderControls {
     const s = ladder.at(V);
     stage.setT(s.T);
     world.setTime(s.T);
-    if (windowLive) {
-      const ch = byId.get(s.chapter);
-      if (ch) driveWindow(engine, ch.window, V);
+    const ch = byId.get(s.chapter);
+    if (windowLive && ch) driveWindow(engine, ch.window, V);
+    const cut = windowLive && ch?.cut === true;
+    if (cut !== inCut) {
+      inCut = cut;
+      if (cut) html.setAttribute(CUT_ATTR, ''); else html.removeAttribute(CUT_ATTR);
     }
     stage.bus.emit('progress', s);
     if (w.flow) {
@@ -146,6 +155,7 @@ export function wireLadder(w: LadderWiring): LadderControls {
       down = true;
       offRaf();
       offHole();
+      html.removeAttribute(CUT_ATTR);
       root.kill();
       configureLoop({ lenis: null });
       lenis.destroy();
