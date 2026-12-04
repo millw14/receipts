@@ -120,9 +120,9 @@ export const SEGMENT: Record<Exclude<BoneName, 'root'>, { dir: Vec3; len: number
   footR: { dir: [0, 0, 1], len: 0.23 },
 };
 
-/** DESIGN §2.3's "Rings" column: 5, 3 or 2 rings per bone. */
-export const RING_COUNT: Record<Exclude<BoneName, 'root'>, 2 | 3 | 5> = {
-  pelvis: 3, spine: 3, chest: 5, neck: 2, head: 5,
+/** DESIGN §2.3's "Rings" column: 5, 3 or 2 rings per bone — and 7 on the head (ERRATA 20:26). */
+export const RING_COUNT: Record<Exclude<BoneName, 'root'>, 2 | 3 | 5 | 7> = {
+  pelvis: 3, spine: 3, chest: 5, neck: 2, head: 7,
   clavL: 2, clavR: 2,
   upperArmL: 5, upperArmR: 5,
   forearmL: 5, forearmR: 5,
@@ -137,10 +137,13 @@ export const RING_COUNT: Record<Exclude<BoneName, 'root'>, 2 | 3 | 5> = {
  * bone drops the two fillet rings; a 2-ring bone is 0, L)". The 0.06 and 0.94 rings are the
  * JOINT FILLET rings, and they are the ones weighted 50/50 in `skin.ts`.
  */
-export const RING_T: Record<2 | 3 | 5, readonly number[]> = {
+export const RING_T: Record<2 | 3 | 5 | 7, readonly number[]> = {
   2: [0, 1],
   3: [0, 0.5, 1],
   5: [0, 0.06, 0.5, 0.94, 1],
+  // ERRATA 20:26: "the head is 7 rings on a sine radius profile" — evenly spaced, so the crown
+  // and the chin are rings 0 and 6 and the widest ring (t 0.5) is §2.3's r@50 % exactly.
+  7: [0, 1 / 6, 2 / 6, 3 / 6, 4 / 6, 5 / 6, 1],
 };
 
 /** §2.3's radius column, linear between the 0 / 50 % / 100 % values. In `cast.ts` and not in
@@ -148,6 +151,25 @@ export const RING_T: Record<2 | 3 | 5, readonly number[]> = {
 export function radiusAt(r: readonly [number, number, number], t: number): number {
   if (t <= 0.5) return r[0] + (r[1] - r[0]) * (t / 0.5);
   return r[1] + (r[2] - r[1]) * ((t - 0.5) / 0.5);
+}
+
+/** ERRATA 20:26's sine exponent: r = r50 · sin(π·t)^0.6. */
+export const HEAD_SINE_EXP = 0.6;
+
+/**
+ * ERRATA 20:26: "Head rings follow r = r50·sin(π·t)^0.6, floored at the crown and chin
+ * radii." The floor is the chin's r@0 on the lower half and the crown's r@100 % on the upper,
+ * so t 0 and t 1 land on §2.3's own end radii and t 0.5 on r@50 %. Linear §2.3 made a double
+ * cone with a flat 8.8 cm crown — the hex bolt.
+ */
+export function headRadiusAt(r: readonly [number, number, number], t: number): number {
+  const s = r[1] * Math.pow(Math.max(Math.sin(Math.PI * Math.min(Math.max(t, 0), 1)), 0), HEAD_SINE_EXP);
+  return Math.max(s, t <= 0.5 ? r[0] : r[2]);
+}
+
+/** The radius law a bone's rings follow: the head's sine profile, every other bone's linear. */
+export function boneRadiusAt(bone: string, r: readonly [number, number, number], t: number): number {
+  return bone === 'head' ? headRadiusAt(r, t) : radiusAt(r, t);
 }
 
 /** DESIGN §2.3: the head's five rings are scaled on Z by 0.86 — an ovoid, not a ball. */
@@ -191,7 +213,9 @@ export const CALLER_RINGS: Record<Exclude<BoneName, 'root'>, readonly [number, n
   spine: [0.150, 0.146, 0.142],
   chest: [0.142, 0.165, 0.178],
   neck: [0.058, 0.056, 0.054],
-  head: [0.050, 0.0865, 0.044],
+  // ERRATA 23:33: the chin ring (r@0) ≥ the neck's top ring + 6 mm, both figures: 0.0605 against
+  // 0.054 (the Auditor's ×0.988 / ×0.95 give 0.0598 against 0.0513). §2.3's 0.050 was 4 mm UNDER it.
+  head: [0.0605, 0.0865, 0.044],
   clavL: [0.052, 0.048, 0.044],
   clavR: [0.052, 0.048, 0.044],
   upperArmL: [0.050, 0.044, 0.038],
@@ -222,6 +246,20 @@ const scaleRings = (
 
 /** The Auditor's radii: §2.3's Caller column × §2.3's ring factor, computed, never retyped. */
 export const AUDITOR_RINGS = scaleRings(CALLER_RINGS, AUDITOR_RING_SCALE);
+
+/**
+ * THE AUDITOR'S THIGH AXIS, |x| about the pelvis — auditor.svg "RING AND SEAM FIXES" note 8, which
+ * the rig had not carried out (fig4 polish; the round-4 art pass's MAJOR "the silhouette steps
+ * outward at the hip … a 3 to 5 css px ledge each side … he reads as a mannequin on stilts").
+ * §2.2's ±0.085 × his thigh factor 1.19 put the axis at ±0.1012, and with §2.3's thigh r@0 0.0782
+ * the thighs spanned 0.3587 m against §2.0's hip width of 1.19 HH = 0.2992 m: thighs wider than
+ * hips, which is the ledge and which turned his 0.75 hip/shoulder read into 0.90. The sheet sets
+ * the thighs FLUSH with §2.0's hip width: axis = hip width / 2 − thigh r@0 = 0.0714. The Caller's
+ * §2.2 value is already flush to 0.4 mm (the sheet's evidence that flush is the rule), so hers is
+ * unchanged. Only x moves; y (−0.0476) and the pelvis drop ring under it are as before.
+ */
+export const AUDITOR_HIP_WIDTH = 1.19 * HH.auditor;
+export const AUDITOR_THIGH_X = AUDITOR_HIP_WIDTH / 2 - AUDITOR_RINGS.thighL[0];
 
 // ---------------------------------------------------------------------------
 // The nine inks (DESIGN §2.1), their bites (§1.7) and the four explicit shades
@@ -359,18 +397,109 @@ export const CALLER_REST: Pose = {
 };
 
 /**
- * DESIGN §2.2's "Auditor standing rest pose". §2.2 writes the crossed arms as `upperArm X −35,
- * Y ∓30 (inward)`: the figure faces +Z with its left at +X, so inward for the LEFT arm is a
- * negative yaw and for the RIGHT a positive one.
+ * ERRATA 23:36 — "a relaxed contrapposto stride: weight on the right leg; the left foot sits
+ * 0.22 m forward of the right (heel to heel) and 0.04 m out, knee bent 8°, both feet on the
+ * ground (no float, no sink). Held through every move."
+ *
+ * Solved on this rig (Newton on pelvis Z and both thighs' X/Z, with the pelvis yawed −4° so the
+ * free hip comes forward with its foot): the right leg is straight under its hip (shin 0), the
+ * left knee bends 8° (shin X +8), the ankles (= heels: the foot hangs forward from the ankle)
+ * sit 0.2200 m apart along his facing and 0.1828 m across — the 0.1428 rest gap between his
+ * flush thigh axes (`AUDITOR_THIGH_X`) + 0.04 — at one height, and each foot is turned level and
+ * straight along the root's facing. A straight leg is 0.9996 m and the bent one 0.9972 m, and the
+ * free foot's 0.22 m reach lowers its ankle, so the free hip drops: pelvis Z −8.47° (left hip
+ * DOWN — §2.2's old +2 raised it, which is weight on the LEFT leg). The spine takes the exact
+ * inverse of the pelvis rotation, so the chest, the arms and every authored torso move above it
+ * keep their orientation (chest axis tilt 0.000°). The soles' lowest vertex is then −0.03530 m,
+ * so the root lifts by that much.
+ *
+ * fig4 polish re-solved it for note 8's flush thighs, by the same method: the right ankle under
+ * the right hip across his facing, thighR X held at fig4's 1.312, and pelvis Z, thighR Z and
+ * thighL X/Z solved for the four conditions above. POSITIVE CONTROL: on the old ±0.1012 axis that
+ * solve returns fig4's constants to 0.007° and its lift to 0.01 mm (pelvis Z −5.726, thighL
+ * [−14.626, 0, 8.792], lift 0.03600). On the 0.2022 gap the hip dropped 5.72°; on the narrower
+ * 0.1428 gap the same 0.22 m reach needs 8.47°.
+ */
+export const AUDITOR_STANCE_BONES: Pose['bones'] = {
+  pelvis: [0, -4, -8.471],
+  spine: [-0.590, 3.956, 8.492],
+  thighR: [1.312, 0, 8.378], shinR: [0, 0, 0], footR: [-1.305, 4.191, 0.095],
+  thighL: [-15.010, 0, 11.530], shinL: [8, 0, 0], footL: [6.907, 1.028, -2.672],
+};
+/** The root lift that puts both soles' lowest vertex on y 0 under the stance above. */
+export const AUDITOR_STANCE_LIFT = 0.03530;
+
+/** ERRATA 23:36's targets, heel to heel along his facing and across it. */
+export const AUDITOR_STRIDE = { forward: 0.22, out: 0.04, kneeDeg: 8 } as const;
+
+/**
+ * DESIGN §2.2's "Auditor standing rest pose", with ERRATA 20:27's crossed arms. The figure faces
+ * +Z with its left at +X, so inward for the LEFT arm is a negative yaw and for the RIGHT a
+ * positive one (§2.2's `Y ∓`).
  */
 export const AUDITOR_REST: Pose = {
-  rootPos: [4.80, 0, 30.20],
+  // ERRATA 23:36: lifted by `AUDITOR_STANCE_LIFT` so the soles stand ON the ground (y 0). §2.2's
+  // offsets hung the ankles at y −0.004 / −0.011 with the soles 43 / 50 mm under it (measured).
+  rootPos: [4.80, AUDITOR_STANCE_LIFT, 30.20],
   rootYaw: -90,
   bones: {
-    pelvis: [0, 0, 2],
-    upperArmL: [-35, -30, 0], upperArmR: [-35, 30, 0],
-    forearmL: [-115, 0, 0], forearmR: [-115, 0, 0],
+    ...AUDITOR_STANCE_BONES,
+    // ERRATA 23:31 / 20:27 — see `AUDITOR_ARMS_AS_WRITTEN` below for why these are not its
+    // numbers, and `AUDITOR_ARMS_FIG2` for the fig2 pose the round-2 art pass rejected as a tray.
+    upperArmL: [-20, -65, -14], upperArmR: [-20, 55, 22],
+    forearmL: [-80, 0, 0], forearmR: [-85, 0, 0],
+    handL: [20, 25, -50], handR: [20, -25, 50],
   },
+};
+
+/**
+ * ERRATA 20:27's crossed arms as written: "upperArm X −20, Y ∓35; forearm X −95; hand Y ±25",
+ * graded "at K0 and K2 both forearms project within ±15° of horizontal, each wrist crosses the
+ * body's midline, and no hand penetrates the torso hull". MEASURED on this rig (zz probe, K0/K2
+ * from camera/keys.ts): those Eulers project the forearms 27.2° / 25.6° above horizontal at K0
+ * and 27.3° / 29.9° at K2 (20° / 22° in 3-D — X −20 plus X −95 is still 115° of flexion), and
+ * leave each wrist 0.065 m SHORT of the midline. They fail their own grade, so fig2's rest
+ * (`AUDITOR_ARMS_FIG2`; fig4 moved on from it, see there) was the least change from them that
+ * passes it, found by a grid over (upperArm X, Y, Z; forearm X)
+ * with hand Y ±25 and upperArm X −20 kept exactly: upperArm Y ∓40 (+5°), Z ∓14 (so the elbows
+ * clear the torso), forearm X −67.5 (L) / −82.5 (R). The forearms differ by 15° so the right
+ * one lies OVER the left (axis gap 0.060 m against the two forearm radii's 0.057) instead of
+ * the mirror pose's two tubes interpenetrating at the midline (gap 0.002). Kept as the test's
+ * positive control.
+ *
+ * THE HANDS keep the ruling's Y ±25 — but on this rig a hand's Y is its ROLL about its own
+ * length, which cannot "tuck" anything: the straight mittens pointed 0.40 m out in front of
+ * the chest axis (0.23 m past his waistcoat) and read at K0/K2 as hands held out over a tray.
+ * So the wrists also bend toward the opposite upper arm, Z ∓50, with X +20 to keep the tips
+ * level: tips from (∓0.149, y −0.217, z 0.401) to (∓0.212, −0.193, 0.274), chest-local. The
+ * grade (forearms, wrists, torso hull) does not involve the hand bones.
+ */
+export const AUDITOR_ARMS_AS_WRITTEN: Pose['bones'] = {
+  upperArmL: [-20, -35, 0], upperArmR: [-20, 35, 0],
+  forearmL: [-95, 0, 0], forearmR: [-95, 0, 0],
+  handL: [0, 25, 0], handR: [0, -25, 0],
+};
+
+/**
+ * fig2's crossed arms (upperArm Y ∓40, Z ∓14; forearm X −67.5 / −82.5), which passed 20:27's
+ * grade but which the round-2 art pass (MAJOR, K0 T2) read as "carrying a tray, not folded":
+ * both wrists 0.262 m in front of the chest axis, the forearms a forward shelf. fig4 adds the
+ * upper-arm INTERNAL rotation the art pass asked for (Y, the roll about the upper arm's own
+ * length after X −20 — it swings the bent forearm in against the chest without moving the
+ * elbow), found by a grid over (Y, Z, forearm X) per side with upperArm X −20 and hand Y ±25
+ * still exact: L Y −65 / Z −14 / forearm X −80, R Y +55 / Z +22 / forearm X −85. Measured
+ * (zz probe, K0 T0 and K2 T19.2 from camera/keys.ts): wrists 0.165 / 0.173 m from the chest
+ * axis (ask ≤ 0.18), 0.060 / 0.078 m past the midline; forearms 6.9° / 11.7° off horizontal
+ * at K0 and 8.1° / 4.3° at K2; no hand sample in the torso. THE COST, stated: with the elbows
+ * where X −20 hangs them (beside the chest, chest-local z 0.01–0.04) a straight forearm can only
+ * reach ≤ 0.18 m by cutting the chest's front corner — the forearm tubes run up to 29 mm (L)
+ * and 58 mm (R) into the chest hull, and their axes pass 0.031 m apart against two radii of
+ * 0.057, so the crossing overlaps. Both are inside the torso's own silhouette at K0, K2 and K5
+ * (viewed crops in the fig4 hand-off). Kept as the test's positive control for the shelf.
+ */
+export const AUDITOR_ARMS_FIG2: Pose['bones'] = {
+  upperArmL: [-20, -40, -14], upperArmR: [-20, 40, 14],
+  forearmL: [-67.5, 0, 0], forearmR: [-82.5, 0, 0],
 };
 
 /** DESIGN §2.2: "feet 0.22 apart" standing — §2.7's "Stance" row for the Auditor. */

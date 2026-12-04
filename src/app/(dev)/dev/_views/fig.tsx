@@ -56,6 +56,7 @@ import type { PaperFigure } from '@/stage/figure/buildPaper';
 import { AUDITOR, CALLER } from '@/stage/figure/cast';
 import { auditorMoves, callerMoves } from '@/stage/figure/moves';
 import { padLines, padToWorld, penTrack } from '@/stage/figure/pen';
+import { PEN, PEN_AXIS } from '@/stage/figure/accessories';
 
 type Who = 'caller' | 'auditor';
 
@@ -171,6 +172,13 @@ export interface FigProbe {
   box(who?: Who): { x: number; y: number; w: number; h: number };
   /** Every joint of accept (b), in DEVICE pixels. */
   joints(who?: Who): Record<string, [number, number]>;
+  /**
+   * fig2: the accessory landmarks the 1b-b art pass's checks name, each as
+   * `[px, py, wx, wy, wz]` (device pixels, then world metres): the head centre, the cup
+   * centres, the crown, the nose and visor-brim tips (their most-forward vertex in head
+   * space), and the pen's tip and back end. Absent ones are omitted.
+   */
+  acc(who?: Who): Record<string, [number, number, number, number, number]>;
   activeAt(T: number): string[];
 }
 
@@ -487,6 +495,39 @@ export default function FigView() {
           if (!b) continue;
           b.updateWorldMatrix(true, false);
           out[j] = toPx(new THREE.Vector3().setFromMatrixPosition(b.matrixWorld));
+        }
+        return out;
+      },
+      acc(which) {
+        const f = figures.get(which ?? primary)!;
+        const id = f.spec.id;
+        const out: Record<string, [number, number, number, number, number]> = {};
+        const put = (k: string, p: THREE.Vector3) => { out[k] = [...toPx(p), p.x, p.y, p.z]; };
+        const named = (n: string) => f.root.getObjectByName(`${id}.${n}`) as THREE.Mesh | undefined;
+        f.root.updateMatrixWorld(true);
+        const hc = f.root.getObjectByName(`${id}.headCentre`);
+        if (hc) put('headCentre', new THREE.Vector3().setFromMatrixPosition(hc.matrixWorld));
+        put('crown', new THREE.Vector3().setFromMatrixPosition(f.sockets['head.top'].matrixWorld));
+        const centre = (m: THREE.Mesh) => {
+          m.geometry.computeBoundingBox();
+          return m.geometry.boundingBox!.getCenter(new THREE.Vector3()).applyMatrix4(m.matrixWorld);
+        };
+        const front = (m: THREE.Mesh) => {
+          const pos = m.geometry.getAttribute('position');
+          let best = -Infinity; const p = new THREE.Vector3(); const q = new THREE.Vector3();
+          for (let i = 0; i < pos.count; i += 1) {
+            q.fromBufferAttribute(pos, i);
+            if (q.z > best) { best = q.z; p.copy(q); }
+          }
+          return p.applyMatrix4(m.matrixWorld);
+        };
+        for (const n of ['cupL', 'cupR']) { const m = named(n); if (m) put(n, centre(m)); }
+        const nose = named('nose'); if (nose) put('noseTip', front(nose));
+        const visor = named('visor'); if (visor) put('brimTip', front(visor));
+        const pen = named('pen');
+        if (pen) {
+          put('penTip', new THREE.Vector3().setFromMatrixPosition(pen.matrixWorld));
+          put('penBack', PEN_AXIS.clone().multiplyScalar(-PEN.len).applyMatrix4(pen.matrixWorld));
         }
         return out;
       },

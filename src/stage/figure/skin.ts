@@ -39,12 +39,75 @@
  */
 import * as THREE from 'three';
 import type { BoneName, FigureSpec } from '../types';
-import { HAND_Z_SCALE, HEAD_Z_SCALE, RING_COUNT, RING_T, radiusAt } from './cast';
+import { HAND_Z_SCALE, HEAD_Z_SCALE, RING_COUNT, RING_T, boneRadiusAt, radiusAt } from './cast';
 import { PARENT, type ChainName, type Rig, CHAINS } from './rig';
 import type { Slot } from './cast';
 
 /** DESIGN §2.3: a regular hexagon. */
 export const HEX_SIDES = 6;
+
+/**
+ * ERRATA 20:25 / 20:26: "If the art director judges the hex reads as a bolt at K1 or K5, head
+ * and hair may both go to octagons inside the 3.5 k budget." The head ring's side count, read by
+ * the hair shell too so the two keep the same section. 6 = the hex was kept (see the commit's
+ * K1/K5 hex-vs-octagon renders); the band builder stitches any count onto the neck's 6.
+ */
+export const HEAD_SIDES: number = 6;
+
+/**
+ * ERRATA 23:33: "the head and neck (only) move to 8-sided sections" if the K1/K5 crops still read
+ * as robots after the chin and shoulder changes. The neck follows the head's count.
+ */
+export const NECK_SIDES: number = HEAD_SIDES;
+
+/** Sides of a bone's rings. */
+export function sidesOf(bone: Exclude<BoneName, 'root'>): number {
+  if (bone === 'head') return HEAD_SIDES;
+  if (bone === 'neck') return NECK_SIDES;
+  return HEX_SIDES;
+}
+
+/**
+ * ERRATA 23:33: "a shoulder slope ring between chest and neck at 60 % of chest r, so the shoulder
+ * line falls about 25° from horizontal". It REPLACES the neck's t = 0 ring, which sat in the
+ * chest-top plane and made the 0.178 → 0.058 annulus a flat shelf. The slope ring stands
+ * `(1 − 0.6) · r_chest · tan 25°` above the chest top (0.0332 m on the Caller, neck t 0.369;
+ * 0.0315 on the Auditor, t 0.334), so the band from the chest's top ring to it runs at exactly
+ * 25°. Weighted 50/50 chest/neck like the joint ring it replaces.
+ *
+ * Above it, the neck's own r@0 comes back as a NECK-BASE ring (the collar line) where a steeper
+ * 35° from the slope ring reaches it (neck t 0.75 Caller, 0.69 Auditor) — the trapezius is flatter
+ * at the shoulder tip and steeper at the neck. Both slope bands are in the torso's top slot
+ * (sweater; his shirt collar), so skin starts at the collar, not at 60 % of the chest: a slope
+ * band in skin read at K1 as a 0.21 m-wide neck cone (viewed). 1.0 to the neck.
+ */
+export const SHOULDER_SLOPE = { k: 0.6, deg: 25, neckDeg: 35 } as const;
+
+/** How far the pelvis tube runs BELOW the thigh roots, metres (the sheets' 0.03 m). */
+export const PELVIS_BURY = 0.03;
+
+/**
+ * Terminal-ring caps (ERRATA 20:26: "the terminal ring of every chain … closes with a 6-triangle
+ * fan to the ring centre, weighted 1.0 to the end bone") are 6-triangle fans to the ring's
+ * centre point on the tube's axis, raised along the axis by this fraction of the ring's
+ * circumradius — fig2's polish, kept: a FLAT fan puts a ~72–90° crease on the cap's rim, which
+ * the 65° line pass draws as a hex outline at the crown and at every mitten tip (measured in
+ * figure.test.ts: the flat build draws more rim edges). A low faceted dome at the crown, the
+ * mitten tip and the toe (`end`), a shallower one at a chain's root (`start`: the pelvis seat,
+ * and the clavicle and thigh roots, buried in the torso anyway). The centre vertex is weighted
+ * 1.0 to the ring's own bone; the rim keeps the ring's weights, so it never parts from the tube.
+ */
+export const CAP_APEX = { start: 0.15, end: 0.30 } as const;
+
+/**
+ * The AUDITOR's crown fan only (the torso chain's end cap), raised 0.06 of the crown radius, not
+ * `CAP_APEX.end`'s 0.30 (fig4 polish, the round-4 art pass's MAJOR "skin quad pokes through the top
+ * of the crop at K3, K5 and M5"). His crown is under the crop (`accessories.ts` `CROP_PROFILE`, top
+ * 0.1376 at z 0 about the head centre), and the 0.30 apex stood at 0.1425, 4.96 mm OUT through it;
+ * at 0.06 it is at 0.1325, 5.1 mm inside (`figure.test.ts`). The crop hides the crown entirely, so
+ * the flatter fan's rim crease draws nothing. The Caller's crown keeps 0.30 (her shell copies it).
+ */
+export const AUDITOR_CROWN_APEX = 0.06;
 
 /** Radii within this (metres) merge a joint's two rings into one. */
 export const RING_MERGE_EPS = 0.002;
@@ -76,6 +139,8 @@ export interface RingPlan {
   slot: Slot;
   /** True for a ring §2.3 calls a joint fillet or a joint ring — for the test to count. */
   fillet: boolean;
+  /** Polygon sides: 6, or `HEAD_SIDES` on the head. */
+  sides: number;
 }
 
 const _p = new THREE.Vector3();
@@ -151,17 +216,84 @@ export function planRings(rig: Rig, spec: FigureSpec, chain: ChainName): RingPla
     const world = new THREE.Matrix4().copy(rig.bones[bone].matrixWorld);
     const rot = new THREE.Matrix4().extractRotation(world);
 
+    // THE PELVIS DROP RING (fig2; caller.svg / auditor.svg "RING AND SEAM FIXES" note 5). §2.3's
+    // pelvis tube stops at the hip plane while §2.2 hangs the thigh roots BELOW it (0.040 m on
+    // the Caller, 0.0476 on the Auditor), so a band of background showed between the hem and
+    // the trousers on every frame he stands in. The sheets extend the pelvis 0.03 m below the
+    // hip plane at r@0 — but they also moved the thigh roots UP onto that plane, which this rig
+    // (on §2.2's offsets) does not. So the drop is measured from where the thighs actually
+    // hang: thigh root + 0.03 m, i.e. the sheets' 0.03 m of burial, kept. 1.0 to the pelvis.
+    if (bone === 'pelvis') {
+      const thighY = rig.bones.thighL.position.y;           // pelvis-local, already scaled
+      const drop = -thighY + PELVIS_BURY;
+      out.push({
+        bone,
+        t: -drop / seg.len,
+        center: seg.dir.clone().multiplyScalar(-drop).applyMatrix4(world),
+        a1: a1.clone().applyMatrix4(rot),
+        a2: a2.clone().applyMatrix4(rot),
+        r: boneRadiusAt(bone, rr, 0),
+        zScale: zScaleOf(bone),
+        b1: rig.boneIndex[bone], w1: 1, b2: rig.boneIndex[bone], w2: 0,
+        slot: slotOfBand(id, bone, 0),
+        fillet: false,
+        sides: sidesOf(bone),
+      });
+    }
+
     for (const t of ts) {
+      // ERRATA 23:33's shoulder slope ring stands in for the neck's t = 0 ring.
+      if (bone === 'neck' && t === 0 && prev === 'chest') {
+        const rc = boneRadiusAt('chest', ringsOf('chest'), 1);
+        const r = SHOULDER_SLOPE.k * rc;
+        // The rise is measured from the chest's OWN top ring, along the neck's axis: the
+        // Auditor's scaled neck sits below the chest's t 1 (measured: from the neck origin his
+        // slope came out 17.7°, the Caller's 25.0°).
+        const top = [...out].reverse().find((x) => x.bone === 'chest');
+        const axis = seg.dir.clone().applyMatrix4(rot).normalize();
+        const origin = new THREE.Vector3().setFromMatrixPosition(world);
+        const base = top ? top.center.clone().sub(origin).dot(axis) : 0;
+        const dy = base + (rc - r) * Math.tan(SHOULDER_SLOPE.deg * Math.PI / 180);
+        out.push({
+          bone,
+          t: dy / seg.len,
+          center: seg.dir.clone().multiplyScalar(dy).applyMatrix4(world),
+          a1: a1.clone().applyMatrix4(rot),
+          a2: a2.clone().applyMatrix4(rot),
+          r,
+          zScale: zScaleOf(bone),
+          b1: rig.boneIndex[bone], w1: 0.5, b2: rig.boneIndex.chest, w2: 0.5,
+          slot: slotOfBand(id, 'chest', 1),
+          fillet: true,
+          sides: sidesOf(bone),
+        });
+        const r0 = boneRadiusAt(bone, rr, 0);
+        const dy2 = dy + (r - r0) * Math.tan(SHOULDER_SLOPE.neckDeg * Math.PI / 180);
+        out.push({
+          bone,
+          t: dy2 / seg.len,
+          center: seg.dir.clone().multiplyScalar(dy2).applyMatrix4(world),
+          a1: a1.clone().applyMatrix4(rot),
+          a2: a2.clone().applyMatrix4(rot),
+          r: r0,
+          zScale: zScaleOf(bone),
+          b1: rig.boneIndex[bone], w1: 1, b2: rig.boneIndex[bone], w2: 0,
+          slot: slotOfBand(id, bone, 0),
+          fillet: false,
+          sides: sidesOf(bone),
+        });
+        continue;
+      }
       // A joint's second ring: skip it when the parent's last ring already covers it.
       if (t === 0 && prev !== null) {
         const pseg = rig.segment[prev];
         const prr = ringsOf(prev);
-        const dr = Math.abs(radiusAt(prr, 1) - radiusAt(rr, 0));
+        const dr = Math.abs(boneRadiusAt(prev, prr, 1) - boneRadiusAt(bone, rr, 0));
         // Directions compared in BIND space: the two bones' local frames differ.
         const pd = pseg.dir.clone().applyMatrix4(new THREE.Matrix4().extractRotation(rig.bones[prev].matrixWorld));
         const cd = seg.dir.clone().applyMatrix4(rot);
         const ang = THREE.MathUtils.radToDeg(pd.angleTo(cd));
-        const sameZ = zScaleOf(prev) === zScaleOf(bone);
+        const sameZ = zScaleOf(prev) === zScaleOf(bone) && sidesOf(prev) === sidesOf(bone);
         if (dr <= RING_MERGE_EPS && ang <= RING_MERGE_DEG && sameZ) continue;
       }
 
@@ -190,11 +322,12 @@ export function planRings(rig: Rig, spec: FigureSpec, chain: ChainName): RingPla
         center,
         a1: a1.clone().applyMatrix4(rot),
         a2: a2.clone().applyMatrix4(rot),
-        r: radiusAt(rr, t),
+        r: boneRadiusAt(bone, rr, t),
         zScale: zScaleOf(bone),
         b1, w1, b2, w2,
         slot: slotOfBand(id, bone, t),
         fillet,
+        sides: sidesOf(bone),
       });
     }
   }
@@ -213,7 +346,10 @@ export interface ChainGeometry {
  * Build one chain's geometry. Vertices are in BIND space (the figure's root space with every
  * bone rotation at identity), which is what `rig.skeleton`'s inverses were taken in.
  */
-export function chainGeometry(rig: Rig, spec: FigureSpec, chain: ChainName): ChainGeometry {
+export function chainGeometry(
+  rig: Rig, spec: FigureSpec, chain: ChainName,
+  opts: { caps?: boolean; apex?: { start: number; end: number } } = {},
+): ChainGeometry {
   const id = spec.id;
   const rings = planRings(rig, spec, chain);
   void id;
@@ -228,18 +364,23 @@ export function chainGeometry(rig: Rig, spec: FigureSpec, chain: ChainName): Cha
   const quadStart: number[] = [];
 
   const ringPoint = (ring: RingPlan, k: number, out = new THREE.Vector3()): THREE.Vector3 => {
-    const a = (k / HEX_SIDES) * Math.PI * 2;
+    const a = (k / ring.sides) * Math.PI * 2;
     return out.copy(ring.center)
       .addScaledVector(ring.a1, Math.cos(a) * ring.r)
       .addScaledVector(ring.a2, Math.sin(a) * ring.r * ring.zScale);
   };
 
-  const pushVert = (p: THREE.Vector3, n: THREE.Vector3, ring: RingPlan): number => {
+  const pushVert = (p: THREE.Vector3, n: THREE.Vector3, ring: RingPlan, own = false): number => {
     const i = pos.length / 3;
     pos.push(p.x, p.y, p.z);
     nrm.push(n.x, n.y, n.z);
-    skinIndex.push(ring.b1, ring.b2, 0, 0);
-    skinWeight.push(ring.w1, ring.w2, 0, 0);
+    if (own) {
+      skinIndex.push(ring.b1, ring.b1, 0, 0);
+      skinWeight.push(1, 0, 0, 0);
+    } else {
+      skinIndex.push(ring.b1, ring.b2, 0, 0);
+      skinWeight.push(ring.w1, ring.w2, 0, 0);
+    }
     return i;
   };
 
@@ -251,21 +392,55 @@ export function chainGeometry(rig: Rig, spec: FigureSpec, chain: ChainName): Cha
   const e1 = new THREE.Vector3();
   const e2 = new THREE.Vector3();
 
+  const tp0 = new THREE.Vector3();
+  const tp1 = new THREE.Vector3();
+  const tp2 = new THREE.Vector3();
   for (let i = 0; i + 1 < rings.length; i += 1) {
     const A = rings[i];
     const B = rings[i + 1];
-    for (let k = 0; k < HEX_SIDES; k += 1) {
+    if (A.sides !== B.sides) {
+      // A STITCH between two side counts (the neck's hex onto an octagonal head): walk both
+      // rings by angle and emit one triangle per step, each with its own geometric normal.
+      quadSlot.push(A.slot);
+      quadStart.push(index.length);
+      let ia = 0;
+      let ib = 0;
+      while (ia < A.sides || ib < B.sides) {
+        const advanceA = ib >= B.sides || (ia < A.sides && (ia + 1) / A.sides <= (ib + 1) / B.sides);
+        if (advanceA) {
+          ringPoint(A, ia, tp0); ringPoint(B, ib, tp1); ringPoint(A, ia + 1, tp2);
+          ia += 1;
+        } else {
+          ringPoint(A, ia, tp0); ringPoint(B, ib, tp1); ringPoint(B, ib + 1, tp2);
+          ib += 1;
+        }
+        e1.copy(tp1).sub(tp0);
+        e2.copy(tp2).sub(tp0);
+        n.copy(e1).cross(e2);
+        if (n.lengthSq() < 1e-14) continue;
+        n.normalize();
+        const ra = advanceA ? A : B;
+        index.push(pushVert(tp0, n, A), pushVert(tp1, n, B), pushVert(tp2, n, ra));
+      }
+      continue;
+    }
+    for (let k = 0; k < A.sides; k += 1) {
       ringPoint(A, k, v00);
       ringPoint(A, k + 1, v01);
       ringPoint(B, k, v10);
       ringPoint(B, k + 1, v11);
-      // Degenerate band (a merged joint that was not merged because of a Z-scale change, or a
-      // zero-length segment): skip rather than emit a NaN normal.
-      e1.copy(v01).sub(v00);
-      e2.copy(v10).sub(v00);
+      // The quad's normal from its DIAGONALS, (v11 − v00) × (v01 − v10) — the same direction as
+      // the old −(e1 × e2) on a parallelogram, but still defined when two corners coincide.
+      // fig round 2 (ERRATA 20:26's watertight check found it): at the ankle the shin's last ring
+      // and the foot's first share their ±X vertices, so the old edge-based normal was zero and
+      // those two quads — real triangles — were skipped, leaving a slit on each side of the heel
+      // wedge. Only a quad with no area at all (a zero-length segment) is skipped now, and only
+      // the zero-area half of a collapsed quad is dropped.
+      e1.copy(v11).sub(v00);
+      e2.copy(v01).sub(v10);
       n.copy(e1).cross(e2);
       if (n.lengthSq() < 1e-14) continue;
-      n.normalize().negate();              // outward: the ring winding runs clockwise seen from +dir
+      n.normalize();                       // outward: the ring winding runs clockwise seen from +dir
 
       const a = pushVert(v00, n, A);
       const b = pushVert(v01, n, A);
@@ -273,30 +448,46 @@ export function chainGeometry(rig: Rig, spec: FigureSpec, chain: ChainName): Cha
       const d = pushVert(v11, n, B);
       quadSlot.push(A.slot);
       quadStart.push(index.length);
-      index.push(a, c, b, b, c, d);
+      const area2 = (p: THREE.Vector3, q: THREE.Vector3, r: THREE.Vector3) =>
+        tp0.copy(q).sub(p).cross(tp1.copy(r).sub(p)).lengthSq();
+      if (area2(v00, v10, v01) > 1e-16) index.push(a, c, b);
+      if (area2(v01, v10, v11) > 1e-16) index.push(b, c, d);
     }
   }
 
-  // Caps: a 4-triangle fan on the first and last ring. §2.3 forbids caps BETWEEN segments,
-  // not at the two ends of a tube.
-  const cap = (ring: RingPlan, flip: boolean) => {
-    const pts: THREE.Vector3[] = [];
-    for (let k = 0; k < HEX_SIDES; k += 1) pts.push(ringPoint(ring, k, new THREE.Vector3()));
-    e1.copy(pts[1]).sub(pts[0]);
-    e2.copy(pts[2]).sub(pts[0]);
-    n.copy(e1).cross(e2).normalize();
-    if (flip) n.negate();
-    const ids = pts.map((p) => pushVert(p, n, ring));
+  // Caps: a 6-triangle fan from the first and the last ring to an apex on the axis. §2.3
+  // forbids caps BETWEEN segments, not at the two ends of a chain.
+  //
+  // fig2: the first build fanned the ring onto itself with the vertex normal computed one way
+  // and the winding the other, so every end cap was front-facing but SHADED AS IF IT FACED
+  // INWARD — the Auditor's crown read as a dark open hex, "a hex bolt", at K5 and from any
+  // raised view. Here each facet's normal is its own geometric normal, and the winding is
+  // checked against the outward axis rather than assumed, so a cap cannot face in again.
+  const apexP = new THREE.Vector3();
+  const out = new THREE.Vector3();
+  const cap = (ring: RingPlan, neighbour: RingPlan, apexK: number) => {
+    out.copy(ring.center).sub(neighbour.center).normalize();      // away from the tube
+    apexP.copy(ring.center).addScaledVector(out, apexK * ring.r);
     quadSlot.push(ring.slot);
     quadStart.push(index.length);
-    for (let k = 1; k + 1 < HEX_SIDES; k += 1) {
-      if (flip) index.push(ids[0], ids[k], ids[k + 1]);
-      else index.push(ids[0], ids[k + 1], ids[k]);
+    for (let k = 0; k < ring.sides; k += 1) {
+      const p0 = ringPoint(ring, k, new THREE.Vector3());
+      const p1 = ringPoint(ring, k + 1, new THREE.Vector3());
+      e1.copy(p1).sub(p0);
+      e2.copy(apexP).sub(p0);
+      n.copy(e1).cross(e2).normalize();
+      const flip = n.dot(out) < 0;
+      if (flip) n.negate();
+      const a = pushVert(p0, n, ring);
+      const b = pushVert(p1, n, ring);
+      const c = pushVert(apexP, n, ring, true);       // ERRATA 20:26: 1.0 to the end bone
+      if (flip) index.push(a, c, b); else index.push(a, b, c);
     }
   };
-  if (rings.length > 0) {
-    cap(rings[0], true);
-    cap(rings[rings.length - 1], false);
+  if (rings.length > 1 && opts.caps !== false) {
+    const ak = opts.apex ?? CAP_APEX;
+    cap(rings[0], rings[1], ak.start);
+    cap(rings[rings.length - 1], rings[rings.length - 2], ak.end);
   }
 
   // Groups: reorder the index buffer so each slot is one contiguous run — one draw per slot
@@ -344,7 +535,9 @@ export const THUMB = {
   yawDeg: 38,
 } as const;
 
-export function thumbGeometry(rig: Rig, side: 'L' | 'R'): { geometry: THREE.BufferGeometry; triangles: number } {
+export function thumbGeometry(
+  rig: Rig, side: 'L' | 'R', opts: { caps?: boolean } = {},
+): { geometry: THREE.BufferGeometry; triangles: number } {
   const bone = (side === 'L' ? 'handL' : 'handR') as Exclude<BoneName, 'root'>;
   // The thumb is not in §2.2's scale table, so it rides the hand bone's own factor.
   const k = rig.handScale;
@@ -395,12 +588,22 @@ export function thumbGeometry(rig: Rig, side: 'L' | 'R'): { geometry: THREE.Buff
       index.push(a, c, b, b, c, d);
     }
   }
-  // One cap at the tip; the root end is inside the mitten.
-  {
-    const pts = [0, 1, 2, 3, 4, 5].map((kk) => pt(ts.length - 1, kk));
-    nv.copy(pts[1]).sub(pts[0]).cross(new THREE.Vector3().copy(pts[2]).sub(pts[0])).normalize();
-    const ids = pts.map((p) => push(p, nv));
-    for (let kk = 1; kk + 1 < HEX_SIDES; kk += 1) index.push(ids[0], ids[kk + 1], ids[kk]);
+  // ERRATA 20:26: both ends close — "any open tube end" includes the thumb's root, which fig2
+  // left open inside the mitten — each with the chains' 6-triangle fan to the centre on the
+  // axis (raised `CAP_APEX` of the radius), all 1.0 to the hand.
+  if (opts.caps !== false) {
+    for (const [ri, outward, k] of [[ts.length - 1, 1, CAP_APEX.end], [0, -1, CAP_APEX.start]] as const) {
+      const axisOut = dir.clone().transformDirection(m).multiplyScalar(outward);
+      const apex = centers[ri].clone().addScaledVector(axisOut, k * rs[ri]);
+      for (let kk = 0; kk < HEX_SIDES; kk += 1) {
+        const p0 = pt(ri, kk); const p1 = pt(ri, kk + 1);
+        nv.copy(p1).sub(p0).cross(new THREE.Vector3().copy(apex).sub(p0)).normalize();
+        const flip = nv.dot(axisOut) < 0;
+        if (flip) nv.negate();
+        const a = push(p0, nv); const b = push(p1, nv); const c = push(apex, nv);
+        if (flip) index.push(a, c, b); else index.push(a, b, c);
+      }
+    }
   }
 
   const geometry = new THREE.BufferGeometry();

@@ -168,6 +168,20 @@ export function solveArmToTip(
    * hand may end up under the desk — see `swivelForWristY` and this file's header.
    */
   minWristY?: number,
+  /**
+   * fig4 (the round-2 art pass's MAJOR, ERRATA 18:26's own test — "ONLY if hand geometry is
+   * visibly clipped by the desk"): a floor for EVERY point of the mitten, not just the wrist.
+   * `points` are hand-local (the mitten's and thumb's own vertices, `handLocalPoints`). With
+   * it, the swivel is the least one about shoulder→tip that clears BOTH floors; without it the
+   * wrist's closed form below runs unchanged.
+   */
+  handFloor?: HandFloor,
+  /**
+   * ERRATA 23:37: a swivel about shoulder→tip GIVEN rather than searched — `buildPaper`'s
+   * rate-limited envelope of this function's own least swivels (`SWIVEL_RATE_DEG_S`). The tip
+   * stays exact (the axis passes through it); the floors are the caller's responsibility.
+   */
+  forceSwivelDeg?: number,
 ): ArmSolve {
   const upperName = (side === 'L' ? 'upperArmL' : 'upperArmR') as Exclude<BoneName, 'root'>;
   const foreName = (side === 'L' ? 'forearmL' : 'forearmR') as Exclude<BoneName, 'root'>;
@@ -221,8 +235,16 @@ export function solveArmToTip(
   // ---- the wrist-above-the-paper constraint -------------------------------
   let swivelDeg = 0;
   let wristShort = 0;
-  if (minWristY !== undefined) {
-    const s = swivelForWristY(rig, side, shoulder, tip, minWristY);
+  if (forceSwivelDeg !== undefined || minWristY !== undefined || handFloor) {
+    const s = forceSwivelDeg !== undefined
+      ? {
+        deg: forceSwivelDeg,
+        rot: new THREE.Quaternion().setFromAxisAngle(tip.clone().sub(shoulder).normalize(), forceSwivelDeg * DEG),
+        short: 0,
+      }
+      : handFloor
+      ? swivelForHandFloor(rig, side, shoulder, tip, minWristY ?? -Infinity, handFloor)
+      : swivelForWristY(rig, side, shoulder, tip, minWristY!);
     swivelDeg = s.deg;
     wristShort = s.short;
     if (s.deg !== 0) {
@@ -287,6 +309,100 @@ function swivelForWristY(
 ): { deg: number; rot: THREE.Quaternion; short: number } {
   const handName = (side === 'L' ? 'handL' : 'handR') as Exclude<BoneName, 'root'>;
   const wrist = new THREE.Vector3().setFromMatrixPosition(rig.bones[handName].matrixWorld);
+  return leastSwivelToY(wrist, shoulder, tip, minY);
+}
+
+/** A floor for the whole mitten: hand-local sample points, and the world y none may go under. */
+export interface HandFloor {
+  y: number;
+  points: readonly THREE.Vector3[];
+}
+
+/** The scan step and the boundary tolerance of `swivelForHandFloor`, degrees. */
+export const HAND_FLOOR_SCAN_DEG = 0.5;
+const HAND_FLOOR_TOL_DEG = 1e-4;
+
+/**
+ * fig4: THE LEAST SWIVEL THAT CLEARS THE WRIST FLOOR AND THE MITTEN FLOOR TOGETHER.
+ *
+ * Same axis and same invariants as `leastSwivelToY` (the pen tip is on the axis, so nothing
+ * here can move it, and the elbow's included angle is untouched). Each point's height is
+ * `a + b·cos θ + c·sin θ`, so the coefficients are taken once and θ is scanned outward from 0
+ * in `HAND_FLOOR_SCAN_DEG` steps, nearer side first, then bisected onto the boundary. When no
+ * θ clears both, θ goes to the best compromise (the largest worst slack) and `short` reports
+ * the worst slack still missing.
+ */
+function swivelForHandFloor(
+  rig: Rig,
+  side: 'L' | 'R',
+  shoulder: THREE.Vector3,
+  tip: THREE.Vector3,
+  minWristY: number,
+  floor: HandFloor,
+): { deg: number; rot: THREE.Quaternion; short: number } {
+  const handName = (side === 'L' ? 'handL' : 'handR') as Exclude<BoneName, 'root'>;
+  const hm = rig.bones[handName].matrixWorld;
+  const axis = tip.clone().sub(shoulder);
+  const none = { deg: 0, rot: new THREE.Quaternion(), short: 0 };
+  if (axis.lengthSq() < 1e-12) return none;
+  axis.normalize();
+  // Rows: [a, b, c, floor] per constrained point, the wrist first.
+  const rows: number[][] = [];
+  const add = (p: THREE.Vector3, minY: number) => {
+    const d = p.clone().sub(shoulder);
+    const along = d.dot(axis);
+    rows.push([
+      shoulder.y + along * axis.y,
+      d.clone().sub(axis.clone().multiplyScalar(along)).y,
+      new THREE.Vector3().crossVectors(axis, d).y,
+      minY,
+    ]);
+  };
+  if (Number.isFinite(minWristY)) add(new THREE.Vector3().setFromMatrixPosition(hm), minWristY);
+  for (const p of floor.points) add(p.clone().applyMatrix4(hm), floor.y);
+  const slack = (deg: number): number => {
+    const t = deg * DEG; const c = Math.cos(t); const s = Math.sin(t);
+    let m = Infinity;
+    for (const [a, b, cc, f] of rows) m = Math.min(m, a + b * c + cc * s - f);
+    return m;
+  };
+  if (slack(0) >= 0) return none;
+
+  let best = 0; let bestSlack = slack(0); let found: number | null = null; let prev = 0;
+  for (let d = HAND_FLOOR_SCAN_DEG; d <= 180 && found === null; d += HAND_FLOOR_SCAN_DEG) {
+    for (const deg of [-d, d]) {
+      const sl = slack(deg);
+      if (sl > bestSlack) { bestSlack = sl; best = deg; }
+      if (sl >= 0) { found = deg; prev = deg - Math.sign(deg) * HAND_FLOOR_SCAN_DEG; break; }
+    }
+  }
+  let deg = best;
+  let short = Math.max(0, -bestSlack);
+  if (found !== null) {
+    // Bisect between the last infeasible step and the first feasible one.
+    let lo = prev; let hi = found;
+    while (Math.abs(hi - lo) > HAND_FLOOR_TOL_DEG) {
+      const mid = (lo + hi) / 2;
+      if (slack(mid) >= 0) hi = mid; else lo = mid;
+    }
+    deg = hi;
+    short = 0;
+  }
+  return { deg, rot: new THREE.Quaternion().setFromAxisAngle(axis, deg * DEG), short };
+}
+
+/**
+ * The closed form above, for ANY point carried rigidly round the shoulder→`axisEnd` axis:
+ * the wrist for `solveArmToTip`, the ELBOW for `solveArmToWrist`'s `minElbowY` (fig2).
+ */
+function leastSwivelToY(
+  point: THREE.Vector3,
+  shoulder: THREE.Vector3,
+  axisEnd: THREE.Vector3,
+  minY: number,
+): { deg: number; rot: THREE.Quaternion; short: number } {
+  const wrist = point;
+  const tip = axisEnd;
   const none = { deg: 0, rot: new THREE.Quaternion(), short: 0 };
   if (wrist.y >= minY) return none;
 
@@ -320,8 +436,19 @@ function swivelForWristY(
   };
 }
 
-/** The wrist (hand bone origin) on a point, for an arm that is not holding the pen. */
-export function solveArmToWrist(rig: Rig, side: 'L' | 'R', target: THREE.Vector3): ArmSolve {
+/**
+ * The wrist (hand bone origin) on a point, for an arm that is not holding the pen.
+ *
+ * `minElbowY` (fig2, the 1b-b art pass's left-forearm MAJOR): the floor the ELBOW must clear,
+ * met by the least swivel about shoulder→wrist — the same closed form, and the same reason,
+ * as `solveArmToTip`'s `minWristY`. The wrist is ON that axis, so it cannot move. The Caller's
+ * shoulder is only 0.173 m above the desk top, so §2.6's pole alone hangs her resting elbow
+ * 32 mm UNDER the top and 25 mm inside its front edge (forearm tube up to 69.5 mm into the
+ * slab, measured); a floor at desk top + the forearm's elbow radius lays the forearm ON it.
+ */
+export function solveArmToWrist(
+  rig: Rig, side: 'L' | 'R', target: THREE.Vector3, minElbowY?: number,
+): ArmSolve {
   const upperName = (side === 'L' ? 'upperArmL' : 'upperArmR') as Exclude<BoneName, 'root'>;
   const foreName = (side === 'L' ? 'forearmL' : 'forearmR') as Exclude<BoneName, 'root'>;
   const upperBone = rig.bones[upperName];
@@ -344,6 +471,24 @@ export function solveArmToWrist(rig: Rig, side: 'L' | 'R', target: THREE.Vector3
   _parentQ.setFromRotationMatrix(_m.extractRotation(upperBone.matrixWorld));
   foreBone.quaternion.copy(_parentQ.clone().invert().multiply(fore));
 
+  let swivelDeg = 0;
+  let elbowShort = 0;
+  if (minElbowY !== undefined) {
+    foreBone.updateWorldMatrix(true, false);
+    const elbow = new THREE.Vector3().setFromMatrixPosition(foreBone.matrixWorld);
+    const s = leastSwivelToY(elbow, shoulder, target, minElbowY);
+    swivelDeg = s.deg;
+    elbowShort = s.short;
+    if (s.deg !== 0) {
+      // Re-point only the upper arm; the forearm's LOCAL rotation is invariant under a rigid
+      // turn of the whole arm about an axis through the shoulder.
+      const worldUp = upper.clone();
+      upperBone.parent!.updateWorldMatrix(true, false);
+      _parentQ.setFromRotationMatrix(_m.extractRotation(upperBone.parent!.matrixWorld));
+      upperBone.quaternion.copy(_parentQ.clone().invert().multiply(s.rot.clone().multiply(worldUp)));
+    }
+  }
+
   const wrist = rig.bones[(side === 'L' ? 'handL' : 'handR') as BoneName];
   wrist.updateWorldMatrix(true, false);
   const tip = new THREE.Vector3().setFromMatrixPosition(wrist.matrixWorld);
@@ -356,8 +501,9 @@ export function solveArmToWrist(rig: Rig, side: 'L' | 'R', target: THREE.Vector3
     // This solve puts the WRIST on the target, so the wrist height is the target's and there
     // is no hand frame between them to swivel against.
     wristY: tip.y,
-    swivelDeg: 0,
-    wristShort: 0,
+    swivelDeg,
+    // For this solve, what the ELBOW floor could not reach (the wrist is exact).
+    wristShort: elbowShort,
   };
 }
 
@@ -396,4 +542,79 @@ export function straightArmTipReach(rig: Rig, side: 'L' | 'R' = 'R'): number {
   const o = new THREE.Vector3(PEN_TIP_LOCAL[0] * k, PEN_TIP_LOCAL[1] * k, PEN_TIP_LOCAL[2] * k)
     .applyAxisAngle(new THREE.Vector3(1, 0, 0), WRIST_X_DEG * DEG);
   return new THREE.Vector3(o.x, -(l1 + l2) + o.y, o.z).length();
+}
+
+/**
+ * fig4 (the round-2 art pass's MAJOR: the resting left mitten "stands on its edge", its local
+ * Z 63° from vertical, so at K1 it reads as a claw). §2.2 rules only WHERE the resting hand is
+ * (an IK point); nothing rules its roll, which until now was whatever twist the two-bone solve
+ * left in the forearm. This rolls the hand about its OWN length (local Y) — the one rotation
+ * that moves neither the wrist, the forearm, nor the hand's direction — to the angle that turns
+ * its palm (+Z, the side the thumb and the pen sit on) most nearly straight down. Closed form:
+ * with A the hand's world rotation at zero roll, Z(ψ)·ŷ = sinψ·(A·X̂)·ŷ + cosψ·(A·Ẑ)·ŷ, least
+ * at ψ = atan2(−(A·X̂)·ŷ, −(A·Ẑ)·ŷ). Returns the palm normal's angle from straight down,
+ * degrees, after the roll (it can only be as small as the hand's own slope off level).
+ */
+export function rollPalmDown(rig: Rig, side: 'L' | 'R'): number {
+  const hand = rig.bones[(side === 'L' ? 'handL' : 'handR') as BoneName];
+  hand.updateWorldMatrix(true, false);
+  const A = new THREE.Quaternion().setFromRotationMatrix(_m.extractRotation(hand.matrixWorld));
+  const xy = _x.set(1, 0, 0).applyQuaternion(A).y;
+  const zy = _z.set(0, 0, 1).applyQuaternion(A).y;
+  const psi = Math.atan2(-xy, -zy);
+  hand.quaternion.multiply(new THREE.Quaternion().setFromAxisAngle(_y.set(0, 1, 0), psi));
+  hand.updateWorldMatrix(false, false);
+  return palmFromDownDeg(rig, side);
+}
+
+/** The hand's palm normal (local +Z), degrees from straight down, as posed now. */
+export function palmFromDownDeg(rig: Rig, side: 'L' | 'R'): number {
+  const hand = rig.bones[(side === 'L' ? 'handL' : 'handR') as BoneName];
+  hand.updateWorldMatrix(true, false);
+  const z = _z.set(0, 0, 1).applyQuaternion(
+    new THREE.Quaternion().setFromRotationMatrix(_m.extractRotation(hand.matrixWorld)));
+  return THREE.MathUtils.radToDeg(Math.acos(Math.max(-1, Math.min(1, -z.y))));
+}
+
+/**
+ * fig4: a palm-down mitten on a level forearm HOVERS — its wrist is held at the desk top +
+ * `handL` r@50 % (ERRATA 20:30's 0.784), which assumed the hand stood on its edge, and lying
+ * flat its lowest vertex is 0.7693, 19 mm off the desk. This flexes the wrist (a rotation about
+ * the hand's own X, toward the palm) by the least angle that sets the mitten's lowest point
+ * (`points`, hand-local, `handLocalPoints`) down on `floorY`, so the hand rests on the desk with
+ * the wrist where ERRATA 20:30 put it. Bisection to 0.01°; never more than `maxDeg`. Returns the
+ * flex, degrees (0 when the mitten already touches; NEGATIVE — an extension — when it starts
+ * below the floor, fig4 round 4).
+ */
+export function flexToFloor(
+  rig: Rig, side: 'L' | 'R', points: readonly THREE.Vector3[], floorY: number, maxDeg = 40,
+): number {
+  const hand = rig.bones[(side === 'L' ? 'handL' : 'handR') as BoneName];
+  const q0 = hand.quaternion.clone();
+  const p = new THREE.Vector3();
+  const lowAt = (deg: number) => {
+    hand.quaternion.copy(q0).multiply(new THREE.Quaternion().setFromAxisAngle(_x.set(1, 0, 0), -deg * DEG));
+    hand.updateWorldMatrix(true, false);
+    let m = Infinity;
+    for (const q of points) m = Math.min(m, p.copy(q).applyMatrix4(hand.matrixWorld).y);
+    return m;
+  };
+  const low0 = lowAt(0);
+  if (low0 < floorY - 1e-6) {
+    // ERRATA 23:34's point is 3.6 mm out of reach once her 12.6–14.5 turn has carried the left
+    // shoulder back (measured), so the arm locks, points DOWN at the desk and the mitten went
+    // 28.2 mm under its top. The same least-angle law the other way: EXTEND the wrist until
+    // the lowest point is back on the floor (returned negative).
+    let lo = -maxDeg; let hi = 0;
+    if (lowAt(lo) < floorY) { lowAt(lo); return lo; }
+    while (hi - lo > 0.01) { const mid = (lo + hi) / 2; if (lowAt(mid) < floorY) hi = mid; else lo = mid; }
+    lowAt(lo);
+    return lo;
+  }
+  if (low0 <= floorY) { hand.quaternion.copy(q0); hand.updateWorldMatrix(false, false); return 0; }
+  let lo = 0; let hi = maxDeg;
+  if (lowAt(hi) > floorY) { lowAt(hi); return hi; }
+  while (hi - lo > 0.01) { const mid = (lo + hi) / 2; if (lowAt(mid) > floorY) lo = mid; else hi = mid; }
+  lowAt(hi);
+  return hi;
 }

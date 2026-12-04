@@ -42,8 +42,9 @@
  * already yawing.
  */
 import * as THREE from 'three';
-import type { BoneName, Euler3, Move, TravelTime } from '../types';
-import { padLines, penSchedule, penTrack, PEN_T0 } from './pen';
+import type { BoneName, Euler3, IKTrack, Move, TravelTime } from '../types';
+import { HOVER_H, padLines, penSchedule, penTrack, PEN_T0 } from './pen';
+import { AUDITOR_REST } from './cast';
 
 /** DESIGN §2.4 rule 2. Path seconds for a hand travel of `cm` centimetres. */
 export const travelTime: TravelTime = (cm) => 0.3 + 0.13 * cm;
@@ -56,6 +57,77 @@ export const HEAD_OFFSET = 0.35;
 export const CASCADE_GESTURE = { head: 0.25, upperArm: 0.54 } as const;
 
 const E = (x = 0, y = 0, z = 0): Euler3 => [x, y, z];
+
+/** An absolute Euler as a move value: minus the Auditor's rest on that bone. */
+const relA = (bone: BoneName, abs: Euler3): Euler3 => {
+  const r = AUDITOR_REST.bones[bone] ?? [0, 0, 0];
+  return [abs[0] - r[0], abs[1] - r[1], abs[2] - r[2]];
+};
+
+/**
+ * §2.5's hands-on-hips END pose, absolute — ERRATA 23:30: "specified by graded constraints, not by
+ * wrist coordinates; DESIGN's upperArm Z ∓35 sign may flip". It does: on this rig Z −35 / +35
+ * swings each upper arm INWARD, and §2.5's own (−10, 0, ∓35; −70) put the elbows inside the spine
+ * tube (`HIPS_AS_WRITTEN`, kept as the test's positive control: elbows 0.07–0.08 m INSIDE the
+ * hull, wrists 0.16–0.19 m off it, every arm axis sample inside from 22.85 on).
+ *
+ * Built per side (his pelvis is yawed and tilted by ERRATA 23:36's stance, so the two sides are
+ * not mirror images) by a two-bone solve — wrist at the waist ring's side seam (the pelvis t = 1
+ * ring's lateral vertex), the bend plane's pole out to the side and behind, so the elbow flares
+ * out and back — and a mitten laid down and forward along the hip with the palm on it, then a
+ * search over (wrist offset, pole, mitten direction) for the margins over every T he holds it
+ * (22.85–31.4 right, 22.85–the end left, with the board, bob, torso and up moves running above).
+ * Measured by `figure.test.ts` (ERRATA 23:30): elbows 0.25–0.28 m outside the torso hull and
+ * flared; wrists 0.020–0.038 m off the waist hull and within 0.031 m of the waist ring's height;
+ * mitten tips 0.001–0.045 m off it; no arm axis sample inside the hull from T 21.2 (right) and
+ * 21.8 (left) on — before that the forearms are still leaving 23:31's crossed rest, whose axes sit
+ * up to 0.039 m inside the chest hull at T 19.3 itself (see the test for that conflict).
+ *
+ * fig4 POLISH, the LEFT arm only (the round-4 verifier's must-fix and the art pass's two MAJORs on
+ * it). (1) 23:30 (e) measured WITH the 1.2 px outline on the dpr-2 K3 frame was 12.5 / 12.0 / 10.5
+ * css px at T 24 / 25.6 / 27, under 12. The arm is swivelled +30° about its shoulder→wrist line,
+ * so the wrist stays on the seam and the elbow swings out and back: 23.5 / 24.5 / 23.5 rendered,
+ * ≥ 9.5 over ±4 rows. (2) At K5 the mitten was edge-on, a white blade at the hip: it is rolled −80°
+ * about its own length so its back faces K5 (a back-of-hand rest, palm on the hip; 1.86× the
+ * projected area). That roll is a 104° wrist twist, which pinches a linear-blend wrist like a
+ * candy wrapper, so half of it (−51.8°) rides the forearm's own Y roll. c2ec406's left arm was
+ * upperArmL (46.0, −38.5, 29.0), forearmL (−103.2, 0, 0), handL (35.4, −38.8, 22.7), kept in
+ * `figure.test.ts` as both controls; 23:30 (a)–(d) are re-graded there on these values.
+ */
+export const HIPS_ABS = {
+  upperArmL: [69.15, -53.32, 66.71] as Euler3, upperArmR: [59.5, 46.4, -49.8] as Euler3,
+  forearmL: [-103.2, -51.8, 0] as Euler3, forearmR: [-107.9, 0, 0] as Euler3,
+  handL: [45.53, -52.02, -0.84] as Euler3, handR: [79.8, 49.6, -53.6] as Euler3,
+} as const;
+
+/** §2.5's hips pose as written (ERRATA 20:27 left it), the 23:30 positive control. */
+export const HIPS_AS_WRITTEN = {
+  upperArmL: [-10, 0, -35] as Euler3, upperArmR: [-10, 0, 35] as Euler3,
+  forearmL: [-70, 0, 0] as Euler3, forearmR: [-70, 0, 0] as Euler3,
+} as const;
+
+/**
+ * ERRATA 20:35: "the phone reach ends at the pectoral line: wrist y 1.33–1.37, 0.25 m forward
+ * of the chest". The reach's END pose, absolute, re-solved on this rig (figure.test.ts measures
+ * it: wrist y and the wrist's distance in front of the chest bone along his facing, the
+ * definition that reproduces the art director's "y 1.253, 0.36 m in front of the chest" on
+ * d28ecd0 to 1 mm). The hand comes back to Y 0 so the phone faces him, not his rest roll.
+ */
+export const PHONE_ABS = {
+  // Solved by a grid over upperArm X/Y/Z and forearm X for wrist y 1.35 ± 0.006 and 0.25 ±
+  // 0.006 forward, wrist within 0.12 m of the chest's centre line on his right, no forearm or
+  // mitten inside the torso, nearest to d28ecd0's end pose (−34, 16, 22; −82), which held the
+  // phone at y 1.259 / 0.36 m forward. More elbow (−112.5) lifts it and draws it in.
+  // fig4 r4: ERRATA 23:36 stands him ON the ground (+0.036 m), which put the fig3 end pose
+  // (−30, 35, 20; −112.5) at wrist y 1.382. Re-solved by the same grid for the same world
+  // numbers: (−27.5, 35, 20; −107.5) → wrist y 1.353, 0.251 m forward, the tap 1.345–1.361.
+  upperArmR: [-27.5, 35, 20] as Euler3,
+  forearmR: [-107.5, 0, 0] as Euler3,
+  handR: [-2, 0, 0] as Euler3,
+} as const;
+
+/** §2.5's thumb tap, "X −2 → +2 → 0" about the reach's end forearm X. */
+export const TAP_DEG = 2;
 
 /** The three bones an `ik` chain drives. */
 export function ikBones(chain: 'armL' | 'armR'): BoneName[] {
@@ -161,10 +233,57 @@ export function retargets(moves: readonly Move[]): Array<{ id: string; chest: nu
  */
 export { SEATED_LEAN_FIX_DEG as WRITE_LEAN_DEG } from './cast';
 
+/**
+ * ERRATA 23:37: the pen LANDS. §2.6 parks the tip 4.5 cm over line 1's start until T 7.4 and
+ * starts the stroke ON the paper, so the tip schedule dropped 45 mm between two 1/60 s frames
+ * (measured 7.400 → 7.417: forearmR 41.8 mm, handR 38.1 mm). `caller.land` is that drop as a
+ * move of §2.4 rule 2's own duration, travelTime(4.5) = 0.885 s, ENDING at 7.4 so the nib still
+ * touches at §2.6's 7.4 and `caller.write` keeps §2.5's 7.4 → 12.03.
+ */
+export const PEN_LAND_S = travelTime(HOVER_H * 100);
+
+/** §2.5's mug lift / lowering wrist points (unchanged values; the lowering now travels). */
+export const MUG_LIFT_AT = [-7.95, 0.97, 9.15] as const;
+export const MUG_DOWN_AT = [-7.95, 0.75, 9.15] as const;
+
+/**
+ * An IK move that eases IN from the held resting arm (`setRestHand`) instead of snapping to its
+ * solve: `buildPaper` slerps the arm's local rotations from the held pose to the solve on a
+ * smoothstep over the move. ERRATA 23:37: the mug lift jumped the left wrist 297.8 mm in one
+ * frame at 38.0 (and the lowering 149.5 mm at 42.0, a constant target 22 cm under the last).
+ */
+export type EasedIKTrack = IKTrack & { readonly easeFromRest?: boolean };
+
+const smooth01 = (x: number): number => THREE.MathUtils.smoothstep(x, 0, 1);
+
 export function callerMoves(padMatrix: THREE.Matrix4): Move[] {
   const lines = padLines();
   const sched = penSchedule(lines, PEN_T0);
   const track = penTrack(lines, PEN_T0, padMatrix);
+  const t0 = sched.strokes[0][0];
+  // The parked hover (`target` at T ≤ the first stroke) and the stroke's first point.
+  const hover = track.target(t0);
+  const nib = track.target(t0 + 1e-9);
+  const land: IKTrack = {
+    chain: 'armR',
+    pole: track.pole,
+    target: (t) => hover.clone().lerp(nib, smooth01((t - (t0 - PEN_LAND_S)) / PEN_LAND_S)),
+  };
+  // At exactly 7.4 the write is the latest-started move but `penTrack` still reports the
+  // hover there (its parked branch is T ≤ 7.4): one frame 45 mm up. The write starts on the nib.
+  const write = { ...track, target: (t: number) => (t <= t0 ? nib.clone() : track.target(t)) };
+  const lift: EasedIKTrack = {
+    chain: 'armL',
+    pole: [0.30, -0.40, 0.10],
+    target: () => new THREE.Vector3(...MUG_LIFT_AT),
+    easeFromRest: true,
+  };
+  const lower: IKTrack = {
+    chain: 'armL',
+    pole: [0.30, -0.40, 0.10],
+    target: (t) => new THREE.Vector3(...MUG_LIFT_AT)
+      .lerp(new THREE.Vector3(...MUG_DOWN_AT), smooth01((t - 42.0) / (45.2 - 42.0))),
+  };
 
   return [
     // §2.5: "6.3 → 8.2 | head, neck | head X +14 → +24; neck X +4 → +8 | Leads the hand by
@@ -179,7 +298,8 @@ export function callerMoves(padMatrix: THREE.Matrix4): Move[] {
     // the move itself is §2.5's literal 3° on top of whatever the rest is.
     { id: 'caller.lean', t0: 7.4, t1: 9.7, bones: { spine: { from: E(0), to: E(3) } } },
     // §2.5: "7.4 → 12.03 | upperArmR, forearmR, handR (IK) | Writes 3 lines (§2.6)".
-    { id: 'caller.write', t0: sched.strokes[0][0], t1: sched.end, ik: track },
+    { id: 'caller.land', t0: t0 - PEN_LAND_S, t1: t0, ik: land },
+    { id: 'caller.write', t0, t1: sched.end, ik: write },
     // §2.5: "12.1 → 13.18 | handR | Pen to rest: lifts 6 cm and lays it down (D 1.08)".
     { id: 'caller.penRest', t0: 12.1, t1: 12.1 + travelTime(6), bones: { handR: { from: E(0), to: E(12) } } },
     // §2.5: "12.6 → 14.5 | chest, head | World yaw 0 → +48 (chest Y 0 → +18 leads; head Y
@@ -194,18 +314,10 @@ export function callerMoves(padMatrix: THREE.Matrix4): Move[] {
     // §2.5: "38.0 → 41.2 | handL (IK), forearmL | Mug lift 22 cm (D 3.16) … lowering
     // 42.0 → 45.2 | P1". The duration is the law's: travelTime(22) = 3.16, so it ends at
     // 41.16 rather than §2.5's rounded 41.2.
-    {
-      id: 'caller.mugLift',
-      t0: 38.0,
-      t1: 38.0 + travelTime(22),
-      ik: { chain: 'armL', pole: [0.30, -0.40, 0.10], target: () => new THREE.Vector3(-7.95, 0.97, 9.15) },
-    },
-    {
-      id: 'caller.mugLower',
-      t0: 42.0,
-      t1: 45.2,
-      ik: { chain: 'armL', pole: [0.30, -0.40, 0.10], target: () => new THREE.Vector3(-7.95, 0.75, 9.15) },
-    },
+    // ERRATA 23:37: the lift eases in from the held resting hand; the lowering travels from
+    // the lift's point down to the desk instead of starting there.
+    { id: 'caller.mugLift', t0: 38.0, t1: 38.0 + travelTime(22), ik: lift },
+    { id: 'caller.mugLower', t0: 42.0, t1: 45.2, ik: lower },
   ];
 }
 
@@ -224,22 +336,28 @@ export function auditorMoves(): Move[] {
     // smoothsteps, 0.25 s each". THE one legal same-bone overlap in either script (rule 9).
     { id: 'auditor.startle', t0: 18.9, t1: 19.15, bones: { chest: { from: E(0), to: E(-3) } } },
     { id: 'auditor.startle.back', t0: 19.15, t1: 19.4, bones: { chest: { from: E(-3), to: E(0) } } },
-    // §2.5: "19.3 → 22.85 | upperArmL/R, forearmL/R | Arms crossed → hands on hips:
-    // upperArm Z ∓0 → ∓35, X −35 → −10; forearm X −115 → −70 | Cascade: forearm first, upper
-    // arm +0.54". Rest upperArm X −35 (so 0 → +25), forearm X −115 (so 0 → +45).
+    // §2.5: "19.3 → 22.85 | upperArmL/R, forearmL/R | Arms crossed → hands on hips … |
+    // Cascade: forearm first, upper arm +0.54", FROM ERRATA 20:27's crossed arms (cast.ts's
+    // AUDITOR_REST) TO ERRATA 23:30's graded hips pose (`HIPS_ABS`). Values are relative to rest.
     {
       id: 'auditor.hips.fore',
       t0: 19.3,
       t1: 22.85 - CASCADE_GESTURE.upperArm,
-      bones: { forearmL: { from: E(0), to: E(45) }, forearmR: { from: E(0), to: E(45) } },
+      // ERRATA 23:30: the mittens turn onto the hips with the forearms (the wrist leads).
+      bones: {
+        forearmL: { from: E(0), to: relA('forearmL', HIPS_ABS.forearmL) },
+        forearmR: { from: E(0), to: relA('forearmR', HIPS_ABS.forearmR) },
+        handL: { from: E(0), to: relA('handL', HIPS_ABS.handL) },
+        handR: { from: E(0), to: relA('handR', HIPS_ABS.handR) },
+      },
     },
     {
       id: 'auditor.hips.upper',
       t0: 19.3 + CASCADE_GESTURE.upperArm,
       t1: 22.85,
       bones: {
-        upperArmL: { from: E(0, 0, 0), to: E(25, 0, -35) },
-        upperArmR: { from: E(0, 0, 0), to: E(25, 0, 35) },
+        upperArmL: { from: E(0, 0, 0), to: relA('upperArmL', HIPS_ABS.upperArmL) },
+        upperArmR: { from: E(0, 0, 0), to: relA('upperArmR', HIPS_ABS.upperArmR) },
       },
     },
     // §2.5: "21.0 → 23.4 | root | yaw −90 → −137 (feet pivot)". `rootYaw` is ABSOLUTE: it is
@@ -254,19 +372,8 @@ export function auditorMoves(): Move[] {
       t1: 23.9 + HEAD_OFFSET,
       bones: { head: { from: E(-12, -30), to: E(-24, -8) } },
     },
-    // §2.5: "22.9 → 25.54 | upperArmR, forearmR, handR | Hand from hip to the visor brim,
-    // 18 cm (D 2.64); pushes the visor up 8° | Starts after the hands-on-hips move ends
-    // (22.85): no bone overlaps". forearm −70 → −104 is rel +45 → +11.
-    {
-      id: 'auditor.visor',
-      t0: 22.9,
-      t1: 22.9 + travelTime(18),
-      bones: {
-        upperArmR: { from: E(25, 0, 35), to: E(-17, -6, 10) },
-        forearmR: { from: E(45), to: E(11) },
-        handR: { from: E(0), to: E(-14) },
-      },
-    },
+    // §2.5's "22.9 → 25.54" visor push is CUT (ERRATA 20:28): the right hand stays on the hip
+    // until the 31.4 phone reach, and the brim rides the 24.6 head pitch like the rest of him.
     // §2.5: "24.6 → 26.3 | chest, head | World pitch −24 → +18 (chest X 0 → +12 leads; head X
     // −24 → +6 trails +0.35 s) | Trails the bob's drop by 1.0 s".
     { id: 'auditor.bob.chest', t0: 24.6, t1: 26.3, bones: { chest: { from: E(0), to: E(12) } } },
@@ -277,45 +384,60 @@ export function auditorMoves(): Move[] {
       bones: { head: { from: E(-24, -8), to: E(6, -8) } },
     },
     // §2.5: "26.8 → 30.4 | root, pelvis | yaw −137 → +10 in two smoothsteps (26.8–28.6,
-    // 28.6–30.4); pelvis Z ±2 weight shift". Rest pelvis Z +2, so the shift is 0 → −4.
+    // 28.6–30.4); pelvis Z ±2 weight shift". ERRATA 23:36 OVERRIDES the pelvis half: the
+    // contrapposto stride (cast.ts `AUDITOR_STANCE_BONES`) is "held through every move", and a
+    // pelvis Z of −4 under it would lift the planted right sole 7 mm and sink the free left
+    // toe (the legs hang from the pelvis). The weight already sits on the right leg, so the
+    // turn is the root yaw alone.
     { id: 'auditor.turn.a', t0: 26.8, t1: 28.6, rootYaw: { from: -137, to: -63.5 } },
-    {
-      id: 'auditor.turn.b',
-      t0: 28.6,
-      t1: 30.4,
-      rootYaw: { from: -63.5, to: 10 },
-      bones: { pelvis: { from: E(0, 0, 0), to: E(0, 0, -4) } },
-    },
+    { id: 'auditor.turn.b', t0: 28.6, t1: 30.4, rootYaw: { from: -63.5, to: 10 } },
     // §2.5: "31.4 → 32.0 | head | World pitch +18 → +4 → +12 (head X +6 → −8 → 0, chest held
     // at +12) | A nod as the target snaps. P1".
     { id: 'auditor.nod', t0: 31.4, t1: 31.7, bones: { head: { from: E(6, -8), to: E(-8, -8) } } },
     { id: 'auditor.nod.back', t0: 31.7, t1: 32.0, bones: { head: { from: E(-8, -8), to: E(0, -8) } } },
     // §2.5: "31.4 → 35.34 | upperArmR, forearmR, handR | Hip → waistcoat pocket → phone at
     // the chest, 28 cm (D 3.94) … | Torso X +4 at 31.4–33.7".
+    // FROM the hip (the hips move's end — the visor push is cut) TO `PHONE_ABS` (ERRATA 20:35).
     {
       id: 'auditor.phone',
       t0: 31.4,
       t1: 31.4 + travelTime(28),
       bones: {
-        upperArmR: { from: E(-17, -6, 10), to: E(1, -14, 22) },
-        forearmR: { from: E(11), to: E(33) },
-        handR: { from: E(-14), to: E(-2) },
+        upperArmR: { from: relA('upperArmR', HIPS_ABS.upperArmR), to: relA('upperArmR', PHONE_ABS.upperArmR) },
+        forearmR: { from: relA('forearmR', HIPS_ABS.forearmR), to: relA('forearmR', PHONE_ABS.forearmR) },
+        handR: { from: relA('handR', HIPS_ABS.handR), to: relA('handR', PHONE_ABS.handR) },
       },
     },
     { id: 'auditor.torso', t0: 31.4, t1: 33.7, bones: { spine: { from: E(0), to: E(4) } } },
     // §2.5: "34.4 → 36.2 | head | World pitch +12 → +26 (head X 0 → +14, chest held at +12)".
     { id: 'auditor.settle', t0: 34.4, t1: 36.2, bones: { head: { from: E(0, -8), to: E(14, -8) } } },
-    // §2.5: "35.4 → 35.96 | forearmR | X −2 → +2 → 0 (thumb tap, 2 cm, D 0.56)". The two
-    // halves sum to travelTime(2) = 0.56 and the FIRST keeps the bare id `auditor.tap`,
-    // because the accept reads `activeAt(35.4)` and looks for exactly that string. §2.5's
-    // own `from` of −2 against the phone move's final +33 is a 2° step at 35.4; it is §2.5's
-    // step, kept rather than smoothed, and reported.
-    { id: 'auditor.tap', t0: 35.4, t1: 35.4 + travelTime(2) / 2, bones: { forearmR: { from: E(31), to: E(35) } } },
+    // §2.5: "35.4 → 35.96 | forearmR | X −2 → +2 → 0 (thumb tap, 2 cm, D 0.56)", about the
+    // re-solved reach's end (ERRATA 20:35: "re-solves … the tap's absolute values; the tap
+    // still lands at 35.4"). The two halves sum to travelTime(2) = 0.56 and the FIRST keeps
+    // the bare id `auditor.tap`, because the accept reads `activeAt(35.4)` and looks for
+    // exactly that string. §2.5's own `from` of −2 against the reach's end is a 2° step at
+    // 35.4; it is §2.5's step, kept rather than smoothed, and reported.
+    {
+      id: 'auditor.tap',
+      t0: 35.4,
+      t1: 35.4 + travelTime(2) / 2,
+      bones: {
+        forearmR: {
+          from: relA('forearmR', [PHONE_ABS.forearmR[0] - TAP_DEG, 0, 0]),
+          to: relA('forearmR', [PHONE_ABS.forearmR[0] + TAP_DEG, 0, 0]),
+        },
+      },
+    },
     {
       id: 'auditor.tap.back',
       t0: 35.4 + travelTime(2) / 2,
       t1: 35.4 + travelTime(2),
-      bones: { forearmR: { from: E(35), to: E(33) } },
+      bones: {
+        forearmR: {
+          from: relA('forearmR', [PHONE_ABS.forearmR[0] + TAP_DEG, 0, 0]),
+          to: relA('forearmR', PHONE_ABS.forearmR),
+        },
+      },
     },
     // §2.5: "36.3 → 38.3 | chest, head | World pitch +26 → −14 (chest X +12 → 0, 12°; head X
     // +14 → −14, 28°); world yaw −8 → −20 (head Y) | '…copying it.'".
