@@ -203,6 +203,11 @@
   gap: 6px;
   height: 14px;
   overflow: hidden;
+  /* The LED's 1 px outline sits outside its 5 px box, and the LED sits at the
+     label's left edge: a 1 px clip margin keeps the ring whole (a hidden
+     overflow shaved its left side) without moving anything. */
+  overflow: clip;
+  overflow-clip-margin: 1px;
   font-family: var(--r-ff-mono), ui-monospace, monospace;
   font-variation-settings: "wdth" 100;
   font-size: 11px;
@@ -228,6 +233,18 @@
   letter-spacing: 0.08em;
   text-transform: uppercase;
   color: var(--r-ink-3);
+}
+/* The unlit LED: a hollow ring where the live LED stands. It shows only where
+   the strip has no room for the STALE tag (the two narrow rules below), so a
+   held mark there still never reads as live (ERRATA 2026-12-03 19:10). */
+.r-hud-off {
+  display: none;
+  flex: none;
+  width: 5px;
+  height: 5px;
+  border-radius: 999px;
+  outline: 1px solid var(--r-ink-3);
+  outline-offset: 0;
 }
 .r-nav[data-compact="1"] .r-hud-label {
   height: 0;
@@ -366,10 +383,13 @@
   }
 }
 @media (max-width: 379.98px) {
-  /* Under 380 px the strip has no room for the word; the ink-3 value and the
-     unlit LED still say the mark is stale. */
+  /* Under 380 px the strip has no room for the word: the ink-3 value and the
+     unlit LED, a hollow ring where the live LED stands, say the mark is stale. */
   .r-hud-col[data-col="mark"] .r-hud-state {
     display: none;
+  }
+  .r-hud-col[data-col="mark"] .r-hud-off {
+    display: inline-block;
   }
 }
 
@@ -870,12 +890,13 @@ a.r-menu-row[aria-current="page"]::after {
    at 360), so there Exit lives in the slip, and the ribbon says it opens: a
    caret under DATA, turned up while the slip is down.
 
-   The slip under the ribbon carries the rest of the note: the line, and on a
-   phone `Exit demo`. It drops on hover (hover devices only: a tap's sticky
-   hover would hold it open), on keyboard focus (Tab lands on the ribbon, then
-   in the slip) and on a tap; a tap elsewhere or Escape folds it. On a
-   desktop it hangs from the tab's right edge; on a phone it spans the strip
-   like the menu does, 12 px in from each side. */
+   The slip under the ribbon carries the rest of the note: the line, and on the
+   compact strip `Exit demo`. It drops on hover (hover devices only: a tap's
+   sticky hover would hold it open), on keyboard focus (Tab lands on the
+   ribbon, then in the slip) and on a tap; a tap elsewhere folds it, and
+   Escape folds it however it came down. From 640 px up it hangs from the
+   tab's right edge; on a phone it spans the strip like the menu does, 12 px
+   in from each side. */
 .r-demo-tab {
   position: relative;
   z-index: 1;
@@ -959,7 +980,7 @@ a.r-menu-row[aria-current="page"]::after {
   rotate: 45deg;
   transition: rotate 0.2s var(--r-ease-ink), translate 0.2s var(--r-ease-ink);
 }
-.r-demo-tab[data-docked="1"]:is(
+.r-demo-tab[data-docked="1"]:not([data-dismissed="1"]):is(
     [data-open="1"],
     :has(.r-demo-tab-btn:focus-visible),
     :has(.r-demo-slip:focus-within)
@@ -969,7 +990,8 @@ a.r-menu-row[aria-current="page"]::after {
   translate: 0 1.5px;
 }
 @media (hover: hover) {
-  .r-demo-tab[data-docked="1"]:is(:has(.r-demo-tab-btn:hover), :has(.r-demo-slip:hover)) .r-demo-tab-caret {
+  .r-demo-tab[data-docked="1"]:not([data-dismissed="1"]):is(:has(.r-demo-tab-btn:hover), :has(.r-demo-slip:hover))
+    .r-demo-tab-caret {
     rotate: 225deg;
     translate: 0 1.5px;
   }
@@ -1127,8 +1149,11 @@ a.r-menu-row[aria-current="page"]::after {
 /* Down while: tapped open; keyboard focus is on the ribbon or in the slip; or
    (hover devices) the pointer is on the ribbon or the slip. Not on the exit
    fold, and not on a click's focus: a mouse click focuses the button without
-   `:focus-visible`, so a second click folds it. */
-.r-demo-tab[data-docked="1"]:is(
+   `:focus-visible`, so a second click folds it. Escape (or that second click)
+   sets `data-dismissed`, which outranks all three until neither the pointer
+   nor focus is on the tab, or the slip is asked for afresh (DemoTab; WCAG
+   1.4.13, ERRATA 2026-12-04 19:45). */
+.r-demo-tab[data-docked="1"]:not([data-dismissed="1"]):is(
     [data-open="1"],
     :has(.r-demo-tab-btn:focus-visible),
     :has(.r-demo-slip:focus-within)
@@ -1143,7 +1168,8 @@ a.r-menu-row[aria-current="page"]::after {
     visibility 0s;
 }
 @media (hover: hover) {
-  .r-demo-tab[data-docked="1"]:is(:has(.r-demo-tab-btn:hover), :has(.r-demo-slip:hover)) .r-demo-slip {
+  .r-demo-tab[data-docked="1"]:not([data-dismissed="1"]):is(:has(.r-demo-tab-btn:hover), :has(.r-demo-slip:hover))
+    .r-demo-slip {
     opacity: 1;
     visibility: visible;
     translate: 0 0;
@@ -1202,13 +1228,26 @@ a.r-menu-row[aria-current="page"]::after {
     text-wrap: wrap;
   }
 }
-/* A phone: the slip spans the strip (its containing block is the sticky
-   `.r-nav`, as the tab is not positioned here), and the strip gives the tab
-   its room. Under 390 px the 16 px gutters and 12 px gaps leave 18 to 33 px
-   between the wordmark and the mark; 10 px gutters and 6 px gaps leave the
-   44 px ribbon 6 px clear of the wordmark's box (11 px of its ink) at 360, with Menu 10 px from the
-   edge (ERRATA 2026-12-04 14:55, NAV at 360). */
-@media (max-width: 1239.98px) {
+/* From 640 to 1239 px (the compact strip on a tablet or a narrow window) the
+   slip hangs from the tab's right edge as it does on the desktop strip, but
+   with Exit demo beside the line, since there is no exit fold here: about
+   340 px of canary, not a strip as wide as the window (ERRATA 2026-12-04
+   19:45: at 1024 the strip was a 1000 px yellow band). The line is set to
+   the desktop's two full lines, so its box ends where its words do and Exit
+   sits beside them, not across a gap of empty canary. */
+@media (min-width: 640px) and (max-width: 1239.98px) {
+  .r-demo-slip-line {
+    max-width: 24.5ch;
+    text-wrap: wrap;
+  }
+}
+/* A phone (under 640 px): the slip spans the strip (its containing block is
+   the sticky `.r-nav`, as the tab is not positioned here), and the strip gives
+   the tab its room. Under 390 px the 16 px gutters and 12 px gaps leave 18 to
+   33 px between the wordmark and the mark; 10 px gutters and 6 px gaps leave
+   the 44 px ribbon 6 px clear of the wordmark's box (11 px of its ink) at 360,
+   with Menu 10 px from the edge (ERRATA 2026-12-04 14:55, NAV at 360). */
+@media (max-width: 639.98px) {
   .r-demo-tab {
     position: static;
   }
@@ -1225,6 +1264,19 @@ a.r-menu-row[aria-current="page"]::after {
   .r-nav-in:has(> .r-demo-tab) {
     gap: 6px;
     padding-inline: 10px;
+  }
+}
+/* With the demo tab in the strip there is no room for the STALE tag under 430 px: the mark's
+   ink-3 value and its unlit LED (the hollow ring) say it is stale, as they do under 380 px
+   without the tab (ERRATA 2026-12-04 19:45, NAV). Measured with the tab and a stale mark: the
+   tag pushed Menu to 22 px wide and 0.4 px past the right edge at 390, and squeezed it to 36 px
+   at 420. The ring takes the live LED's place, so it costs no width the live strip does not. */
+@media (max-width: 429.98px) {
+  .r-nav-in:has(> .r-demo-tab) .r-hud-col[data-col="mark"] .r-hud-state {
+    display: none;
+  }
+  .r-nav-in:has(> .r-demo-tab) .r-hud-col[data-col="mark"] .r-hud-off {
+    display: inline-block;
   }
 }
 

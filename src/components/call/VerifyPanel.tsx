@@ -1,13 +1,17 @@
 "use client";
 
-import type { ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode, type Ref } from "react";
 import { useNavClick } from "@/components/ui/useNavClick";
 import { DotoNum } from "@/design/DotoNum";
 import { Glyph } from "@/design/glyphs/Glyph";
+import { PaperButton } from "@/design/PaperButton";
 import { PaperLink } from "@/design/PaperLink";
+import { fetchCandles } from "@/lib/client/api";
 import { fmtUtc, horizonWords } from "@/lib/client/format";
 import { explorerTx, solscanTx } from "@/lib/client/links";
-import type { Bar, CallView } from "@/lib/types";
+import { useApi } from "@/lib/client/useApi";
+import type { Bar, BarTimeframe, CallView } from "@/lib/types";
+import { entryCandle, entryInCandle, needsStampFetch, stampMinute } from "./entryCheck";
 import { NumText, Price } from "./NumText";
 import { s } from "./styles";
 
@@ -16,7 +20,18 @@ import { s } from "./styles";
 // written on in --r-violet; a mismatch is a --r-graphite cross; a check still
 // waiting on data is an empty ring.
 
-function Check({ ok, title, children }: { ok: boolean | null; title: string; children: ReactNode }) {
+function Check({
+  ok,
+  title,
+  bodyRef,
+  children,
+}: {
+  ok: boolean | null;
+  title: string;
+  /** Set when the sentence can be handed focus (see `useRetryFocus`). */
+  bodyRef?: Ref<HTMLDivElement>;
+  children: ReactNode;
+}) {
   const k = ok == null ? "-" : ok ? "1" : "0";
   const word = ok == null ? "pending" : ok ? "passes" : "fails";
   return (
@@ -37,7 +52,9 @@ function Check({ ok, title, children }: { ok: boolean | null; title: string; chi
             {word}
           </span>
         </div>
-        <div className={s.checkBody}>{children}</div>
+        <div className={s.checkBody} ref={bodyRef} tabIndex={bodyRef ? -1 : undefined}>
+          {children}
+        </div>
       </div>
     </li>
   );
@@ -55,13 +72,98 @@ function P({ v }: { v: number | null | undefined }) {
   );
 }
 
-export function VerifyPanel({ call, bars }: { call: CallView; bars: Bar[] }) {
+/** The spacing of a bar series, in ms (the detail route picks a coarser timeframe for a longer span). */
+function stepOf(bars: Bar[], timeframe: BarTimeframe | undefined): number | null {
+  if (timeframe) return TF_MS[timeframe];
+  let step = Infinity;
+  for (let i = 1; i < bars.length; i++) step = Math.min(step, bars[i].t - bars[i - 1].t);
+  return Number.isFinite(step) ? step : null;
+}
+const TF_MS: Record<BarTimeframe, number> = {
+  "1m": 60_000,
+  "5m": 300_000,
+  "15m": 900_000,
+  "30m": 1_800_000,
+  "1h": 3_600_000,
+  "4h": 14_400_000,
+  "1d": 86_400_000,
+};
+
+/**
+ * The one-minute mark candle of the stamp's minute: the candle the entry check is about
+ * (ERRATA 2026-12-04 19:45). The call's detail carries one-minute bars only while its span is
+ * under a day; past that its bars are 5 or 15 minutes wide, and the check used to fall through to
+ * the FIRST of those bars after the stamp, a different candle (measured on the demo seed: 11 of 15
+ * receipts checked against a :00 bar for a :57 stamp, 3 of them failing). So when the detail has
+ * no one-minute candle for a stamp minute that has closed, that candle is read from the candles
+ * route, and the check says so while it reads and, with a Retry, when it could not.
+ */
+function useStampCandle(call: CallView, bars: Bar[], timeframe: BarTimeframe | undefined, now: number | null) {
+  const t0 = new Date(call.createdAt).getTime();
+  const m = stampMinute(t0);
+  const detail = stepOf(bars, timeframe) === 60_000 ? bars : [];
+  const { data, error, refresh } = useApi<Bar[]>(
+    needsStampFetch(t0, now, detail) ? `candle1m:${call.market}:${m}` : null,
+    () => fetchCandles(call.market, m, m + 60_000),
+    { maxAgeMs: 10 * 60_000 },
+  );
+  const [retrying, setRetrying] = useState(false);
+  const retry = () => {
+    if (retrying) return;
+    setRetrying(true);
+    void Promise.resolve(refresh()).finally(() => setRetrying(false));
+  };
+  return {
+    state: entryCandle({ stampMs: t0, now, detail, fetched: { data, error, busy: retrying } }),
+    minute: m,
+    retry,
+    retrying,
+  };
+}
+
+/**
+ * Keyboard focus through a Retry (app7 polish 2). The Retry stays mounted while its read is in
+ * flight, so focus stays on it and a failed read hands the same button back. A read that lands
+ * takes the button away; focus then moves to the check's sentence, which now says what was read,
+ * instead of dropping to the page.
+ */
+function useRetryFocus(landed: boolean) {
+  const retryRef = useRef<HTMLSpanElement>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const held = useRef(false);
+  const markRetry = () => {
+    held.current = !!retryRef.current?.contains(document.activeElement);
+  };
+  useEffect(() => {
+    if (!landed || !held.current) return;
+    held.current = false;
+    // Only focus the button's unmount dropped: never take it from where the reader has moved it.
+    const active = document.activeElement;
+    if (active && active !== document.body) return;
+    bodyRef.current?.focus({ preventScroll: true });
+  }, [landed]);
+  return { retryRef, bodyRef, markRetry };
+}
+
+export function VerifyPanel({
+  call,
+  bars,
+  timeframe,
+  now,
+}: {
+  call: CallView;
+  bars: Bar[];
+  timeframe?: BarTimeframe;
+  /** The screen's clock (`useNow`), null before it first ticks. */
+  now: number | null;
+}) {
   const toCaller = useNavClick(`/u/${call.caller}`);
   const t0 = new Date(call.createdAt).getTime();
   const sorted = [...bars].sort((a, b) => a.t - b.t);
-  const entryBar = sorted.find((b) => b.t === minute(t0)) ?? sorted.find((b) => b.t >= minute(t0)) ?? null;
-  const entryInBar =
-    call.entry != null && entryBar ? call.entry >= entryBar.l - 1e-9 && call.entry <= entryBar.h + 1e-9 : null;
+  const stamp = useStampCandle(call, sorted, timeframe, now);
+  const entryBar = stamp.state.kind === "bar" ? stamp.state.bar : null;
+  const { retryRef, bodyRef, markRetry } = useRetryFocus(entryBar != null);
+  const entryInBar = call.entry != null && entryBar ? entryInCandle(call.entry, entryBar) : null;
 
   let touch: { bar: Bar; level: number; kind: "target" | "stop" } | null = null;
   if (call.status === "target" || call.status === "stopped") {
@@ -99,7 +201,7 @@ export function VerifyPanel({ call, bars }: { call: CallView; bars: Bar[] }) {
           </PaperLink>
         </span>
       </Check>
-      <Check ok={entryInBar} title="Entry matches Phoenix’s mark at that minute">
+      <Check ok={entryInBar} title="Entry matches Phoenix’s mark at that minute" bodyRef={bodyRef}>
         {call.entry == null ? (
           "Entry is still being priced."
         ) : entryBar ? (
@@ -119,8 +221,39 @@ export function VerifyPanel({ call, bars }: { call: CallView; bars: Bar[] }) {
             one-minute mark candle (low <P v={entryBar.l} />, high <P v={entryBar.h} />
             ).
           </>
-        ) : (
+        ) : stamp.state.kind === "waiting" ? (
           "Waiting for the first one-minute candle to close."
+        ) : stamp.state.kind === "reading" && !stamp.retrying ? (
+          <>
+            Reading the <NumText text={hhmm(stamp.minute)} size={12.5} /> UTC one-minute candle…
+          </>
+        ) : (
+          // One branch for "could not read" and for the read its Retry started, so the button is
+          // the same element throughout and keeps keyboard focus (a click on it is a no-op until
+          // the read answers).
+          <>
+            {stamp.retrying ? (
+              <>
+                Reading the <NumText text={hhmm(stamp.minute)} size={12.5} /> UTC one-minute candle…
+              </>
+            ) : (
+              <>
+                Couldn’t read Phoenix’s <NumText text={hhmm(stamp.minute)} size={12.5} /> UTC candle.
+              </>
+            )}
+            <span className={s.checkRetry} ref={retryRef} aria-busy={stamp.retrying || undefined}>
+              <PaperButton
+                label="Retry"
+                icon="arrow-hook"
+                variant="secondary"
+                scale="app"
+                onClick={() => {
+                  markRetry();
+                  stamp.retry();
+                }}
+              />
+            </span>
+          </>
         )}
       </Check>
       <Check

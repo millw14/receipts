@@ -238,11 +238,12 @@ describe("POLISH: the demo note jumps up, glides down, and folds", () => {
     // Tap (`data-open`) and keyboard focus (on the ribbon, or in the slip) in one rule; hover in a
     // second, behind `(hover: hover)`, so a tap's sticky hover cannot hold the slip open (app6
     // polish 1). Both show it by opacity and visibility, never `display`.
+    // Both yield to Escape's `data-dismissed` (ERRATA 2026-12-04 19:45, WCAG 1.4.13).
     const tapFocus = css.match(
-      /\.r-demo-tab\[data-docked="1"\]:is\(\s*\[data-open="1"\],\s*:has\(\.r-demo-tab-btn:focus-visible\),\s*:has\(\.r-demo-slip:focus-within\)\s*\)\s*\.r-demo-slip\s*\{([^}]*)\}/,
+      /\.r-demo-tab\[data-docked="1"\]:not\(\[data-dismissed="1"\]\):is\(\s*\[data-open="1"\],\s*:has\(\.r-demo-tab-btn:focus-visible\),\s*:has\(\.r-demo-slip:focus-within\)\s*\)\s*\.r-demo-slip\s*\{([^}]*)\}/,
     );
     const hover = css.match(
-      /@media \(hover: hover\) \{\s*\.r-demo-tab\[data-docked="1"\]:is\(:has\(\.r-demo-tab-btn:hover\), :has\(\.r-demo-slip:hover\)\) \.r-demo-slip\s*\{([^}]*)\}/,
+      /@media \(hover: hover\) \{\s*\.r-demo-tab\[data-docked="1"\]:not\(\[data-dismissed="1"\]\):is\(:has\(\.r-demo-tab-btn:hover\), :has\(\.r-demo-slip:hover\)\)\s*\.r-demo-slip\s*\{([^}]*)\}/,
     );
     for (const open of [tapFocus, hover]) {
       expect(open).not.toBeNull();

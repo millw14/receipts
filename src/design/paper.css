@@ -936,15 +936,21 @@
   display: inline-block;
   color: var(--r-ink);
   text-decoration: none;
+  /* The underline's own unit (ERRATA 2026-12-04 19:45): `--r-k`, floored at 1 px, so the dot
+     radius (0.75 of it) never drops under 0.75 css px and scales with `--r-k` above that. On the
+     bare `--r-k` the dots shrank with the viewport until they vanished: radius 0.14 px at 360
+     (measured on the /c share links), 0.56 px at 1440. The pitch, the row height and the drop
+     under the text are the same unit, so the 1.5u-dots-at-4u proportion holds at every width. */
+  --r-link-k: max(1px, var(--r-k));
   background-image: radial-gradient(
-    circle at calc(2 * var(--r-k)) 50%,
-    currentColor 0 calc(0.75 * var(--r-k)),
-    transparent calc(0.75 * var(--r-k))
+    circle at calc(2 * var(--r-link-k)) 50%,
+    currentColor 0 calc(0.75 * var(--r-link-k)),
+    transparent calc(0.75 * var(--r-link-k))
   );
   background-repeat: repeat-x;
-  background-size: calc(4 * var(--r-k)) calc(1.5 * var(--r-k));
+  background-size: calc(4 * var(--r-link-k)) calc(1.5 * var(--r-link-k));
   background-position: left calc(100% - 1px);
-  padding-bottom: calc(3 * var(--r-k));
+  padding-bottom: calc(3 * var(--r-link-k));
 }
 /* The swipe: scaleX 0 -> 1 from the left, 0.35s `pen`, -1deg, multiply. */
 .r-link::before {

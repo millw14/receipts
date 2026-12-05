@@ -173,7 +173,12 @@ function Hud() {
       </div>
       <div className="r-hud-col" data-col="mark">
         <span className="r-hud-label" aria-hidden="true">
-          {state === "live" ? <span className="live-dot" /> : null}
+          {state === "live" ? (
+            <span className="live-dot" />
+          ) : state === "stale" && mark != null ? (
+            // the unlit LED: shown only where the strip has no room for the STALE tag (chrome.css)
+            <span className="r-hud-off" />
+          ) : null}
           SOL
         </span>
         <span className="r-hud-val">
