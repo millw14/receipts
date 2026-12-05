@@ -17,11 +17,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react';
 import ScrollTrigger from 'gsap/ScrollTrigger';
 import { LEDGER_LEAN_PATH } from '@/design/tokens';
+import { isExampleData } from '@/stage/kit/example';
 import { createLadder } from '@/stage/timeline/ladder';
 import type { ChapterId, IntroData, LeaderRow, Mode } from '@/stage/types';
 import { BUS_PRIORITY, INTRO_SHOT } from '@/stage/types';
 import { COMPOSER, SPIKE, fill, plainText, type BeatCopy } from '@/intro/copy';
-import { MobileAerialBand, MobileBand, MobileComposer, MobileTicket, readMobileBandInset, type BeatCardProps } from '@/intro/MobileBand';
+import { MobileAerialBand, MobileBand, MobileComposer, MobileTicket, readMobileBandInset, readOpenBandHeight, type BeatCardProps } from '@/intro/MobileBand';
 import { disposeDirector, getDirector } from '@/intro/director';
 import { AerialCaption } from '@/intro/AerialCaption';
 import { BeatCard } from '@/intro/BeatCard';
@@ -32,7 +33,11 @@ import { Hero } from '@/intro/Hero';
 import { HudTape } from '@/intro/HudTape';
 import { IntroFooter } from '@/intro/IntroFooter';
 import { Loader, type LoaderCue } from '@/intro/Loader';
-import { MANIFESTO_SCREEN_P, ManifestoTape } from '@/intro/ManifestoTape';
+import { ManifestoTape } from '@/intro/ManifestoTape';
+import {
+  AERIAL_WINDOW, B1_WINDOW, B2_WINDOW, B3_WINDOW, B4_RESULT_DESKTOP, B4_RESULT_MOBILE_V, B4_WINDOW, B5_WINDOW,
+  spikeBandOpen, spikeBandYield,
+} from '@/intro/bandSchedule';
 import { NavCard, type NavJump } from '@/intro/NavCard';
 // BUILD-PLAN names both `PaperWindow.tsx` (the component) and `paperWindow.ts` (its engine). On a
 // case-insensitive disk tsc resolves the extensionless name to the engine, so the component is
@@ -90,9 +95,15 @@ html.lenis.lenis-stopped { overflow: clip; }
 /* §3.5: through a feed cut the HUD tapes ride the top edge down to the slot line and stay there,
    on the shut paper, instead of fading with the hole. */
 html[data-r-cut] .r-intro .r-hud { opacity: 1; }
+/* The nav card's gutter (art pass 2026-12-04 22:20): every full-viewport DOM layer that prints on
+   the paper is cut at the card's bottom + 4 px (--r-gutter-y, intro.css), so a card feeding or
+   tearing past the top slides under the nav card and never prints in the paper above or beside
+   it. Fixed descendants (the scorer's caption) are clipped with their layer. */
+.r-intro :is(.r-bc, .r-spike, .r-mf, .r-hero-over, .r-rd-layer) { clip-path: inset(var(--r-gutter-y) 0 0 0); }
 /* §4.15: the hand-off's close swallows the paper's cards into the slot with the window: each
-   full-viewport card layer is clipped to the window's four edges as they converge. */
-html[data-r-ho] .r-intro :is(.r-bc, .r-spike, .r-mf) { clip-path: inset(var(--r-win-t) var(--r-win-r) var(--r-win-b) var(--r-win-l)); }
+   full-viewport card layer is clipped to the window's four edges as they converge (and never
+   above the gutter line). */
+html[data-r-ho] .r-intro :is(.r-bc, .r-spike, .r-mf) { clip-path: inset(max(var(--r-win-t), var(--r-gutter-y)) var(--r-win-r) var(--r-win-b) var(--r-win-l)); }
 /* The hero's three roots and the aerial caption go with it (they hide themselves outside their
    chapters; this is the hand-off pressed while one is live). */
 html[data-r-ho] .r-intro :is(.r-hero, .r-hero-over, .r-hero-strap, .r-ac-dock) { opacity: 0 !important; transition: opacity .3s linear; }
@@ -140,16 +151,6 @@ const SPIKE_BAND: BeatCardProps = {
   marginalia: { text: SPIKE.marginalia, anchor: 'spikeTop' },
 };
 
-/**
- * The spike's band yields the hole to the manifesto (§4.12) while the tape prints, hangs and drops
- * (7b p 0.125 → 0.75), and closes before the plies feed in (p 1). On a 360 × 640 phone the tape's
- * 21 rows at the receipt role's 12 px floor need 480 px under the HUD tape: the band and the tape
- * cannot share the height, so they take turns and never overlap.
- */
-const spikeBandOpen = (ch: ChapterId, p: number): boolean =>
-  ch === '7c' || (ch === '7b' && (p < MANIFESTO_SCREEN_P[0] || (p > MANIFESTO_SCREEN_P[1] && p < 0.97)));
-/** Its closes at the manifesto's edges (either way across p 0.10 / 0.77) yield; the p 0.97 close holds. */
-const spikeBandYield = (ch: ChapterId, p: number): boolean => ch === '7b' && p <= MANIFESTO_SCREEN_P[1];
 
 export function IntroExperience({ start, proofExplorer }: IntroExperienceProps) {
   // The feed, narrowed to the two fields this tree prints. A poll that changes neither (the
@@ -173,6 +174,9 @@ export function IntroExperience({ start, proofExplorer }: IntroExperienceProps) 
   const navIn = navCue || skipLoader;
   const [handoffFrom, setHandoffFrom] = useState<HTMLElement | null>(null);
   const [storySrc, setStorySrc] = useState<IntroData>(INITIAL_FEED.data);
+  // The data the world was booted with (ERRATA 2026-12-04 18:15): the example call's, so the cards
+  // name the EXAMPLE as their price's source while it runs (`exampleValues`, `lineValue`).
+  const [stageData, setStageData] = useState<IntroData>(() => exampleData(INITIAL_FEED.data));
   // ERRATA 2026-12-04 04:40 (b), the keyboard half: the loader lets go of the document on the cue
   // that unlocks the scroll (`unlock`, or `done` for the short loader). See `docHeld` below.
   const [released, setReleased] = useState(false);
@@ -199,6 +203,8 @@ export function IntroExperience({ start, proofExplorer }: IntroExperienceProps) 
         const data = shot ? INTRO_SHOT : (await firstPoll(), getIntroFeed().data);
         if (cancelled) return;
         setStorySrc(data);
+        const worldData = exampleData(data);
+        setStageData(worldData);
         const mod = await import('@/intro/fx/stageBoot');
         if (cancelled) return;
         stageMod.current = mod;
@@ -208,7 +214,7 @@ export function IntroExperience({ start, proofExplorer }: IntroExperienceProps) 
         // are the numbers the cards quote. Only the slot, the featured call, the top five and the
         // ridge are today's.
         const b = await mod.bootStage({
-          host, registry, story: exampleStory(), data: exampleData(data), mode, shot,
+          host, registry, story: exampleStory(), data: worldData, mode, shot,
           dolly: !skipLoader && !short, isCancelled: () => cancelled,
         });
         if (b && !cancelled) setBooted(b);
@@ -270,8 +276,18 @@ export function IntroExperience({ start, proofExplorer }: IntroExperienceProps) 
   // the Director publishes the frame, so the cards and the anchors see this frame's hole.
   useEffect(() => {
     if (!booted || !engine || mode !== 'mobile') return undefined;
-    const off = booted.stage.bus.on('raf', () => { engine.setBandHeight(readMobileBandInset()); }, BUS_PRIORITY.ladder + 0.5);
-    return () => { off(); engine.setBandHeight(null); };
+    // ERRATA 2026-12-05 01:10: the focused IntroDoc CTA pill clears the band it would print over.
+    // `--r-band-b` is the larger of the band's live edge and the open band's full height, so the
+    // pill is above the paper before the paper feeds up to it (IntroDoc's DOC_CSS reads it).
+    const html = document.documentElement;
+    let bandB = -1;
+    const off = booted.stage.bus.on('raf', () => {
+      const inset = readMobileBandInset();
+      engine.setBandHeight(inset);
+      const b = Math.round(Math.max(inset, readOpenBandHeight()));
+      if (b !== bandB) { bandB = b; html.style.setProperty('--r-band-b', `${b}px`); }
+    }, BUS_PRIORITY.ladder + 0.5);
+    return () => { off(); engine.setBandHeight(null); html.style.removeProperty('--r-band-b'); };
   }, [booted, engine, mode]);
 
   // ---- the spike's band never under the manifesto -----------------------------------------------
@@ -377,7 +393,10 @@ export function IntroExperience({ start, proofExplorer }: IntroExperienceProps) 
   }, []);
   const teardownForHandoff = useCallback(() => {
     teardownStage();
-    for (const t of ScrollTrigger.getAll()) t.kill();
+    // kill(false): a killed trigger otherwise REVERTS its animation, which put every ply's form
+    // back at y 100 % under its clip while its stub tab stayed (ERRATA 2026-12-04 22:20, the
+    // FAQ tab over the shut window). Nothing here pins, so there is nothing else to revert.
+    for (const t of ScrollTrigger.getAll()) t.kill(false);
     document.body.style.overflow = '';
   }, [teardownStage]);
   useEffect(() => {
@@ -411,7 +430,8 @@ export function IntroExperience({ start, proofExplorer }: IntroExperienceProps) 
   // The EXAMPLE call's own numbers (ERRATA 2026-12-04 04:30), never a figure computed against the
   // live mark; the one live read a card prints is the slot the stage booted on.
   const slot = storySrc.slot;
-  const v = useMemo(() => exampleValues(slot), [slot]);
+  const onExample = isExampleData(stageData);
+  const v = useMemo(() => exampleValues(slot, onExample), [slot, onExample]);
   const composerExample = useMemo(() => ({ tag: EXAMPLE_TAG, line: composerExampleLine(v) }), [v]);
   const top5 = useMemo(() => JSON.parse(top5Key) as LeaderRow[], [top5Key]);
 
@@ -476,7 +496,7 @@ export function IntroExperience({ start, proofExplorer }: IntroExperienceProps) 
         </BeatCard>
         <BeatCard {...beatProps(B2, 'L', '2a', '2b', v, featuredId)} />
         <BeatCard {...beatProps(B3, 'R', '3a', '3b', v, featuredId)} />
-        <BeatCard {...beatProps(B4, 'L', '4c', '4b', v, featuredId)}>
+        <BeatCard {...beatProps(B4, 'L', '4c', '4b', v, featuredId)} result={B4_RESULT_DESKTOP}>
           <ScorerSlip t31={v.t31} h31={v.h31} tp={v.tp} printP={0.79} stampP={0.86} caption={scorerExampleCaption(v)} />
         </BeatCard>
         <BeatCard {...beatProps(B5, 'L', '5c', '5b', v, featuredId)}>
@@ -493,17 +513,18 @@ export function IntroExperience({ start, proofExplorer }: IntroExperienceProps) 
         {mode === 'mobile' ? (
           <>
             <MobileBand
-              trigger={['1a', '1b']}
-              beat={bandProps(B1, 'R', '1a', '1b', v, featuredId, EXAMPLE_TAG, <MobileComposer text={fill(COMPOSER.field, { tp: v.tp, sl: v.sl })} />)}
+              trigger={['1a', '1b', '2a']}
+              openAt={B1_WINDOW}
+              beat={bandProps(B1, 'R', '1a', '1b', v, featuredId, EXAMPLE_TAG, <MobileComposer text={fill(COMPOSER.field, { tp: v.tp, sl: v.sl })} typeIn="1b" />)}
             />
-            <MobileBand trigger={['2a', '2b']} beat={bandProps(B2, 'L', '2a', '2b', v, featuredId)} />
-            <MobileBand trigger={['3a', '3b']} beat={bandProps(B3, 'R', '3a', '3b', v, featuredId)} />
-            <MobileBand trigger={['4c', '4b']} beat={bandProps(B4, 'L', '4c', '4b', v, featuredId)} />
+            <MobileBand trigger={['2a', '2b', '3a']} openAt={B2_WINDOW} beat={bandProps(B2, 'L', '2a', '2b', v, featuredId)} />
+            <MobileBand trigger={['3a', '3b', '4c']} openAt={B3_WINDOW} beat={bandProps(B3, 'R', '3a', '3b', v, featuredId)} />
+            <MobileBand trigger={['4c', '4b', '5c']} openAt={B4_WINDOW} resultAt={B4_RESULT_MOBILE_V} beat={bandProps(B4, 'L', '4c', '4b', v, featuredId)} />
             {/* The band's ticket prints the order's amounts, leverage and fee, none of the example's
                 numbers, so it carries no EXAMPLE caption (ERRATA 04:30 tags what quotes the call). */}
-            <MobileBand trigger={['5c', '5b']} beat={bandProps(B5, 'L', '5c', '5b', v, featuredId, undefined, <MobileTicket />)} />
-            <MobileAerialBand trigger="6h" />
-            <MobileBand trigger={['7c', '7b']} openAt={spikeBandOpen} yieldAt={spikeBandYield} beat={SPIKE_BAND} />
+            <MobileBand trigger={['5c', '5b']} openAt={B5_WINDOW} beat={bandProps(B5, 'L', '5c', '5b', v, featuredId, undefined, <MobileTicket />)} />
+            <MobileAerialBand trigger={['6h', '7c']} openAt={AERIAL_WINDOW} />
+            <MobileBand trigger={['7c', '7b']} openAt={spikeBandOpen} yieldAt={spikeBandYield} freezeFrom="7b" beat={SPIKE_BAND} />
           </>
         ) : null}
       </div>

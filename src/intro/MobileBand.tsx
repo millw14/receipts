@@ -63,8 +63,11 @@ import type { GlyphName } from '@/design/glyphs/Glyph';
 import { EASE, HANDOFF_KEY, STAGGER } from '@/design/tokens';
 import type { ChapterId } from '@/stage/types';
 import type { BeatCardProps } from './BeatCard';
+import { COMPOSER_TIMING, composerSchedule } from './ComposerCard';
 import { AERIAL, B5, BEATS, COMPOSER, TICKET, firstSentence } from './copy';
 import { getDirector } from './director';
+import { chapterIndex } from './Marginalia';
+import { BAND_FREEZE_FROM } from './bandSchedule';
 import { ExampleTag } from './ExampleTag';
 import { useReducedMotion } from './gate';
 
@@ -99,6 +102,20 @@ export interface MobileBandProps {
    * print. Every other close keeps the reversed reveal's hold.
    */
   yieldAt?: (chapter: ChapterId, p: number) => boolean;
+  /**
+   * Optional, V on the mobile ladder: until the Director's V reaches it, the receipt line's VALUE,
+   * the outcome stamp and the Auditor's note are not printed — the line is its label over an
+   * unbroken dotted field. B4's RESULT waits for the mobile snap, T 31.3 (art pass 2026-12-04
+   * 22:20: "the result band stays blank until the mobile snap"); it types, then stamps, then the
+   * note writes, the moment the picture gets there.
+   */
+  resultAt?: number;
+  /**
+   * Optional: from this chapter on the band's print is FROZEN in its final state — the paper may
+   * still feed (a yield, a close), but no glyph re-burns, re-types or re-writes (art pass
+   * 2026-12-04 22:20: "the mobile band freezes once 7b starts").
+   */
+  freezeFrom?: ChapterId;
 }
 
 /** §9.1: the reveal is time-based, 1.4 s. */
@@ -170,6 +187,21 @@ export function readMobileBandInset(): number {
     if (r.height > 0 && r.top < top) top = r.top;
   }
   return Math.max(0, h - top);
+}
+
+/**
+ * The height of the band that is OPEN (`data-open="1"`), as it stands once fed all the way out,
+ * in CSS px; 0 with every band closed. Unlike `readMobileBandInset()` it does not follow a band
+ * up through its feed: it is where the band's top edge WILL be, so a thing that must clear band
+ * content (the focused IntroDoc CTA pill, ERRATA 2026-12-05 01:10) sits above the band before
+ * the paper reaches it, not on the type riding up with it.
+ */
+export function readOpenBandHeight(): number {
+  if (typeof document === 'undefined') return 0;
+  let h = 0;
+  const els = document.querySelectorAll<HTMLElement>('[data-r-mobile-band][data-open="1"]');
+  for (let i = 0; i < els.length; i += 1) h = Math.max(h, els[i].offsetHeight);
+  return h;
 }
 
 // ---------------------------------------------------------------------------
@@ -399,6 +431,8 @@ function useBandToggle(
   openAt: MobileBandProps['openAt'],
   yieldAt: MobileBandProps['yieldAt'],
   fit: boolean,
+  resultAt?: number,
+  freezeFrom?: ChapterId,
 ): void {
   const when = useRef(openAt);
   const yields = useRef(yieldAt);
@@ -408,7 +442,12 @@ function useBandToggle(
     const el = root.current;
     if (!el) return undefined;
     const chapters = new Set(key.split(','));
+    const frozenAt = freezeFrom ? chapterIndex(freezeFrom) : Infinity;
+    const snapAt = chapterIndex(BAND_FREEZE_FROM);
     let isOpen = false;
+    let pend: boolean | null = null;
+    let frozen = false;
+    let snapped = false;
     const open = () => {
       isOpen = true;
       el.removeAttribute('inert');
@@ -422,12 +461,31 @@ function useBandToggle(
       if (yieldTo) el.setAttribute('data-yield', '1'); else el.removeAttribute('data-yield');
       el.setAttribute('data-open', '0');
       el.setAttribute('inert', '');
+      el.removeAttribute('data-resolved');
     };
     // One edge per change of the wanted state, read from the frame the Director publishes: the
     // band is keyed to the ladder's chapter (and, for the spike, its p), never to a pixel
     // threshold, and a run of chapters is ONE open (no close/open flicker at the inner boundary).
     // Nothing here sets React state, so a band still costs 0 commits.
     const off = getDirector().onFrame((s) => {
+      // The print freezes BEFORE the paper moves this frame, so a yield on the freeze's first
+      // frame already carries the final print down.
+      const fz = chapterIndex(s.chapter) >= frozenAt;
+      if (fz !== frozen) { frozen = fz; el.toggleAttribute('data-frozen', fz); }
+      // From 7b on nothing in a band moves (BAND_FREEZE_FROM): a band closing there (a jump from
+      // 5b, a flick past 7c) or still feeding down when the reader arrives is shut on this frame.
+      const late = chapterIndex(s.chapter) >= snapAt;
+      if (late !== snapped) { snapped = late; el.toggleAttribute('data-snap', late); }
+      if (resultAt !== undefined) {
+        const pd = s.V < resultAt;
+        if (pd !== pend) {
+          // Resolved while the band is up: the value types now, not on the reveal's clock.
+          if (!pd && pend !== null && isOpen) el.setAttribute('data-resolved', '');
+          if (pd) el.removeAttribute('data-resolved');
+          pend = pd;
+          el.toggleAttribute('data-pend', pd);
+        }
+      }
       const inside = chapters.has(s.chapter);
       const want = inside && (when.current ? when.current(s.chapter, s.p) : true);
       if (want === isOpen) return;
@@ -435,15 +493,15 @@ function useBandToggle(
     });
     const unfit = fit ? watchFit(el) : () => {};
     return () => { off(); unfit(); close(); };
-  }, [root, key, fit]);
+  }, [root, key, fit, resultAt, freezeFrom]);
 }
 
-export function MobileBand({ beat, trigger, openAt, yieldAt }: MobileBandProps) {
+export function MobileBand({ beat, trigger, openAt, yieldAt, resultAt, freezeFrom }: MobileBandProps) {
   const root = useRef<HTMLElement | null>(null);
   const reduced = useReducedMotion();
   const uid = useId().replace(/:/g, '');
   const key = typeof trigger === 'string' ? trigger : trigger.join(',');
-  useBandToggle(root, key, openAt, yieldAt, true);
+  useBandToggle(root, key, openAt, yieldAt, true, resultAt, freezeFrom);
 
   const eyebrow = beat.eyebrow.replace(CIRCLED, '');
   const [l1, l2] = beat.title;
@@ -458,13 +516,17 @@ export function MobileBand({ beat, trigger, openAt, yieldAt }: MobileBandProps) 
   const rcptGlyphs = glyphCount(line.label) + glyphCount(line.value) + 6;
   const handText = beat.marginalia?.text ?? '';
   const handMs = glyphCount(handText) * HAND_MS_PER_GLYPH;
+  const valGlyphs = glyphCount(line.value) + 1;
 
   const vars = {
     // §6's 0.06 s per glyph, capped so the Caller's eyebrow is written inside the 1.4 s reveal.
     '--mb-eb-dur': `${Math.min(ebGlyphs * 0.06, MOBILE_BAND_REVEAL_S - EYEBROW_AT_S - 0.05).toFixed(2)}s`,
     '--mb-rcpt-n': `${rcptGlyphs}`,
     '--mb-rcpt-dur': `${Math.min(rcptGlyphs * STAGGER.typedGlyph, MOBILE_BAND_REVEAL_S - RCPT_AT_S).toFixed(2)}s`,
-    '--mb-hand-end': `${(HAND_AT_S + handMs / 1000).toFixed(2)}s`,
+    '--mb-hand-ms': `${(handMs / 1000).toFixed(2)}s`,
+    // The value's own type-on once a held result is released (`resultAt`): §5.5's 0.03 s a glyph.
+    '--mb-val-n': `${valGlyphs}`,
+    '--mb-val-dur': `${Math.min(valGlyphs * STAGGER.typedGlyph, 0.6).toFixed(2)}s`,
   } as CSSProperties;
 
   return (
@@ -507,7 +569,7 @@ export function MobileBand({ beat, trigger, openAt, yieldAt }: MobileBandProps) 
           </h2>
           <p className="mb-body">{bandBody(beat)}</p>
           {beat.children ?? (
-            <p className="mb-rcpt">
+            <p className="mb-rcpt" data-held={resultAt !== undefined ? '' : undefined}>
               <span className="mb-rcpt-l">{line.label}</span>
               <span className="mb-rcpt-lead" aria-hidden="true" />
               <span className="mb-rcpt-v"><ReceiptValue value={line.value} size={13} /></span>
@@ -559,12 +621,17 @@ const AERIAL_TONE: Record<string, string> = {
  * edge (`--mb-fit`): the crane before it has no band, so no edge is shared, and the aerial is the
  * shot that most needs the hole — every px of band is road the camera cannot show.
  */
-export function MobileAerialBand({ trigger, roadsCut = false }: { trigger: ChapterId | readonly ChapterId[]; roadsCut?: boolean }) {
+export function MobileAerialBand({ trigger, openAt, roadsCut = false }: {
+  trigger: ChapterId | readonly ChapterId[];
+  /** As MobileBand's: inside its chapters, open only while this holds. */
+  openAt?: MobileBandProps['openAt'];
+  roadsCut?: boolean;
+}) {
   const root = useRef<HTMLElement | null>(null);
   const reduced = useReducedMotion();
   const uid = useId().replace(/:/g, '');
   const key = typeof trigger === 'string' ? trigger : trigger.join(',');
-  useBandToggle(root, key, undefined, undefined, false);
+  useBandToggle(root, key, openAt, undefined, false);
   const line1 = roadsCut ? AERIAL.line1Cut : AERIAL.line1;
   const body = line1.endsWith('.') ? line1.slice(0, -1) : line1;
   const titleId = `mb-${uid}-t`;
@@ -641,7 +708,18 @@ function Serration({ id }: { id: string }) {
  * B1's `children`: it takes the receipt line's slot, because the call IS B1's receipt and
  * both cannot fit under 40 % of 812 px. Text e.g. `LONG SOL · TP 153.70 · SL 136.62 · 24H`.
  */
-export function MobileComposer({ text }: { text: string }) {
+export function MobileComposer({ text, typeIn = '1b' }: {
+  text: string;
+  /**
+   * The chapter the call types over, glyph by glyph on its p, with SIGNED at its signP — desktop's
+   * `COMPOSER_TIMING` on the same hold (art pass 2026-12-04 22:20: "composer typing within 1b and
+   * SIGNED held to 1b's end"). Before it the field is empty with a blinking caret; after it, typed
+   * and signed. Reduced motion prints it complete, as before.
+   */
+  typeIn?: ChapterId;
+}) {
+  const fieldRef = useRef<HTMLDivElement | null>(null);
+  const reduced = useReducedMotion();
   // The field is two lines at every phone width (37 Martian glyphs at 15u_m need ~370 px
   // and the field has 336): break after the middle separator, never inside a group, so
   // `TP 153.69` and `SL 136.62` are never split.
@@ -655,8 +733,48 @@ export function MobileComposer({ text }: { text: string }) {
   const total = lens.reduce((a, b) => a + b, 0);
   const starts = lens.map((_, i) => lens.slice(0, i).reduce((a, b) => a + b, 0));
   const step = MOBILE_TYPE_S / Math.max(total, 1);
+
+  // The scrub: one Director frame → how many glyphs are down and whether it is signed. Attribute
+  // writes only when either changes, so a frame inside a glyph costs nothing (and no React state).
+  useEffect(() => {
+    const field = fieldRef.current;
+    if (!field || reduced) return undefined;
+    const glyphs = Array.from(field.querySelectorAll<HTMLElement>('.mb-ty'));
+    const n = glyphs.length;
+    const sched = composerSchedule(COMPOSER_TIMING, n);
+    const at = chapterIndex(typeIn);
+    let shown = -1;
+    let signed: boolean | null = null;
+    field.setAttribute('data-scrub', '');
+    const off = getDirector().onFrame((st) => {
+      const d = chapterIndex(st.chapter) - at;
+      const p = d < 0 ? -1 : d > 0 ? 2 : st.p;
+      let k = 0;
+      while (k < n && sched.glyphAt[k] <= p) k += 1;
+      const sg = p >= sched.sign;
+      if (k !== shown) {
+        const lo = Math.max(0, Math.min(k, shown) - 1);
+        const hi = Math.max(k, shown);
+        for (let i = lo; i < hi && i < n; i += 1) {
+          glyphs[i].toggleAttribute('data-on', i < k);
+          glyphs[i].toggleAttribute('data-caret', i === k - 1);
+        }
+        shown = k;
+        field.setAttribute('data-n', String(k));
+        field.toggleAttribute('data-done', k >= n);
+      }
+      if (sg !== signed) { signed = sg; field.toggleAttribute('data-signed', sg); }
+    });
+    return () => {
+      off();
+      field.removeAttribute('data-scrub');
+      for (const g of glyphs) { g.removeAttribute('data-on'); g.removeAttribute('data-caret'); }
+    };
+  }, [reduced, typeIn, text]);
+
   return (
     <div
+      ref={fieldRef}
       className="mb-field"
       role="group"
       aria-label="Example call"
@@ -800,6 +918,8 @@ const BAND_CSS = `
   /* The most lines a body prints (fitBody above): §9.1's two, and the third B5's verbatim first
      sentence needs below 409 px. A longer body, or one that would break the 40 % cap, is left out. */
   --mb-body-max: 3;
+  /* The Auditor's note writes once the reveal is out; a held result (data-resolved) moves it up. */
+  --mb-hand-at: ${HAND_AT_S}s;
 
   position: fixed;
   left: 0;
@@ -830,6 +950,12 @@ const BAND_CSS = `
     transform ${YIELD_S}s ${FEED_OUT} 0s,
     visibility 0s linear ${YIELD_S}s;
 }
+/* From 7b on (BAND_FREEZE_FROM) a closed band is shut on the frame, its ink with it: nothing in a
+   band slides or un-burns over the manifesto (art pass 2026-12-04 22:20). */
+.mb[data-snap][data-open="0"],
+.mb[data-snap][data-open="0"] *,
+.mb[data-snap][data-open="0"] *::before,
+.mb[data-snap][data-open="0"] *::after { transition: none !important; animation: none !important; }
 /* fitBands(): the sheet's natural height, read with the shared min-height AND the 40 % guard
    released (under the guard a band that overflows measures exactly the cap) */
 .mb[data-measure] { max-height: none !important; }
@@ -1184,14 +1310,14 @@ const BAND_CSS = `
 }
 .mb[data-open="1"] .r-hand.mb-hand .r-hand-wipe {
   clip-path: inset(-0.3em -0.3em -0.3em -0.3em);
-  transition: clip-path var(--r-hand-dur) var(--r-ease-pen) ${HAND_AT_S}s;
+  transition: clip-path var(--r-hand-dur) var(--r-ease-pen) var(--mb-hand-at);
 }
 .mb[data-open="1"] .r-hand.mb-hand .r-hand-tip {
   left: 100%;
-  transition: left var(--r-hand-dur) var(--r-ease-pen) ${HAND_AT_S}s;
+  transition: left var(--r-hand-dur) var(--r-ease-pen) var(--mb-hand-at);
   animation:
-    mb-on var(--r-hand-dur) linear ${HAND_AT_S}s 1,
-    mb-fade 0.2s linear var(--mb-hand-end) 1;
+    mb-on var(--r-hand-dur) linear var(--mb-hand-at) 1,
+    mb-fade 0.2s linear calc(var(--mb-hand-at) + var(--mb-hand-ms, 0s)) 1;
 }
 .mb[data-open="1"] .mb-stamp {
   opacity: 1;
@@ -1218,6 +1344,72 @@ const BAND_CSS = `
 @keyframes mb-on { from { opacity: 1; } to { opacity: 1; } }
 @keyframes mb-fade { from { opacity: 1; } to { opacity: 0; } }
 @keyframes mb-blink { 0% { opacity: 1; } 50% { opacity: 0; } }
+
+/* ---- B1's composer, scrubbed over 1b (MobileComposer, art pass 2026-12-04 22:20) ------
+   The glyphs and SIGNED follow the Director's p, as the desktop card's do, not the reveal's clock:
+   empty with a blinking caret before 1b, typed glyph by glyph inside it, signed at signP. */
+.mb[data-motion="full"] .mb-field[data-scrub] .mb-ty { opacity: 0; transition: opacity 0.15s linear 0.1s; }
+.mb[data-motion="full"][data-open="1"] .mb-field[data-scrub] .mb-ty[data-on] { opacity: 1; transition: none; }
+.mb[data-motion="full"] .mb-field[data-scrub] .mb-ty::after,
+.mb[data-motion="full"] .mb-field[data-scrub] .mb-ty-first::before { animation: none; opacity: 0; }
+.mb[data-motion="full"][data-open="1"] .mb-field[data-scrub]:not([data-signed]) .mb-ty[data-caret]::after { opacity: 1; }
+.mb[data-motion="full"][data-open="1"] .mb-field[data-scrub][data-n="0"] .mb-ty-first::before { animation: mb-blink 1s steps(1, end) infinite; }
+.mb[data-motion="full"][data-open="1"] .mb-field[data-scrub][data-done]:not([data-signed]) .mb-ty-last::after { animation: mb-blink 1s steps(1, end) infinite; }
+.mb[data-motion="full"] .mb-field[data-scrub] .mb-signed { opacity: 0; scale: 1.35; transition: opacity 0.15s linear 0s, scale 0.15s linear 0s; }
+.mb[data-motion="full"][data-open="1"] .mb-field[data-scrub][data-signed] .mb-signed {
+  opacity: 1;
+  scale: 1;
+  transition: opacity 0.06s linear 0s, scale 0.18s var(--r-ease-slam) 0s;
+}
+
+/* ---- a held result (MobileBand resultAt; B4 until the mobile snap, T 31.3) ---------------
+   One dot run under the leader AND the value: the label's and the value's own paper knock it out
+   (each reaching back over the row's gap), so while the value is held the line reads as its label
+   over an unbroken dotted field, and as the value types its paper takes the dots glyph by glyph.
+   The run sits where the leader's own dots sit (the leader's centre line + 0.175em). */
+.mb-rcpt[data-held] {
+  background-image: radial-gradient(circle, var(--r-ink-3) 0.75px, transparent 1.05px);
+  background-size: max(calc(4 * var(--r-um)), 4px) 2px;
+  background-repeat: repeat-x;
+  background-position: 0 calc(50% + 0.175em);
+}
+.mb-rcpt[data-held] .mb-rcpt-lead { background: none; }
+.mb-rcpt[data-held] .mb-rcpt-l { position: relative; background: var(--r-paper-hi); padding-right: var(--s2); margin-right: calc(-1 * var(--s2)); }
+.mb-rcpt[data-held] .mb-rcpt-v {
+  position: relative;
+  background: var(--r-paper-hi);
+  padding-left: var(--s2);
+  margin-left: calc(-1 * var(--s2));
+  clip-path: inset(-2px -2px -2px 0);
+  transition: clip-path var(--mb-val-dur) steps(var(--mb-val-n), end) 0s;
+}
+.mb[data-pend] .mb-rcpt[data-held] .mb-rcpt-v { clip-path: inset(-2px 100% -2px 0); transition: clip-path 0.2s var(--r-ease-pen) 0s; }
+.mb[data-open="1"][data-pend] .mb-outcome { opacity: 0; scale: 1.35; transition: opacity 0.15s linear 0s, scale 0.15s linear 0s; }
+.mb[data-open="1"][data-pend] .r-hand.mb-hand .r-hand-wipe { clip-path: inset(-0.3em 100% -0.3em -0.3em); transition: clip-path 0.2s var(--r-ease-pen) 0s; }
+.mb[data-open="1"][data-pend] .r-hand.mb-hand .r-hand-tip { left: 0; opacity: 0; animation: none; transition: none; }
+/* Released while the band is up: the value types now, the outcome slams after it, the note after that. */
+.mb[data-resolved] { --mb-hand-at: 0.75s; }
+.mb[data-open="1"][data-resolved] .mb-outcome { transition: opacity 0.06s linear 0.5s, scale 0.18s var(--r-ease-slam) 0.5s; }
+
+/* ---- frozen (MobileBand freezeFrom; the spike's band from 7b on) ---------------------------
+   The print holds its final state: the paper still feeds (the yield to the manifesto), but no
+   glyph re-burns, re-types or re-writes on the way down or back up. */
+.mb[data-motion="full"][data-frozen] *,
+.mb[data-motion="full"][data-frozen] *::before,
+.mb[data-motion="full"][data-frozen] *::after { transition: none !important; animation: none !important; }
+.mb[data-frozen] .mb-cta,
+.mb[data-frozen] .mb-ex,
+.mb[data-frozen] .mb-ty,
+.mb[data-frozen] .mb-stamp { opacity: 1 !important; scale: 1 !important; }
+.mb[data-frozen] .mb-body { color: var(--r-ink-2) !important; }
+.mb[data-frozen] .mb-rcpt,
+.mb[data-frozen] .mb-rcpt-v,
+.mb[data-frozen] .mb-eyebrow-t,
+.mb[data-frozen] .r-hand.mb-hand .r-hand-wipe { clip-path: none !important; }
+.mb[data-frozen] .r-hand.mb-hand .r-hand-tip { opacity: 0 !important; }
+.mb[data-frozen] .mb-num path { stroke-dashoffset: 0 !important; }
+.mb[data-frozen] .r-burn-g { font-weight: inherit !important; color: inherit !important; }
+.mb[data-frozen] .mb-tl .r-dp { background-color: currentColor !important; }
 
 /* ---- reduced motion (§9.2): a 0.2 s fade, everything already in its end state ------ */
 .mb[data-motion="reduced"] {

@@ -2,11 +2,17 @@
 /**
  * src/intro/Handoff.tsx — DESIGN §4.15, the intro → app hand-off. Owner `road`.
  *
- *   0.00  the pressed button sinks 3 px; the `OPENING` stamp lands (0.18 s)
+ *   0.00  the pressed button sinks 3 px and its label lifts off the paper (0.22 s, opacity only),
+ *         so the `OPENING` stamp (0.12 → 0.30 s, `slam`) lands ~80 ms after the label has cleared
+ *         and never overprints it (ERRATA 2026-12-04 22:20, art pass: at +300 ms the two words
+ *         printed over each other)
  *   0.12  the paper window closes to the slot line, 0.45 s on `toss`, and every card on the
  *         paper (the beat cards with the composer, scorer and ticket they carry, the proof card,
  *         the manifesto) is swallowed with it: `html[data-r-ho]` clips them to the window's
- *         top and bottom edges, so they go into the slot instead of floating over shut paper
+ *         top and bottom edges, so they go into the slot instead of floating over shut paper;
+ *         the flow below (the three plies with their stub tabs, the footer) stays seated, each
+ *         tab with its section, until the sheet covers them (ERRATA 22:20; the teardown keeps
+ *         the plies' scrubbed state, see IntroExperience `teardownForHandoff`)
  *   0.45  `PRINTING YOUR TAPE…` types into the slit, 0.02 s a glyph, in ink under the slot line
  *   0.57  the window is shut: nothing of the 3D is visible, so the WebGL stage, Lenis and every
  *         ScrollTrigger are torn down here (the teardown accept runs 50 ms after the push and
@@ -45,6 +51,10 @@ import { easeOf } from '@/intro/eases';
 import type { PaperWindowEngine } from '@/intro/paperWindow';
 
 export const HANDOFF_T = { stamp: 0, close: 0.12, slit: 0.45, teardown: 0.57, feed: 0.72, push: 1.22 } as const;
+/** The `OPENING` stamp's slam: it starts at `close` and lands (scale 1, opacity 1) this long after. */
+export const HANDOFF_STAMP_S = 0.18;
+/** The pressed CTA's label has cleared (opacity 0) by this time: ~80 ms before the stamp lands. */
+export const HANDOFF_LABEL_CLEAR_S = HANDOFF_T.close + HANDOFF_STAMP_S - 0.08;
 /** §4.15: the receipt feeds for 0.5 s on `feed(12)`; the push lands on its last frame. */
 export const HANDOFF_FEED_S = HANDOFF_T.push - HANDOFF_T.feed;
 /** The attribute that swallows the paper's cards into the slot (IntroExperience's ROOT_CSS). */
@@ -195,32 +205,51 @@ export function Handoff({ from, engine, reduced, readV, onTeardown }: HandoffPro
     const html = document.documentElement;
     const T = HANDOFF_T;
     const tl = gsap.timeline();
-    // 0.00: the press. The element sinks; the stamp lands over it.
+    // 0.00: the press. The element sinks; its label lifts off the paper, fast first (power2.out:
+    // a fifth of it is left when the stamp starts), and is gone ~80 ms before the stamp lands, so
+    // the stamp prints on blank paper. A press with no PaperButton label (the body, a bare link)
+    // lifts the pressed element itself: the stamp takes its place.
     tl.to(from, { x: 3, y: 3, duration: 0.12, ease: 'none' }, T.stamp);
+    const labels = from === document.body ? [] : Array.from(from.querySelectorAll<HTMLElement>('.btn-label'));
+    const lifted = labels.length ? labels : from === document.body ? [] : [from];
+    if (lifted.length) tl.to(lifted, { opacity: 0, duration: HANDOFF_LABEL_CLEAR_S - T.stamp, ease: 'power2.out' }, T.stamp);
     const r = from.getBoundingClientRect();
     const stamp = stampRef.current;
     if (stamp) {
       gsap.set(stamp, { left: r.left + r.width / 2, top: r.top + r.height / 2, xPercent: -50, yPercent: -50, rotate: -6 });
-      tl.fromTo(stamp, { opacity: 0, scale: 1.35 }, { opacity: 1, scale: 1, duration: 0.18, ease: easeOf('slam') }, T.stamp + 0.12);
+      tl.fromTo(stamp, { opacity: 0, scale: 1.35 }, { opacity: 1, scale: 1, duration: HANDOFF_STAMP_S, ease: easeOf('slam') }, T.close);
     }
     // 0.12: the window closes to the slot line, and the cards on the paper go with it.
     tl.call(() => {
       html.setAttribute(HANDOFF_ATTR, '1');
       engine.tweenTo('slot', { dur: 0.45, ease: 'toss' });
     }, undefined, T.close);
+    // The flow (the plies with their stub tabs, the footer) stays seated: it is paper over the
+    // shut window, and the sheet feeds down over it at 0.72 like over everything else. Dropping
+    // it uncovered the window's last WebGL frame for 100–200 ms. The FAQ tab used to be left alone
+    // over the shut paper because the teardown's trigger kill REVERTED each ply's form to y 100 %
+    // under its clip while its stub stayed; the teardown now kills them with kill(false), so every
+    // tab stays with its section until the sheet covers both (ERRATA 2026-12-04 22:20).
     // 0.45: the slit types, in ink, just under the slot line.
     const slit = slitRef.current;
     if (slit) {
       const text = HANDOFF.slit;
       const o = { n: 0 };
+      // The slit types under the slot line only where that line is on screen: pressed from the
+      // plies or the footer, the flow's paper covers the shut window, and the words printed over
+      // the FAQ rows or the small print instead (introO r6, measured at 1024 × 768 from the end).
+      let shown = true;
       tl.call(() => {
         const h = engine.hole();
-        slit.style.top = `${Math.round(h.y + h.height / 2 + 12)}px`;
+        const y = Math.round(h.y + h.height / 2 + 12);
+        const flow = document.querySelector<HTMLElement>('[data-r-flow]');
+        shown = !flow || flow.getBoundingClientRect().top > y;
+        slit.style.top = `${y}px`;
+        if (shown) slit.style.opacity = '1';
       }, undefined, T.slit);
-      tl.set(slit, { opacity: 1 }, T.slit);
       tl.to(o, {
         n: text.length, duration: Math.min(0.38, 0.02 * text.length), ease: `steps(${text.length})`,
-        onUpdate: () => { slit.textContent = text.slice(0, Math.round(o.n)); },
+        onUpdate: () => { if (shown) slit.textContent = text.slice(0, Math.round(o.n)); },
       }, T.slit);
     }
     // 0.57: shut. Tear down what the shut window hides.
@@ -254,6 +283,7 @@ export function Handoff({ from, engine, reduced, readV, onTeardown }: HandoffPro
 
     return () => {
       tl.kill();
+      if (lifted.length) gsap.set(lifted, { clearProps: 'opacity' });
       html.removeAttribute(HANDOFF_ATTR);
     };
   }, [from, engine, reduced, router]);

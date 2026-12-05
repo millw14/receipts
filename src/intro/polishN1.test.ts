@@ -114,7 +114,8 @@ describe('6h — the aerial caption prints in a MobileBand below 1240 (ERRATA 19
   });
   it('is mounted on 6h, before the spike band; the card is desktop-only', () => {
     const ix = read('intro', 'IntroExperience.tsx');
-    const a = ix.indexOf('<MobileAerialBand trigger="6h" />');
+    // ERRATA 2026-12-04 22:20: it holds from 6h until 7c's switch point, where the spike band opens
+    const a = ix.indexOf("<MobileAerialBand trigger={['6h', '7c']} openAt={AERIAL_WINDOW} />");
     const b = ix.indexOf("<MobileBand trigger={['7c', '7b']}");
     expect(a).toBeGreaterThan(0);
     expect(b).toBeGreaterThan(a);
@@ -123,14 +124,16 @@ describe('6h — the aerial caption prints in a MobileBand below 1240 (ERRATA 19
   it('takes its own height, not the beats\' shared edge, and types its two label lines on', () => {
     const band = read('intro', 'MobileBand.tsx');
     expect(band).toContain('.mb-aerial .mb-sheet { min-height: 0; }');
-    expect(band).toContain('useBandToggle(root, key, undefined, undefined, false);');
+    expect(band).toContain('useBandToggle(root, key, openAt, undefined, false);');
     expect(band).toMatch(/\.mb-title\.mb-ac1 \{[^}]*font-size: var\(--r-fs-caption\);/);
   });
 });
 
 describe('focus below 1240', () => {
   it('lifts the doc pill above the open band', () => {
-    expect(DOC_CSS).toContain('@media (max-width:1239.98px){.r-doc-cta a:focus-visible{bottom:calc(var(--r-win-b, 0px) + 12px)}}');
+    // ERRATA 2026-12-05 01:10: max(the hole's bottom inset, the open band's height) + 12, so the
+    // pill clears a band that is already open over a hole still lerping (the dive, 1a)
+    expect(DOC_CSS).toContain('@media (max-width:1239.98px){.r-doc-cta a:focus-visible{bottom:calc(max(var(--r-win-b, 0px), var(--r-band-b, 0px)) + 12px)}}');
   });
   it('insets the mobile nav brand and CTA rings, as the Menu\'s', () => {
     const css = read('intro', 'intro.css');

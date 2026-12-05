@@ -3,15 +3,16 @@
  * src/intro/SpikeCard.tsx — the proof card at the receipt spike. Owner `domC`. DESIGN §4.11.
  *
  * A `--r-paper-hi` receipt that feeds DOWN out of a `--r-violet-deep` slot bar at the top edge
- * of the 40-cell `textL` panel, carries the proof copy, and is torn off UPWARD at the end of
- * chapter `7b`. Below it the Auditor writes "ok. that's actually checkable." in graphite, and a
+ * of the 40-cell `textL` panel, carries the proof copy, and holds through V 17.0 (ERRATA
+ * 2026-12-04 22:20: §4.11's upward tear at V 16.9–17.0 left the K7 column bare). Below it
+ * the Auditor writes "ok. that's actually checkable." in graphite, and a
  * long ballpoint leader — the hero arrow's violet stroke, drawn with a hand's wobble (ERRATA
  * 2026-12-03 19:17) — runs from the note to a tip that is the LIVE projection of `spikeTop`.
  *
- * ONE PAUSED TIMELINE, SCRUBBED BY `7b`'s p (DESIGN §3.6, §4.4 "Binding"). Every motion on this
- * card — the feed, the settle, the ink developing, the write-on, the leader, the tear — is a
- * position on that timeline, which runs 0 → 1 over the chapter, so the timeline's time IS the
- * chapter's p. The V numbers DESIGN §4.11 prints are desktop V; `p7b()` converts them through
+ * TWO PAUSED TIMELINES, EACH SCRUBBED BY ITS CHAPTER'S p (DESIGN §3.6, §4.4 "Binding"). The
+ * feed, the settle and the ink developing run on the cut `7c`'s reopen, `[CUT_OPEN_P, 1]`, as
+ * every beat card's in does on a cut; the write-on and the leader run on `7b`. Each timeline
+ * runs 0 → 1 over its chapter, so its time IS that chapter's p. The V numbers DESIGN §4.11 prints are desktop V; `p7b()` converts them through
  * the ladder's own `7b` row, so on the mobile ladder (1.2 V instead of 1.6 V) the same beats land
  * at the same p and nothing here repeats a ladder number.
  *
@@ -38,10 +39,14 @@ import { PaperButton } from '@/design/PaperButton';
 import { Glyph } from '@/design/glyphs/Glyph';
 import { HOLE_CELLS } from '@/stage/camera/keys';
 import { prefersReducedMotion } from '@/stage/quality';
-import { createLadder } from '@/stage/timeline/ladder';
+import { CUT_OPEN_P, createLadder } from '@/stage/timeline/ladder';
 import type { AnchorPoint } from '@/stage/types';
 import { easeOf, feedEase } from './eases';
-import { useAnchor, useIntroTrack } from './useDirector';
+import { useChapterTrack } from './Marginalia';
+import { useAnchor } from './useDirector';
+
+/** Both tracks scrub over their whole chapter. */
+const FULL_RANGE = [0, 1] as const;
 
 // ---------------------------------------------------------------------------
 // Props
@@ -90,29 +95,40 @@ function p7b(V: number): number {
   return (V - CH_7B.v0) / (CH_7B.v1 - CH_7B.v0);
 }
 
-/** §4.11: in over V 15.4–15.7, out over V 16.9–17.0, marginalia at hold p 0.55–0.80. */
-export const SPIKE_BEATS = {
-  in0: p7b(15.4),
-  in1: p7b(15.7),
+/**
+ * §4.11 as amended by ERRATA 2026-12-04 22:20 (art pass, K7: "the K7 left column keeps the
+ * manifesto or a proof caption through V 17.0"). At 1440 V 17.0 the column beside the hole was
+ * bare paper (x 0–480), and from V 15.40 to ~15.55 it held a blank sheet still feeding.
+ *
+ * So the sheet is dealt IN ON THE CUT BEFORE IT, as every beat card is (`inRangeOf`: a card on
+ * a feed cut feeds while the window reopens, `[CUT_OPEN_P, 1]` of `7c`, V 15.22–15.40), its ink
+ * develops before that cut ends, and it HOLDS through 7b and V 17.0: no tear. 7b keeps the
+ * Auditor's write-on and the leader (p 0.55–0.80). Positions are in each chapter's own p.
+ */
+export const SPIKE_IN = {
+  /** In 7c's p: the slot bar fades up as the window starts to reopen. */
+  gate0: CUT_OPEN_P,
+  gate1: CUT_OPEN_P + 0.05,
+  in0: CUT_OPEN_P,
+  in1: CUT_OPEN_P + (2 / 3) * (1 - CUT_OPEN_P),
   /** §4.4: the 2° settle is the last 0.15 of the in range. */
-  settle: p7b(15.7) - 0.15 * (p7b(15.7) - p7b(15.4)),
-  /**
-   * The ink develops in reading order as the sheet clears the slot. Its top (the eyebrow) is
-   * the LAST part out, because the sheet descends — so the burn starts on the in's final
-   * fifth and finishes 0.15 V after the sheet seats, inside the hold's first tenth.
-   */
-  ink0: p7b(15.62),
-  ink1: p7b(15.85),
+  settle: CUT_OPEN_P + (2 / 3 - 0.15 * (2 / 3)) * (1 - CUT_OPEN_P),
+  /** The ink develops in reading order once most of the sheet is out, done as 7c ends. */
+  ink0: CUT_OPEN_P + (1 / 3) * (1 - CUT_OPEN_P),
+  ink1: 1,
+} as const;
+
+/** In 7b's p: the Auditor writes, and the leader draws, over the hold. */
+export const SPIKE_BEATS = {
   write0: 0.55,
   write1: 0.8,
-  out0: p7b(16.9),
-  out1: p7b(17.0),
+  /** §4.11's out (V 16.9–17.0), kept for reference: ERRATA 22:20 holds the sheet instead. */
+  heldFrom: p7b(16.9),
+  heldTo: p7b(17.0),
 } as const;
 
 /** The leader draws after most of the line is written, and finishes with the write-on. */
 const LEADER0 = 0.69;
-/** The ink and the note are erased over the tear's first fifth, before the sheet has moved far. */
-const ERASE1 = SPIKE_BEATS.out0 + 0.2 * (SPIKE_BEATS.out1 - SPIKE_BEATS.out0);
 
 // ---------------------------------------------------------------------------
 // The leader's geometry
@@ -381,12 +397,17 @@ function SpikeOverlay({ copy, leanPath, titleText }: { copy: SpikeCardCopy; lean
     return () => ro.disconnect();
   }, [draw, leaderRef]);
 
-  const trackRef = useIntroTrack<HTMLDivElement>('7b', buildTimeline);
+  // useChapterTrack, not useIntroTrack: a jump that never enters 7c (a Tab to the proof's CTA from
+  // 5b, the PROOFS link, a return to V 16 from /app) must still find the card fed in, so the 7c
+  // track is parked by chapter order as well as on leaving (1 past 7c, 0 before it).
+  const inRef = useChapterTrack<HTMLDivElement>('7c', FULL_RANGE, buildIn);
+  const holdRef = useChapterTrack<HTMLDivElement>('7b', FULL_RANGE, buildHold);
 
   const setRoot = useCallback((el: HTMLDivElement | null) => {
     rootRef.current = el;
-    trackRef.current = el;
-  }, [trackRef]);
+    inRef.current = el;
+    holdRef.current = el;
+  }, [inRef, holdRef]);
 
   const style = {
     '--c-slot-top': `calc(${HOLE_CELLS.textL.top ?? 7} * var(--r-hole-cell))`,
@@ -454,65 +475,68 @@ function heroUnitPx(root: HTMLElement): number {
 // The timeline
 // ---------------------------------------------------------------------------
 
-function buildTimeline(root: HTMLDivElement): gsap.core.Timeline {
-  const B = SPIKE_BEATS;
+interface SpikeEls {
+  group: HTMLElement; sheet: HTMLElement; slot: HTMLElement; stub: HTMLElement | null; numPath: SVGPathElement;
+  phrase: HTMLElement; glyphs: HTMLElement[]; body: HTMLElement; lines: HTMLElement[]; cta: HTMLElement | null;
+  ctaIco: HTMLElement | null; ctaLabel: HTMLElement | null; noteLines: HTMLElement[]; leader: SVGPathElement[];
+}
+
+function spikeEls(root: HTMLElement): SpikeEls | null {
   const q = <E extends Element = HTMLElement>(s: string) => root.querySelector<E>(s);
   const qa = <E extends Element = HTMLElement>(s: string) => Array.from(root.querySelectorAll<E>(s));
-
   const group = q('.r-spike-group');
   const sheet = q('.r-spike-sheet');
-  const clip = q('.r-spike-clip');
-  const stub = q('.r-spike-stub');
   const slot = q('.r-spike-slot');
   const numPath = q<SVGPathElement>('.r-spike-num path');
   const phrase = q('.r-spike-phrase');
-  const glyphs = qa('.r-spike-g');
   const body = q('.r-spike-body');
-  const lines = qa('.r-spike-line');
-  const cta = q('.r-spike-cta');
-  const ctaIco = q('.r-spike-cta .btn-ico');
-  const ctaLabel = q('.r-spike-cta .btn-label');
   const noteLines = qa('.r-spike-margin .r-spike-note-line');
   const leaderPathEl = q<SVGPathElement>('.r-spike-leader-path');
-  const leader = leaderPathEl ? [leaderPathEl, ...qa<SVGPathElement>('.r-spike-leader-halo')] : null;
+  if (!group || !sheet || !slot || !numPath || !phrase || !body || !noteLines.length || !leaderPathEl) return null;
+  return {
+    group, sheet, slot, stub: q('.r-spike-stub'), numPath, phrase, glyphs: qa('.r-spike-g'), body, lines: qa('.r-spike-line'),
+    cta: q('.r-spike-cta'), ctaIco: q('.r-spike-cta .btn-ico'), ctaLabel: q('.r-spike-cta .btn-label'), noteLines,
+    leader: [leaderPathEl, ...qa<SVGPathElement>('.r-spike-leader-halo')],
+  };
+}
 
+/** Length 1, so the timeline's time is the chapter's p and every position below reads as p. */
+function chapterTimeline(): gsap.core.Timeline {
   const tl = gsap.timeline({ paused: true, defaults: { immediateRender: false } });
-  // Length 1, so the timeline's time is the chapter's p and every position below reads as p.
   tl.set({}, {}, 1);
+  return tl;
+}
 
-  if (!group || !sheet || !clip || !stub || !slot || !numPath || !phrase || !body || !noteLines.length || !leader) return tl;
-
-  // CHAPTER GATE. The printer furniture exists only inside `7b`: before the chapter (the
-  // timeline never entered, or parked at 0) the slot bar, the sheet and the stub are
-  // `visibility: hidden` — out of paint AND hit-testing — and after it (parked at 1) the same.
-  // The slot fades up over the chapter's first ~1.2 % (about 17 px of scroll at 900 high),
-  // because the window has just opened on `textL` and the bar must already be in it.
-  const GATE = 0.012;
-  const fadeOut0 = B.out0 + 0.6 * (B.out1 - B.out0);
+/**
+ * `7c`: the sheet is dealt in while the window reopens, and its ink develops before the cut ends.
+ * CHAPTER GATE. Before `[CUT_OPEN_P, 1]` of 7c the slot bar and the sheet are `visibility:
+ * hidden` (out of paint and hit-testing); after 7c (this track parked at 1) the sheet is seated
+ * and printed, and nothing here ever takes it away again (ERRATA 2026-12-04 22:20).
+ */
+function buildIn(root: HTMLDivElement): gsap.core.Timeline {
+  const B = SPIKE_IN;
+  const tl = chapterTimeline();
+  const e = spikeEls(root);
+  if (!e) return tl;
+  const { group, sheet, slot, stub, numPath, phrase, glyphs, body, lines, cta, ctaIco, ctaLabel } = e;
 
   if (prefersReducedMotion()) {
-    // §9.2: no transform. The sheet crossfades in and out at the same beats; the leader and
-    // the note are simply present for the hold. The slot bar crossfades with the sheet.
+    // §9.2: no transform. The sheet and the slot bar crossfade in over the same beats.
     gsap.set([group, slot], { autoAlpha: 0 });
-    gsap.set(leader, { strokeDasharray: 1, strokeDashoffset: 0, opacity: 0 });
-    gsap.set(stub, { autoAlpha: 0 });
-    tl.fromTo([group, slot], { autoAlpha: 0 }, { autoAlpha: 1, duration: B.in1 - B.in0, ease: 'none' }, B.in0)
-      .fromTo(leader, { opacity: 0 }, { opacity: 1, duration: 0.01, ease: 'none' }, B.write0)
-      .to([group, slot], { autoAlpha: 0, duration: B.out1 - B.out0, ease: 'none' }, B.out0)
-      .to(leader, { opacity: 0, duration: B.out1 - B.out0, ease: 'none' }, B.out0);
+    if (stub) gsap.set(stub, { autoAlpha: 0 });
+    tl.fromTo([group, slot], { autoAlpha: 0 }, { autoAlpha: 1, duration: B.in1 - B.in0, ease: 'none' }, B.in0);
     return tl;
   }
 
   const pen = easeOf('pen');
   const ink = easeOf('ink');
-  const toss = easeOf('toss');
   const inDur = B.in1 - B.in0;
   const inkDur = B.ink1 - B.ink0;
 
-  // ---- pre-state: what every element is before the chapter starts -------------------------
+  // ---- pre-state: what every element is before the sheet is dealt -------------------------
   gsap.set(group, { yPercent: -100, rotation: 2, transformOrigin: '50% 0%', autoAlpha: 0 });
   gsap.set(slot, { autoAlpha: 0 });
-  gsap.set(stub, { autoAlpha: 0 });
+  if (stub) gsap.set(stub, { autoAlpha: 0 });
   gsap.set(sheet, { '--torn': 0 });
   gsap.set(numPath, { strokeDasharray: 1, strokeDashoffset: 1 });
   gsap.set(phrase, { clipPath: 'inset(-20% 100% -20% 0%)' });
@@ -522,11 +546,9 @@ function buildTimeline(root: HTMLDivElement): gsap.core.Timeline {
   if (cta) gsap.set(cta, { clipPath: 'inset(-12px 100% -16px -4px)' });
   if (ctaIco) gsap.set(ctaIco, { scaleX: 0, transformOrigin: '0% 50%' });
   if (ctaLabel) gsap.set(ctaLabel, { x: '-0.6em' });
-  gsap.set(noteLines, { clipPath: NOTE_SHUT });
-  gsap.set(leader, { strokeDasharray: 1, strokeDashoffset: 1 });
 
-  // ---- the chapter gate opens ---------------------------------------------------------------
-  tl.fromTo([slot, group], { autoAlpha: 0 }, { autoAlpha: 1, duration: GATE, ease: 'none' }, 0);
+  // ---- the chapter gate opens as the window starts to reopen ------------------------------
+  tl.fromTo([slot, group], { autoAlpha: 0 }, { autoAlpha: 1, duration: B.gate1 - B.gate0, ease: 'none' }, B.gate0);
 
   // ---- IN: the sheet feeds down out of the slot on feed(8), then settles 2° → 0 -----------
   tl.fromTo(group, { yPercent: -100 }, { yPercent: 0, duration: inDur, ease: feedEase(8) }, B.in0)
@@ -548,7 +570,7 @@ function buildTimeline(root: HTMLDivElement): gsap.core.Timeline {
   // Receipt lines type on, one glyph per step (§4.4: 0.03 per glyph).
   lines.forEach((line, i) => {
     const n = Math.max(8, Math.round(line.offsetWidth / Math.max(chPx(line), 1)));
-    tl.fromTo(line, { '--t': 0 }, { '--t': 1, duration: 0.16 * inkDur, ease: `steps(${n})` }, at(0.66 + i * 0.1));
+    tl.fromTo(line, { '--t': 0 }, { '--t': 1, duration: 0.16 * inkDur, ease: `steps(${n})` }, at(Math.min(0.66 + i * 0.1, 0.84)));
   });
   // CTA stub unfurl: the icon square opens, then the label counter-slides out of it. The
   // button's own frame is clipped with them, so no empty outline rides in on the feed.
@@ -557,15 +579,36 @@ function buildTimeline(root: HTMLDivElement): gsap.core.Timeline {
     const shut = 'inset(-12px 100% -16px -4px)';
     const icoOnly = `inset(-12px ${((1 - icoFrac) * 100).toFixed(2)}% -16px -4px)`;
     const open = 'inset(-12px -12px -16px -4px)';
-    tl.fromTo(cta, { clipPath: shut }, { clipPath: icoOnly, duration: 0.1 * inkDur, ease: pen }, at(0.86))
-      .fromTo(ctaIco, { scaleX: 0 }, { scaleX: 1, duration: 0.1 * inkDur, ease: pen }, at(0.86))
-      .fromTo(cta, { clipPath: icoOnly }, { clipPath: open, duration: 0.12 * inkDur, ease: pen, immediateRender: false }, at(0.96))
-      .fromTo(ctaLabel, { x: '-0.6em' }, { x: '0em', duration: 0.12 * inkDur, ease: pen }, at(0.96))
+    tl.fromTo(cta, { clipPath: shut }, { clipPath: icoOnly, duration: 0.08 * inkDur, ease: pen }, at(0.8))
+      .fromTo(ctaIco, { scaleX: 0 }, { scaleX: 1, duration: 0.08 * inkDur, ease: pen }, at(0.8))
+      .fromTo(cta, { clipPath: icoOnly }, { clipPath: open, duration: 0.1 * inkDur, ease: pen, immediateRender: false }, at(0.88))
+      .fromTo(ctaLabel, { x: '-0.6em' }, { x: '0em', duration: 0.1 * inkDur, ease: pen }, at(0.88))
       // At rest the button is unclipped, so its hover stub and press shadow are never cut.
-      .set(cta, { clipPath: 'none' }, at(0.96) + 0.12 * inkDur + 0.001);
+      .set(cta, { clipPath: 'none' }, at(0.88) + 0.1 * inkDur + 0.001);
+  }
+  return tl;
+}
+
+/**
+ * `7b`: the Auditor writes, line by line, then draws the leader to the live anchor, and both
+ * HOLD through V 17.0 with the sheet (ERRATA 2026-12-04 22:20: no tear at the chapter's end).
+ */
+function buildHold(root: HTMLDivElement): gsap.core.Timeline {
+  const B = SPIKE_BEATS;
+  const tl = chapterTimeline();
+  const e = spikeEls(root);
+  if (!e) return tl;
+  const { noteLines, leader } = e;
+
+  if (prefersReducedMotion()) {
+    gsap.set(leader, { strokeDasharray: 1, strokeDashoffset: 0, opacity: 0 });
+    tl.fromTo(leader, { opacity: 0 }, { opacity: 1, duration: 0.01, ease: 'none' }, B.write0);
+    return tl;
   }
 
-  // ---- the Auditor writes, line by line, then draws the leader to the live anchor ----------
+  const pen = easeOf('pen');
+  gsap.set(noteLines, { clipPath: NOTE_SHUT });
+  gsap.set(leader, { strokeDasharray: 1, strokeDashoffset: 1 });
   // Each line takes its share of the write by its length, so the hand keeps one speed.
   const wDur = LEADER0 + 0.04 - B.write0;
   const lens = noteLines.map((l) => Math.max((l.textContent ?? '').trim().length, 1));
@@ -577,31 +620,12 @@ function buildTimeline(root: HTMLDivElement): gsap.core.Timeline {
     wAt += d;
   });
   tl.fromTo(leader, { strokeDashoffset: 1 }, { strokeDashoffset: 0, autoRound: false, duration: B.write1 - LEADER0, ease: pen }, LEADER0);
-
-  // ---- OUT: erase the leader and the note, then tear the sheet off upward -----------------
-  // The slot bar stays ABOVE the sheet for the whole tear (it is the printer's lip, and the
-  // paper is pulled out from behind it); only the slot's clip is released, so the sheet can
-  // rise past the line it fed from. The stub it leaves fades with the bar as the chapter ends.
-  tl.to(leader, { strokeDashoffset: 1, autoRound: false, duration: ERASE1 - B.out0, ease: 'none' }, B.out0)
-    .fromTo(noteLines, { clipPath: NOTE_OPEN }, { clipPath: NOTE_ERASED, duration: ERASE1 - B.out0, ease: 'none' }, B.out0)
-    .set(clip, { clipPath: 'none' }, B.out0)
-    .set(stub, { autoAlpha: 1 }, B.out0)
-    .set(sheet, { '--torn': 1 }, B.out0)
-    .set(group, { transformOrigin: '0% 0%' }, B.out0)
-    .fromTo(group, { rotation: 0, yPercent: 0 }, {
-      rotation: 4, yPercent: -118, duration: B.out1 - B.out0, ease: toss,
-    }, B.out0)
-    // ---- the chapter gate closes: nothing of the printer survives V 17.0 -------------------
-    .to([slot, stub], { autoAlpha: 0, duration: B.out1 - fadeOut0, ease: 'none' }, fadeOut0)
-    .to(group, { autoAlpha: 0, duration: 0.004, ease: 'none' }, B.out1 - 0.004);
-
   return tl;
 }
 
-/** The note's per-line write-on clip: shut, written, and erased (the pencil lifts left to right). */
+/** The note's per-line write-on clip: shut and written. */
 const NOTE_SHUT = 'inset(-30% 100% -30% -4%)';
 const NOTE_OPEN = 'inset(-30% -4% -30% -4%)';
-const NOTE_ERASED = 'inset(-30% -4% -30% 104%)';
 
 /** Martian's advance at this element's size, measured, so the type-on steps one glyph at a time. */
 function chPx(el: HTMLElement): number {
@@ -632,6 +656,10 @@ const CSS = String.raw`
   color: var(--r-ink);
 }
 .r-spike-col { position: absolute; left: 0; top: 0; width: calc(640 * var(--c-u)); height: 100%; }
+/* The sheet is dealt in on 7c's reopen (ERRATA 2026-12-04 22:20), while the window's left edge is
+   still travelling out to K7's: the column is cut at that edge, so the sheet never lies over the
+   opening hole. At K7 the edge IS the column's width, so at rest nothing is cut. */
+.r-spike-col { clip-path: inset(-100vh calc(100% - var(--r-win-l, 100%)) -100vh -100vw); }
 
 /* The slot bar: --r-violet-deep, 10u, a 6-tooth tear lip on its lower edge (§4.11, §4.4). */
 .r-spike-slot {

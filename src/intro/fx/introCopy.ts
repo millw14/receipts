@@ -19,6 +19,7 @@ import type { DotoTitleRun, PliesCopy } from '@/intro/Plies';
 import type { SpikeCardCopy } from '@/intro/SpikeCard';
 import type { IntroFooterCopy } from '@/intro/IntroFooter';
 import type { FaqItem } from '@/intro/Faq';
+import { EXAMPLE_SOURCE, LIVE_SOURCE } from '@/stage/kit/example';
 import { storyFrom } from '@/stage/story';
 import { INTRO_SHOT, type IntroData, type LoadLine, type StoryValues } from '@/stage/types';
 import { PROOF_ORDER, PROOF_PLAIN } from './proofRows';
@@ -86,9 +87,13 @@ export const LOADER: LoaderCopy = {
 
 // ---- beats ------------------------------------------------------------------------------------
 
-export type BeatValues = Record<'slot' | 'mark' | 't31' | 'h31' | 'tp' | 'sl' | 'ret', string>;
+/**
+ * `src` is the source word a card prints beside its price: `PHOENIX` (`LIVE_SOURCE`) for a live
+ * read, `EXAMPLE` (`EXAMPLE_SOURCE`) while the world runs on the example call (`lineValue`).
+ */
+export type BeatValues = Record<'slot' | 'mark' | 't31' | 'h31' | 'tp' | 'sl' | 'ret' | 'src', string>;
 
-export function beatValues(story: StoryValues, slot: number, mark: number): BeatValues {
+export function beatValues(story: StoryValues, slot: number, mark: number, src: string = LIVE_SOURCE): BeatValues {
   return {
     slot: slot > 0 ? slot.toLocaleString('en-US') : '———,———,———',
     mark: mark.toFixed(2),
@@ -97,6 +102,7 @@ export function beatValues(story: StoryValues, slot: number, mark: number): Beat
     tp: story.tp.toFixed(2),
     sl: story.sl.toFixed(2),
     ret: `+${(story.ret * 100).toFixed(2)}%`,
+    src,
   };
 }
 
@@ -128,9 +134,27 @@ export function exampleData(d: IntroData): IntroData {
   return { ...d, solMark: EXAMPLE_CALL.mark, at: EXAMPLE_CALL.at };
 }
 
-/** The values the DOM cards print: the example's numbers beside the one live read, the slot. */
-export function exampleValues(slot: number): BeatValues {
-  return beatValues(exampleStory(), slot, EXAMPLE_CALL.mark);
+/**
+ * The values the DOM cards print: the example's numbers beside the one live read, the slot.
+ * `onExample`: the world runs on `exampleData` (`isExampleData` of the data the stage was booted
+ * with); then a card names the EXAMPLE as its price's source, never PHOENIX (`lineValue`).
+ */
+export function exampleValues(slot: number, onExample = true): BeatValues {
+  return beatValues(exampleStory(), slot, EXAMPLE_CALL.mark, onExample ? EXAMPLE_SOURCE : LIVE_SOURCE);
+}
+
+/**
+ * ERRATA 2026-12-04 18:15 on the cards (art pass 2026-12-04 22:20): "an example price is never
+ * paired with the word PHOENIX". B3's `SOURCE · PHOENIX MARK` sits under the example's ENTRY
+ * 142.31, so while the world runs on the example it reads `EXAMPLE MARK`, as the board's and the
+ * tape's `EXAMPLE · ENTRY MARK` do; with live values it keeps DESIGN's words.
+ */
+export const EXAMPLE_MARK = `${EXAMPLE} MARK`;
+
+/** A receipt line's value as a card prints it: the template filled, its source word per `v.src`. */
+export function lineValue(value: string, v: Readonly<Partial<BeatValues>>): string {
+  const s = fill(value, v);
+  return v.src === EXAMPLE_SOURCE ? s.replace(/\bPHOENIX MARK\b/g, EXAMPLE_MARK) : s;
 }
 
 /** True when a beat's receipt rows quote a number of the example (its entry, bar, high or result). */
@@ -162,8 +186,8 @@ export function beatProps(
     title: b.title.length === 2 ? [b.title[0], b.title[1]] : [b.title[0]],
     body: b.body,
     lines: [
-      { label: b.lines[0].label, value: fill(b.lines[0].value, v) },
-      { label: b.lines[1].label, value: fill(b.lines[1].value, v) },
+      { label: b.lines[0].label, value: lineValue(b.lines[0].value, v) },
+      { label: b.lines[1].label, value: lineValue(b.lines[1].value, v) },
     ],
     // `null` is "the feed has no featured call": BeatCard takes the beat's fallback on null, so it
     // is passed through, not folded into `undefined` — folded, B2 linked to a literal

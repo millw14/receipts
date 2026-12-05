@@ -23,8 +23,9 @@ describe('7b — the spike band never covers the manifesto', () => {
   it('closes inside its own chapters as a yield: no hold, the paper feeds down at once', () => {
     expect(MOBILE_BAND_YIELD_S).toBeLessThanOrEqual(0.4);
     expect(band).toContain('if (want) open(); else close(inside && !!yields.current?.(s.chapter, s.p));');
-    // only the manifesto's edges yield; the p 0.97 close before the plies keeps its hold
-    expect(exp).toContain("const spikeBandYield = (ch: ChapterId, p: number): boolean => ch === '7b' && p <= MANIFESTO_SCREEN_P[1];");
+    // ERRATA 2026-12-04 22:20 (the band freezes once 7b starts): the band yields to the manifesto
+    // inside 7c, before 7b starts, and does not come back to re-type (introO r6)
+    expect(read('intro', 'bandSchedule.ts')).toContain("export const spikeBandYield = (ch: ChapterId): boolean => ch === '7c';");
     expect(exp).toContain('yieldAt={spikeBandYield}');
     expect(band).toMatch(/\.mb\[data-motion="full"\]\[data-open="0"\]\[data-yield="1"\] \{\s*transition:\s*transform \$\{YIELD_S\}s \$\{FEED_OUT\} 0s,/);
   });

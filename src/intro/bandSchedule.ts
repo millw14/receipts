@@ -1,0 +1,77 @@
+/**
+ * src/intro/bandSchedule.ts — WHEN the intro's DOM copy may print, against the picture. Owner introO.
+ *
+ * Art pass 2026-12-04 22:20 (ERRATA "Intro DOM, for the round after introN"): the mobile bands ran
+ * ahead of the picture — the composer SIGNED before the Caller was in the hole, "Stamped on Solana"
+ * while the Caller still was, TARGET HIT before candle 31's snap — and the desktop beat-4 card
+ * read its RESULT before the snap too. Every threshold here is read from the ladder (src/stage/
+ * timeline), never typed as a V, so a camera lane moving a chapter moves these with it.
+ */
+import type { ChapterId } from '@/stage/types';
+import { CANDLE_31_T, SNAP_DUR } from '@/stage/timeline/chapters';
+import { createLadder, vOfT } from '@/stage/timeline/ladder';
+
+/**
+ * Art pass 2026-12-04 22:20: "each band switches at ≥ 60 % of its approach chapter", so a band's
+ * copy never runs ahead of the picture (the composer was SIGNED before the Caller was in the hole).
+ * Until the switch the previous beat's band holds — ERRATA 14:55's "no stop shows a blank lower
+ * band" — and the two cross at the switch, the new paper feeding up over the old.
+ */
+export const BAND_SWITCH_P = 0.6;
+/** Open from `approach` p ≥ 0.6 (or from the band's first chapter when null) to `next` p < 0.6. */
+export const bandWindow = (approach: ChapterId | null, next: ChapterId | null) => (ch: ChapterId, p: number): boolean =>
+  ch === approach ? p >= BAND_SWITCH_P : ch === next ? p < BAND_SWITCH_P : true;
+
+/**
+ * From this chapter on no band moves or reprints (art pass 2026-12-04 22:20, "the mobile band
+ * freezes once 7b starts"; introO checker: no band text change or slide after 7b's start V). A band
+ * that is still open, or still feeding down, when the reader reaches it (a keyboard jump from 5b,
+ * a fast flick past 7c) is snapped shut on that frame instead of leaving over the manifesto.
+ */
+export const BAND_FREEZE_FROM: ChapterId = '7b';
+
+/**
+ * The spike's band: up from 7c p 0.6 (its approach, the rule above) and down again before 7b
+ * starts, so it never moves inside 7b. It gives the hole to the manifesto (§4.12): on a 360 × 640
+ * phone the tape's 21 rows at the receipt role's 12 px floor need 480 px under the HUD tape, so
+ * the band and the tape cannot share the height. Its yield (0.4 s, MOBILE_BAND_YIELD_S) starts at
+ * SPIKE_YIELD_P of 7c, which leaves the 0.4 s about 0.06 V of 7c's 0.40 at a steady scroll; a
+ * faster reader meets the snap at 7b's start (BAND_FREEZE_FROM). It does not come back after the
+ * tape drops (it used to return and type its proof lines again); the plies follow the manifesto.
+ * Its time on screen is short (7c p 0.60–0.85, ≈ 0.10 V): a frozen return after the manifesto
+ * needs an ERRATA ruling (REQUESTS, introO r6).
+ */
+export const SPIKE_YIELD_P = 0.85;
+export const spikeBandOpen = (ch: ChapterId, p: number): boolean =>
+  ch === '7c' && p >= BAND_SWITCH_P && p < SPIKE_YIELD_P;
+/** Its close inside 7c is a yield: the paper feeds straight down, its print unchanged. */
+export const spikeBandYield = (ch: ChapterId): boolean => ch === '7c';
+
+/* Each band's window (the beats' approach → hold → the next approach's switch). B5 closes as the
+   crane starts (chapter 6 carries no band, ERRATA 19:45); the aerial's band opens on 6h. */
+export const B1_WINDOW = bandWindow('1a', '2a');
+export const B2_WINDOW = bandWindow('2a', '3a');
+export const B3_WINDOW = bandWindow('3a', '4c');
+export const B4_WINDOW = bandWindow('4c', '5c');
+export const B5_WINDOW = bandWindow('5c', null);
+export const AERIAL_WINDOW = bandWindow(null, '7c');
+
+/** The candle-31 snap on each artboard's ladder (chapters.ts T 31.3 and its 0.6 s), in V. */
+export const DESKTOP_LADDER = createLadder('desktop');
+export const MOBILE_LADDER = createLadder('mobile');
+export const pOfIn = (ld: ReturnType<typeof createLadder>, id: ChapterId, T: number): number => {
+  const c = ld.chapters.find((x) => x.id === id);
+  return c ? (vOfT(ld, T) - c.v0) / (c.v1 - c.v0) : 0;
+};
+/**
+ * Art pass 2026-12-04 22:20: the desktop beat-4 RESULT stays a dotted field until candle 31's snap
+ * (T 31.3) and types over the snap's first part; the Auditor's "fine. it hit." writes after it (it
+ * used to start at 4b p 0.55, V 10.17, before the target broke at V 10.43).
+ */
+export const B4_RESULT_DESKTOP = (() => {
+  const p0 = pOfIn(DESKTOP_LADDER, '4b', CANDLE_31_T);
+  const p1 = pOfIn(DESKTOP_LADDER, '4b', CANDLE_31_T + SNAP_DUR);
+  return { line: 1 as const, typeP: [p0, p0 + 0.1] as const, writeP: [p0 + 0.1, Math.min(0.99, p1 + 0.11)] as const };
+})();
+/** The mobile result band's release: the snap's V on the mobile ladder (≈ 9.386). */
+export const B4_RESULT_MOBILE_V = vOfT(MOBILE_LADDER, CANDLE_31_T);
