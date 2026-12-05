@@ -45,6 +45,19 @@ const dE = (a: THREE.Color, b: THREE.Color): number => {
   return Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]);
 };
 
+/**
+ * The skirt's colour AS DRAWN at world height `y` under every crest: `spurGeometry` writes
+ * `spurColorAt` at its rows (`spurRows`) and the rasteriser interpolates LINEARLY between them, so
+ * between two rows the card is the lerp of the two rows' colours, not the smoothstep itself.
+ */
+function drawnSkirtColorAt(y: number): THREE.Color {
+  const rows = spurRows(SPUR.hi);
+  for (let k = 0; k + 1 < rows.length; k += 1) {
+    if (y >= rows[k] && y <= rows[k + 1]) return spurColorAt(rows[k]).lerp(spurColorAt(rows[k + 1]), (y - rows[k]) / (rows[k + 1] - rows[k]));
+  }
+  return spurColorAt(y);
+}
+
 // ---- the shipped rig, parked like a page ---------------------------------------------------
 const g = globalThis as { window?: { innerWidth: number; innerHeight?: number } };
 let savedWindow: typeof g.window;
@@ -171,7 +184,7 @@ describe('horizon: the K4 spur (ERRATA 2026-12-05 05:15)', () => {
     expect(spurColor().equals(want)).toBe(true);
     const gf = new THREE.Color(SKY.groundFar);
     for (const y of [-RIDGE_SKIRT, -50, SPUR_HAZE.y0]) expect(spurColorAt(y).equals(gf)).toBe(true);
-    for (const y of [SPUR_HAZE.y1, SPUR.lo + 3, SPUR.hi]) expect(dE(spurColorAt(y), spurColor())).toBeLessThan(1e-9);
+    for (const y of [SPUR_HAZE.y1, SPUR_HAZE.y1 + 1, SPUR.hi]) expect(dE(spurColorAt(y), spurColor())).toBeLessThan(1e-9);
     // A smoothstep: monotone in L*, flat at both ends.
     let prev = Infinity;
     for (let y = SPUR_HAZE.y0; y <= SPUR_HAZE.y1 + 1e-9; y += 0.05) { const L = labOf(spurColorAt(y))[0]; expect(L).toBeLessThanOrEqual(prev + 1e-9); prev = L; }
@@ -242,14 +255,85 @@ describe('horizon: the K4 spur (ERRATA 2026-12-05 05:15)', () => {
         for (const col of columns(orbit(base, yaw, pitch), w, h, 40)) {
           // The ray one CSS px over the ground's far edge lands on the spur, low in its skirt ...
           expect(col.edgeHit).not.toBeNull();
-          // ... where the card is groundFar to within ΔE76 0.1 (at y0 and below it is exactly).
-          expect(dE(spurColorAt(col.edgeHit!.y), gf)).toBeLessThan(0.1);
+          // ... where the card AS DRAWN (vertex colours, linear between the skirt's rows) is
+          // groundFar to within ΔE76 1 — half the ruling's 2 — and 0.5 at rest (exactly groundFar
+          // at y0 and below it, where most of the hole's edge rays land). Measured: 0.38 at rest
+          // (edge hit y −3.72 at 1366), 0.51 at the parallax extreme (y −3.51).
+          const step = dE(drawnSkirtColorAt(col.edgeHit!.y), gf);
+          expect(step).toBeLessThan(yaw === 0 && pitch === 0 ? 0.5 : 1);
           // CONTROL: without the spur the same ray meets the R 700 ring's body, ΔE76 >= 3 off groundFar.
           expect(col.ringAtEdge).toBe(true);
         }
       }
     }
     expect(dE(hazedRidgeColor('front'), gf)).toBeGreaterThanOrEqual(3);
+  });
+
+  it('clears the HUD tapes through K4\'s hold: crest >= 12 CSS px under the chip strip at 1366, 1440, 1920, 1280 (POSITIVE CONTROL: the first cut\'s band)', () => {
+    // The two HUD tapes (SLOT left; SOL-PERP … LOCKED right) hang in the hole's top, 48u in from its
+    // corners. Their bottom edges and spans, CSS px, read from the DOM (`.r-hud` rects) at
+    // /?shot=1, V 10.1, dpr 1 ($SCR/out/kitA7p/t/chips.js): the strip's bottom is hole.y + 35 at
+    // 1280–1440 but hole.y + 46 at 1920, so the strip is the LOWER of the two.
+    const TAPES: Record<number, { bottom: number; L: [number, number]; R: [number, number] }> = {
+      1440: { bottom: 118.5, L: [516, 689.4], R: [1088.3, 1356] },
+      1920: { bottom: 158, L: [688, 902.2], R: [1500.8, 1808] },
+      1366: { bottom: 115, L: [489.1, 660.7], R: [1020.9, 1286.4] },
+      1280: { bottom: 113.3, L: [458.3, 627.8], R: [942.4, 1205.4] },
+    };
+    // Live, the right tape carries a figure and its LIVE tag where ?shot prints dashes; it is
+    // anchored right, so it grows LEFT. 100 px covers it.
+    const LIVE_MARK = 100;
+    /** The crest's highest screen point (smallest y, CSS px) over columns [x0, x1]: the closes' polyline. */
+    const crestTop = (c: THREE.PerspectiveCamera, w: number, h: number, ys: readonly number[], x0: number, x1: number): number => {
+      const pts = edge.theta.map((t, j) => {
+        const v = new THREE.Vector3(SPUR.R * Math.sin(t), ys[j], SPUR.R * Math.cos(t)).project(c);
+        return [((v.x + 1) / 2) * w, ((1 - v.y) / 2) * h];
+      }).sort((a, b) => a[0] - b[0]);
+      let top = Infinity;
+      for (let x = Math.ceil(x0); x <= x1; x += 1) {
+        for (let i = 0; i + 1 < pts.length; i += 1) {
+          const [a, b] = [pts[i], pts[i + 1]];
+          if (x >= a[0] && x <= b[0]) { top = Math.min(top, a[1] + ((b[1] - a[1]) * (x - a[0])) / (b[0] - a[0])); break; }
+        }
+      }
+      return top;
+    };
+    const firstCut = edge.y.map((y) => y + 3);   // CONTROL: h 1–12 m, the band kitA7v failed
+    const report: string[] = [];
+    let ctlRest = Infinity; let ctlPar = Infinity; let par = Infinity;
+    for (const [w, h] of DESKTOP) {
+      const H = holeOf(w, h); const T = TAPES[w];
+      const strip = Math.max(H.y + 35, T.bottom);
+      // At rest through the whole 4b hold (V 9.4–10.8; the ruling's window is 9.6–10.43), across
+      // the WHOLE hole width, so a wider tape or a moved one is covered too.
+      const rig = rigAt('desktop', w, h);
+      let gap = Infinity; let gapCtl = Infinity;
+      for (let V = 9.4; V <= 10.8 + 1e-9; V += 0.05) {
+        rig.setTime(V * 3, 'desktop');
+        rig.camera.updateMatrixWorld(true);
+        expect(rig.camera.position.distanceTo(new THREE.Vector3(...KEYS.K4.pos))).toBeLessThan(10);
+        gap = Math.min(gap, crestTop(rig.camera, w, h, edge.y, H.x, H.x + H.w) - strip);
+        gapCtl = Math.min(gapCtl, crestTop(rig.camera, w, h, firstCut, H.x, H.x + H.w) - strip);
+      }
+      expect(gap).toBeGreaterThanOrEqual(12);
+      ctlRest = Math.min(ctlRest, gapCtl);
+      report.push(`${w}: ${gap.toFixed(1)} px (first cut ${gapCtl.toFixed(1)})`);
+      // Under §3.3's parallax at its extremes the crest never reaches a tape's columns.
+      const base = k4(w, h);
+      for (const [yaw, pitch] of [[0.014, 0.008], [-0.014, 0.008], [0.014, -0.008], [-0.014, -0.008], [0, 0.008]]) {
+        const o = orbit(base, yaw, pitch);
+        for (const [x0, x1] of [T.L, [T.R[0] - LIVE_MARK, T.R[1]]]) {
+          par = Math.min(par, crestTop(o, w, h, edge.y, x0, x1) - T.bottom);
+          ctlPar = Math.min(ctlPar, crestTop(o, w, h, firstCut, x0, x1) - T.bottom);
+        }
+      }
+    }
+    expect(par).toBeGreaterThanOrEqual(0);
+    // CONTROLS: the first cut's band fails both — 1.1 px under LOCKED at 1366 at rest, as kitA7v
+    // measured, and under a tape at the parallax extremes.
+    expect(ctlRest).toBeLessThan(12);
+    expect(ctlPar).toBeLessThan(0);
+    expect(report).toHaveLength(4);
   });
 
   it('draws its haze skirt ~40 CSS px tall (30 – 60 at 1440, 1920, 1366)', () => {

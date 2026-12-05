@@ -15,7 +15,7 @@
  * Ridge haze RE-TUNED (ERRATA 18:18, ridge rings only): mix(col, sky.haze, 0.10 x (1 -
  *            exp(-(R - 60) / 1700))), R in METRES and by RING RADIUS — one constant per
  *            ridge, not per pixel. §1.8's ridge rows are graded AS DRAWN; see below
- * K4 spur    ERRATA 2026-12-05 05:15: a third, nearer ring segment, R 400 over θ 55–92°, h 1–12
+ * K4 spur    ERRATA 2026-12-05 05:15: a third, nearer ring segment, R 400 over θ 55–92°, h −2–9
  *            m, the same series as a line chart in `ridgeBack` hazed at its radius, its foot a
  *            haze skirt that walks to `groundFar`. Seen only while K4 is the key; drawn IN the back
  *            ring's draw (vertex colours), so the background pass stays at 9. See SPUR
@@ -885,14 +885,20 @@ function ridgeRing(R: number, edge: RidgeEdge): THREE.BufferGeometry {
  * there; 12–13 closes across K4's hole, 12.1 across K0's) and read LEFT → RIGHT in K4's frame,
  * where screen-left is the larger θ.
  *
- * ITS HEIGHT is bound from both sides. The crest has to clear the hole's TOP, where the 16:9 lens
- * puts K4's hole edge 2.07° under the eye (1.78° at 16:10): at h 12 m the highest close stands at
- * hole fy .056 at 1920 and 1366 (.076 at 1440), 52 / 37 / 60 CSS px under the serrated edge,
- * where 15 m left a peak 13 px from it at 1366 (fy .020). And the line chart has to keep §1.5's
- * slope floor in THIS frame (RIDGE_STEP: no run on one pixel row past 8 CSS px at dpr 1): an 11 m
- * band on 12.3 m chords
- * gives worst runs of 7.7 px and apexes of 7.4 px at all four artboards, where 12 m on 13.6 m
- * chords gave 8.2. The low closes therefore stand 1 m up and their valleys dip into the haze.
+ * ITS HEIGHT is bound from both sides. The crest has to clear the HUD TAPES that hang in the hole's
+ * top (`SLOT` left, `SOL-PERP … LOCKED` right; their bottom edge at hole.y + 35 CSS px at 1280–1440
+ * and + 46 at 1920, measured from the DOM at ?shot=1), not just the serrated edge above them: the
+ * first cut's h 1–12 m put the stretch's last close (its rally, at the hole's right edge) 1.1 px
+ * under the LOCKED chip at 1366 and 5.2 px under it at 1920 (kitA7v). The band now stands 3 m
+ * lower, h −2 … 9 m, and through the shipped rig over the whole 4b hold (V 9.4–10.8) the crest
+ * clears that strip by >= 18.2 CSS px across the WHOLE hole width (1366 18.2, 1920 29.2, 1280
+ * 31.5, 1440 43.8; the ruling's floor is 12) at hole fy .080–.157 at 16:9 and .099–.171 at 1440,
+ * the 1440 balance the art pass liked; at the extreme corner of §3.3's pointer parallax it still
+ * never reaches a tape (>= 0.9 px at 1366). And the line chart has to keep §1.5's slope floor in
+ * THIS frame (RIDGE_STEP: no run on one pixel row past 8 CSS px at dpr 1): the band stays 11 m on
+ * 12.3 m chords, worst runs 7.8 px at all four artboards, where 12 m on 13.6 m chords gave 8.2, so
+ * the band could drop but not shrink. Its deepest closes now stand 2 m under the plain and their
+ * valleys dip into the haze skirt, which moved down 0.8 m with them (see THE HAZE SKIRT).
  *
  * ITS COLOUR is §1.5's back-ridge token, `ridgeBack` #AFA7C6, hazed by the rings' own law at its
  * radius (`ridgeHaze(400)`, 0.018 toward `sky.haze`): darker than the `ridgeFront` body it stands
@@ -900,11 +906,18 @@ function ridgeRing(R: number, edge: RidgeEdge): THREE.BufferGeometry {
  * the back ring draws at K0, so no new colour enters the world.
  *
  * THE HAZE SKIRT (the ruling's "in groundFar"). From `SPUR_HAZE.y0` down the card IS `groundFar`,
- * the plain's own colour where it ends, so the ray that clears the ground's far edge lands on the
- * same colour it left: no step. From `y0` up to `y1` it walks to the ridge colour on a smoothstep
- * (`SPUR_HAZE.rows` rows, piecewise-linear between them), 6.5 m that K4 draws ~40 CSS px tall at
- * 1440 (~50 at 1920, ~36 at 1366). The valleys of the crest dip into the top of that ramp, which
- * is what haze does to the low ground of a ridge.
+ * the plain's own colour where it ends, so the ray that clears the ground's far edge lands on (all
+ * but) the same colour it left: no step. From `y0` up to `y1` it walks to the ridge colour on a
+ * smoothstep (`SPUR_HAZE.rows` rows, piecewise-linear between them), 6.5 m that K4 draws ~40 CSS
+ * px tall at 1440 (~50 at 1920, ~36 at 1366). The valleys of the crest dip into the ramp, which is
+ * what haze does to the low ground of a ridge. The ramp sits 0.8 m lower than the first cut's
+ * (−3.5 … 3) so that the band's 3 m drop does not wash its two deepest valleys out to 85 %
+ * `groundFar` (they read 30 % of the way to the ridge colour instead of 15 %), and it is sampled on
+ * 9 rows, not 5, so the drawn (linear) ramp hugs the smoothstep's flat foot: `y0` is now 0.6 m
+ * under the highest point where K4's ground-edge ray meets the card (y −3.72 at rest, −3.51 at
+ * the parallax extreme; the lowest is −7.7), where the card AS DRAWN is within ΔE76 0.38 of
+ * `groundFar` at rest and 0.51 at that extreme — a quarter of the ruling's 2, under any visible
+ * step — and exactly `groundFar` wherever the ray lands under −4.3, most of the hole.
  *
  * IT COSTS NO DRAW. §9.3's background pass is at its cap of 9, so the spur rides in the BACK
  * ring's mesh: one geometry, one material with `vertexColors` on, the ring's own vertices at
@@ -919,9 +932,9 @@ export const SPUR = {
   th1: 92,
   /** Closes on the arc (1.76° apart). */
   n: 22,
-  /** The crest band, metres above the plain. */
-  lo: 1,
-  hi: 12,
+  /** The crest band, metres above the plain (kitA7 polish: 3 m under the first cut's 1–12, see ITS HEIGHT). */
+  lo: -2,
+  hi: 9,
   /**
    * The series offset: the spur's close at θ `th1` (K4's far left, out of the hole) reads series
    * close `shift`, and the closes read on to the right. 50 puts closes 55–67 in the K4 hole: a high,
@@ -933,11 +946,12 @@ export const SPUR = {
 } as const;
 /**
  * The haze skirt, in world y on the spur. `groundFar` at and below `y0`, the ridge colour at and
- * above `y1`; between them a smoothstep sampled on `rows` rows. `y0` sits above every point where
- * K4's ground-edge ray meets the card (y −7.5 … −3.8 across the hole at the four artboards), so
- * the colour there is `groundFar` exactly.
+ * above `y1`; between them a smoothstep sampled on `rows` rows. `y0` sits 0.6 m under the highest
+ * point where K4's ground-edge ray meets the card (y −7.7 … −3.72 across the hole at the four
+ * artboards, −3.51 at the parallax extreme), so the colour there is `groundFar` to ΔE76 0.38 as
+ * drawn (0.51 at that extreme) and exactly `groundFar` wherever the ray meets the card under −4.3.
  */
-export const SPUR_HAZE = { y0: -3.5, y1: 3, rows: 5 } as const;
+export const SPUR_HAZE = { y0: -4.3, y1: 2.2, rows: 9 } as const;
 
 /** The spur's own colour, linear: `ridgeBack`'s token hazed by the rings' law at `SPUR.R`. */
 export function spurColor(): THREE.Color {
