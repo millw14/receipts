@@ -31,6 +31,7 @@ import type { RoadWorld } from '@/stage/worlds/RoadWorld';
 import { configureDirector, getDirector } from '@/intro/director';
 import { driveWindow, type PaperWindowEngine } from '@/intro/paperWindow';
 import { keepVPx, type Rvh } from '@/intro/fx/scroll';
+import { attachAutoplay } from '@/intro/autoplay';
 
 export interface LadderWiring {
   root: HTMLElement;
@@ -150,6 +151,10 @@ export function wireLadder(w: LadderWiring): LadderControls {
     html.dataset.rKeptV = (to / Math.max(next, 1)).toFixed(4);
   });
 
+  // `?autoplay=1` (§4.16): drives this Lenis from the unlock on; null without the flag.
+  const auto = attachAutoplay({ bus: stage.bus, lenis, ladder, rvh, world });
+  if (w.live) auto?.start();
+
   let down = false;
   const controls: LadderControls = {
     lenis,
@@ -158,6 +163,7 @@ export function wireLadder(w: LadderWiring): LadderControls {
       windowLive = true;
       forced = true;
       lenis.start();
+      auto?.start();
     },
     jump(px: number, onDone?: () => void) {
       const max = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
@@ -172,6 +178,7 @@ export function wireLadder(w: LadderWiring): LadderControls {
     teardown() {
       if (down) return;
       down = true;
+      auto?.dispose();
       offRaf();
       offHole();
       offRvh();

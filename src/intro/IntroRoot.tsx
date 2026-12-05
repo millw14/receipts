@@ -37,6 +37,7 @@ import { noteIntroCommit } from '@/intro/fx/commitSink';
 import { holdIntroBoot, readIntroBoot, readIntroBootServer, subscribeIntroBoot, type IntroBoot } from '@/intro/fx/introBoot';
 import { DOC_CSS, SkipLink, StillLayer } from '@/intro/fx/IntroDoc';
 import { keepVPx, reducedPx } from '@/intro/fx/scroll';
+import { startStillsAutoplay, useAutoplayVisit } from '@/intro/autoplay';
 
 /** The mobile artboard (§9.1, §9.6): below 1240 CSS px. */
 const NARROW_MQ = '(max-width: 1239.98px)';
@@ -57,6 +58,8 @@ export interface IntroRootProps {
 export function IntroRoot({ proofExplorer }: IntroRootProps) {
   const boot = useSyncExternalStore(subscribeIntroBoot, readIntroBoot, readIntroBootServer);
   useEffect(() => holdIntroBoot(), []);
+  // `?autoplay=1` (§4.16): the `?shot` data pinned before any poll, and the visit's entry armed.
+  useAutoplayVisit(boot?.start.entry.kind);
   // The first visit keeps the key the server rendered under, so hydration reuses its DOM.
   const visit = boot && boot.id > 1 ? `v${boot.id}` : 'v1';
 
@@ -170,6 +173,9 @@ function IntroStills({ boot, proofExplorer }: { boot: IntroBoot; proofExplorer?:
     const raf = window.requestAnimationFrame(() => go(start.entry));
     return () => window.cancelAnimationFrame(raf);
   }, [start, go]);
+
+  // ---- `?autoplay=1` on the stills path: one jump per stop, the still's blink is the cut --------
+  useEffect(() => startStillsAutoplay({ reduced, desktop, rvh: start.rvh }), [reduced, desktop, start]);
 
   // ---- the hand-off: an instant push, both flags written (§4.15 reduced) ------------------------
   useEffect(() => delegateHandoff((el) => setHandoffFrom((cur) => cur ?? el)), []);
