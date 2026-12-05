@@ -113,6 +113,7 @@ exports[`copy.ts — DESIGN §4 verbatim > pins the whole object 1`] = `
       ],
       "marginalia": {
         "anchor": "audHead",
+        "example": "says who? — Phoenix, on a live call.",
         "text": "says who? — oh. Phoenix.",
       },
       "n": 3,

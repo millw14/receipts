@@ -17,7 +17,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react';
 import ScrollTrigger from 'gsap/ScrollTrigger';
 import { LEDGER_LEAN_PATH } from '@/design/tokens';
-import { isExampleData } from '@/stage/kit/example';
+import { EXAMPLE_SOURCE, isExampleData } from '@/stage/kit/example';
 import { createLadder } from '@/stage/timeline/ladder';
 import type { ChapterId, IntroData, LeaderRow, Mode } from '@/stage/types';
 import { BUS_PRIORITY, INTRO_SHOT } from '@/stage/types';
@@ -53,7 +53,7 @@ import { Handoff, delegateHandoff } from '@/intro/Handoff';
 import { useLadder, type LadderControls, type LadderWiring } from '@/intro/useLadder';
 import {
   BEATS, EXAMPLE_TAG, FEEDING, FOOTER_COPY, HERO, HUD, LOADER, MANIFESTO_LINES, NAV_CHAPTERS, NAV_COPY, PLIES_COPY, SPIKE_COPY,
-  beatProps, composerExampleLine, exampleData, exampleStory, exampleValues, scorerExampleCaption,
+  beatProps, composerExampleLine, exampleData, exampleStory, exampleValues, noteOf, scorerExampleCaption,
 } from '@/intro/fx/introCopy';
 import { CH_VAR, RVH_VAR, anchorPx, entryPx, loaderHoldsDoc } from '@/intro/fx/scroll';
 import { setCommitSink } from '@/intro/fx/commitSink';
@@ -77,6 +77,9 @@ const featuredServer = () => INITIAL_FEED.data.featuredId ?? null;
 const top5KeyOf = () => JSON.stringify(getIntroFeed().data.top5 ?? []);
 const top5Server = () => JSON.stringify(INITIAL_FEED.data.top5 ?? []);
 
+/** The bands' tooth (MobileBand's Serration path) as a mask tile: 8 × 5, the tip at y 0.5. */
+const FLOW_TEETH = `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='8' height='5'%3E%3Cpath d='M0 4.5L4 .5L8 4.5V5H0Z'/%3E%3C/svg%3E")`;
+
 const ROOT_CSS = `
 html.lenis, html.lenis body { height: auto; }
 html.lenis.lenis-smooth { scroll-behavior: auto !important; }
@@ -92,6 +95,26 @@ html.lenis.lenis-stopped { overflow: clip; }
 /* The flow is the page under the receipt (ERRATA 19:19): an opaque --r-paper-lo sheet from the
    first ply's top edge to the end, so the frozen stage never shows between plies as they feed. */
 .r-intro-flow { position: relative; z-index: 16; background: var(--r-paper-lo); }
+/* On a phone the flow's leading edge rises over the spike's band, which holds under it (ERRATA
+   2026-12-05 09:15); flat, it read as an empty grey box eating the band's CTA. It carries the bands'
+   own edge (§9.1: serrated, 8 px period, 4 px depth, a 1 px --r-hair riding the teeth), so it reads
+   as the next sheet feeding up over the paper. The teeth stand above the box (no layout moves): the
+   hair layer 1 px higher, the paper over it, both under the flow's content. */
+@media (max-width: 1239.98px) {
+  .r-intro-flow::before, .r-intro-flow::after {
+    content: '';
+    position: absolute;
+    left: 0;
+    right: 0;
+    height: 5px;
+    z-index: -1;
+    pointer-events: none;
+    -webkit-mask: ${FLOW_TEETH} 50% 0 / 8px 5px repeat-x;
+    mask: ${FLOW_TEETH} 50% 0 / 8px 5px repeat-x;
+  }
+  .r-intro-flow::before { bottom: 100%; background: var(--r-hair); }
+  .r-intro-flow::after { bottom: calc(100% - 1px); background: var(--r-paper-lo); }
+}
 /* §3.5: through a feed cut the HUD tapes ride the top edge down to the slot line and stay there,
    on the shut paper, instead of fading with the hole. */
 html[data-r-cut] .r-intro .r-hud { opacity: 1; }
@@ -119,17 +142,21 @@ html[data-r-ho] .r-intro .mb { transform: translate3d(0, calc(100% + 2px), 0) !i
 
 /**
  * One band's props: the desktop card's own (`beatProps`), with the Auditor's note as the plain
- * text `Hand` prints (copy.ts marks emphasis with `*`). ERRATA 2026-12-04 14:55.
+ * text `Hand` prints (copy.ts marks emphasis with `*`). ERRATA 2026-12-04 14:55. The band has no
+ * SOURCE row: its EXAMPLE caption carries the state, so a captioned band reads the note's example
+ * wording (`noteOf`, ERRATA 2026-12-05 09:15).
  */
 function bandProps(
   b: BeatCopy, side: 'L' | 'R', chIn: ChapterId, chHold: ChapterId, v: ReturnType<typeof exampleValues>,
   featuredId: string | null, example?: string, children?: ReactNode,
 ): BeatCardProps {
   const p = beatProps(b, side, chIn, chHold, v, featuredId);
+  const caption = p.example ?? example;
+  const note = noteOf(b, caption !== undefined || v.src === EXAMPLE_SOURCE);
   return {
     ...p,
-    marginalia: { text: plainText(b.marginalia.text), anchor: b.marginalia.anchor },
-    example: p.example ?? example,
+    marginalia: { text: plainText(note.text), anchor: note.anchor },
+    example: caption,
     children,
   };
 }
@@ -314,7 +341,8 @@ export function IntroExperience({ start, proofExplorer }: IntroExperienceProps) 
       const drop = document.querySelector<HTMLElement>('.r-mf-drop');
       // A torn tape keeps pushing only while the band is still feeding out (a fast scroll tears
       // before the 0.4 s yield ends: 2 V/s, measured): the falling paper carries the band off with
-      // it. Once the band feeds back in at p 0.77 the fall has left the frame and lets it go.
+      // it. Once the band feeds back in (SPIKE_RETURN_P, ERRATA 2026-12-05 09:15) the fall has left
+      // the frame and lets it go: its return is its one move in 7b, never a push.
       const torn = tape?.style.getPropertyValue('--torn').trim() === '1';
       if (!tape || !drop || getDirector().state.chapter !== '7b' || drop.style.visibility === 'hidden'
         || (torn && band.getAttribute('data-open') !== '0') || getComputedStyle(band).visibility === 'hidden') {
@@ -443,10 +471,16 @@ export function IntroExperience({ start, proofExplorer }: IntroExperienceProps) 
     visRef.current?.querySelectorAll<HTMLElement>('a, button').forEach((el) => { el.tabIndex = -1; });
   }, [featuredId]);
   // A section's CTA took keyboard focus: bring its chapter on screen behind a shutter blink.
+  // Past the ladder's end the Director still reads its last chapter (7b at p 1), so "already there"
+  // is the chapter AND a scroll inside its span: Shift+Tab out of the plies put the 7b stop's
+  // "Read Ledger.lean" pill over the leaderboard ply (390 × 844, V 16.33) with no jump back. It
+  // now jumps to the chapter's middle, where a forward Tab lands it (V 15.05).
   const onFocusChapter = useCallback((ch: ChapterId) => {
     if (!start) return;
     window.requestAnimationFrame(() => {
-      if (getDirector().state.chapter === ch) return;
+      const span = ladder.chapters.find((c) => c.id === ch);
+      const V = window.scrollY / start.rvh.px();
+      if (getDirector().state.chapter === ch && (!span || V <= span.v1 + 0.005)) return;
       withControls((c) => c.jump(Math.round(ladder.vOf(ch, 0.5) * start.rvh.px())));
     });
   }, [start, ladder, withControls]);

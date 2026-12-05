@@ -135,7 +135,12 @@ export interface BeatCopy {
   /** The two lines exactly as DESIGN prints them, leaders included, for the diff. */
   raw: readonly [string, string];
   cta: { label: string; href?: string; handoff?: boolean; fallback?: { label: string; href: string } };
-  marginalia: { text: string; anchor: 'pad' | 'audHead' | 'c31top' | 'phone' };
+  /**
+   * The Auditor's note. `example`, when set, is what the note reads while the card or band
+   * shows the example call (SOURCE reads EXAMPLE MARK, or the band's caption reads EXAMPLE):
+   * ERRATA 2026-12-05 09:15 — an example price is never paired with Phoenix as its source.
+   */
+  marginalia: { text: string; anchor: 'pad' | 'audHead' | 'c31top' | 'phone'; example?: string };
   /**
    * The short body: the FIRST SENTENCE of `body`, verbatim — what the mobile band prints
    * (ERRATA 2026-12-03 19:03). DERIVED by `firstSentence()`, never authored, so it cannot
@@ -196,7 +201,7 @@ export const B3: BeatCopy = beat({
   ],
   raw: ['ENTRY ....... {mark}', 'SOURCE ...... PHOENIX MARK'],
   cta: { label: 'Open the app', handoff: true },
-  marginalia: { text: 'says who? — oh. Phoenix.', anchor: 'audHead' },
+  marginalia: { text: 'says who? — oh. Phoenix.', anchor: 'audHead', example: 'says who? — Phoenix, on a live call.' },
 });
 
 export const B4: BeatCopy = beat({

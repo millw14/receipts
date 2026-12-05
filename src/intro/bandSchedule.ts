@@ -10,6 +10,7 @@
 import type { ChapterId } from '@/stage/types';
 import { CANDLE_31_T, SNAP_DUR } from '@/stage/timeline/chapters';
 import { createLadder, vOfT } from '@/stage/timeline/ladder';
+import { MANIFESTO_SCREEN_P } from './ManifestoTape';
 
 /**
  * Art pass 2026-12-04 22:20: "each band switches at ≥ 60 % of its approach chapter", so a band's
@@ -31,19 +32,52 @@ export const bandWindow = (approach: ChapterId | null, next: ChapterId | null) =
 export const BAND_FREEZE_FROM: ChapterId = '7b';
 
 /**
- * The spike's band: up from 7c p 0.6 (its approach, the rule above) and down again before 7b
- * starts, so it never moves inside 7b. It gives the hole to the manifesto (§4.12): on a 360 × 640
- * phone the tape's 21 rows at the receipt role's 12 px floor need 480 px under the HUD tape, so
- * the band and the tape cannot share the height. Its yield (0.4 s, MOBILE_BAND_YIELD_S) starts at
- * SPIKE_YIELD_P of 7c, which leaves the 0.4 s about 0.06 V of 7c's 0.40 at a steady scroll; a
- * faster reader meets the snap at 7b's start (BAND_FREEZE_FROM). It does not come back after the
- * tape drops (it used to return and type its proof lines again); the plies follow the manifesto.
- * Its time on screen is short (7c p 0.60–0.85, ≈ 0.10 V): a frozen return after the manifesto
- * needs an ERRATA ruling (REQUESTS, introO r6).
+ * One Director frame of a band (MobileBand's useBandToggle), pure so a test can drive it: whether
+ * the band wants to be open, and whether it is shut on the frame (`data-snap`: no feed-down, no
+ * un-burn). `late`: this frame's chapter is at or past BAND_FREEZE_FROM; `prev`: the last frame's.
+ *
+ * A close is shut on the frame when this frame is late (nothing in a band moves from 7b on), AND
+ * when the band closes on the frame that carries the reader OUT of the late chapters. The spike's
+ * band holds open over the end of 7b and under the plies (ERRATA 2026-12-05 09:15); a nav row or a
+ * Shift+Tab from there lands in ① or ⑤ in one frame, and keyed to that frame's chapter alone the
+ * close played its 1 s feed-down over the chapter it landed on, "Proven, not promised." over band 1
+ * for 200–1000 ms at 390 × 844 (introPc). A band closes in the late chapters only with a snap, so
+ * one more frame of it costs nothing anywhere else.
+ */
+export function bandFrame(
+  cfg: { readonly chapters: ReadonlySet<string>; readonly openAt?: (ch: ChapterId, p: number) => boolean },
+  prev: { readonly open: boolean; readonly late: boolean },
+  ch: ChapterId,
+  p: number,
+  late: boolean,
+): { open: boolean; snap: boolean } {
+  const open = cfg.chapters.has(ch) && (cfg.openAt ? cfg.openAt(ch, p) : true);
+  return { open, snap: late || (prev.late && prev.open && !open) };
+}
+
+/**
+ * The spike's band, in two showings.
+ *
+ * 1. The pre-show: up from 7c p 0.6 (its approach, the rule above) and down again before 7b
+ *    starts. It gives the hole to the manifesto (§4.12): on a 360 × 640 phone the tape's 21 rows at
+ *    the receipt role's 12 px floor need 480 px under the HUD tape, so the band and the tape cannot
+ *    share the height. Its yield (0.4 s, MOBILE_BAND_YIELD_S) starts at SPIKE_YIELD_P of 7c, which
+ *    leaves the 0.4 s about 0.06 V of 7c's 0.40 at a steady scroll; a faster reader meets the snap
+ *    at 7b's start (BAND_FREEZE_FROM).
+ * 2. The return (ERRATA 2026-12-05 09:15, option (a)): once the manifesto has dropped out of the
+ *    frame (SPIKE_RETURN_P of 7b, the tape's own screen span's end) the band feeds back in ONCE,
+ *    already printed — from 7b on its print is frozen (MobileBand `freezeFrom`), so nothing
+ *    re-types — and holds, frozen, through the ladder's end, where the flow's first ply slides up
+ *    over it (the flow is the layer above the bands). Scrolled back under SPIKE_RETURN_P it is shut
+ *    on the frame (7b's snap), so the band moves exactly once in 7b: its entry.
+ * The 7b threshold is the manifesto's own beat (MANIFESTO_SCREEN_P, a p of chapter 7b read from the
+ * ladder's chapter bounds), so a camera lane moving 7b moves the return with it.
  */
 export const SPIKE_YIELD_P = 0.85;
+/** 7b p of the spike band's return: the manifesto tape's screen span ends here (tear1 + 0.02). */
+export const SPIKE_RETURN_P = MANIFESTO_SCREEN_P[1];
 export const spikeBandOpen = (ch: ChapterId, p: number): boolean =>
-  ch === '7c' && p >= BAND_SWITCH_P && p < SPIKE_YIELD_P;
+  (ch === '7c' && p >= BAND_SWITCH_P && p < SPIKE_YIELD_P) || (ch === '7b' && p >= SPIKE_RETURN_P);
 /** Its close inside 7c is a yield: the paper feeds straight down, its print unchanged. */
 export const spikeBandYield = (ch: ChapterId): boolean => ch === '7c';
 
