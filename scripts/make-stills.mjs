@@ -9,17 +9,19 @@
  *   SK=/path/to/shotkit/shot.mjs node scripts/make-stills.mjs --base http://localhost:3329
  *
  * It captures all 32, one browser at a time, checks each against the page's own probe, encodes
- * WebP at q78 and exits 1 on any failure. ~15 s a still. Options:
+ * WebP at q78 and exits 1 on any failure. ~25 s a still (about 14 min for all 32). Options:
  *   --base URL        the running server (default http://localhost:$PORT or :3000)
  *   --keys K3,M3      a subset (default all 16)     --density d,m   (default both)
  *   --out DIR         default public/intro/stills   --tmp DIR       PNG scratch (default os tmp)
+ *   --keep            keep each capture PNG in --tmp (default: deleted once its WebP is written)
  *   --quality 78      --max-kb 220                  --wait 6000     ms after load and after scroll
  *   --at K2=20.5      override a key's payoff T for one run (exploration; never committed)
  *   --sk PATH         shotkit's shot.mjs (or env SK)
  *
  *   d  desktop density, 1920 × 1080, q78 (≈ 160 kB)
  *   m  mobile density,  780 × 1688,  q78
- *   every file ≤ 220 kB (a still over the cap at q78 gets its flat-area grain quieted, edges kept;
+ *   every file ≤ 220 kB = 220 000 B, decimal (a still over the cap at q78 gets its flat-area grain quieted
+ *   only as far as the cap needs, edges kept;
  *   see THE SIZE CAP below); the old proof still `P.webp` is deleted. `smartSubsample` keeps chroma at
  *   full resolution, so the 1-device-px violet hairlines and the paper speckle do not smear into
  *   the paper at 4:2:0. Quality stays q78 — that number is §9.2's.
@@ -98,7 +100,7 @@ const PAYOFF = {
   1: { hold: '1b', T: 12.05, why: 'the call written: all three pad lines done (write ends 12.03), pen still down, before the pen-rest lift at 12.1' },
   2: { hold: '2b', T: 20.5, why: 'after the slam: ON RECORD at full (19.7), stamp lifted clear (20.4), before the imprint fade (20.7)' },
   3: { hold: '3b', T: 26.6, why: 'LOCKED: digits locked (24.9), plumb hung (25.6), ENTRY printed (26.2), before the fold (27.0)' },
-  4: { hold: '4b', T: 32.2, why: 'target hit: candle 31 snapped the target (31.3-31.9), all 40 candles up (31.98), before the cut (32.4)' },
+  4: { hold: '4b', T: 32.2, why: 'target hit: candle 31 snapped the target (31.3-31.9), all 40 candles up (31.98), before the cut (32.4); the tape\'s own TARGET HIT prints from chapters.ts RESULT_T0 (32.7 today, 31.3 once ERRATA 2026-12-05 10:40 "4b road tape" lands: re-run K4 and M4 then)' },
   5: { hold: '5b', T: 36.2, why: 'copied: the tap done (35.96), the Auditor settled over the phone (36.2), before he looks up (36.3)' },
   6: { hold: '6h', T: 43.3, why: 'the aerial: every road and outcome ink on; the hold has no event (T 44.9 differs in 5 px, the mug)' },
   7: { hold: '7b', T: 46.3, why: 'the spike: every slip on the pin; the hold has no event (T 50.5 is byte-identical)' },
@@ -116,6 +118,9 @@ const outDir = path.resolve(ROOT, opt('out', 'public/intro/stills'));
 const tmpDir = path.resolve(opt('tmp', path.join(os.tmpdir(), 'rcpt-stills')));
 const quality = Number(opt('quality', 78));
 const maxKB = Number(opt('max-kb', 220));
+/** The cap in BYTES: §9.2's kB are decimal, so 220 kB is 220 000 B (not 225 280 B = 220 KiB). */
+const maxBytes = maxKB * 1000;
+const keep = args.includes('--keep');
 const wait = Number(opt('wait', 6000));
 const SK = opt('sk', process.env.SK);
 const atOverride = Object.fromEntries(optAll('at').map((s) => {
@@ -186,17 +191,28 @@ function plan(key, density) {
 /**
  * THE SIZE CAP, MET AT q78. The world's paper and ground carry a per-device-px grain (σ_Y 3–8,
  * DESIGN §1.7), and WebP spends most of its bits on it: at q78 the aerial and the spike came out
- * at 344 and 370 kB. Quality stays §9.2's 78, so a still over the cap is re-encoded from a copy
- * whose grain is QUIETED in flat areas only — each pixel within ±EDGE of its σ 1.5 local mean
- * takes a σ `s` Gaussian of itself; every pixel past that (ink lines, type, silhouettes, die-cut
- * edges) and its 8 neighbours keep their captured value exactly. The smallest `s` in QUIET that
- * fits is used and reported; a still under the cap is never touched.
+ * at 351 and 377 kB. Quality stays §9.2's 78, so a still over the cap is re-encoded from a copy
+ * whose grain is QUIETED in flat areas only, and only as far as the cap needs:
+ *   - FLAT vs EDGE: a pixel more than ±EDGE from its σ 1.5 local mean is an edge (ink lines, type,
+ *     silhouettes, die-cut edges); it and its 8 neighbours keep their captured value exactly.
+ *   - Every other pixel moves a fraction `a` of the way to a σ `s` Gaussian of itself.
+ *   - The ladder QUIET is walked in order and the FIRST step that fits is used and reported: `a`
+ *     rises 0.1 → 1 at s 0.6, then s 0.7 / 0.8 / 1.0 at a 1. A still under the cap is never touched.
+ * Why partial (r10): the r8 script took the full σ 0.6 blur at once, which halved the paper tooth
+ * on K1, K5, K6 and K7 only (stillsv: median flat-tile residual σ K1 7.5 → 3.2 beside K2's 8.6), so
+ * the reduced path switched between smooth and grained stills chapter to chapter. Quieting only
+ * to the cap keeps each still as close to the live render as its bytes allow.
  */
-const QUIET = [0.6, 0.7, 0.8, 1.0];
+const QUIET = [
+  ...[0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1].map((a) => ({ s: 0.6, a })),
+  { s: 0.7, a: 1 }, { s: 0.8, a: 1 }, { s: 1.0, a: 1 },
+];
 const EDGE = 28;
-async function quietGrain(file, s) {
-  const read = (img) => img.removeAlpha().raw().toBuffer({ resolveWithObject: true });
-  const [a, soft, mean] = await Promise.all([read(sharp(file)), read(sharp(file).blur(s)), read(sharp(file).blur(1.5))]);
+const readRaw = (img) => img.removeAlpha().raw().toBuffer({ resolveWithObject: true });
+
+/** The captured pixels and the flat-area mask (1 = edge or next to one: never touched). */
+async function grainPlan(file) {
+  const [a, mean] = await Promise.all([readRaw(sharp(file)), readRaw(sharp(file).blur(1.5))]);
   const { width: w, height: h } = a.info;
   const edge = new Uint8Array(w * h);
   for (let p = 0, i = 0; p < w * h; p += 1, i += 3) {
@@ -204,24 +220,33 @@ async function quietGrain(file, s) {
       Math.abs(a.data[i] - mean.data[i]), Math.abs(a.data[i + 1] - mean.data[i + 1]), Math.abs(a.data[i + 2] - mean.data[i + 2]));
     if (d > EDGE) edge[p] = 1;
   }
-  const out = Buffer.from(soft.data);
+  const keep = new Uint8Array(w * h);
   for (let y = 0; y < h; y += 1) {
     for (let x = 0; x < w; x += 1) {
-      let keep = 0;
-      for (let dy = -1; dy <= 1 && !keep; dy += 1) {
-        for (let dx = -1; dx <= 1 && !keep; dx += 1) {
+      let k = 0;
+      for (let dy = -1; dy <= 1 && !k; dy += 1) {
+        for (let dx = -1; dx <= 1 && !k; dx += 1) {
           const yy = y + dy;
           const xx = x + dx;
-          if (yy >= 0 && yy < h && xx >= 0 && xx < w && edge[yy * w + xx]) keep = 1;
+          if (yy >= 0 && yy < h && xx >= 0 && xx < w && edge[yy * w + xx]) k = 1;
         }
       }
-      if (keep) {
-        const i = (y * w + x) * 3;
-        out[i] = a.data[i]; out[i + 1] = a.data[i + 1]; out[i + 2] = a.data[i + 2];
-      }
+      keep[y * w + x] = k;
     }
   }
-  return sharp(out, { raw: { width: w, height: h, channels: 3 } });
+  return { file, a, keep, w, h, soft: new Map() };
+}
+
+/** The capture with its flat-area grain moved a fraction `a` toward a σ `s` blur. */
+async function quietGrain(g, { s, a }) {
+  if (!g.soft.has(s)) g.soft.set(s, (await readRaw(sharp(g.file).blur(s))).data);
+  const soft = g.soft.get(s);
+  const out = Buffer.from(g.a.data);
+  for (let p = 0; p < g.w * g.h; p += 1) {
+    if (g.keep[p]) continue;
+    for (let i = p * 3; i < p * 3 + 3; i += 1) out[i] = Math.round(g.a.data[i] + a * (soft[i] - g.a.data[i]));
+  }
+  return sharp(out, { raw: { width: g.w, height: g.h, channels: 3 } });
 }
 
 /** Encode at q78; over the cap, re-encode with the least grain quieting that fits. */
@@ -230,10 +255,12 @@ async function encode(file, target, webp) {
     .webp({ quality, effort: 6, smartSubsample: true }).toBuffer();
   let buf = await fit(sharp(file));
   let quiet = null;
-  for (const s of QUIET) {
-    if (buf.length / 1024 <= maxKB) break;
-    buf = await fit(await quietGrain(file, s));
-    quiet = s;
+  let g = null;
+  for (const step of QUIET) {
+    if (buf.length <= maxBytes) break;
+    g ??= await grainPlan(file);
+    buf = await fit(await quietGrain(g, step));
+    quiet = step;
   }
   await sharp(buf).toFile(webp);
   return quiet;
@@ -303,9 +330,11 @@ for (const key of keys) {
       note = `${note ? `${note}; ` : ''}resized ${meta.width}×${meta.height}`;
     }
     const quiet = await encode(shot.file, target, webp);
-    if (quiet !== null) note = `${note ? `${note}; ` : ''}grain quieted σ ${quiet}`;
-    const kb = statSync(webp).size / 1024;
-    const over = kb > maxKB;
+    if (quiet !== null) note = `${note ? `${note}; ` : ''}grain quieted σ ${quiet.s} × ${quiet.a}`;
+    const bytes = statSync(webp).size;
+    const kb = bytes / 1000;
+    const over = bytes > maxBytes;
+    if (!keep) rmSync(shot.file, { force: true });
     if (over) bad += 1;
     rows.push({
       file: path.basename(webp), status: over ? 'OVER' : 'ok', size: `${target.w}×${target.h}`, kB: kb.toFixed(1),
