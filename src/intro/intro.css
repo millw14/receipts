@@ -71,6 +71,9 @@
  * + 80 px of scroll. The timeline reads layout, not transforms; nothing translates the flow while
  * a block is near the line (the plies feed in below 45 %, the hand-off keeps the flow seated).
  * A browser without view timelines or no-clip masks keeps the uncut text.
+ * Chrome still paints the masked block no further than its own border box, whatever the clip
+ * says, so a block whose descendants' focus rings (2 px at 2 px) reach past its edges carries
+ * the room for them in its box (.r-ply-col, Plies.tsx).
  */
 @supports (animation-timeline: view()) and (mask-clip: no-clip) {
   .r-gcut {
@@ -90,6 +93,15 @@
   from { mask-position: 0 -80px, 0 -40px; }
   to { mask-position: 0 calc(100% + 40px), 0 calc(-100% + 40px); }
 }
+/* A keyboard focus scroll lands below the fade: the browser keeps a focused element (and its
+   ring) out of the root scroller's top inset, which is the gutter line + the 40 px fade + the
+   4 px ring (2 px of ink at 2 px, §7.3) + 8 px of air. Without it a ply's link focused near the
+   top sat in the fade at 30 % ink with its ring's top masked (390 × 844), or under the nav strip
+   (360 × 640). Root scroller only: every scripted scroll of the intro (Lenis, the nav jumps, the
+   entry) is a px target and ignores it. On only while the nav card is mounted (NavCard's
+   holdNavInset): /app after a hand-off keeps the intro's tree hidden, so a scope on the intro's
+   markup would follow the reader there. */
+html[data-r-nav] { scroll-padding-top: calc(var(--r-gutter-y) + 52px); }
 
 /* ========================================================================== *
  * PAPER WINDOW (§4.0)

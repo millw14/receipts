@@ -18,6 +18,7 @@ import {
 import { EXAMPLE_MARK, exampleValues, lineValue } from './fx/introCopy';
 import { SPIKE_BEATS, SPIKE_IN } from './SpikeCard';
 import { HANDOFF_LABEL_CLEAR_S, HANDOFF_STAMP_S, HANDOFF_T } from './Handoff';
+import { NAV_INSET_ATTR, holdNavInset } from './NavCard';
 
 const read = (...p: string[]): string => readFileSync(join(process.cwd(), 'src', ...p), 'utf8');
 const MOBILE = createLadder('mobile');
@@ -248,5 +249,45 @@ describe('introO r6 polish (checker round 1)', () => {
     const thin = '312,447,901'.replace(/(\d),(?=\d{3}(?!\d))/g, '$1 ');
     expect(thin).toBe('312 447 901');
     expect('———,———,———'.replace(/(\d),(?=\d{3}(?!\d))/g, '$1 ')).toBe('———,———,———');
+  });
+});
+
+describe('introO r7 polish (checker round 2): keyboard focus never lands in the gutter fade', () => {
+  it('keeps the root scroller\'s focus inset at the gutter line + the 40 px fade + the ring + air, on the intro page only', () => {
+    const css = read('intro', 'intro.css');
+    expect(css).toContain('html[data-r-nav] { scroll-padding-top: calc(var(--r-gutter-y) + 52px); }');
+    // the fade it clears is the 40 px one pinned above
+    expect(css).toContain('mask-size: 100% 40px, 100% 200%;');
+    expect(NAV_INSET_ATTR).toBe('data-r-nav');
+    expect(read('intro', 'NavCard.tsx')).toContain('useEffect(() => holdNavInset(), []);');
+  });
+  it('holds the inset while a nav card is mounted and drops it with the last one (counted, release idempotent)', () => {
+    const attrs = new Set<string>();
+    const html = { setAttribute: (k: string) => { attrs.add(k); }, removeAttribute: (k: string) => { attrs.delete(k); } };
+    const g = globalThis as unknown as { document?: unknown };
+    const prev = g.document;
+    g.document = { documentElement: html };
+    try {
+      const a = holdNavInset();
+      expect(attrs.has(NAV_INSET_ATTR)).toBe(true);
+      const b = holdNavInset();
+      a();
+      a(); // a second release of the same hold changes nothing
+      expect(attrs.has(NAV_INSET_ATTR)).toBe(true);
+      b();
+      expect(attrs.has(NAV_INSET_ATTR)).toBe(false);
+    } finally {
+      g.document = prev;
+    }
+  });
+  it('stands a ply form settled while it holds keyboard focus, so the browser scrolls by the rect it keeps', () => {
+    const src = read('intro', 'Plies.tsx');
+    expect(src).toContain('.r-ply-form:has(:focus-visible) { transform: none !important; }');
+    // pointer focus (a press on a feeding form) leaves the feed alone
+    expect(src).not.toMatch(/\.r-ply-form:focus-within/);
+  });
+  it('gives the masked ply column room past its content box for a ring at its sides and foot, content box unchanged', () => {
+    const src = read('intro', 'Plies.tsx');
+    expect(src).toMatch(/\.r-ply-col \{\s*width: calc\(min\(var\(--r-content-w\), 100% - 32 \* var\(--p-u\)\) \+ 16px\);\s*margin: 0 auto -8px;\s*padding: 0 8px 8px;\s*\}/);
   });
 });

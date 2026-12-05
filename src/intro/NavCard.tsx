@@ -81,6 +81,27 @@ export interface NavCardProps {
 const CIRCLED = /^([①-⑳])\s*/;
 const MOB_LINKS = ['#proof', '#leaderboard', '#faq'] as const;
 
+/** The attribute on <html> that turns on the page's focus inset under the nav card (intro.css). */
+export const NAV_INSET_ATTR = 'data-r-nav';
+let navInsetHolders = 0;
+
+/**
+ * Hold the focus inset on <html> while a nav card is mounted; returns the release. Counted, so a
+ * second card (the dev views) mounting and leaving never takes it from the first.
+ */
+export function holdNavInset(): () => void {
+  const html = document.documentElement;
+  navInsetHolders += 1;
+  html.setAttribute(NAV_INSET_ATTR, '');
+  let held = true;
+  return () => {
+    if (!held) return;
+    held = false;
+    navInsetHolders = Math.max(0, navInsetHolders - 1);
+    if (navInsetHolders === 0) html.removeAttribute(NAV_INSET_ATTR);
+  };
+}
+
 function splitNumeral(label: string): { n: number | null; text: string } {
   const m = CIRCLED.exec(label);
   if (!m) return { n: null, text: label };
@@ -160,6 +181,11 @@ export function NavCard({
     else if (wasOpen.current) menuBtn.current?.focus();
     wasOpen.current = menuOpen;
   }, [menuOpen]);
+
+  // The page's focus inset (intro.css `html[data-r-nav]`) holds only while this card covers the
+  // top: a CSS scope on the intro's markup would outlive it, because after the hand-off /app keeps
+  // the intro's tree mounted, hidden (display: none), and an effect is what a hidden tree drops.
+  useEffect(() => holdNavInset(), []);
 
   // The frame follows the card's live size; written to the DOM, never to state.
   useEffect(() => {

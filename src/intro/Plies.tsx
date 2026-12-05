@@ -412,6 +412,12 @@ const CSS = `
   --ply-ink: var(--r-ink-3);
 }
 .r-ply-form { position: relative; transform-origin: 50% 0%; will-change: transform; color: var(--ply-ink); }
+/* A form holding keyboard focus stands settled. The browser scrolls a focused element into view
+   by its rect as painted, so a link in a form still waiting below its ply (y 100 %, 2°) was
+   centred by that low rect, then rose with the feed as the scroll landed, up into the nav
+   gutter's fade (or under the nav strip at 360 x 640). Settled, the rect it scrolls by is the
+   one it keeps. Keyboard only: a pointer press on a feeding form must not move its target. */
+.r-ply-form:has(:focus-visible) { transform: none !important; }
 
 /* §7.8 stub: 224u x 48u, path M0 48 L40 0 L184 0 L224 48 Z, hole r 7u at (48, 24). */
 .r-ply-stub {
@@ -524,7 +530,15 @@ const CSS = `
   padding: calc(72 * var(--p-u)) 0 calc(96 * var(--p-u));
   box-shadow: 0 calc(-1 * var(--p-u)) 0 var(--r-hair);
 }
-.r-ply-col { width: min(var(--r-content-w), 100% - 32 * var(--p-u)); margin: 0 auto; }
+/* The column is the nav gutter's masked block (.r-gcut), and Chrome paints a masked block no
+   further than its border box: the 8 px of padding on the sides and foot are the room a focus
+   ring (2 px at 2 px) needs past a row that spans the column (the FAQ questions lost both sides,
+   the last one its foot too). The content box, and everything after it, stay where they were. */
+.r-ply-col {
+  width: calc(min(var(--r-content-w), 100% - 32 * var(--p-u)) + 16px);
+  margin: 0 auto -8px;
+  padding: 0 8px 8px;
+}
 
 .r-ply-aside {
   margin: 0 0 calc(28 * var(--p-u));
