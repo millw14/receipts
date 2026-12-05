@@ -37,6 +37,7 @@ import { useRouter } from 'next/navigation';
 import { gsap } from 'gsap';
 import { HANDOFF_KEY, NAV, RETURN_KEY } from '@/design/tokens';
 import { Glyph } from '@/design/glyphs/Glyph';
+import { PaperButton } from '@/design/PaperButton';
 import { LoadingSlot } from '@/components/ui/LoadingSlot';
 import { buildGrainTile } from '@/design/grain';
 import { HANDOFF, NAV_COPY } from '@/intro/copy';
@@ -113,9 +114,16 @@ function grainTile(): string | null {
 
 /** /app's Connect frame at >= 1240 px: the disconnected `ConnectButton` (label + 40 px icon cell). */
 const CONNECT_W = 147.53;
+/**
+ * The labels /app's strip prints on its two CTAs (src/components/wallet/ConnectButton.tsx, disconnected;
+ * src/components/chrome/Nav.tsx). Not §4 copy: /app's own, repeated here so the sheet's last frame is
+ * /app's first (the intro does not load the app chrome).
+ */
+export const APP_CTA = { connect: 'Connect', post: 'Post a call' } as const;
 
 const SHEET_CSS = `
 .r-ho-sheet{position:fixed;inset:0;z-index:4;visibility:hidden;overflow:hidden;will-change:transform;color:var(--r-ink);background-color:var(--r-paper);background-image:var(--r-dot-grid);background-size:16px 16px;background-position:0 0;box-shadow:0 4px 0 rgb(34 29 43 / .10)}
+.r-ho-sheet[data-landed]{will-change:auto}
 .r-ho-sheet::after{content:"";position:absolute;inset:0;z-index:2;pointer-events:none;background-image:var(--ho-grain,none);background-repeat:repeat;background-position:0 0}
 .r-ho-nav{position:relative;z-index:1;height:var(--ho-h);background:var(--r-paper-hi);filter:drop-shadow(0 3px 0 rgb(34 29 43 / .08))}
 .r-ho-nav::after{content:"";position:absolute;left:0;right:0;top:100%;height:var(--ho-tooth-d);background:var(--r-paper-hi);-webkit-mask:var(--r-teeth-down) 0 0 / var(--ho-tooth-p) 100% repeat-x;mask:var(--r-teeth-down) 0 0 / var(--ho-tooth-p) 100% repeat-x}
@@ -124,8 +132,12 @@ const SHEET_CSS = `
 .r-ho-brand>svg{flex:none}
 .r-ho-word{font-family:var(--r-ff-doto),ui-monospace,monospace;font-size:var(--ho-brand);font-weight:850;font-variation-settings:"ROND" 40;line-height:1;letter-spacing:0;white-space:nowrap}
 .r-ho-ctas{display:flex;align-items:center;gap:12px}
-.r-ho-cta,.r-ho-conn{box-sizing:border-box;width:var(--ho-cta-w);height:var(--ho-cta-h);border:1px solid var(--r-ink);box-shadow:3px 3px 0 rgb(34 29 43 / .12);background:var(--r-paper-hi)}
-.r-ho-conn{width:${CONNECT_W}px}
+/* chrome.css's .r-nav-cta / .r-nav-post / .r-conn rules, scoped to the sheet: the 3 px shadow, the
+   148 px Post a call with its centred 11 px label, Connect at its own width (${CONNECT_W} px). */
+.r-ho-conn{position:relative;display:inline-flex;min-width:${CONNECT_W}px}
+.r-ho-ctas .btn{box-shadow:3px 3px 0 rgb(34 29 43 / .12)}
+.r-ho-cta{width:var(--ho-cta-w)}
+.r-ho-cta .btn-label{--r-btn-pad:8px;--r-btn-fs:11px;padding-inline:8px;letter-spacing:.04em;flex:1;justify-content:center}
 .r-ho-menu{display:none}
 .r-ho-body{position:absolute;z-index:0;left:0;right:0;top:250.9px;max-width:1440px;margin-inline:auto;padding-inline:24px}
 .r-ho-grid{display:grid;grid-template-columns:minmax(0,1fr);column-gap:40px}
@@ -219,7 +231,19 @@ export function Handoff({ from, engine, reduced, readV, onTeardown }: HandoffPro
       const grain = grainTile();
       if (grain) sheet.style.setProperty('--ho-grain', `url(${grain})`);
       tl.set(sheet, { visibility: 'visible' }, T.feed);
-      tl.fromTo(sheet, { yPercent: -100 }, { yPercent: 0, duration: HANDOFF_FEED_S, ease: easeOf('feed12') }, T.feed);
+      tl.fromTo(sheet, { yPercent: -100 }, {
+        yPercent: 0,
+        duration: HANDOFF_FEED_S,
+        ease: easeOf('feed12'),
+        // Landed: the sheet leaves its compositor layer and paints as /app paints (ERRATA
+        // 2026-12-04 19:45). Kept on a `will-change: transform` layer at translate 0, its strip
+        // rasterised softer than /app's at dpr 1 (1440 × 900 @1: 6.2 % of the nav band's pixels
+        // differed, the wordmark 11.1 %), so the frames sharpened at the swap.
+        onComplete: () => {
+          gsap.set(sheet, { clearProps: 'transform' });
+          sheet.setAttribute('data-landed', '');
+        },
+      }, T.feed);
     }
     if (slit) tl.set(slit, { opacity: 0 }, T.push);
     // 1.22: the sheet covers the viewport; the flags, then the push.
@@ -252,16 +276,19 @@ export function Handoff({ from, engine, reduced, readV, onTeardown }: HandoffPro
       </div>
       <div ref={slitRef} style={SLIT_STYLE} />
       <style href="rcpt-handoff" precedence="rcpt-intro">{SHEET_CSS}</style>
-      <div ref={sheetRef} className="r-ho-sheet" style={SHEET_VARS} aria-hidden="true" data-r-ho-sheet="">
+      <div ref={sheetRef} className="r-ho-sheet" style={SHEET_VARS} aria-hidden="true" inert data-r-ho-sheet="">
         <div className="r-ho-nav">
           <div className="r-ho-nav-in">
             <span className="r-ho-brand">
               <Glyph name="logo" size={NAV.logoGlyph} />
               <span className="r-ho-word">{NAV_COPY.brand}</span>
             </span>
+            {/* /app's two CTAs as /app prints them — the same PaperButtons, labels and icon cells
+                (Nav.tsx: the disconnected ConnectButton, then Post a call) — so nothing prints in at
+                the swap. The sheet is inert: nothing in it takes focus or a click. */}
             <span className="r-ho-ctas">
-              <span className="r-ho-conn" />
-              <span className="r-ho-cta" />
+              <span className="r-ho-conn"><PaperButton label={APP_CTA.connect} icon="wallet" variant="secondary" scale="app" /></span>
+              <PaperButton label={APP_CTA.post} href="/new" scale="app" className="r-ho-cta" />
             </span>
             <span className="r-ho-menu"><Glyph name="menu" size={20} /></span>
           </div>

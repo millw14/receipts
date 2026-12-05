@@ -5,6 +5,10 @@
  * A small receipt card at the bottom-left of the hole: 420u wide, `--r-paper-hi`, 1u
  * `--r-hair`, `--r-sh-2`, serrated top and bottom.
  *
+ * DESKTOP ONLY NOW (ERRATA 2026-12-04 19:45, Mobile bands). Below 1240 px the caption prints in
+ * 6h's MobileBand (`MobileAerialBand`) and this card does not lay out (`display: none`). The
+ * mobile dock, feed lift and tear below are kept, inert, for a ruling that brings the card back.
+ *
  *   line 1  Doto `--r-fs-caption`, `--r-ink`: `EVERY CALL STAYS ON THE LAND.` (or, when the
  *           older roads are cut, `EVERY CALL STAYS ON YOUR SCORECARD.`)
  *   line 2  Martian `--r-fs-label`: the four outcomes, each after a 10u swatch in its own
@@ -153,6 +157,9 @@ const CSS = `
    card spans the hole less one mobile cell each side. The type roles are already the mobile
    ones (tokens.css redeclares all nineteen below 1240). */
 @media (max-width: 1239.98px){.r-ac-dock{--r-ac-u:var(--r-um);width:calc(100vw - 64 * var(--r-um))}}
+/* ERRATA 2026-12-04 19:45 (Mobile bands): below 1240 px the caption prints in 6h's MobileBand
+   (MobileAerialBand), so the card does not lay out there. */
+@media (max-width: 1239.98px){.r-ac-dock{display:none}}
 .r-ac{position:relative;transform-origin:0 0;visibility:hidden}
 .r-ac-shadow{filter:drop-shadow(4px 4px 0 rgb(34 29 43 / .10))}
 .r-ac-sheet{position:relative;box-sizing:border-box;width:100%;background:var(--r-paper-hi);

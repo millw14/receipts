@@ -23,7 +23,7 @@ import { configureDirector, disposeDirector, getDirector } from '@/intro/directo
 import { Handoff, delegateHandoff } from '@/intro/Handoff';
 import { HudTape } from '@/intro/HudTape';
 import { IntroFooter } from '@/intro/IntroFooter';
-import { MANIFESTO_SCREEN_P, ManifestoTape } from '@/intro/ManifestoTape';
+import { MANIFESTO_REDUCED_P, ManifestoTape } from '@/intro/ManifestoTape';
 import { NavCard, type NavJump } from '@/intro/NavCard';
 // @ts-expect-error -- TS5097: explicit `.tsx` (see IntroExperience.tsx).
 import { PaperWindow } from '@/intro/PaperWindow.tsx';
@@ -109,11 +109,13 @@ function IntroStills({ boot, proofExplorer }: { boot: IntroBoot; proofExplorer?:
     // screen — a phone cannot hold both (390 × 844: the tape's last rows ran 155 px into it).
     // While it yields, the hole opens to the foot (the band inset 0) so the tape hangs over the
     // spike's still, as on the WebGL phone path where the band has fed away; otherwise the mobile
-    // hole keeps its default 40 % foot over the card.
+    // hole keeps its default 40 % foot over the card. ERRATA 19:45: the yield follows the REDUCED
+    // tape's own span (print0 → hang1 + 0.02), not the animated tape's screen span, so the panel
+    // is back the moment the tape is gone and no frame shows only the still and the slot bar.
     const narrow = window.matchMedia(NARROW_MQ);
     let yielding = false;
     const offYield = getDirector().onFrame((s) => {
-      const want = narrow.matches && s.chapter === '7b' && s.p >= MANIFESTO_SCREEN_P[0] && s.p <= MANIFESTO_SCREEN_P[1];
+      const want = narrow.matches && s.chapter === '7b' && s.p >= MANIFESTO_REDUCED_P[0] && s.p <= MANIFESTO_REDUCED_P[1];
       if (want === yielding) return;
       const el = root.current?.querySelector<HTMLElement>('.r-rd-layer[data-ch="7b"]');
       if (!el) return;

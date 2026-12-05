@@ -81,6 +81,45 @@ function classify(line: string): Row {
   return { kind: 'text', text: line, lead: /\.{4,}/.test(line) };
 }
 
+/**
+ * A leader row split at its dot run: the head ("SIGNED ..............") and the tail (" by the
+ * caller"). The head is the part a narrower roll prints shorter: where the column cannot hold the
+ * whole 36-glyph block clear of the tear's swing, the head loses trailing DOTS (whole glyphs, the
+ * block's width is rounded down to 1ch) and the tail keeps its column, so "by" still lines up.
+ * Pure; the row's text is unchanged (head + tail is the verbatim line).
+ */
+export function splitLeader(line: string): { head: string; tail: string } {
+  const m = /^(.*?\.{4,})(\s.*)$/.exec(line);
+  return m ? { head: m[1], tail: m[2] } : { head: line, tail: '' };
+}
+
+/**
+ * A text row that has to wrap breaks at its clause: the clause after its last comma is set
+ * `nowrap` (`.r-mf-clause`), so a balanced wrap breaks after the comma, never inside the clause
+ * ("If you weren't, so / will everyone else." sets as "If you weren't, / so will everyone else.",
+ * and "RECEIPTS, OR IT / DIDN'T HAPPEN." as "RECEIPTS, / OR IT DIDN'T HAPPEN."). Where the row's
+ * measure is narrower than the clause itself, fitSwing marks the row `data-loose` and the clause
+ * wraps like any text, so binding it can never push a glyph out of the column. Pure: `head + ', '
+ * + clause` is the verbatim row; a row with no comma returns a null clause.
+ */
+export function splitClause(text: string): { head: string; clause: string | null } {
+  const at = text.lastIndexOf(', ');
+  return at > 0 ? { head: text.slice(0, at + 1), clause: text.slice(at + 2) } : { head: text, clause: null };
+}
+
+/** Bind or loosen a row's clause: loose only where the clause is wider than the row's measure. */
+function fitClause(r: HTMLElement): boolean {
+  const clause = r.querySelector<HTMLElement>('.r-mf-clause');
+  const had = r.hasAttribute('data-loose');
+  if (!clause) return false;
+  if (had) r.removeAttribute('data-loose');
+  const rs = getComputedStyle(r);
+  const measure = r.clientWidth - parseFloat(rs.paddingLeft) - parseFloat(rs.paddingRight);
+  const loose = clause.getBoundingClientRect().width > measure + 0.5;
+  if (loose) r.setAttribute('data-loose', '');
+  return loose !== had;
+}
+
 /** Rows → steps: a single rule joins the step of the row above it; everything else is a step. */
 export function manifestoSteps(lines: readonly string[]): number[] {
   const rowsPerStep: number[] = [];
@@ -112,6 +151,102 @@ function measureLines(root: HTMLElement): number[] {
   ));
 }
 
+/** §4.12's tear, mirrored (see buildTimeline): 5° over the first 0.12, then 9° and y +120 % on `toss`. */
+export const TEAR = { deg: [5, 9], knee: 0.12, dropShare: 1.2 } as const;
+/** Clear air kept between a swinging glyph's right edge and the hole's right edge, px. */
+export const SWING_MARGIN_PX = 2;
+
+/**
+ * How far right a point of the paper `bottom` px below the slot line travels during the tear
+ * while its line (centre `centre` px below the line) is still inside the hole. The tear turns
+ * the paper about its top-RIGHT corner, so the point moves `bottom · sin θ` right; the drop
+ * carries it down by `dropShare · tapeH · toss`, and once its line is past the hole's bottom
+ * edge the clip has taken it, so it no longer counts. The `−c (1 − cos θ)` term (a point c left
+ * of the corner moves back left a little) is left out: the answer is an upper bound. Pure.
+ */
+export function swingReach(
+  bottom: number, centre: number, slotY: number, holeB: number, tapeH: number,
+  toss: (t: number) => number, steps = 240,
+): number {
+  let reach = 0;
+  for (let i = 0; i <= steps; i += 1) {
+    const tau = i / steps;
+    const s = tau < TEAR.knee ? 0 : toss((tau - TEAR.knee) / (1 - TEAR.knee));
+    const deg = tau < TEAR.knee ? (TEAR.deg[0] * tau) / TEAR.knee : TEAR.deg[0] + (TEAR.deg[1] - TEAR.deg[0]) * s;
+    const th = (deg * Math.PI) / 180;
+    if (slotY + TEAR.dropShare * tapeH * s + centre * Math.cos(th) >= holeB) continue;
+    reach = Math.max(reach, bottom * Math.sin(th));
+  }
+  return reach;
+}
+
+/** `inset(t r b l)` (1–4 px values, as getComputedStyle prints a clip-path) → its four insets. */
+function parseInset(v: string): { t: number; r: number; b: number; l: number } | null {
+  const m = /^inset\(([^)]*)\)/.exec(v.trim());
+  if (!m) return null;
+  const n = m[1].split(/\s+/).map((x) => parseFloat(x));
+  if (n.some((x) => !Number.isFinite(x))) return null;
+  const [t, r = t, b = t, l = r] = n;
+  return { t, r, b, l };
+}
+
+/**
+ * THE SWING, ROW BY ROW (ERRATA 2026-12-04 19:45, 7b on desktop: no glyph past the hole's right
+ * edge). A row's distance from the slot line sets how far the tear carries it right before the
+ * drop takes it out of the hole: at 1240 × 800 the sign-off row, 486 px down, travels 50.7 px and
+ * the 'candles' row, 302 px down, 37.5 px (measured), and one fixed 2.5em allowance cannot hold
+ * both at every width. So each text row is set in from both sides by what its own depth needs
+ * (`--m-swing-row`; it is centred, so the inset only decides whether it wraps), and the leader
+ * block's right edge by what its deepest row needs (`--m-swing-lead`), never less than 2.5em.
+ * Read from layout and the clip's own edges on mount, resize and font load; returns whether
+ * anything changed, so the caller can settle a wrap that moved the rows under it. Desktop full
+ * motion only: the phone has no hole edge to swing past, and the reduced tape does not turn.
+ */
+function fitSwing(root: HTMLElement): boolean {
+  const print = root.querySelector<HTMLElement>('.r-mf-print');
+  const clip = root.querySelector<HTMLElement>('.r-mf-clip');
+  if (!print || !clip) return false;
+  const rows = Array.from(print.querySelectorAll<HTMLElement>('.r-mf-row'));
+  let changed = false;
+  const write = (el: HTMLElement, name: string, v: string) => {
+    if (el.style.getPropertyValue(name) === v) return;
+    if (v) el.style.setProperty(name, v); else el.style.removeProperty(name);
+    changed = true;
+  };
+  const ins = parseInset(getComputedStyle(clip).clipPath);
+  if (window.matchMedia('(max-width: 1239.98px)').matches || prefersReducedMotion() || !ins) {
+    rows.forEach((r) => { write(r, '--m-swing-row', ''); if (fitClause(r)) changed = true; });
+    write(print, '--m-swing-lead', '');
+    return changed;
+  }
+  const box = clip.getBoundingClientRect();
+  const holeR = box.right - ins.r;
+  const holeB = box.bottom - ins.b;
+  const ps = getComputedStyle(print);
+  const lh = parseFloat(ps.lineHeight);
+  const padR = parseFloat(ps.paddingRight);
+  const lines = measureLines(root).reduce((a, b) => a + b, 0);
+  const tapeH = parseFloat(ps.paddingTop) + parseFloat(ps.paddingBottom) + lines * lh;
+  const toss = gsap.parseEase(easeOf('toss'));
+  if (!(lh > 0) || typeof toss !== 'function') return changed;
+  // The pivot is the column's top-right corner; the hole's edge is `holeR - box.right` beyond it.
+  const room = holeR - box.right - SWING_MARGIN_PX + padR;
+  let lead = 0;
+  for (const r of rows) {
+    const bottom = r.offsetTop + r.offsetHeight;
+    const need = swingReach(bottom, bottom - lh / 2, box.top, holeB, tapeH, toss) - room;
+    if (r.classList.contains('r-mf-text')) {
+      write(r, '--m-swing-row', need > 0 ? `${need.toFixed(1)}px` : '');
+      if (fitClause(r)) changed = true;
+    }
+    // The signing row sits in the same block but its 18 glyphs end half a block short of the
+    // leaders' edge (164 px clear at 1240 × 800), so the leaders alone set the block's inset.
+    else if (r.classList.contains('r-mf-lead')) lead = Math.max(lead, need);
+  }
+  write(print, '--m-swing-lead', lead > 0 ? `${lead.toFixed(1)}px` : '');
+  return changed;
+}
+
 const DESKTOP = createLadder('desktop');
 const CH = DESKTOP.chapters.find((c) => c.id === '7b');
 const p7b = (V: number) => (CH ? (V - CH.v0) / (CH.v1 - CH.v0) : 0);
@@ -136,6 +271,14 @@ export const MANIFESTO_SCREEN_P: readonly [number, number] = [
   +(MANIFESTO_BEATS.print0 - 0.025).toFixed(4),
   +(MANIFESTO_BEATS.tear1 + 0.02).toFixed(4),
 ];
+
+/**
+ * The reduced-motion tape's own span (§4.12 reduced: full height from print0, gone by a 0.02-p fade
+ * from hang1). The stills path's 7b panel yields over exactly this span below 1240 px, so no frame
+ * shows the spike's still with neither the panel nor the tape (ERRATA 2026-12-04 19:45; yielding
+ * over MANIFESTO_SCREEN_P left two empty stretches, 390 × 844 y 3360–3380 and 3660–3760).
+ */
+export const MANIFESTO_REDUCED_P: readonly [number, number] = [MANIFESTO_BEATS.print0, MANIFESTO_BEATS.hang1 + 0.02];
 
 /**
  * The house signature (§6.1), stretched SIG_K× along x about its first point and SIG_KY×
@@ -191,17 +334,24 @@ export function ManifestoTape({ lines }: ManifestoTapeProps) {
     const root = ref.current;
     const print = root?.querySelector<HTMLElement>('.r-mf-print');
     if (!root || !print || typeof ResizeObserver !== 'function') return undefined;
-    const read = () => setLineKey(measureLines(root).join(','));
+    const read = () => {
+      // Each pass settles at least one more row (a row's inset depends only on the rows above it).
+      for (let pass = 0; pass < 4 && fitSwing(root); pass += 1) { /* re-read the new layout */ }
+      setLineKey(measureLines(root).join(','));
+    };
     read();
     const ro = new ResizeObserver(read);
     ro.observe(print);
-    return () => ro.disconnect();
+    window.addEventListener('resize', read);
+    return () => { ro.disconnect(); window.removeEventListener('resize', read); };
   }, [ref, rows.length]);
 
   const totalLines = lineKey.split(',').reduce((a, b) => a + Number(b), 0);
   // The leader block is as wide as its longest row (36 characters for SCORED), so every row's
   // right edge is inside the box and the block centres on its real width. 35ch cut it by one.
   const leadCh = rows.reduce((n, r) => ((r.kind === 'text' && r.lead) || r.kind === 'sig' ? Math.max(n, r.text.length) : n), 0);
+  // The tail column ("by the candles" and its space): every tail starts at the same column.
+  const tailCh = rows.reduce((n, r) => (r.kind === 'text' && r.lead ? Math.max(n, splitLeader(r.text).tail.length) : n), 0);
   const c = HOLE_CELLS.textL;
   const style = {
     '--m-hole-top': `calc(${c.top ?? 7} * var(--r-hole-cell))`,
@@ -212,6 +362,7 @@ export function ManifestoTape({ lines }: ManifestoTapeProps) {
     '--m-gap-u': MANIFESTO_GAP_U,
     '--m-lines': totalLines,
     '--m-lead-ch': leadCh || 35,
+    '--m-tail-ch': tailCh || 15,
   } as CSSProperties;
 
   return (
@@ -227,7 +378,22 @@ export function ManifestoTape({ lines }: ManifestoTapeProps) {
                   return <div key={i} className={`r-mf-row r-mf-rule${r.double ? ' r-mf-rule-2' : ''}`} aria-hidden="true"><i /><i /></div>;
                 }
                 if (r.kind === 'sig') return <SigRow key={i} text={r.text} />;
-                return <p key={i} className={`r-mf-row${r.lead ? ' r-mf-lead' : ''}`}>{r.text}</p>;
+                if (r.lead) {
+                  const { head, tail } = splitLeader(r.text);
+                  return (
+                    <p key={i} className="r-mf-row r-mf-lead">
+                      <span className="r-mf-lh">{head}</span>
+                      <span className="r-mf-lt">{tail}</span>
+                    </p>
+                  );
+                }
+                const { head, clause } = splitClause(r.text);
+                return (
+                  <p key={i} className="r-mf-row r-mf-text">
+                    {head}
+                    {clause !== null ? <>{' '}<span className="r-mf-clause">{clause}</span></> : null}
+                  </p>
+                );
               })}
             </div>
           </div>
@@ -289,12 +455,15 @@ function buildTimeline(root: HTMLDivElement, steps: number[]): gsap.core.Timelin
 
   if (prefersReducedMotion()) {
     // §4.12: full height from the start, the signature drawn, the tear a 0.15 s-equivalent fade.
+    // The tape comes in as a CUT at print0, the same p the stills path's 7b panel yields at below
+    // 1240 px (MANIFESTO_REDUCED_P): with a 0.005-p fade-in, 2 px of a 360 × 640 scroll showed the
+    // still with neither the panel nor the tape (ERRATA 2026-12-04 19:45).
     gsap.set(tape, { '--m-shown': lineCount, '--m-ink': ALL_INK });
     gsap.set(sig, { strokeDasharray: 1, strokeDashoffset: 0 });
     gsap.set([slot, drop], { autoAlpha: 0 });
     tl.fromTo(slot, { autoAlpha: 0 }, { autoAlpha: 1, duration: GATE, ease: 'none' }, 0)
-      .fromTo(drop, { autoAlpha: 0 }, { autoAlpha: 1, duration: 0.005, ease: 'none' }, B.print0)
-      .to(drop, { autoAlpha: 0, duration: 0.02, ease: 'none' }, B.hang1)
+      .fromTo(drop, { autoAlpha: 0 }, { autoAlpha: 1, duration: 0, ease: 'none' }, MANIFESTO_REDUCED_P[0])
+      .to(drop, { autoAlpha: 0, duration: MANIFESTO_REDUCED_P[1] - B.hang1, ease: 'none' }, B.hang1)
       .to(slot, { autoAlpha: 0, duration: B.slotOut1 - B.slotOut0, ease: 'none' }, B.slotOut0);
     return tl;
   }
@@ -337,10 +506,13 @@ function buildTimeline(root: HTMLDivElement, steps: number[]): gsap.core.Timelin
   // The pivot is the tape's top-RIGHT corner, ON the slot line: a counter-clockwise turn about
   // it moves every other point of the paper down and to the right — never up into the slot,
   // and never left into the slip band (ERRATA 19:18). §4.12's 5° and 9°, mirrored.
+  // (TEAR holds these numbers once: fitSwing models the same path to keep every glyph in the hole.)
+  const [d0, d1] = TEAR.deg;
+  const knee = TEAR.knee * tear;
   tl.set(tape, { '--torn': 1 }, B.hang1)
-    .fromTo(drop, { rotation: 0 }, { rotation: -5, duration: 0.12 * tear, ease: 'none' }, B.hang1)
-    .fromTo(drop, { yPercent: 0 }, { yPercent: 120, duration: 0.88 * tear, ease: toss }, B.hang1 + 0.12 * tear)
-    .fromTo(drop, { rotation: -5 }, { rotation: -9, duration: 0.88 * tear, ease: toss }, B.hang1 + 0.12 * tear)
+    .fromTo(drop, { rotation: 0 }, { rotation: -d0, duration: knee, ease: 'none' }, B.hang1)
+    .fromTo(drop, { yPercent: 0 }, { yPercent: TEAR.dropShare * 100, duration: tear - knee, ease: toss }, B.hang1 + knee)
+    .fromTo(drop, { rotation: -d0 }, { rotation: -d1, duration: tear - knee, ease: toss }, B.hang1 + knee)
     .fromTo(drop, { autoAlpha: 1 }, { autoAlpha: 0, duration: B.tear1 - fade0, ease: 'none' }, fade0)
     // ---- the empty printer leaves with the spike's -----------------------------------------
     .fromTo(slot, { autoAlpha: 1 }, { autoAlpha: 0, duration: B.slotOut1 - B.slotOut0, ease: 'none' }, B.slotOut0);
@@ -374,10 +546,12 @@ const CSS = String.raw`
 /* The column hangs under the right HUD tape, as the mobile one does: the tape rides the hole at
    ht + 14u (floored under the nav card) and is max(32u, 24 px) tall (intro.css .r-hud), and at the
    hole's top the slot bar and the RECEIPTS row ran under it (1440 × 900: 10.5 px, 8 glyphs). The
-   bar's top (the column's top less its 10u lip) sits 8u under the tape's bottom edge. */
+   bar's top (the column's top less its 10u lip) sits 16u under the tape's bottom edge: at 8u the
+   tape's teeth all but touched the bar (6 px at 1440) and read as a near-collision, not a gap
+   (ERRATA 2026-12-04 19:45, 7b on desktop). */
 .r-mf-col {
   --m-hud-b: calc(max(calc(var(--m-hole-top) + 14 * var(--m-u)), calc(38 * var(--m-u) + 64px)) + max(calc(32 * var(--m-u)), 24px));
-  --m-top: max(var(--m-hole-top), calc(var(--m-hud-b) + 18 * var(--m-u)));
+  --m-top: max(var(--m-hole-top), calc(var(--m-hud-b) + 26 * var(--m-u)));
   position: absolute;
   top: var(--m-top);
   left: calc((var(--m-zone-l) + var(--m-zone-r) - var(--m-w)) / 2);
@@ -466,8 +640,43 @@ const CSS = String.raw`
   clip-path: inset(0 -50% calc(100% - var(--m-pad-t) - var(--m-ink) * var(--m-row)) -50%);
 }
 .r-mf-row { margin: 0; min-height: var(--m-row); }
+/* The tear's swing (ERRATA 2026-12-04 19:45). The tear turns the paper about its top-RIGHT
+   corner, so a row d below the slot line moves d · sin θ to the right — at 5° a row 400 px down
+   moves 35 px — and the column's right edge is only 8u from the hole's. A text row is therefore
+   set at least 2.5em in from each side of the print area: a row that would swing past the hole's
+   right edge wraps (balanced) instead, so the hole never cuts a word. Leader and signing rows
+   never wrap: their block keeps the same inset clear on its right, centred where the column
+   allows and nudged left where it does not (1280-1400 px wide).
+   2.5em is the floor. A deeper row swings further before the drop takes it out of the hole, so
+   fitSwing (above) raises the inset row by row to what that row's depth needs: --m-swing-row on
+   a text row, --m-swing-lead for the leader block (its deepest row). At 1240 x 800 the sign-off
+   row, 486 px down, swung 6.7 px past the hole at 2.5em and now wraps; 1440 and 1920 set as before.
+   Below about 1300 px the 36ch leader block is wider than the print less its inset (1240 x 800:
+   280.8 in 265.9 px, and 'candles' lost its s at the hole's edge), so the block is as wide as the
+   print allows, rounded DOWN to whole glyphs: the leader heads print fewer dots, as a narrower
+   roll does, and the tails keep their column (see splitLeader). */
+.r-mf-print { --m-swing: 2.5em; }
+.r-mf-text { padding-inline: max(var(--m-swing), var(--m-swing-row, 0px)); }
+/* A row wraps at its clause (splitClause); a measure narrower than the clause loosens it. */
+.r-mf-clause { white-space: nowrap; }
+.r-mf-text[data-loose] .r-mf-clause { white-space: inherit; }
 /* Leader rows: flush left inside a centred block, so the "by" column aligns. Never wrapped. */
-.r-mf-lead { text-align: left; width: calc(var(--m-lead-ch, 35) * 1ch); margin-inline: auto; white-space: pre; }
+.r-mf-lead, .r-mf-sig {
+  --m-sw: max(var(--m-swing), var(--m-swing-lead, 0px));
+  --m-lead-w: calc(var(--m-lead-ch, 35) * 1ch);
+  text-align: left;
+  width: var(--m-lead-w);
+  margin-left: max(0px, min((100% - var(--m-lead-w)) / 2, 100% - var(--m-lead-w) - var(--m-sw)));
+  margin-right: auto;
+  white-space: pre;
+}
+@supports (width: round(down, 100%, 1ch)) {
+  .r-mf-lead, .r-mf-sig { --m-lead-w: min(calc(var(--m-lead-ch, 35) * 1ch), round(down, 100% - var(--m-sw), 1ch)); }
+}
+/* The head gives up its trailing dots (clipped on a glyph boundary); the tail is one fixed column. */
+.r-mf-lead { display: flex; }
+.r-mf-lh { flex: 1 1 0; min-width: 0; overflow: hidden; }
+.r-mf-lt { flex: none; width: calc(var(--m-tail-ch, 15) * 1ch); }
 
 /* §4.12 rules: drawn square dots, side 0.16em of --r-fs-rule-dots, pitch 0.36em, --r-ink-3. */
 .r-mf-rule {
@@ -489,7 +698,7 @@ const CSS = String.raw`
 .r-mf-rule-2 i { top: calc(50% - var(--dot) - 0.11 * var(--r-fs-rule-dots)); }
 .r-mf-rule-2 i + i { display: block; top: calc(50% + 0.11 * var(--r-fs-rule-dots)); }
 
-.r-mf-sig { position: relative; text-align: left; width: calc(var(--m-lead-ch, 35) * 1ch); margin-inline: auto; white-space: pre; }
+.r-mf-sig { position: relative; }
 /* The signing line: the underscores stay in the text, transparent, and the line is drawn as a
    1u ink hairline. The blank is a zero-height inline-block, so its top edge IS the baseline;
    the rule hangs 0.12em under it, where an underscore would print. */
@@ -549,6 +758,10 @@ const CSS = String.raw`
   }
   /* The receipt role at its mobile size and 12 px floor (was a raw 11 px); long rows wrap. */
   .r-mf-print { padding-inline: calc(16 * var(--m-u)); }
+  /* No hole edge to swing past on the mobile artboard: text rows take the whole print width and
+     the leader block stays centred. */
+  .r-mf-print { --m-swing: 0px; }
+  .r-mf-lead, .r-mf-sig { margin-inline: auto; }
   /* No hole on the mobile artboard: the paper is clipped at the slot line only. */
   .r-mf-clip { clip-path: inset(0 -100vw -100vh -100vw); }
   .r-mf-slot { --m-over: calc(16 * var(--m-u)); }

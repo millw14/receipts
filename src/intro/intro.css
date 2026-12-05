@@ -239,6 +239,11 @@ html[data-r-win="covered"] .r-hud { opacity: 0; }
    477.038.893. The window opens downward by the comma's descent and stays shut above, where the
    rolling digit comes from. */
 .r-hud .r-num-roll { overflow: visible; clip-path: inset(-0.12em -0.3em -0.45em -0.3em); }
+/* DotoNum's read-aloud string (`.sr-only`, 1 px, nowrap) sat where the dashes end, so on a 360 px
+   phone "SOL-PERP mark unavailable" laid its glyph boxes out to x 381, past the screen. In the tape
+   it hangs from the tape's own top-left at the tape's width and wraps: still clipped to nothing,
+   every glyph box on screen (ERRATA 2026-12-04 19:45). */
+.r-hud .r-num .sr-only { left: 0; top: 0; width: 100%; margin: 0; white-space: normal; }
 /* An interpolation tick (HudTape `data-tick`) swaps the digit in place; only a poll rolls. */
 .r-hud .r-hud-v[data-tick="1"] .r-num .r-num-roll > .r-num-g { transform: none; transition: none; }
 /* Figures that are not fresh are not printed in the fresh ink: one missed poll (cache) fades a
@@ -725,7 +730,11 @@ button.r-link[aria-expanded="true"] .r-navcard-chev { transform: rotate(180deg);
     height: 48px;
     filter: drop-shadow(0 3px 0 rgb(34 29 43 / 0.08));
   }
-  .r-navcard-in { grid-template-columns: 1fr auto auto; gap: 2px; padding: 0 2px 0 16px; }
+  /* 8 px right (ERRATA 2026-12-04 19:45 NAV): the Menu's 44 px target keeps 8 px to the edge at
+     every width below 1240, not only below the small-CTA breakpoint (with a 2 px pad and an empty
+     third track — the links are hidden here — it sat 4 px from the edge from 380 px up). Two
+     tracks: the brand, and the CTA span that carries the Menu. */
+  .r-navcard-in { grid-template-columns: 1fr auto; gap: 2px; padding: 0 8px 0 16px; }
   .r-navcard-links { display: none; }
   /* 44 px tall hit area; the mark and the wordmark are unchanged. */
   .r-navcard-brand { width: auto; min-height: 44px; }
@@ -747,6 +756,9 @@ button.r-link[aria-expanded="true"] .r-navcard-chev { transform: rotate(180deg);
     cursor: pointer;
   }
   .r-navcard-menu:focus-visible { outline: 2px solid var(--r-ink); outline-offset: -4px; }
+  /* The brand and the CTA are 44 px targets in a 48 px strip, 2 px from its top: a ring set 2 px
+     OUTSIDE them lost its top edge to the viewport (y −2). Inset, as the Menu's is. */
+  .r-navcard-brand:focus-visible, .r-navcard-cta .btn:focus-visible { outline-offset: -2px; }
 
   /* The fed-down menu panel: the five chapter rows, then PROOFS · LEADERBOARD · FAQ, eight 48 px
      rows on one grid, numerals and link labels on one left edge. */
@@ -817,14 +829,13 @@ button.r-link[aria-expanded="true"] .r-navcard-chev { transform: rotate(180deg);
   }
 }
 
-/* ERRATA 2026-12-04 14:55 (NAV at 360): below 380 px the row — 16 + brand 128.8 + CTA 185.6 +
-   Menu 44 + gaps — measured 16.4 px wider than a 360 px screen, so the Menu target ran off the
-   edge. The CTA gives the width back (label padding 18.3 -> 8, tracking .08 -> .03em, the arrow
-   cell 44 -> 40 wide; the pill keeps its 44 px height); the Menu's 44 x 44 target never shrinks
-   and sits >= 8 px inside the edge. The empty third track (the hidden links) and its gap go. At
-   10 px / .04em the wordmark and the pill were 3.5 px apart at 360; this leaves them >= 8. */
-@media (max-width: 379.98px) {
-  .r-navcard-in { grid-template-columns: 1fr auto; padding-right: 8px; }
+/* ERRATA 2026-12-04 14:55 (NAV at 360), amended 19:45 (below 400, was 380): below 400 px the
+   row — 16 + brand 128.8 + CTA 185.6 + Menu 44 + 8 — leaves the wordmark and the pill less than
+   8 px apart (2.0 px at 380 with the old 2 px right pad; the Menu ran 16.4 px off a 360 screen).
+   The CTA gives the width back (label padding 18.3 -> 8, tracking .08 -> .03em, the arrow cell
+   44 -> 40 wide; the pill keeps its 44 px height); the Menu's 44 x 44 target never shrinks and
+   sits 8 px inside the edge. */
+@media (max-width: 399.98px) {
   .r-navcard-cta .btn { --r-btn-pad: 8px; }
   .r-navcard-cta .btn-label { letter-spacing: 0.03em; }
   .r-navcard-cta .btn-ico { width: 40px; flex-basis: 40px; }
@@ -993,10 +1004,12 @@ button.r-link[aria-expanded="true"] .r-navcard-chev { transform: rotate(180deg);
 /* §4.3 rotates the annotation −3.5°, half a degree past the caller voice's −3°. */
 .r-hero-over .r-hero-annot .r-hand { rotate: -3.5deg; transform-origin: 0 100%; }
 /* THE PEN TIP HAS NO REST STATE (ERRATA 2026-12-04 03:55). Its opacity is 0 here whatever
-   attribute `Hand`'s timers set (this selector outranks paper.css's `[data-writing]` rule), and
-   the only thing that ever raises it is ONE animation pair that starts when the write does: on
-   for the write, a 0.2 s fade, gone. No JS timer holds it up or takes it down, so it cannot be
-   left resting on the line. Scroll-driven hands (the marginalia) draw no tip at all. */
+   attribute `Hand`'s timers set, and the only thing that ever raises it is ONE animation pair
+   that starts when the write does: on for the write, a 0.2 s fade, gone. The hero's pair below
+   (5 classes and attributes) outranks paper.css's own
+   `.r-hand[data-pen="1"][data-revealed="1"] .r-hand-tip` pair (4), so it is the hero's that runs
+   (ERRATA 2026-12-04 19:45). No JS timer holds it up or takes it down, so it cannot be left
+   resting on the line. Scroll-driven hands (the marginalia) draw no tip at all. */
 .r-hero-over .r-hero-annot .r-hand .r-hand-tip { opacity: 0; transition: left var(--r-hand-dur, 0.6s) var(--r-ease-pen); }
 .r-hero-over .r-hero-annot .r-hand[data-revealed="1"] .r-hand-tip {
   animation:

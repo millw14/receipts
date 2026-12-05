@@ -21,7 +21,7 @@ import { createLadder } from '@/stage/timeline/ladder';
 import type { ChapterId, IntroData, LeaderRow, Mode } from '@/stage/types';
 import { BUS_PRIORITY, INTRO_SHOT } from '@/stage/types';
 import { COMPOSER, SPIKE, fill, plainText, type BeatCopy } from '@/intro/copy';
-import { MobileBand, MobileComposer, MobileTicket, readMobileBandInset, type BeatCardProps } from '@/intro/MobileBand';
+import { MobileAerialBand, MobileBand, MobileComposer, MobileTicket, readMobileBandInset, type BeatCardProps } from '@/intro/MobileBand';
 import { disposeDirector, getDirector } from '@/intro/director';
 import { AerialCaption } from '@/intro/AerialCaption';
 import { BeatCard } from '@/intro/BeatCard';
@@ -486,8 +486,10 @@ export function IntroExperience({ start, proofExplorer }: IntroExperienceProps) 
         <SpikeCard featuredId={featuredId} leanPath={LEDGER_LEAN_PATH} copy={SPIKE_COPY} />
         {/* ERRATA 2026-12-04 14:55: below 1240 px the beat cards and the proof card do not lay
             out (no 40-cell panel beside a phone's hole); their copy prints in the bands instead,
-            each open from its beat's approach through its hold. The crane and the aerial carry
-            no band (the hole opens to the foot; the caption docks in the sky). */}
+            each open from its beat's approach through its hold. The crane carries no band (it has
+            no copy on desktop either; the hole opens to the foot). The aerial's caption prints in
+            its own band over 6h (ERRATA 2026-12-04 19:45, Mobile bands), and the AerialCaption
+            card stays a desktop card. */}
         {mode === 'mobile' ? (
           <>
             <MobileBand
@@ -500,6 +502,7 @@ export function IntroExperience({ start, proofExplorer }: IntroExperienceProps) 
             {/* The band's ticket prints the order's amounts, leverage and fee, none of the example's
                 numbers, so it carries no EXAMPLE caption (ERRATA 04:30 tags what quotes the call). */}
             <MobileBand trigger={['5c', '5b']} beat={bandProps(B5, 'L', '5c', '5b', v, featuredId, undefined, <MobileTicket />)} />
+            <MobileAerialBand trigger="6h" />
             <MobileBand trigger={['7c', '7b']} openAt={spikeBandOpen} yieldAt={spikeBandYield} beat={SPIKE_BAND} />
           </>
         ) : null}
