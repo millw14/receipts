@@ -803,7 +803,10 @@ describe('the drawn pose — refinements carried across the boundary, waypoints 
   it('the drawn pose stays inside both caps on both artboards', () => {
     const d = auditComposite(createLadder('desktop'));
     const m = auditComposite(createLadder('mobile'));
-    expect(d.maxDoublingsPerV).toBeCloseTo(3.5998, 3);
+    // cam8 polish r2: the 2a crane (PATH_WAYPOINTS.desktop, 18:10 with 10:40) peaks at 3.7954
+    // doublings/V at V 5.110, over 1a's 3.5998 at V 1.850 (r1's arc: 3.38); under the 4.0 cap.
+    expect(d.maxDoublingsPerV).toBeCloseTo(3.7954, 3);
+    expect(d.atDoublings).toBeCloseTo(5.11, 2);
     // cam4 polish 2 (verifier: 2a looked at nothing over V 4.82–4.95): the 2a waypoint is a smaller,
     // later turn (66.80 deg/V at V 5.205), so the drawn pose peaks on the crane, the ladder's own
     // 81.4939 at V 13.155. It was 82.1411 at V 5.340 on the polish-1 knots.
@@ -1146,10 +1149,11 @@ describe('PATH_WAYPOINTS — ERRATA 2026-12-05 05:15 (1), the M1 -> M2 gate pass
     try { expect(turn()).toBeLessThan(25); } finally { PATH_WAYPOINTS.mobile!['2a'] = K; }
   });
 
-  it('cam8, ERRATA 2026-12-05 10:40 "Desktop gate rise": desktop 2a arcs west of the printer, so a leg is only ever in frame from over 25.5 m out, inside both caps', () => {
+  it('cam8, ERRATA 2026-12-05 10:40 "Desktop gate rise": desktop 2a cranes west of the printer, so a leg is only ever in frame from over 29 m out, inside both caps', () => {
     // The page grades the 10:40 row (no leg wider than 5 % of the hole on any 0.02 V frame at 1440 /
-    // 1920 / 1366: 4.7 / 4.6 / 4.6 %, tools/solve.mjs); here the geometry it rests on. A leg is in
-    // the 1440 frame when any of its 15 m stands inside the horizontal field; its distance then.
+    // 1920 / 1366: 4.6 / 4.5 / 4.5 %, tools/solve.mjs); here the geometry it rests on. A leg is in
+    // the 1440 frame when any of its 15 m stands inside the horizontal field; its distance then
+    // (30.0 m; the eye out to x −32.88).
     const l = createLadder('desktop');
     const ch = l.chapters.find((c) => c.id === '2a')!;
     const W = 1440, H = 900;
@@ -1179,8 +1183,8 @@ describe('PATH_WAYPOINTS — ERRATA 2026-12-05 05:15 (1), the M1 -> M2 gate pass
       return { nearest, xmin, deg, dbl };
     };
     const r = sweep();
-    expect(r.nearest).toBeGreaterThan(25.5);
-    expect(r.xmin).toBeLessThan(-29);
+    expect(r.nearest).toBeGreaterThan(29);
+    expect(r.xmin).toBeLessThan(-32.5);
     expect(r.deg).toBeLessThanOrEqual(CAP_DEG_PER_V);
     expect(r.dbl).toBeLessThanOrEqual(CAP_DOUBLINGS_PER_V);
     // Both ends are the keys' own (no pop at K1 or K2).
@@ -1193,6 +1197,42 @@ describe('PATH_WAYPOINTS — ERRATA 2026-12-05 05:15 (1), the M1 -> M2 gate pass
     const K = PATH_WAYPOINTS.desktop!['2a']!;
     delete PATH_WAYPOINTS.desktop!['2a'];
     try { const b = sweep(); expect(b.nearest).toBeLessThan(10); expect(b.xmin).toBeGreaterThan(-16); } finally { PATH_WAYPOINTS.desktop!['2a'] = K; }
+  });
+
+  it('cam8 polish r2, ERRATA 18:10 with 10:40: a gate leg stands inside the 1440 nav hole at V 5.05 and V 5.10 (r1\'s arc let it in only at V 5.27)', () => {
+    // 18:10: "the gate is in frame, standing, by V 5.05 – 5.10". The hinge stands (raise >= 1) from
+    // V 4.77; tools/solve.mjs grades the shipped raise in first-hit rays (4.5 / 4.0 % of the 1440
+    // frame). Here: the share of the nav hole's width (the page's: x 48, 1344 px wide at 1440, its
+    // top and height from `holeFracY`) that a standing leg's box spans at those V.
+    const l = createLadder('desktop');
+    const W = 1440, H = 900, xIn = 1344 / 1440;
+    const hy = holeFracY('nav', W, H)!;
+    const yTop = 1 - 2 * hy.top, yBot = 1 - 2 * (hy.top + hy.height);
+    const legIn = (V: number): number => {
+      const p = composedPoseAt(l, V);
+      const cam = new THREE.PerspectiveCamera(50, W / H, 0.1, 1000);
+      cam.filmGauge = FILM_GAUGE; cam.setFocalLength(p.f); cam.zoom = lensOnLadder(l, V, W, H).zoom;
+      cam.position.set(p.pos[0], p.pos[1], p.pos[2]); cam.quaternion.set(p.q[0], p.q[1], p.q[2], p.q[3]);
+      cam.updateProjectionMatrix(); cam.updateMatrixWorld(true);
+      let best = 0;
+      for (const sx of [-1, 1]) {
+        const xs: number[] = [];
+        for (let y = 0; y <= 15; y += 0.25) for (const dx of [-LEG_W / 2, LEG_W / 2]) for (const dz of [-LEG_W / 2, LEG_W / 2]) {
+          const q = new THREE.Vector3(sx * LEG_X + dx, y, GATE_Z + dz).project(cam);
+          if (q.z < 1 && q.y <= yTop && q.y >= yBot) xs.push(q.x);
+        }
+        if (xs.length === 0) continue;
+        const a = Math.max(Math.min(...xs), -xIn), b = Math.min(Math.max(...xs), xIn);
+        if (b > a) best = Math.max(best, (b - a) / (2 * xIn));
+      }
+      return best;
+    };
+    expect(legIn(5.05)).toBeGreaterThan(0.02);
+    expect(legIn(5.1)).toBeGreaterThan(0.02);
+    // POSITIVE CONTROL: r1's arc (66bc0ae) has no leg in the hole at either V.
+    const K = PATH_WAYPOINTS.desktop!['2a']!;
+    PATH_WAYPOINTS.desktop!['2a'] = { knots: [[0.3, -4.778, 1.162, 0.648, 0.175], [0.432, -7.629, -1.305, 3.155, 0.181], [0.637, -15.95, 1.622, -0.588, 0.265], [0.839, -7.115, 1.55, 3.964, 0.332]] };
+    try { expect(legIn(5.05)).toBe(0); expect(legIn(5.1)).toBe(0); } finally { PATH_WAYPOINTS.desktop!['2a'] = K; }
   });
 });
 
