@@ -15,6 +15,10 @@
  * Ridge haze RE-TUNED (ERRATA 18:18, ridge rings only): mix(col, sky.haze, 0.10 x (1 -
  *            exp(-(R - 60) / 1700))), R in METRES and by RING RADIUS — one constant per
  *            ridge, not per pixel. §1.8's ridge rows are graded AS DRAWN; see below
+ * K4 spur    ERRATA 2026-12-05 05:15: a third, nearer ring segment, R 400 over θ 55–92°, h 1–12
+ *            m, the same series as a line chart in `ridgeBack` hazed at its radius, its foot a
+ *            haze skirt that walks to `groundFar`. Seen only while K4 is the key; drawn IN the back
+ *            ring's draw (vertex colours), so the background pass stays at 9. See SPUR
  * Silos      3 thermal rolls, r 15 x 25, at 380-800 m from the origin from a FIXED TABLE (one in
  *            the K0 frame, yawed 25° so its side reads), sunk 3 m, two-tone (body `stub`, cap
  *            paper-violet), each cap wound with an 8-turn hazed spiral around a core tube; rim,
@@ -68,7 +72,8 @@
  *
  * THE BACKGROUND DRAW BUDGET (§9.3: background pass <= 9) is spent here, all of it:
  * sky 1 + ridgeFront 1 + ridgeBack 1 + silo bodies 1 + silo caps 1 + silo spirals 1 +
- * spindles 1 + spindle slips 1 + clouds 1 = 9. The silos' two tones are one InstancedMesh
+ * spindles 1 + spindle slips 1 + clouds 1 = 9 (the K4 spur rides in ridgeBack's one draw, by
+ * vertex colour; see SPUR). The silos' two tones are one InstancedMesh
  * with two material groups, which three draws as two calls. The sun disc is NOT a ninth: `mat`'s dome shader draws the
  * 2.2 deg disc and the 6 deg halo itself, so `sunDisc` here is an anchor Object3D on the sun
  * ray and nothing is drawn for it.
@@ -852,6 +857,194 @@ function ridgeRing(R: number, edge: RidgeEdge): THREE.BufferGeometry {
   return g;
 }
 
+// ---------------------------------------------------------------------------
+// The K4 spur (ERRATA 2026-12-05 05:15, "K4 upper third, closes 22:20 camera (4)").
+// ---------------------------------------------------------------------------
+
+/**
+ * THE K4 SPUR. ERRATA 2026-12-05 05:15: "kitA raises a ridge silhouette in K4's azimuth to hole
+ * fy <= .30 at 1440, 1920 and 1366, with a ~40 px haze skirt in groundFar so no hard horizontal
+ * step reads; the ridge breaks no other key".
+ *
+ * WHAT K4 SAW. K4 stands at (−180.6, 37.2, 22.5) and looks along +X (headings 72–88° across the
+ * textL hole), pitched −7.8°, so its horizon is ABOVE the hole (fy −.14 at 1440, −.17 at 16:9) and
+ * so is every crest of the two rings (18–70 m at 860–880 m from that eye). What filled the hole's
+ * upper fifth was the R 700 ring's BODY under its crest (rays 1.8–4.4° down meet it at y +10 …
+ * −31), flat `ridgeFront` as drawn, L* 79.7; and where the 600 m ground ends (x 300, 480–505 m
+ * from the eye, hole fy .18–.21) the plain's `groundFar` (L* 80.3) met that lavender in one row:
+ * the art pass's hard step at y ≈ 245 (1440).
+ *
+ * WHAT STANDS THERE NOW. A third, nearer ring segment in the same language as the two rings — a
+ * scissor-cut card, unlit, no outline, its top edge the ridge series drawn as a LINE chart through
+ * its closes — at R 400 about the origin, over θ 55–92° (`closeTheta`'s parametrisation: θ 90° is
+ * +X), so it stands just past the ground's far edge in K4's azimuth (545–582 m from the eye, the
+ * edge at 480–505 m) and nowhere else: projected through every T of both ladders at 1440, 1920,
+ * 1366, 390, 360, 768 and 1024 it is on screen only while K4 is the key — desktop V 9.20–10.98,
+ * the 4c cut's landing through the 4b hold into 5c's slot, and never on the mobile ladder
+ * (horizon.spur.test.ts and $SCR/out/kitA7/lab/spurwalk.mjs). Its closes keep the rings' spacing class (1.76° here, 2.19°
+ * there; 12–13 closes across K4's hole, 12.1 across K0's) and read LEFT → RIGHT in K4's frame,
+ * where screen-left is the larger θ.
+ *
+ * ITS HEIGHT is bound from both sides. The crest has to clear the hole's TOP, where the 16:9 lens
+ * puts K4's hole edge 2.07° under the eye (1.78° at 16:10): at h 12 m the highest close stands at
+ * hole fy .056 at 1920 and 1366 (.076 at 1440), 52 / 37 / 60 CSS px under the serrated edge,
+ * where 15 m left a peak 13 px from it at 1366 (fy .020). And the line chart has to keep §1.5's
+ * slope floor in THIS frame (RIDGE_STEP: no run on one pixel row past 8 CSS px at dpr 1): an 11 m
+ * band on 12.3 m chords
+ * gives worst runs of 7.7 px and apexes of 7.4 px at all four artboards, where 12 m on 13.6 m
+ * chords gave 8.2. The low closes therefore stand 1 m up and their valleys dip into the haze.
+ *
+ * ITS COLOUR is §1.5's back-ridge token, `ridgeBack` #AFA7C6, hazed by the rings' own law at its
+ * radius (`ridgeHaze(400)`, 0.018 toward `sky.haze`): darker than the `ridgeFront` body it stands
+ * in front of, which is how a nearer ridge reads (aerial perspective), and the same violet-grey
+ * the back ring draws at K0, so no new colour enters the world.
+ *
+ * THE HAZE SKIRT (the ruling's "in groundFar"). From `SPUR_HAZE.y0` down the card IS `groundFar`,
+ * the plain's own colour where it ends, so the ray that clears the ground's far edge lands on the
+ * same colour it left: no step. From `y0` up to `y1` it walks to the ridge colour on a smoothstep
+ * (`SPUR_HAZE.rows` rows, piecewise-linear between them), 6.5 m that K4 draws ~40 CSS px tall at
+ * 1440 (~50 at 1920, ~36 at 1366). The valleys of the crest dip into the top of that ramp, which
+ * is what haze does to the low ground of a ridge.
+ *
+ * IT COSTS NO DRAW. §9.3's background pass is at its cap of 9, so the spur rides in the BACK
+ * ring's mesh: one geometry, one material with `vertexColors` on, the ring's own vertices at
+ * colour (1, 1, 1) — `lit × 1` is the ring's colour exactly — and the spur's at its colour ÷ the
+ * ring's `uLit`, channel by channel, in linear RGB (`spurGeometry`, `mergeRingAndSpur`).
+ */
+export const SPUR = {
+  /** Ring radius about the origin, metres: past the ground's far edge (x 300) across K4's azimuth. */
+  R: 400,
+  /** The arc, degrees in `closeTheta`'s parametrisation. K4's hole spans θ 60.9–83.9° at R 400. */
+  th0: 55,
+  th1: 92,
+  /** Closes on the arc (1.76° apart). */
+  n: 22,
+  /** The crest band, metres above the plain. */
+  lo: 1,
+  hi: 12,
+  /**
+   * The series offset: the spur's close at θ `th1` (K4's far left, out of the hole) reads series
+   * close `shift`, and the closes read on to the right. 50 puts closes 55–67 in the K4 hole: a high,
+   * a double bottom, and a rally to the stretch's highest close at the right edge — the shape of
+   * the chart that rallies to its target below it — and not a stretch either ring shows at K0
+   * (front 82–95, back 11–24).
+   */
+  shift: 50,
+} as const;
+/**
+ * The haze skirt, in world y on the spur. `groundFar` at and below `y0`, the ridge colour at and
+ * above `y1`; between them a smoothstep sampled on `rows` rows. `y0` sits above every point where
+ * K4's ground-edge ray meets the card (y −7.5 … −3.8 across the hole at the four artboards), so
+ * the colour there is `groundFar` exactly.
+ */
+export const SPUR_HAZE = { y0: -3.5, y1: 3, rows: 5 } as const;
+
+/** The spur's own colour, linear: `ridgeBack`'s token hazed by the rings' law at `SPUR.R`. */
+export function spurColor(): THREE.Color {
+  return new THREE.Color(RIDGE.back.lit).lerp(new THREE.Color(RIDGE_HAZE_TARGET), ridgeHaze(SPUR.R));
+}
+
+/** The spur's colour at world height `y`, linear: `groundFar` below the skirt, the ridge above it. */
+export function spurColorAt(y: number): THREE.Color {
+  const t = clamp01((y - SPUR_HAZE.y0) / (SPUR_HAZE.y1 - SPUR_HAZE.y0));
+  const s = t * t * (3 - 2 * t);
+  return new THREE.Color(SKY.groundFar).lerp(spurColor(), s);
+}
+
+/** The spur's closes: θ ascending (radians) and the crest height at each, metres. */
+export function spurEdge(unit: readonly number[]): { theta: number[]; y: number[] } {
+  const theta: number[] = [];
+  const y: number[] = [];
+  const n = SPUR.n;
+  for (let j = 0; j < n; j += 1) {
+    theta.push((((SPUR.th0 + (j * (SPUR.th1 - SPUR.th0)) / (n - 1)) * Math.PI) / 180));
+    // θ ascends to the LEFT of K4's frame, so close j reads series close shift + (n − 1 − j).
+    const u = unit[(SPUR.shift + (n - 1 - j)) % unit.length];
+    y.push(SPUR.lo + (SPUR.hi - SPUR.lo) * u);
+  }
+  return { theta, y };
+}
+
+/** The world heights of one spur column's vertex rows, foot to crest, each clamped under the crest. */
+export function spurRows(crest: number): number[] {
+  const ys = [-RIDGE_SKIRT];
+  for (let k = 0; k < SPUR_HAZE.rows; k += 1) {
+    ys.push(SPUR_HAZE.y0 + ((SPUR_HAZE.y1 - SPUR_HAZE.y0) * k) / (SPUR_HAZE.rows - 1));
+  }
+  ys.push(crest);
+  return ys.map((y) => Math.min(y, crest));
+}
+
+/**
+ * The spur as one indexed geometry — rows per column from `spurRows`, two triangles per row pair
+ * between neighbouring closes, wound like `ridgeRing` (face normal toward the axis) — with a
+ * `color` attribute: each vertex's `spurColorAt(y)` divided by `base`, the material's `uLit`, so
+ * that `uLit × color` is the spur's own colour (`spurVertexColors`).
+ */
+export function spurGeometry(unit: readonly number[], base: THREE.Color): THREE.BufferGeometry {
+  const { theta, y: crest } = spurEdge(unit);
+  const rows = spurRows(0).length;
+  const m = theta.length;
+  const pos = new Float32Array(m * rows * 3);
+  const nor = new Float32Array(m * rows * 3);
+  const col = new Float32Array(m * rows * 3);
+  for (let j = 0; j < m; j += 1) {
+    const s = Math.sin(theta[j]);
+    const c = Math.cos(theta[j]);
+    const ys = spurRows(crest[j]);
+    for (let k = 0; k < rows; k += 1) {
+      const v = (j * rows + k) * 3;
+      pos.set([SPUR.R * s, ys[k], SPUR.R * c], v);
+      nor.set([-s, 0, -c], v);
+      const tint = spurColorAt(ys[k]);
+      col.set([tint.r / base.r, tint.g / base.g, tint.b / base.b], v);
+    }
+  }
+  const idx: number[] = [];
+  for (let j = 0; j < m - 1; j += 1) {
+    for (let k = 0; k < rows - 1; k += 1) {
+      const a = j * rows + k; const b = a + 1;              // this column: lower, upper
+      const c = a + rows; const d = c + 1;                  // next column: lower, upper
+      idx.push(a, b, d, a, d, c);
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+  g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  g.setIndex(idx);
+  return g;
+}
+
+/**
+ * The BACK ring and the spur as ONE geometry for ONE draw (§9.3's background cap): the ring's
+ * vertices take colour (1, 1, 1), so `uLit × color` draws them exactly as before.
+ */
+export function mergeRingAndSpur(ring: THREE.BufferGeometry, spur: THREE.BufferGeometry): THREE.BufferGeometry {
+  const rp = ring.getAttribute('position') as THREE.BufferAttribute;
+  const rn = ring.getAttribute('normal') as THREE.BufferAttribute;
+  const sp = spur.getAttribute('position') as THREE.BufferAttribute;
+  const sn = spur.getAttribute('normal') as THREE.BufferAttribute;
+  const sc = spur.getAttribute('color') as THREE.BufferAttribute;
+  const nr = rp.count;
+  const n = nr + sp.count;
+  const pos = new Float32Array(n * 3);
+  const nor = new Float32Array(n * 3);
+  const col = new Float32Array(n * 3).fill(1);
+  pos.set(rp.array as Float32Array, 0);
+  pos.set(sp.array as Float32Array, nr * 3);
+  nor.set(rn.array as Float32Array, 0);
+  nor.set(sn.array as Float32Array, nr * 3);
+  col.set(sc.array as Float32Array, nr * 3);
+  const idx = [...(ring.getIndex()?.array ?? []), ...Array.from(spur.getIndex()?.array ?? [], (i) => i + nr)];
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+  g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  g.setIndex(idx);
+  return g;
+}
+
 /**
  * ONE torn-receipt cloud's outline, in METRES, centred on its own origin: a slit-edged strip
  * `w` long and at most `CLOUD.h` tall whose two ENDS are torn (ERRATA 2026-12-03 18:20).
@@ -1289,6 +1482,8 @@ export interface KitCHorizonProp extends HorizonProp {
   profile(): { source: 'live' | 'seed'; unit: readonly number[]; frontH: number[]; backH: number[] };
   /** Each ridge's drawn top edge: the line through the closes and the deckled vertices. */
   edges(): Record<RidgeId, RidgeEdge>;
+  /** The K4 spur's closes (ERRATA 2026-12-05 05:15): θ ascending, radians, and crest heights. */
+  spur(): { R: number; theta: number[]; y: number[] };
   /** The three clouds' live world centres and their wrap seams, for the "no pop" accept. */
   clouds(): Array<{ i: number; x0: number; x: number; y: number; z: number; w: number; wrapT: number }>;
   /** §1.8's `ridgeFront / ridgeBack` delta row, on the TOKENS and on the HAZED colours. */
@@ -1341,7 +1536,15 @@ export const createHorizon = ((m: Mats, ridge: number[] | null, seed: number): K
 
   const ridgeMeshes: THREE.Mesh[] = [];
   for (const id of ['back', 'front'] as RidgeId[]) {
-    const geo = ridgeRing(RIDGE[id].R, edges[id]);
+    const ring = ridgeRing(RIDGE[id].R, edges[id]);
+    // ERRATA 2026-12-05 05:15: the K4 spur rides in the back ring's draw (see SPUR).
+    let geo = ring;
+    if (id === 'back') {
+      const spur = spurGeometry(unit, hazedRidgeColor('back'));
+      geo = mergeRingAndSpur(ring, spur);
+      spur.dispose();
+      ring.dispose();
+    }
     const mat = m.make({
       lit: hazedRidgeColor(id),
       unlit: true,
@@ -1350,6 +1553,10 @@ export const createHorizon = ((m: Mats, ridge: number[] | null, seed: number): K
       stipple: false,
       receiveShadow: false,
     });
+    // The back ring's paper is its own key in `m.make`'s cache (no other prop asks for this
+    // hazed `ridgeBack`), so `vertexColors` reaches this mesh only; its ring vertices carry
+    // colour (1, 1, 1) and draw exactly as before.
+    if (id === 'back') mat.vertexColors = true;
     const mesh = new THREE.Mesh(geo, mat);
     mesh.name = `horizon.ridge${id === 'front' ? 'Front' : 'Back'}`;
     mesh.castShadow = false;
@@ -1570,6 +1777,10 @@ export const createHorizon = ((m: Mats, ridge: number[] | null, seed: number): K
 
     edges() {
       return edges;
+    },
+
+    spur() {
+      return { R: SPUR.R, ...spurEdge(unit) };
     },
 
     clouds() {
