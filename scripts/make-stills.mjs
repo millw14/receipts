@@ -8,6 +8,11 @@
  *   PGLITE_DATA_DIR=$PWD/.pglite NEXT_PUBLIC_DEV_PAGES=1 ./node_modules/.bin/next dev -p 3329 &
  *   SK=/path/to/shotkit/shot.mjs node scripts/make-stills.mjs --base http://localhost:3329
  *
+ * Both lines run from ONE checkout, $PWD: the server serves that tree, and the script reads its
+ * ladder and its payoff guard from that tree's own `ladder.ts` and `chapters.ts` (it cannot read
+ * the served tree's). A script from one checkout against a server from another judges the wrong
+ * file, so a local --base is checked before the first capture (THE SERVED TREE, under GUARDS).
+ *
  * It captures all 32, one browser at a time, checks each against the page's own probe, encodes
  * WebP at q78 and exits 1 on any failure. ~25 s a still (about 14 min for all 32). Options:
  *   --base URL        the running server (default http://localhost:$PORT or :3000)
@@ -76,9 +81,17 @@
  * key's payoff T precedes a reveal it must show (PAYOFF `after`, read from chapters.ts: K3 after
  * ENTRY_T1, K4 after RESULT_T1). r10 shipped K4 from a tree whose RESULT_T0 was still 32.7, so the
  * still's tape had no TARGET HIT while the DOM RESULT row beside it read TARGET HIT +8.00%.
+ *   THE SERVED TREE. That guard reads chapters.ts, and V(T) reads ladder.ts, from this checkout
+ * (ROOT, the script's own tree), never from the tree the server at --base serves. If the two
+ * differ the guard judges the wrong chapters.ts: a patched checkout against an unpatched server
+ * passes a K4 whose tape has no TARGET HIT, and the reverse refuses a correct one. So for a local
+ * --base (localhost, 127.0.0.1, ::1, *.localhost) the run exits 1 before the first capture unless
+ * the working directory of every process listening on --base's port (lsof) is ROOT. A remote
+ * --base, a host without lsof or a port with no listener lsof can see is not checked: the script
+ * says so on stderr and goes on (a dead server fails at the first capture anyway).
  */
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -152,6 +165,36 @@ for (const k of keys) if (!ALL_KEYS.includes(k)) fail(`unknown key '${k}'`);
 for (const d of densities) if (!(d in DENSITY)) fail(`unknown density '${d}' (d or m)`);
 for (const k of Object.keys(atOverride)) if (!ALL_KEYS.includes(k) || !Number.isFinite(atOverride[k])) fail(`bad --at '${k}'`);
 if (!SK || !existsSync(SK)) fail('set SK (or --sk) to shotkit\'s shot.mjs');
+
+/** THE SERVED TREE (header, GUARDS): the server at a local --base must run from ROOT. */
+function checkServedTree() {
+  let u;
+  try { u = new URL(base); } catch { fail(`--base '${base}' is not a URL`); }
+  const here = realpathSync(ROOT);
+  const skip = (why) => console.error(`make-stills: served tree not checked (${why}); ladder.ts and chapters.ts are read from ${here}`);
+  const host = u.hostname.replace(/^\[|\]$/g, '');
+  if (!['localhost', '127.0.0.1', '::1'].includes(host) && !host.endsWith('.localhost')) return skip(`${u.hostname} is not local`);
+  const port = u.port || (u.protocol === 'https:' ? '443' : '80');
+  const ls = spawnSync('lsof', ['-nP', `-iTCP:${port}`, '-sTCP:LISTEN', '-t'], { encoding: 'utf8' });
+  if (ls.error) return skip(`lsof: ${ls.error.code ?? ls.error.message}`);
+  const pids = [...new Set((ls.stdout ?? '').split(/\s+/).filter(Boolean))];
+  if (!pids.length) return skip(`lsof sees no listener on port ${port}`);
+  const served = new Set();
+  for (const pid of pids) {
+    const cwd = spawnSync('lsof', ['-a', '-p', pid, '-d', 'cwd', '-Fn'], { encoding: 'utf8' });
+    const n = (cwd.stdout ?? '').split('\n').find((l) => l.startsWith('n'));
+    if (!n) continue;
+    try { served.add(realpathSync(n.slice(1))); } catch { served.add(n.slice(1)); }
+  }
+  if (!served.size) return skip(`no working directory for pid ${pids.join(', ')}`);
+  const other = [...served].filter((d) => d !== here);
+  if (other.length) {
+    fail(`--base ${base} is served from ${other.join(', ')}, but ladder.ts and chapters.ts are read from ${here}: `
+      + 'start the server and run this script from one checkout (header, ONE COMMAND)');
+  }
+  console.log(`make-stills: --base ${base} serves ${here} (pid ${pids.join(', ')})`);
+}
+checkServedTree();
 
 /**
  * The hold rows of `ladder.ts`'s DESKTOP and MOBILE tables, read from the source so this script
