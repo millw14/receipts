@@ -123,6 +123,25 @@ export function boardOf(feed: IntroFeed): BoardView {
   return feed.phase === 'loading' || feed.phase === 'error' ? 'skeleton' : 'empty';
 }
 
+/** What the board's live region says: nothing, the wait, or the end of a wait the reader met. */
+export type BoardSay = '' | 'wait' | 'done';
+
+/**
+ * The LEADERBOARD ply's `role=status` line (checker r2, accessibility). The region is mounted
+ * empty for the board's whole life and speaks only to a reader who has REACHED the ply: the page
+ * loads ~16 000 px above it, so a "loaded" said then is heard at the hero, about nothing on screen.
+ * A reader who arrives while the board waits hears the wait, then its end (rows or the empty line);
+ * a board that printed before the reader arrived says nothing, its rows are there to read. A drop
+ * back to the skeleton after the reader arrived (§5.8 rule 2) is a wait they meet, so it speaks.
+ *
+ * `metWait`: the board has shown its skeleton since the reader reached it (the ply keeps it).
+ */
+export function boardSay(view: BoardView, reached: boolean, metWait: boolean): BoardSay {
+  if (!reached) return '';
+  if (view === 'skeleton') return 'wait';
+  return metWait ? 'done' : '';
+}
+
 /**
  * Whether a 0-row answer is the server's word that the board is empty: its `fill` is false (no
  * example fill was due). `true` means examples were due and none came; `null` (the patched route's

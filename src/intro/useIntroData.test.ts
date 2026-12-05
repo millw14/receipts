@@ -16,6 +16,7 @@ import {
   POLL_MS,
   SLOW_ADOPT_MS,
   boardOf,
+  boardSay,
   confirmsEmpty,
   fetchTimeoutFor,
   getIntroFeed,
@@ -305,7 +306,9 @@ describe('the ply\'s server render', () => {
     expect(html).toContain('data-board="skeleton"');
     expect((html.match(/data-skel=""/g) ?? []).length).toBe(1);
     expect(html).toContain('aria-busy="true"');
-    expect(html).toContain('Loading the leaderboard…');
+    // the live region is mounted, empty: it says nothing until the reader reaches the ply (boardSay)
+    expect(html).toMatch(/<p class="sr-only" role="status"><\/p>/);
+    expect(html).not.toContain('Loading the leaderboard');
     expect(html).not.toContain(PLIES_COPY.leaderboard.empty);
   });
   it('the skeleton is §8.4\'s wait: a slot bar with its print head over still sheets', async () => {
@@ -328,7 +331,7 @@ describe('the ply\'s server render', () => {
     expect(html).toMatch(/class="r-ply-exr r-ply-skx"><div class="r-exr" data-blank="" aria-hidden="true">/);
     expect(html).not.toContain('data-example-rule');
   });
-  it('positive control: rows render as rows, the same live region saying the board has printed', async () => {
+  it('positive control: rows render as rows, under the same live region, still empty', async () => {
     const { Plies } = await import('./Plies');
     const { PLIES_COPY } = await import('./fx/introCopy');
     const html = renderToString(createElement(Plies, { leaderboard: ROWS, copy: PLIES_COPY }));
@@ -336,6 +339,41 @@ describe('the ply\'s server render', () => {
     expect(html).not.toContain('data-skel');
     expect(html).not.toContain('r-load-slot');
     expect(html).toContain('A1');
-    expect(html).toMatch(/<p class="sr-only" role="status">Leaderboard loaded\.<\/p>/);
+    expect(html).toMatch(/<p class="sr-only" role="status"><\/p>/);
+    expect(html).not.toContain('Leaderboard loaded');
+  });
+});
+
+describe('boardSay: the board\'s live region speaks only to a reader at the ply (checker r2)', () => {
+  it('says nothing before the reader reaches the ply, whatever the board does', () => {
+    for (const v of ['skeleton', 'rows', 'empty'] as const) {
+      expect(boardSay(v, false, false)).toBe('');
+      expect(boardSay(v, false, true)).toBe('');
+    }
+  });
+  it('a reader who arrives during the wait hears it, then its end (rows or the empty line)', () => {
+    expect(boardSay('skeleton', true, true)).toBe('wait');
+    expect(boardSay('rows', true, true)).toBe('done');
+    expect(boardSay('empty', true, true)).toBe('done');
+  });
+  it('a board that printed before the reader arrived says nothing', () => {
+    expect(boardSay('rows', true, false)).toBe('');
+    expect(boardSay('empty', true, false)).toBe('');
+  });
+  it('a drop back to the skeleton after arrival (§5.8 rule 2) is a wait the reader meets', () => {
+    // the ply sets metWait the render it sees skeleton with reached; the wait speaks either way
+    expect(boardSay('skeleton', true, false)).toBe('wait');
+  });
+  it('walks a page load: hero (loads unseen), arrival on rows, a two-miss drop, recovery', () => {
+    // the ply's own bookkeeping, replayed: metWait latches when reached and skeleton
+    const steps: Array<[view: 'skeleton' | 'rows' | 'empty', reached: boolean]> = [
+      ['skeleton', false], ['rows', false], ['rows', true], ['skeleton', true], ['rows', true],
+    ];
+    let met = false;
+    const said = steps.map(([v, r]) => {
+      if (r && v === 'skeleton') met = true;
+      return boardSay(v, r, met);
+    });
+    expect(said).toEqual(['', '', '', 'wait', 'done']);
   });
 });

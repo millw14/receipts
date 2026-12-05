@@ -35,7 +35,7 @@ import { prefersReducedMotion } from '@/stage/quality';
 import type { LeaderRow } from '@/stage/types';
 import { feedEase } from './eases';
 import { Faq, type FaqItem } from './Faq';
-import { useFillRead, useIntroBoard } from './useIntroData';
+import { boardSay, useFillRead, useIntroBoard } from './useIntroData';
 
 // ---------------------------------------------------------------------------
 // Props
@@ -66,10 +66,10 @@ export interface PliesCopy {
     demo?: string;
     /**
      * Read to screen readers while the board waits for /api/intro (its skeleton rows are hidden
-     * from them; ERRATA 2026-12-05 09:15). Absent: `BOARD_LOADING`.
+     * from them; ERRATA 2026-12-05 09:15), once they have reached the ply. Absent: `BOARD_LOADING`.
      */
     loading?: string;
-    /** The same live region's line once the board has printed. Absent: `BOARD_LOADED`. */
+    /** The same live region's line when a wait the reader met ends. Absent: `BOARD_LOADED`. */
     loaded?: string;
   };
   proofs: {
@@ -232,11 +232,28 @@ function Leaderboard({ rows, copy }: { rows: LeaderRow[] | null; copy: PliesCopy
   const view = has ? 'rows' : board === 'empty' ? 'empty' : 'skeleton';
   // A default read may print its rows under the example rule: the skeleton keeps the rule's place.
   const fillRead = useFillRead();
+  // The live region speaks to a reader who has reached the board, never at the hero (`boardSay`).
+  const box = useRef<HTMLDivElement | null>(null);
+  const [reached, setReached] = useState(false);
+  const [metWait, setMetWait] = useState(false);
+  if (reached && view === 'skeleton' && !metWait) setMetWait(true);
+  useEffect(() => {
+    const el = box.current;
+    if (!el || typeof IntersectionObserver === 'undefined') return undefined;
+    const io = new IntersectionObserver((es) => {
+      if (!es.some((e) => e.isIntersecting)) return;
+      io.disconnect();
+      setReached(true);
+    });
+    io.observe(el);
+    return () => io.disconnect();
+  }, []);
+  const say = boardSay(view, reached, metWait);
   const flags = (r: LeaderRow) => r as LeaderRow & { demo?: boolean; example?: boolean };
   const exAt = has ? rows.findIndex((r) => flags(r).example === true) : -1;
   const demoWord = copy.demo ?? EXAMPLE_RULE.demo;
   return (
-    <div className="r-ply-lb" data-board={view}>
+    <div className="r-ply-lb" data-board={view} ref={box}>
       {/* The rule row, the DEMO tag and the skeleton; the ply's own sheet is domC's.
           THE SKELETON is DESIGN §8.4's wait at the ply's scale: the 6 px slot bar with its scanning
           print head (`ui/LoadingSlot`'s own classes, ui.css; the loader's one permitted wall-clock
@@ -268,9 +285,10 @@ function Leaderboard({ rows, copy }: { rows: LeaderRow[] | null; copy: PliesCopy
 @media (max-width:1239.98px){.r-ply-sk>.r-ply-c5{min-height:20px}}
 `}</style>
       <p className="r-ply-aside r-ply-aside-lb">{copy.aside}</p>
-      {/* One live region for the board's whole life, so the end of the wait is announced too. */}
+      {/* One live region for the board's whole life, mounted empty: it speaks once the reader is
+          here, so the wait they meet, and its end, are announced (`boardSay`). */}
       <p className="sr-only" role="status">
-        {view === 'skeleton' ? `${copy.loading ?? BOARD_LOADING}…` : `${copy.loaded ?? BOARD_LOADED}.`}
+        {say === 'wait' ? `${copy.loading ?? BOARD_LOADING}…` : say === 'done' ? `${copy.loaded ?? BOARD_LOADED}.` : ''}
       </p>
       <div className="r-ply-table" role="table" aria-label={copy.stub} aria-busy={view === 'skeleton' || undefined}>
         {copy.columns && view !== 'empty' ? (
