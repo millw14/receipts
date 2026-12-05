@@ -45,6 +45,7 @@ import { HANDOFF_KEY, NAV, RETURN_KEY } from '@/design/tokens';
 import { Glyph } from '@/design/glyphs/Glyph';
 import { PaperButton } from '@/design/PaperButton';
 import { LoadingSlot } from '@/components/ui/LoadingSlot';
+import { slotTopCss } from '@/components/ui/handoffSlots';
 import { buildGrainTile } from '@/design/grain';
 import { HANDOFF, NAV_COPY } from '@/intro/copy';
 import { easeOf } from '@/intro/eases';
@@ -104,10 +105,9 @@ const SHEET_VARS = {
  * (NAV.ctaW), 12 px apart as `.r-nav-cta` sets them, so neither frame pops in at the swap. The body
  * is /app's tape column: the `.shell` gutters (24 / 16 px), the 1016 px column beside the 336 px
  * rail from 1280 px, and the slot bar at the y /app's tape head leaves it. That y follows how
- * /app's title and controls wrap, so it is measured on /app's loading frame at every width where
- * it changes (the feed API held, 1 px steps at each edge): 250.9 px at >= 1240; 234.9 at 817-1239
- * (the controls on one row); 274.9 at 768-816 (they wrap); and below 768, where the title wraps
- * too, 253.1 at 569-767, 293.1 at 544-568, 315.4 at 409-543 and 358.5 below 409.
+ * /app's title and controls wrap; /app exports it per breakpoint as one constant
+ * (`components/ui/handoffSlots`, ERRATA 2026-12-05 01:10), summed from /app's own layout numbers and
+ * pinned to them and to the measured slot tops by its unit test, so the sheet cannot drift from it.
  */
 /**
  * /app lays the §5.7 grain over its whole viewport (`#r-grain`, the seeded 384 px tile); the
@@ -149,7 +149,7 @@ const SHEET_CSS = `
 .r-ho-cta{width:var(--ho-cta-w)}
 .r-ho-cta .btn-label{--r-btn-pad:8px;--r-btn-fs:11px;padding-inline:8px;letter-spacing:.04em;flex:1;justify-content:center}
 .r-ho-menu{display:none}
-.r-ho-body{position:absolute;z-index:0;left:0;right:0;top:250.9px;max-width:1440px;margin-inline:auto;padding-inline:24px}
+.r-ho-body{position:absolute;z-index:0;left:0;right:0;max-width:1440px;margin-inline:auto;padding-inline:24px}
 .r-ho-grid{display:grid;grid-template-columns:minmax(0,1fr);column-gap:40px}
 @media (min-width:1280px){.r-ho-grid{grid-template-columns:minmax(0,1fr) 336px}}
 @media (max-width:1239.98px){
@@ -157,13 +157,9 @@ const SHEET_CSS = `
   .r-ho-nav-in{padding-inline:var(--ho-px-m)}
   .r-ho-ctas{display:none}
   .r-ho-menu{display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;width:40px;height:40px;border:1.5px solid var(--r-ink);background:var(--r-paper-hi);box-shadow:var(--r-sh-1);color:var(--r-ink)}
-  .r-ho-body{top:234.9px}
 }
-@media (max-width:816.98px){.r-ho-body{top:274.9px}}
-@media (max-width:767.98px){.r-ho-body{top:253.1px;padding-inline:16px}}
-@media (max-width:568.98px){.r-ho-body{top:293.1px}}
-@media (max-width:543.98px){.r-ho-body{top:315.4px}}
-@media (max-width:408.98px){.r-ho-body{top:358.5px}}
+@media (max-width:767.98px){.r-ho-body{padding-inline:16px}}
+${slotTopCss('.r-ho-body')}
 `;
 
 const SLIT_STYLE: CSSProperties = {

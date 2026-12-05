@@ -239,6 +239,9 @@ export const PLIES_COPY: PliesCopy = {
     emptyHref: '/new',
     cta: COPY.plies.leaderboard.cta,
     ctaHref: '/leaderboard',
+    // the example rule over seeded rows and the DEMO tag (ERRATA 2026-12-04 22:20; app8)
+    example: COPY.plies.leaderboard.example,
+    demo: COPY.plies.leaderboard.demo,
   },
   proofs: {
     stub: COPY.plies.tabs[1],

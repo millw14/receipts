@@ -14,6 +14,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { MOBILE_BAND_YIELD_S } from './MobileBand';
+import { HANDOFF_SLOT_TOPS, slotTopCss } from '@/components/ui/handoffSlots';
 
 const read = (...p: string[]): string => readFileSync(join(process.cwd(), 'src', ...p), 'utf8');
 
@@ -96,16 +97,25 @@ describe('the hand-off sheet — Connect frame and /app\'s slot line', () => {
     expect(tsx).toMatch(/<span className="r-ho-conn"><PaperButton label=\{APP_CTA\.connect\} icon="wallet" variant="secondary" scale="app" \/><\/span>\s*<PaperButton label=\{APP_CTA\.post\} href="\/new" scale="app" className="r-ho-cta" \/>/);
   });
   it('puts the slot where /app\'s tape does at each measured wrap', () => {
-    const tiers: Array<[string, string]> = [
-      ['max-width:816.98px', '274.9px'],
-      ['max-width:767.98px', '253.1px'],
-      ['max-width:568.98px', '293.1px'],
-      ['max-width:543.98px', '315.4px'],
-      ['max-width:408.98px', '358.5px'],
+    // The sheet no longer carries its own table: it prints app8's shared constant (ERRATA 2026-12-05
+    // 01:10, "hand-off slot tops"), so the slot and /app's tape read one source. The wraps measured
+    // for this test still hold, to the 0.1 px the old table was written at.
+    expect(tsx).toContain("import { slotTopCss } from '@/components/ui/handoffSlots';");
+    expect(tsx).toContain("${slotTopCss('.r-ho-body')}");
+    const tiers: Array<[number, number]> = [
+      [816, 274.9],
+      [767, 253.1],
+      [568, 293.1],
+      [543, 315.4],
+      [408, 358.5],
     ];
+    const css = slotTopCss('.r-ho-body');
     let at = 0;
-    for (const [q, top] of tiers) {
-      const i = tsx.indexOf(`@media (${q}){.r-ho-body{top:${top}`);
+    for (const [maxW, top] of tiers) {
+      const row = HANDOFF_SLOT_TOPS.find((s) => s.maxW === maxW);
+      expect(row, `a slot state ending at ${maxW} px`).toBeDefined();
+      expect(Math.abs((row?.top ?? 0) - top)).toBeLessThanOrEqual(0.1);
+      const i = css.indexOf(`@media (max-width:${maxW}.98px){.r-ho-body{top:${row?.top}px}}`);
       expect(i).toBeGreaterThan(at);
       at = i;
     }
