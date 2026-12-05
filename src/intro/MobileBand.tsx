@@ -67,7 +67,7 @@ import { COMPOSER_TIMING, composerSchedule } from './ComposerCard';
 import { AERIAL, B5, BEATS, COMPOSER, TICKET, firstSentence } from './copy';
 import { getDirector } from './director';
 import { chapterIndex } from './Marginalia';
-import { BAND_FREEZE_FROM } from './bandSchedule';
+import { BAND_FREEZE_FROM, bandFrame } from './bandSchedule';
 import { ExampleTag } from './ExampleTag';
 import { useReducedMotion } from './gate';
 
@@ -417,6 +417,9 @@ function markHandoff(e: MouseEvent<HTMLElement>): void {
 
 const glyphCount = (s: string) => [...s].length;
 
+/** How far the flow's serrated leading edge stands above its box (its hair's tips at 4.5 px). */
+export const FLOW_TEETH_PX = 4;
+
 // ---------------------------------------------------------------------------
 // the band
 // ---------------------------------------------------------------------------
@@ -455,17 +458,39 @@ function useBandToggle(
     let pend: boolean | null = null;
     let frozen = false;
     let snapped = false;
+    let wasLate = false;
+    // `openAt` is read through the ref each frame (a new closure per render must not re-run this).
+    const cfg = { chapters, get openAt() { return when.current; } };
     const settleInert = () => el.toggleAttribute('inert', !isOpen || covered);
+    // `covered` turns on once the flow's top passes the CTA's bottom, not the viewport's foot: the
+    // flow rises over the band's foot first, and "Read Ledger.lean" stayed in view but inert for the
+    // ~60 px of scroll between the two (introPc, 390 × 844 V 15.650–15.72). The root's foot is
+    // pulled up by the CTA's inset from the band's bottom edge (the band sits on the viewport's
+    // foot; the inset is translation-free, so a band feeding or pushed measures the same), and
+    // re-read when the band's box changes (a resize, the fonts).
+    // The flow's teeth (its serrated leading edge, IntroExperience's ROOT_CSS) stand FLOW_TEETH_PX
+    // above its box, so the paper reaches the CTA that much before the box does.
     const flow = document.querySelector('[data-r-flow]');
-    const io = flow && typeof IntersectionObserver !== 'undefined'
-      ? new IntersectionObserver((es) => {
+    const btn = el.querySelector('.mb-btn');
+    let io: IntersectionObserver | null = null;
+    let inset = -1;
+    const watchFlow = () => {
+      if (!flow || typeof IntersectionObserver === 'undefined') return;
+      const b = btn ? Math.max(0, Math.round(el.getBoundingClientRect().bottom - btn.getBoundingClientRect().bottom) - FLOW_TEETH_PX) : 0;
+      if (b === inset) return;
+      inset = b;
+      io?.disconnect();
+      io = new IntersectionObserver((es) => {
         const e = es[es.length - 1];
         if (!e || e.isIntersecting === covered) return;
         covered = e.isIntersecting;
         settleInert();
-      })
-      : null;
-    if (flow) io?.observe(flow);
+      }, { rootMargin: `0px 0px ${-b}px 0px` });
+      io.observe(flow);
+    };
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(watchFlow) : null;
+    ro?.observe(el);
+    watchFlow();
     const open = () => {
       isOpen = true;
       settleInert();
@@ -491,9 +516,13 @@ function useBandToggle(
       const fz = chapterIndex(s.chapter) >= frozenAt;
       if (fz !== frozen) { frozen = fz; el.toggleAttribute('data-frozen', fz); }
       // From 7b on nothing in a band moves (BAND_FREEZE_FROM): a band closing there (a jump from
-      // 5b, a flick past 7c) or still feeding down when the reader arrives is shut on this frame.
+      // 5b, a flick past 7c) or still feeding down when the reader arrives is shut on this frame,
+      // and so is one closing on the frame a jump carries the reader back out of 7b (`bandFrame`).
       const late = chapterIndex(s.chapter) >= snapAt;
-      if (late !== snapped) { snapped = late; el.toggleAttribute('data-snap', late); }
+      const inside = chapters.has(s.chapter);
+      const step = bandFrame(cfg, { open: isOpen, late: wasLate }, s.chapter, s.p, late);
+      wasLate = late;
+      if (step.snap !== snapped) { snapped = step.snap; el.toggleAttribute('data-snap', step.snap); }
       if (resultAt !== undefined) {
         const pd = s.V < resultAt;
         if (pd !== pend) {
@@ -504,13 +533,12 @@ function useBandToggle(
           el.toggleAttribute('data-pend', pd);
         }
       }
-      const inside = chapters.has(s.chapter);
-      const want = inside && (when.current ? when.current(s.chapter, s.p) : true);
+      const want = step.open;
       if (want === isOpen) return;
       if (want) open(); else close(inside && !!yields.current?.(s.chapter, s.p));
     });
     const unfit = fit ? watchFit(el) : () => {};
-    return () => { off(); unfit(); io?.disconnect(); close(); };
+    return () => { off(); unfit(); ro?.disconnect(); io?.disconnect(); close(); };
   }, [root, key, fit, resultAt, freezeFrom]);
 }
 

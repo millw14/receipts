@@ -32,6 +32,30 @@ export const bandWindow = (approach: ChapterId | null, next: ChapterId | null) =
 export const BAND_FREEZE_FROM: ChapterId = '7b';
 
 /**
+ * One Director frame of a band (MobileBand's useBandToggle), pure so a test can drive it: whether
+ * the band wants to be open, and whether it is shut on the frame (`data-snap`: no feed-down, no
+ * un-burn). `late`: this frame's chapter is at or past BAND_FREEZE_FROM; `prev`: the last frame's.
+ *
+ * A close is shut on the frame when this frame is late (nothing in a band moves from 7b on), AND
+ * when the band closes on the frame that carries the reader OUT of the late chapters. The spike's
+ * band holds open over the end of 7b and under the plies (ERRATA 2026-12-05 09:15); a nav row or a
+ * Shift+Tab from there lands in ① or ⑤ in one frame, and keyed to that frame's chapter alone the
+ * close played its 1 s feed-down over the chapter it landed on, "Proven, not promised." over band 1
+ * for 200–1000 ms at 390 × 844 (introPc). A band closes in the late chapters only with a snap, so
+ * one more frame of it costs nothing anywhere else.
+ */
+export function bandFrame(
+  cfg: { readonly chapters: ReadonlySet<string>; readonly openAt?: (ch: ChapterId, p: number) => boolean },
+  prev: { readonly open: boolean; readonly late: boolean },
+  ch: ChapterId,
+  p: number,
+  late: boolean,
+): { open: boolean; snap: boolean } {
+  const open = cfg.chapters.has(ch) && (cfg.openAt ? cfg.openAt(ch, p) : true);
+  return { open, snap: late || (prev.late && prev.open && !open) };
+}
+
+/**
  * The spike's band, in two showings.
  *
  * 1. The pre-show: up from 7c p 0.6 (its approach, the rule above) and down again before 7b

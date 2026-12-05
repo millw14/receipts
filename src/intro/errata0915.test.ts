@@ -71,8 +71,11 @@ describe('ERRATA 09:15 — the spike band returns once after the manifesto (opti
     const src = read('intro', 'MobileBand.tsx');
     expect(src).toContain("const settleInert = () => el.toggleAttribute('inert', !isOpen || covered);");
     expect(src).toContain("const flow = document.querySelector('[data-r-flow]');");
-    expect(src).toContain('if (flow) io?.observe(flow);');
-    expect(src).toContain('return () => { off(); unfit(); io?.disconnect(); close(); };');
+    // inert once the flow's top passes the CTA's foot (the root's foot pulled up by the CTA's
+    // inset), not as soon as the flow enters the viewport (introPc: 60 px of a visible, dead CTA)
+    expect(src).toContain('}, { rootMargin: `0px 0px ${-b}px 0px` });');
+    expect(src).toContain('io.observe(flow);');
+    expect(src).toContain('return () => { off(); unfit(); ro?.disconnect(); io?.disconnect(); close(); };');
   });
   it('mounts the spike band frozen from 7b, so the return is printed, not typed', () => {
     const src = read('intro', 'IntroExperience.tsx');
@@ -113,7 +116,7 @@ describe('ERRATA 09:15 — B3 Auditor note, example and live', () => {
     expect(wordsOf(LIVE).map((w) => w.s)).toEqual(['says', 'who?', '\u2014\u00a0oh.', 'Phoenix.']);
     expect(wordsOf('a \u2014').map((w) => w.s)).toEqual(['a', '\u2014']);
     const src = read('intro', 'Marginalia.tsx');
-    expect(src).toContain('const keepTwo = shapes.length >= 2 && !dashLed(shapes[shapes.length - 2].s);');
+    expect(src).toContain('const k = keepFrom(shapes);');
     // the space after the arrow's first word is outside its no-wrap span (a break may follow it)
     expect(src).toContain("<span className=\"r-mg-keep\">{aim}{word(shapes[0], 0, false)}</span>{' '}");
     expect(wordsOf('anyone can *say* that.').map((w) => [w.s, w.em])).toEqual([

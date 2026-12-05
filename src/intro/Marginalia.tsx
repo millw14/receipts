@@ -755,6 +755,29 @@ export function wordsOf(text: string): Array<{ s: string; em: boolean }> {
 /** A word the dash opens ("— oh."): the last-two keep does not bind it to its neighbour. */
 const dashLed = (s: string): boolean => /^[\u2013\u2014]\u00a0/.test(s);
 
+/** The longest phrase a dash-led clause's comma hands to the last line ("on a live call."). */
+const KEEP_PHRASE_MAX = 4;
+
+/**
+ * Where the note's no-wrap tail starts: the words from this index on never part.
+ *
+ * - The last two words, so no word is left alone on the last line ("not you.").
+ * - A dash-led pair ("— oh. Phoenix.") may part: the answer takes its own line rather than run 3 px
+ *   past the 162 px column at 1440; the beat between "oh." and "Phoenix." is the joke's timing.
+ * - A dash-led word that ends its clause with a comma ("— Phoenix,") hands the rest of the answer
+ *   to the last line whole when it is a short phrase: B3's example note broke "— Phoenix, on / a
+ *   live call.", splitting "on a live call" (introPc, 1440 / 1920 / 1366); it now breaks at the
+ *   comma, "— Phoenix, / on a live call." (ERRATA 2026-12-05 09:15's wording, unchanged).
+ */
+export function keepFrom(words: ReadonlyArray<{ s: string }>): number {
+  const n = words.length;
+  for (let i = n - 2; i >= Math.max(0, n - 1 - KEEP_PHRASE_MAX); i -= 1) {
+    if (dashLed(words[i].s) && /,$/.test(words[i].s)) return i + 1;
+  }
+  const keepTwo = n >= 2 && !dashLed(words[n - 2].s);
+  return Math.max(0, n - (keepTwo ? 2 : 1));
+}
+
 /** A word's seeded hand: a drifting baseline (≤ .05em), a word tilt and per-glyph jitter. */
 function shapeWords(words: Array<{ s: string; em: boolean }>, seed: string) {
   const r = wobble(seed);
@@ -951,12 +974,10 @@ export function Marginalia({ text, anchor, side, writeP, voice }: MarginaliaOwnP
                 <path ref={glyphPathRef} d={GLYPH_PATHS['arrow-straight']} pathLength={1} strokeDasharray="1 1" strokeDashoffset={1} />
               </svg>
             );
-            // The last two words never part (no one-word orphan, e.g. "not you."), and the
-            // margin arrow rides with the word it follows (textL) or precedes (textR). A dash-led
-            // pair ("— oh. Phoenix.", 165 px in the 162 px column at 1440) may part: the answer
-            // then takes a line of its own rather than run past the column.
-            const keepTwo = shapes.length >= 2 && !dashLed(shapes[shapes.length - 2].s);
-            const k = Math.max(0, shapes.length - (keepTwo ? 2 : 1));
+            // The tail never parts (`keepFrom`: the last two words, or the phrase after a dash-led
+            // clause's comma), and the margin arrow rides with the word it follows (textL) or
+            // precedes (textR).
+            const k = keepFrom(shapes);
             const head = shapes.slice(0, k).map((w, i) => word(w, i));
             const tail = shapes.slice(k).map((w, i) => word(w, k + i));
             if (side === 'R') {

@@ -77,6 +77,9 @@ const featuredServer = () => INITIAL_FEED.data.featuredId ?? null;
 const top5KeyOf = () => JSON.stringify(getIntroFeed().data.top5 ?? []);
 const top5Server = () => JSON.stringify(INITIAL_FEED.data.top5 ?? []);
 
+/** The bands' tooth (MobileBand's Serration path) as a mask tile: 8 × 5, the tip at y 0.5. */
+const FLOW_TEETH = `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='8' height='5'%3E%3Cpath d='M0 4.5L4 .5L8 4.5V5H0Z'/%3E%3C/svg%3E")`;
+
 const ROOT_CSS = `
 html.lenis, html.lenis body { height: auto; }
 html.lenis.lenis-smooth { scroll-behavior: auto !important; }
@@ -92,6 +95,26 @@ html.lenis.lenis-stopped { overflow: clip; }
 /* The flow is the page under the receipt (ERRATA 19:19): an opaque --r-paper-lo sheet from the
    first ply's top edge to the end, so the frozen stage never shows between plies as they feed. */
 .r-intro-flow { position: relative; z-index: 16; background: var(--r-paper-lo); }
+/* On a phone the flow's leading edge rises over the spike's band, which holds under it (ERRATA
+   2026-12-05 09:15); flat, it read as an empty grey box eating the band's CTA. It carries the bands'
+   own edge (§9.1: serrated, 8 px period, 4 px depth, a 1 px --r-hair riding the teeth), so it reads
+   as the next sheet feeding up over the paper. The teeth stand above the box (no layout moves): the
+   hair layer 1 px higher, the paper over it, both under the flow's content. */
+@media (max-width: 1239.98px) {
+  .r-intro-flow::before, .r-intro-flow::after {
+    content: '';
+    position: absolute;
+    left: 0;
+    right: 0;
+    height: 5px;
+    z-index: -1;
+    pointer-events: none;
+    -webkit-mask: ${FLOW_TEETH} 50% 0 / 8px 5px repeat-x;
+    mask: ${FLOW_TEETH} 50% 0 / 8px 5px repeat-x;
+  }
+  .r-intro-flow::before { bottom: 100%; background: var(--r-hair); }
+  .r-intro-flow::after { bottom: calc(100% - 1px); background: var(--r-paper-lo); }
+}
 /* §3.5: through a feed cut the HUD tapes ride the top edge down to the slot line and stay there,
    on the shut paper, instead of fading with the hole. */
 html[data-r-cut] .r-intro .r-hud { opacity: 1; }
@@ -448,10 +471,16 @@ export function IntroExperience({ start, proofExplorer }: IntroExperienceProps) 
     visRef.current?.querySelectorAll<HTMLElement>('a, button').forEach((el) => { el.tabIndex = -1; });
   }, [featuredId]);
   // A section's CTA took keyboard focus: bring its chapter on screen behind a shutter blink.
+  // Past the ladder's end the Director still reads its last chapter (7b at p 1), so "already there"
+  // is the chapter AND a scroll inside its span: Shift+Tab out of the plies put the 7b stop's
+  // "Read Ledger.lean" pill over the leaderboard ply (390 × 844, V 16.33) with no jump back. It
+  // now jumps to the chapter's middle, where a forward Tab lands it (V 15.05).
   const onFocusChapter = useCallback((ch: ChapterId) => {
     if (!start) return;
     window.requestAnimationFrame(() => {
-      if (getDirector().state.chapter === ch) return;
+      const span = ladder.chapters.find((c) => c.id === ch);
+      const V = window.scrollY / start.rvh.px();
+      if (getDirector().state.chapter === ch && (!span || V <= span.v1 + 0.005)) return;
       withControls((c) => c.jump(Math.round(ladder.vOf(ch, 0.5) * start.rvh.px())));
     });
   }, [start, ladder, withControls]);
