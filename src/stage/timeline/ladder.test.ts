@@ -16,10 +16,11 @@ import {
   RAIL_LONG, RAIL_LONG_PEAK, remapMove, TOTAL_V, type Quat,
 } from './ladder';
 import {
-  auditComposite, auditWaypoints, BAND_LIFT_1A, bandLift1a, composedPoseAt, createCameraRig, lensOnLadder, LOOK_WAYPOINTS,
+  auditComposite, auditWaypoints, BAND_EASE, BAND_LIFT_1A, bandLift1a, composedPoseAt, createCameraRig, lensOnLadder, LOOK_WAYPOINTS,
   lookWaypointAt, NAV_LIFT_2A, navLift2aDfy,
 } from '../camera/rig';
 import type { CameraKey, ChapterId, Ladder, Mode } from '../types';
+import { EASE } from '@/design/tokens';
 
 const MODES: Mode[] = ['desktop', 'mobile', 'reduced'];
 
@@ -414,7 +415,9 @@ describe('audit() — DESIGN §3.0, on BOTH artboards', () => {
       // 4c 3.448050 / 123.3613 (was 123.62), 5c 3.621198 / 112.2745 (was 112.43), 7c 1.097140 /
       // 122.4464 (was 1.215 / 122.57); mobile 7c 3.905555 / 94.7134 (was 3.920 / 97.90). Mobile 4c
       // and 5c are unchanged. 4c's and 5c's doublings do not move: the orbit keeps K4's distance.
-      [d, '4c', 3.448, 123.36], [d, '5c', 3.621, 112.27], [d, '7c', 1.097, 122.45],
+      // cam6 polish r1 (K4 back on cam4's station, the verifier's option (b)): desktop 4c and 5c
+      // return to cam5's 123.62 / 112.43.
+      [d, '4c', 3.448, 123.62], [d, '5c', 3.621, 112.43], [d, '7c', 1.097, 122.45],
       [m, '4c', 1.539, 145.80], [m, '5c', 3.047, 175.15], [m, '7c', 3.906, 94.71],
     ];
     for (const [l, id, dbl, deg] of spec) {
@@ -908,8 +911,11 @@ describe('the drawn pose — refinements carried across the boundary, waypoints 
 });
 
 describe('BAND_LIFT_1A — ERRATA 2026-12-04 22:20, M0 -> M1 under the MobileBand (cam6)', () => {
-  it('is a portrait-only lens lift on 1a\'s mobileHero -> mobile span, 0 everywhere else', () => {
-    expect(BAND_LIFT_1A).toEqual({ chapter: '1a', v: [0.60, 0.75, 1.50, 2.35], base: 0.195, peak: 0.232 });
+  it('is a portrait-only lens lift on 1a\'s mobileHero -> mobile span, 0 everywhere else (settled gate)', () => {
+    expect(BAND_LIFT_1A).toEqual({
+      chapter: '1a', open: ['1a', '1b'], v: [0.60, 0.75, 1.50, 2.35], base0: 0.152, base: 0.195, peak: 0.25,
+      feedS: 0.56, closeAtS: 0.5, closeS: 0.5,
+    });
     const boards: Array<[number, number]> = [[390, 844], [360, 640], [375, 812], [430, 932], [1440, 900], [1920, 1080], [1366, 768], [844, 844]];
     let lifted = 0;
     for (const mode of MODES) {
@@ -918,10 +924,12 @@ describe('BAND_LIFT_1A — ERRATA 2026-12-04 22:20, M0 -> M1 under the MobileBan
         const V = i * 0.005;
         for (const [w, h] of boards) {
           const x = bandLift1a(l, V, w, h);
-          const on = mode === 'mobile' && h > w && V > 0.6 + 1e-9 && V < 2.35 - 1e-9;
+          const on = mode === 'mobile' && h > w && V > 0.6 - 1e-9 && V < 2.35 - 1e-9;
           if (!on) expect(x, `${mode} V ${V.toFixed(3)} ${w}x${h}`).toBe(0);
           else { expect(x).toBeGreaterThan(0); expect(x).toBeLessThanOrEqual(BAND_LIFT_1A.peak + 1e-12); lifted += 1; }
-          // On M0's and M1's holds (H, 1b) the drawn lens is the key's own aspectLens, bit for bit.
+          // Off portrait and off the mobile ladder the lift is 0 at ANY gate (desktop, square, reduced).
+          if (!(mode === 'mobile' && h > w)) expect(bandLift1a(l, V, w, h, BAND_LIFT_1A, 1)).toBe(0);
+          // On M0's and M1's holds (H, 1b) the settled lens is the key's own aspectLens, bit for bit.
           const c = chapterAt(l, V);
           if (mode === 'mobile' && (c.id === 'H' || c.id === '1b')) expect(lensOnLadder(l, V, w, h)).toEqual(aspectLens(c.to!, w, h));
         }
@@ -930,26 +938,79 @@ describe('BAND_LIFT_1A — ERRATA 2026-12-04 22:20, M0 -> M1 under the MobileBan
     expect(lifted).toBeGreaterThan(1000); // not vacuous: 349 V samples × 4 portrait boards
   });
 
-  it('rises over 1a\'s hold-in, creeps base -> peak over V 0.75 -> 1.50, and is gone before M1\'s hold-out', () => {
+  it('is up the moment the band is: base0 -> base over 1a\'s hold-in, base -> peak over V 0.75 -> 1.50, gone before M1\'s hold-out', () => {
     const m = createLadder('mobile');
     const at = (V: number) => bandLift1a(m, V, 390, 844);
+    // Polish r1: the band is fully up 0.56 s after V 0.60, so the settled lift is up at once.
+    expect(at(0.6001)).toBeCloseTo(BAND_LIFT_1A.base0, 4);
+    for (const V of [0.62, 0.65, 0.68, 0.70]) expect(at(V)).toBeGreaterThan(0.15);
+    expect(at(0.675)).toBeCloseTo((BAND_LIFT_1A.base0 + BAND_LIFT_1A.base) / 2, 12);
     expect(at(0.75)).toBeCloseTo(BAND_LIFT_1A.base, 12);
-    expect(at(1.0)).toBeCloseTo(0.195 + (0.232 - 0.195) / 3, 12);
-    expect(at(1.25)).toBeCloseTo(0.195 + (2 * (0.232 - 0.195)) / 3, 12);
+    expect(at(1.0)).toBeCloseTo(0.195 + (0.25 - 0.195) / 3, 12);
+    expect(at(1.25)).toBeCloseTo(0.195 + (2 * (0.25 - 0.195)) / 3, 12);
     expect(at(1.5)).toBeCloseTo(BAND_LIFT_1A.peak, 12);
+    // POSITIVE CONTROL: the first cut's scroll ramp (smoothstep from 0 over V 0.60 -> 0.75) left the
+    // printer under the band at V 0.62 (0.0095 frame heights; the page read fy 1.36 at 390 × 844).
+    const s = (x: number) => { const u = Math.min(Math.max(x, 0), 1); return u * u * (3 - 2 * u); };
+    expect(0.195 * s((0.62 - 0.60) / 0.15)).toBeLessThan(0.01);
     // Vertical FOV is fixed on portrait: one profile in frame heights on every phone.
-    for (const V of [0.7, 1.0, 1.25, 2.0]) expect(bandLift1a(m, V, 360, 640)).toBe(at(V));
-    // Smooth: no step anywhere; the steepest stretch is the hold-in's smoothstep, 1.5 × base / 0.15 V
-    // = 1.95 frame heights per V (the content slides at most 1.95 × the page's scroll there).
+    for (const V of [0.62, 0.7, 1.0, 1.25, 2.0]) expect(bandLift1a(m, V, 360, 640)).toBe(at(V));
+    // After the enter the settled lift has no step: the steepest stretch is the unwind's smoothstep
+    // (1.5 × peak / 0.85 V = 0.41 frame heights per V), gentler than the first cut's hold-in (1.95).
     let step = 0;
-    for (let V = 0.55; V < 2.45; V += 0.001) step = Math.max(step, Math.abs(at(V + 0.001) - at(V)));
-    expect(step).toBeLessThanOrEqual((1.5 * BAND_LIFT_1A.base * 0.001) / 0.15 + 1e-6);
-    expect(at(0.601)).toBeLessThan(1e-4);
+    for (let V = 0.601; V < 2.45; V += 0.001) step = Math.max(step, Math.abs(at(V + 0.001) - at(V)));
+    expect(step).toBeLessThanOrEqual((1.5 * BAND_LIFT_1A.peak * 0.001) / 0.85 + 1e-6);
+    expect(at(0.6)).toBe(BAND_LIFT_1A.base0); // 1a's first frame: the band is opening
+    expect(at(0.5999)).toBe(0); // H's hold: the band is down, settled
     expect(at(2.349)).toBeLessThan(1e-5);
     // The move's own hold-out starts at V 2.45 (0.20 V before 1b at 2.65): the lift is 0 by then.
     const ch = m.chapters.find((c) => c.id === '1a')!;
     expect([ch.v0, ch.v1]).toEqual([0.6, 2.65]);
     expect(at(ch.v1 - 0.2)).toBe(0);
+  });
+
+  it('rides the band in wall time: the live rig eases the lift up over the 0.56 s feed and down after the 0.5 s hold', () => {
+    expect(BAND_EASE).toEqual(EASE.ink); // the band's own ease (rig.ts copies it)
+    const m = createLadder('mobile');
+    const g = globalThis as { window?: { innerWidth: number }; performance?: { now(): number } };
+    const before = g.window;
+    const perf = globalThis.performance;
+    let now = 1000;
+    try {
+      g.window = { innerWidth: 390 };
+      Object.defineProperty(globalThis, 'performance', { value: { now: () => now }, configurable: true, writable: true });
+      const rig = createCameraRig(m);
+      rig.camera.aspect = 390 / 844;
+      const off = () => (rig.camera.view?.enabled ? rig.camera.view.offsetY : 0);
+      const own = (V: number) => lensOnLadder(m, V, 390, 844, 0).shiftY;
+      rig.setTime(m.at(0.55).T, 'mobile');
+      expect(rig.update(1, null)).toBe(false); // goes live: nothing moves on a still hold
+      const H0 = off();
+      // Enter 1a: the gate starts at 0 (the band is still below the viewport) ...
+      rig.setTime(m.at(0.65).T, 'mobile');
+      expect(off()).toBeCloseTo(own(0.65), 12);
+      const lv = bandLift1a(m, 0.65, 390, 844);
+      const seen: number[] = [];
+      for (let k = 1; k <= 8; k += 1) { now += 80; rig.update(1, null); seen.push(off() - own(0.65)); }
+      // ... and reaches the settled lift on the band's 0.56 s ease, monotonically.
+      for (let k = 1; k < seen.length; k += 1) expect(seen[k]).toBeGreaterThanOrEqual(seen[k - 1] - 1e-12);
+      expect(seen[0]).toBeGreaterThan(0);
+      expect(seen[0]).toBeLessThan(lv);
+      expect(seen[6]).toBeCloseTo(lv, 12); // 560 ms
+      expect(rig.update(1, null)).toBe(false); // settled: no more frames asked for
+      // Back to the hero hold: held for 0.5 s (the band's copy leaves first), then down in 0.5 s.
+      rig.setTime(m.at(0.55).T, 'mobile');
+      now += 400; rig.update(1, null);
+      expect(off() - H0).toBeCloseTo(bandLift1a(m, 0.55, 390, 844, BAND_LIFT_1A, 1), 12);
+      now += 300; rig.update(1, null);
+      expect(off() - H0).toBeGreaterThan(0);
+      expect(off() - H0).toBeLessThan(BAND_LIFT_1A.base0);
+      now += 600; rig.update(1, null);
+      expect(off()).toBeCloseTo(H0, 12);
+    } finally {
+      if (before === undefined) delete g.window; else g.window = before;
+      Object.defineProperty(globalThis, 'performance', { value: perf, configurable: true, writable: true });
+    }
   });
 
   it('moves no pose and the rig draws it: the view offset is the lerped lens plus the lift', () => {

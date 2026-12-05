@@ -209,18 +209,15 @@ export const KEYS: Keys = {
   // (the 25–30 px road and DESIGN's span fix it). Previous (cam3): pos (−200.7194, 42.2246,
   // 80.4297), look (−5.9259, 10.9156, 43.3651).
   // cam6, 2026-12-04, ERRATA 22:20 (4): "K4: no empty upper third (tilt up 3–4° or bring the
-  // ridge up; no hard sky step at fy .26)", the chart kept at fy .38 – .68. Tilted up 4.00° as an
-  // ORBIT ABOUT THE LOOK (look and distance kept; pitch −7.76° -> −3.76°): a tilt about the eye
-  // throws the chart down to c31top .643 / c0 .820 at +3° ($SCR/out/cam6/lab/k4tilt.mjs). The
-  // horizon comes from above the hole (fy −.139) to fy .172 at 1440×900 (.158 at 16:9), so the
-  // ridges stand in the upper third; chart c0 (.0886, .5875), c39 (.9665, .4512), c31top (.7903,
-  // .4159), Auditor (.0062, .7099), worst 0.0186. far 420 -> 520: the ground's far edge (R 300)
-  // is 447 – 479 m deep in this frame, and at 420 the far plane cut the ground at hole fy .26 —
-  // the art pass's hard sky step ($SCR/out/cam6/lab/k4far.mjs). FILED (solve.mjs): the eye at
-  // 24.48 m against 21:17's "about 40", and the road at z 55 at 19.8 px (1440) against 01:16 (b)'s
-  // 25–30 — 22:20's other option, the ridge (kitA6), would keep both. Previous (cam4): pos
-  // (−180.579, 37.2135, 22.4827), far 420.
-  K4: { id: 'K4', pos: [-181.8549, 24.4805, 22.3422], look: [0, 12.4682, 42.3719], f: 85, hole: 'textL', far: 520, shadowBox: [[-1, 0, 28.5], [23, 16, 93]] },
+  // ridge up; no hard sky step at fy .26)". cam6's first cut tilted K4 up 4.00° about its look
+  // (pos (−181.8549, 24.4805, 22.3422)): the ridges stood in the upper third, but the eye fell to
+  // 24.48 m against 21:17's "about 40 ± 5" and the road at z 55 to 19.8 px against 01:16 (b)'s
+  // 25 – 30. POLISH r1 (the verifier's option b): back on cam4's station, so 21:17 and 01:16 (b)
+  // hold again, with far 520 kept (at 420 the far plane cut the ground at hole fy .26). The upper
+  // third is the RIDGE's to fill (kitA6, horizon.ts: the silhouette raised above the hole's old
+  // horizon to fy <= .30 at 1440 / 1920 / 1366, its skirt in groundFar, no seam at fy .39) —
+  // FILED in solve.mjs until it lands. Previous (cam6 r0): pos (−181.8549, 24.4805, 22.3422).
+  K4: { id: 'K4', pos: [-180.579, 37.2135, 22.4827], look: [0, 12.4682, 42.3719], f: 85, hole: 'textL', far: 520, shadowBox: [[-1, 0, 28.5], [23, 16, 93]] },
   // K5 RE-SOLVED by `cam3` under ERRATA 21:18 (the printer cropped decisively; the figure and
   // the phone are the subject). Head (.26, .42) exactly at 1440×900 and 1920×1080; figure 463 px
   // tall at 1440×900; apex out of the hole by >= 8 % of its height; RECEIPTS out of frame;

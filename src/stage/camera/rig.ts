@@ -36,7 +36,7 @@ import {
 } from './keys';
 import { fitShadow, sunDirectionAt } from './light';
 import {
-  auditLadder, cameraAt, chapterAt, easeBetween, keyAt, remapMove, vOfT,
+  auditLadder, cameraAt, chapterAt, cubicBezier, easeBetween, keyAt, remapMove, vOfT,
 } from '../timeline/ladder';
 import type { BusMap, CameraRig, ChapterId, CreateCameraRig, KeyId, Mode } from '../types';
 
@@ -432,40 +432,97 @@ export function navLift2aDfy(ladder: Parameters<typeof chapterAt>[0], V: number,
 /**
  * MOVE 1a's BAND LIFT, PORTRAIT ONLY (cam6; ERRATA 2026-12-04 22:20 "M0→M1: the printer centre
  * stays at hole fy ≥ .55 through V 1.25 (390x844, 360x640)"). The first MobileBand opens on 1a's
- * ENTER (V 0.60, a 1.4 s feed) and covers the frame below .603 (390 × 844) / .6125 (360 × 640),
- * while the window's top only eases up from 42 % of the viewport. The camera holds M0's framing
- * through 1a's hold-in, so the printer (centre at frame fy .684, base .796) sank under the band:
- * the art pass's MAJOR at 390 V 0.75–1.25 (centre at visible-hole fy 1.28 / 1.14 / 1.11, measured
- * on c293fb9 with the hole from the DOM: the window top to the band's top).
+ * ENTER (V 0.60): its paper feeds up in 0.56 s of WALL time (`MobileBand.tsx` FEED_S, `feed(8)`
+ * on the ink ease) and covers the frame below .603 (390 × 844) / .6125 (360 × 640), while the
+ * window's top only slides up from 42 % of the viewport with the scroll. The camera holds M0's
+ * framing through 1a's hold-in, so the printer (centre at frame fy .684, base .796) sank under the
+ * band: the art pass's MAJOR at 390 V 0.75–1.25 (centre at visible-hole fy 1.28 / 1.14 / 1.11,
+ * measured on c293fb9 with the hole from the DOM: the window top to the band's top).
  *
- * So the lens gets a principal-point lift of `L` FRAME heights (content UP) on the move's own
- * span: smoothstep up over 1a's hold-in (V 0.60 → 0.75: the pose is still, so only the frame
- * slides, at most 1.95 frame heights per V, 1.95 × the page's scroll), a slow linear creep `base → peak` across the dive's
- * first half (V 0.75 → 1.50, matching the visible hole's growth so the centre keeps its fy), then
- * smoothstep back to 0 by V 2.35, before M1's hold (V 2.45). The printer's frame fy falls
- * monotonically across the whole move (the lift's unwinding is slower than the dive's own rise):
- * .667 / .472 / .435 / .413 / .361 / .169 / −.139 at V 0.60 / 0.75 / 1.0 / 1.25 / 1.5 / 2.0 / 2.5,
- * one 0.01 V step in 190 reversing by 0.0001 ($SCR/out/cam6/lab/m01mono.mjs), so it never bobs.
- * Vertical FOV is fixed on portrait, so one profile in frame heights serves
- * every phone; the DOM's hole fractions differ by < .02, which the margins absorb.
+ * So the lens gets a principal-point lift of `L` FRAME heights (content UP), the product of two
+ * factors:
+ *
+ *   - THE LEVEL, a function of V (`bandLevel1a`): `base0` at 1a's enter rising linearly to `base`
+ *     over the hold-in (V 0.60 → 0.75: the pose is still and the window's top climbs ~linearly,
+ *     354 → 268 px at 390 × 844, so the centre keeps hole fy ≈ .61), a slow linear creep
+ *     `base → peak` across the dive's first half (V 0.75 → 1.50, matching the visible hole's
+ *     growth), then smoothstep back to 0 by V 2.35, before M1's hold (V 2.45);
+ *   - THE GATE, a function of WALL time (`BandLift.open` / `closeAt` / `close`), which mirrors the
+ *     band itself: on 1a's enter it rises 0 → 1 on the band's own ink ease over the band's 0.56 s
+ *     feed, so the picture rides up WITH the paper instead of ahead of it or after it; when the
+ *     reader scrolls back out of the band's chapters (1a, 1b) it holds 0.5 s (the band's content
+ *     leaves first) and falls back over the band's 0.5 s feed down. Settled — the band up, or
+ *     down — the gate is 1 inside 1a / 1b and 0 outside, which is what `lensOnLadder` returns
+ *     when no gate is passed, and what the tests and `tools/solve.mjs` grade.
+ *
+ * Polish r1 (the verifier): the first cut ramped the level up from 0 by SCROLL over V 0.60 → 0.75,
+ * but the band is fully up 0.56 s after V 0.60, so a reader who stops at V 0.62 – 0.68 saw only
+ * the printer's roof on the band's edge (fy 1.36 / 1.13 / .89 at V 0.62 / 0.65 / 0.68, 390 × 844).
+ *
+ * The printer's frame fy is monotone in V at the settled gate (it steps DOWN at V 0.60, where the
+ * gate's wall-clock ease carries it, and only falls after), so the settled lens never bobs.
+ * Vertical FOV is fixed on portrait, so one profile in frame heights serves every phone; the DOM's
+ * hole fractions differ by < .03, which the margins absorb.
  *
  * Like `NAV_LIFT_2A` it rotates nothing and moves no `pos`: the §3.0 audit, the eye-line floor
  * and the M0 / M1 holds cannot see it. Desktop (h ≤ w) and the reduced ladder (no
  * `mobileHero → mobile` span) are untouched.
  */
-export interface BandLift { readonly chapter: ChapterId; readonly v: readonly [number, number, number, number]; readonly base: number; readonly peak: number }
-export const BAND_LIFT_1A: BandLift = { chapter: '1a', v: [0.60, 0.75, 1.50, 2.35], base: 0.195, peak: 0.232 };
+export interface BandLift {
+  readonly chapter: ChapterId;
+  /** The chapters the band is open in (`IntroExperience`'s first `MobileBand` trigger). */
+  readonly open: readonly ChapterId[];
+  readonly v: readonly [number, number, number, number];
+  readonly base0: number;
+  readonly base: number;
+  readonly peak: number;
+  /** Wall-clock seconds: the band's feed up, the hold before its feed down, the feed down. */
+  readonly feedS: number;
+  readonly closeAtS: number;
+  readonly closeS: number;
+}
+export const BAND_LIFT_1A: BandLift = {
+  chapter: '1a', open: ['1a', '1b'], v: [0.60, 0.75, 1.50, 2.35], base0: 0.152, base: 0.195, peak: 0.25,
+  feedS: 0.56, closeAtS: 0.5, closeS: 0.5,
+};
 
-/** `BAND_LIFT_1A`'s lift at V on a w × h viewport, in FRAME heights (+ = content up). */
-export function bandLift1a(ladder: Parameters<typeof chapterAt>[0], V: number, w: number, h: number, lift: BandLift = BAND_LIFT_1A): number {
-  if (!(w > 0 && h > 0) || h <= w || lift.peak === 0) return 0;
+/**
+ * The band's ink ease, `EASE.ink` in `src/design/tokens.ts`, which its `feed(8)` staircase
+ * quantises. Copied, not imported: `tools/solve.mjs` loads this module through tsx's CJS hook,
+ * which cannot resolve '@/' (ladder.test.ts holds the two equal).
+ */
+export const BAND_EASE: readonly [number, number, number, number] = [0.12, 0.55, 0.25, 1];
+export function bandEase(u: number): number {
+  return cubicBezier(BAND_EASE[0], BAND_EASE[1], BAND_EASE[2], BAND_EASE[3], clamp01(u));
+}
+
+/** Is the band open at V, settled? (1a / 1b on a ladder with 1a's mobileHero → mobile span.) */
+export function bandOpen1a(ladder: Parameters<typeof chapterAt>[0], V: number, lift: BandLift = BAND_LIFT_1A): boolean {
   const ch = chapterAt(ladder, V);
-  if (ch.id !== lift.chapter || ch.cut) return 0;
-  if (!ch.window.some((s) => s.from === 'mobileHero' && s.to === 'mobile')) return 0;
+  return !ch.cut && lift.open.includes(ch.id);
+}
+
+/** `BAND_LIFT_1A`'s LEVEL at V on a w × h viewport, in FRAME heights (+ = content up), before the gate. */
+export function bandLevel1a(ladder: Parameters<typeof chapterAt>[0], V: number, w: number, h: number, lift: BandLift = BAND_LIFT_1A): number {
+  if (!(w > 0 && h > 0) || h <= w || lift.peak === 0) return 0;
+  const span = ladder.chapters.find((c) => c.id === lift.chapter);
+  if (!span || !span.window.some((s) => s.from === 'mobileHero' && s.to === 'mobile')) return 0;
   const [a, b, c, d] = lift.v;
-  if (!(V > a && V < d)) return 0;
+  if (V >= d) return 0;
+  if (V <= a) return lift.base0;
+  if (V <= b) return lift.base0 + (lift.base - lift.base0) * ((V - a) / (b - a));
   const level = lift.base + (lift.peak - lift.base) * clamp01((V - b) / (c - b));
-  return level * smooth01((V - a) / (b - a)) * smooth01((d - V) / (d - c));
+  return level * smooth01((d - V) / (d - c));
+}
+
+/**
+ * `BAND_LIFT_1A`'s lift at V on a w × h viewport, in FRAME heights (+ = content up): the level
+ * times the gate. With no `gate` the gate is the SETTLED one (1 where the band is open, else 0).
+ */
+export function bandLift1a(ladder: Parameters<typeof chapterAt>[0], V: number, w: number, h: number, lift: BandLift = BAND_LIFT_1A, gate?: number): number {
+  const g = gate ?? (bandOpen1a(ladder, V, lift) ? 1 : 0);
+  if (!(g > 0)) return 0;
+  return bandLevel1a(ladder, V, w, h, lift) * Math.min(g, 1);
 }
 
 /**
@@ -473,12 +530,16 @@ export function bandLift1a(ladder: Parameters<typeof chapterAt>[0], V: number, w
  * grade what is drawn: on a hold (or a cut) the key's own `aspectLens`; across a move each end
  * key's lens lerped on the SAME remapped t `shadowBoxAt` uses, so a 16:9 viewport never sees the
  * aim offset jump at a chapter boundary; plus `NAV_LIFT_2A` on 2a's nav span (frame-height shift
- * `−dfy × holeH / h`, the conversion `aspectLens` uses); plus `BAND_LIFT_1A` on portrait 1a.
+ * `−dfy × holeH / h`, the conversion `aspectLens` uses); plus `BAND_LIFT_1A` on portrait 1a,
+ * at `bandGate` (the rig's wall-clock gate; omitted = settled).
  */
-export function lensOnLadder(ladder: Parameters<typeof chapterAt>[0], V: number, w: number, h: number): AspectLens {
+export function lensOnLadder(ladder: Parameters<typeof chapterAt>[0], V: number, w: number, h: number, bandGate?: number): AspectLens {
   const ch = chapterAt(ladder, V);
   const own = aspectLens(keyAt(ladder, V), w, h);
-  if (!ch.from || ch.cut || !ch.to || ch.to === ch.from) return own;
+  if (!ch.from || ch.cut || !ch.to || ch.to === ch.from) {
+    const band = bandLift1a(ladder, V, w, h, BAND_LIFT_1A, bandGate);
+    return band === 0 ? own : { zoom: own.zoom, shiftY: own.shiftY + band };
+  }
   const t = remapMove(ladder.at(V).p, ch.v1 - ch.v0);
   const from = aspectLens(ch.from, w, h);
   const to = aspectLens(ch.to, w, h);
@@ -488,7 +549,7 @@ export function lensOnLadder(ladder: Parameters<typeof chapterAt>[0], V: number,
     const nav = holeFracY('nav', w, h);
     if (nav && nav.height > 0) lens.shiftY -= lift * nav.height;
   }
-  lens.shiftY += bandLift1a(ladder, V, w, h);
+  lens.shiftY += bandLift1a(ladder, V, w, h, BAND_LIFT_1A, bandGate);
   return lens;
 }
 
@@ -593,7 +654,40 @@ export const createCameraRig: CreateCameraRig = (ladder) => {
   function lensAt(V: number): AspectLens {
     if (typeof window === 'undefined' || !(camera.aspect > 0)) return NO_LENS;
     const w = window.innerWidth;
-    return lensOnLadder(ladder, V, w, w / camera.aspect);
+    return lensOnLadder(ladder, V, w, w / camera.aspect, bandEase(band.u));
+  }
+
+  /**
+   * `BAND_LIFT_1A`'s wall-clock gate (`g = bandEase(u)`). Until the loop first calls `update`
+   * (node, the tests, `tools/solve.mjs`) it is the SETTLED gate, so what they grade is the band up;
+   * once the rig is live, `u` runs toward the band's state at the band's own pace.
+   */
+  const band = { u: 0, want: false, live: false, last: 0, closeFrom: 0, V: 0 };
+  const nowS = () => (typeof performance !== 'undefined' ? performance.now() : Date.now()) / 1000;
+  function trackBand(V: number): void {
+    band.V = V;
+    const want = bandOpen1a(ladder, V);
+    if (!band.live) { band.u = want ? 1 : 0; band.want = want; return; }
+    if (want !== band.want && !want) band.closeFrom = nowS() + BAND_LIFT_1A.closeAtS;
+    band.want = want;
+  }
+  /** Advances the gate; true when the drawn lens changed. */
+  function stepBand(): boolean {
+    const t = nowS();
+    if (!band.live) { band.live = true; band.last = t; return false; }
+    const dt = Math.max(t - band.last, 0);
+    band.last = t;
+    const u0 = band.u;
+    if (band.want) band.u = Math.min(1, band.u + dt / BAND_LIFT_1A.feedS);
+    else if (t >= band.closeFrom) band.u = Math.max(0, band.u - Math.min(dt, t - band.closeFrom) / BAND_LIFT_1A.closeS);
+    if (band.u === u0) return false;
+    applyAspectLens(camera, lensAt(band.V));
+    // The pose is untouched; it is re-written from the base (parallax included) because the
+    // caller re-applies its own post-rig terms (RoadWorld's loader dolly) on a `true`.
+    camera.position.copy(basePos);
+    camera.quaternion.copy(baseQuat);
+    camera.updateMatrixWorld();
+    return true;
   }
 
   /**
@@ -620,6 +714,7 @@ export const createCameraRig: CreateCameraRig = (ladder) => {
   }
 
   function place(V: number): void {
+    trackBand(V);
     const ch = chapterAt(ladder, V);
     // The ladder's pose, refined (a hold's own refinement, or the outgoing hold's eased out over
     // the start of a move) and re-aimed LOOK-ONLY by the move's look waypoint (ERRATA 01:16 f).
@@ -656,6 +751,7 @@ export const createCameraRig: CreateCameraRig = (ladder) => {
      * × 0.5 at K7.
      */
     update(norm: number, pointer: BusMap['pointer'] | null) {
+      const lensMoved = stepBand();
       const live = pointer !== null && !pointer.coarse && !inCut;
       const wantX = live ? Math.min(Math.max(pointer.nx, -1), 1) : 0;
       const wantY = live ? Math.min(Math.max(pointer.ny, -1), 1) : 0;
@@ -668,7 +764,7 @@ export const createCameraRig: CreateCameraRig = (ladder) => {
       const k = PARALLAX_SCALE[baseKey] ?? 1;
       const yaw = -s2x * PARALLAX_YAW * k;
       const pitch = floorPitch(-s2y * PARALLAX_PITCH * k);
-      if (Math.abs(yaw - appliedX) < PARALLAX_EPS && Math.abs(pitch - appliedY) < PARALLAX_EPS) return false;
+      if (Math.abs(yaw - appliedX) < PARALLAX_EPS && Math.abs(pitch - appliedY) < PARALLAX_EPS) return lensMoved;
 
       // Undo the previous orbit, then apply the new one, so nothing accumulates.
       orbit(-appliedX, 0);
