@@ -120,6 +120,28 @@ export const GRAIN = {
    * slot is fig's. Until that lands she draws at `GRAIN.figure`.
    */
   sweater: 0.18,
+  /**
+   * The Caller's trousers (her `bottom` slot, lit `#6F6A9E`, bite 0.55): ERRATA 2026-12-05 05:15,
+   * "figure mottle beyond the sweater" — her trousers and the legs under her read as quiet as the
+   * printer face beside them. At `GRAIN.figure` they carried the same mottle the sweater did
+   * before 22:20, about seven times the printer's; the lower legs at M1 are this slot too.
+   *
+   * MEASURED by mat6's method (/?shot=1 1440 × 900 dpr 2 at K1, scroll 3240; and M1, 390 × 844
+   * dpr 2, scroll 2659; A = mat5v's 3–12 px annulus, B = the DoG; the M1 shins are 18 px facets,
+   * so they and the printer beside them take 16 px tiles):
+   *   K1 left thigh (11 tiles)     A 3.441, B 2.477 at 1.0 → A 0.394, B 0.286 at 0.11 (0.464 / 0.340 at 0.13)
+   *   M1 shins, lit facets (16 px)  A 3.351 / 3.435, B 2.810 / 2.853 at 1.0
+   *                              →  A 0.396 / 0.405, B 0.350 / 0.350 at 0.11 (0.458 / 0.506, 0.408 / 0.414 at 0.13)
+   *   the printer face             K1 A 0.459, B 0.342 (32 px); M1 A 0.408, B 0.316 (16 px)
+   * 0.11 is the largest of the steps tried that holds both views at or under the printer on A;
+   * at 0.13 the M1 shins read 112–124 % of it. A positive control at 0.0 reads A 0 / B 0 on the
+   * same tiles, so the metric is reading this slot's grain and not the ink edge beside it. The
+   * figure is lit at L* 47 against the printer's 22, which is why the factor sits below the
+   * sweater's 0.18: the tone law gives the lighter face more σ at the same amplitude.
+   *
+   * WIRED in buildPaper.ts `slotMaterial`'s grain line (the Caller's `bottom`).
+   */
+  trousers: 0.11,
   /** flat crowd dolls */
   doll: 0.6,
 } as const;

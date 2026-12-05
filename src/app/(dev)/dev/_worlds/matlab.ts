@@ -1590,7 +1590,8 @@ export default async function createWorld(opts: WorldOpts): Promise<World> {
     const STEP = 0.2;                                        // device px per sample
     /**
      * THE WALK STOPS SHORT OF THE BACK-FACE STEP, and that is the whole correctness of this
-     * probe. §1.7's law is not one ramp: `back = 1 − step(0, ndl)` multiplies the shade by
+     * probe. §1.7's law is not one ramp: `back = 1 − step(0, ndl)` (on a curved surface like this
+     * disc; a FLAT face blends it in time since ERRATA 2026-12-05 05:15, BACK_BLEND_*) multiplies the shade by
      * 0.62 on the far side of `ndl = 0`, so the scan crosses THREE levels — L* 33.0 at
      * `ndl < 0`, 41.4 over `0 < ndl < 0.105`, then the ramp to 94.8. Taking the darkest and
      * brightest sample on the whole line puts the 10 % threshold inside that hard step, and
@@ -2556,7 +2557,9 @@ export default async function createWorld(opts: WorldOpts): Promise<World> {
    * stipple off so nothing perturbs the value afterwards.
    *
    * THE CONTROL IS THE OLD SHADER ITSELF, in the same context and the same frame. `before` is
-   * this same material with the one line textually restored to `uGlow * back`; if the two
+   * this same material with the one line textually restored to `uGlow * glowBack` (the colour
+   * line only: since ERRATA 2026-12-05 05:15 the gate is `glowBack`, and the grain's `shadeK` line
+   * carries the same product, so the match is anchored on `color = mix(color, uGlowColor, `); if the two
    * agree on the bare texel and disagree on the inked one, the instrument has detected an
    * induced effect of exactly the size being claimed, and the "bit-identical" half is not a
    * dead read. A mismatch in `patchedLine` means the string substitution missed and every
@@ -2567,8 +2570,8 @@ export default async function createWorld(opts: WorldOpts): Promise<World> {
    * page load that has not called this.
    */
   function glowInk(): Record<string, unknown> {
-    const NEW_LINE = 'uGlow * back * (1.0 - inkCov)';
-    const OLD_LINE = 'uGlow * back';
+    const NEW_LINE = 'color = mix(color, uGlowColor, uGlow * glowBack * (1.0 - inkCov));';
+    const OLD_LINE = 'color = mix(color, uGlowColor, uGlow * glowBack);';
     const canvas = document.createElement('canvas');
     canvas.width = 64;
     canvas.height = 16;

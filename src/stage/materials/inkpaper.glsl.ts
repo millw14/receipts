@@ -58,6 +58,47 @@ export const SHADE_LIT_FLOOR = 0.26;
 export const BACKFACE_DROP = 0.38;
 
 /**
+ * `back`'s BLEND (ERRATA 2026-12-05 05:15, "+Z panel pop at 3a"): `back = 1 − smoothstep(LO, HI,
+ * N·L)`, in place of §1.7's binary `1 − step(0, N·L)`, and the backlit glow's gate follows it
+ * (luminance-even: see the glow composite). The sun's azimuth crosses the ±Z plane at T 21.25, and
+ * with the binary step every +Z face changed in one frame there: on df2167e at 1440 the tape's
+ * RECEIPTS / TRADE CALL panel dropped 56.45 L* (glow → shade) between V 7.08 and 7.10, the gate
+ * legs 6.46, the printer face 6.38, the board 6.33 at 7.12 → 7.14; at 390 the panel 56.88 at
+ * V 6.30 → 6.35.
+ *
+ * ±0.10, NOT THE RULED ±0.06. The accept is "no +Z face moves more than 4 L* per 0.02 V across
+ * V 7.0–7.2 at 1440". Measured (per-point median |ΔL*| of each face between consecutive frames,
+ * faces sampled in page with occluders hidden; mat7 t/walkz.mjs + t/zwin.mjs):
+ *   ±0.06, linear glow gate          panel 7.33, board 4.25           — fails
+ *   ±0.06, luminance-even glow gate  panel 5.24, board 4.25           — fails
+ *   ±0.10, luminance-even, gated     panel 3.72, board 2.74, gate 0.50, printer 0.42 (dpr 2) — passes
+ * The panel's ~57 L* has to be spent over enough frames, and a +Z face's N·L walks 0.0067–0.0101
+ * per 0.02 V step here (light.ts sunDirectionAt, T 20.4–21.9), so the band is what buys them:
+ * ±0.10 is crossed in T 20.46–21.90 (1.44 T). Its start sits in the last 0.24 T of 2b's still
+ * hold, where the panel reads 98.3 → 93.8 L* from V 6.82 to 6.90 (the hold's last frame, T 20.7).
+ *
+ * AT 390 THE ACCEPT (≤ 4 L* per 0.05 V across V 6.2–6.5) IS OUT OF REACH OF ANY BAND that ends
+ * before the terminator (N·L 0.105): a mobile step is 0.1375 T, so 57 L* at ≤ 4 per step needs
+ * 14.25 steps = 1.96 T, and this clock gives the band 1.44 T. Measured: panel 8.10, board 2.37,
+ * gate 0.98 (base 56.88 / 6.34 / 6.48). A slower crossing is the clock's (light.ts) to give.
+ */
+export const BACK_BLEND_LO = -0.10;
+export const BACK_BLEND_HI = 0.10;
+
+/**
+ * `back`'s FLATNESS GATE: the band above applies where fwidth(N·L) per device px is under LO, the
+ * binary step where it is over HI. The ruling's smoothstep applied per fragment also blends IN
+ * SPACE, so every curved sheet that turns through N·L = 0 (the tape's curl, the printer's slot)
+ * lost its cut edge for a 0.2-wide soft airbrush band: base vs ungated at 1440 dpr 1, 0.541 %
+ * of the frame at K1 3240 (max 59.9 L*), 0.445 % at 4500, 0.275 % at 5760. A flat face has one
+ * N·L (fwidth 0 to float rounding), so the gate keeps the blend in time only; with it the same
+ * stops read 0.004 % (a DOM caret) / 0.000 % / 0.057 % (1 px seams, ≤ 2.8 L*). The thresholds
+ * are a choice: a face whose N·L moves under 0.05 across 1000 px is flat to the eye.
+ */
+export const BACK_FLAT_LO = 5e-5;
+export const BACK_FLAT_HI = 2e-4;
+
+/**
  * Cast shadows are CUT-PAPER HARD (ERRATA 2026-12-03 21:24 (a)): the PCF result s becomes
  * `smoothstep(SHADOW_HARD_LO, SHADOW_HARD_HI, s)` before anything else reads it. The PCF is
  * SHADOW_PCF_TAPS taps of a hardware 2×2 compare, so s ramps over about two texels; the
@@ -1390,7 +1431,11 @@ void main() {
 
   float ndl   = dot(N, L);
   float f     = smoothstep(uTerminator, uTerminator + uTerminatorWidth, max(ndl, 0.0)) * shadow;
-  float back  = 1.0 - step(0.0, ndl);                               // 1 on faces turned from the sun
+  // 1 on faces turned from the sun. BLENDED IN TIME, NOT IN SPACE (BACK_BLEND_*, BACK_FLAT_*): a
+  // flat face, whose N.L is one number across it, takes the smoothstep, so the sun crossing its
+  // plane walks it; a face that curves through N.L = 0 keeps the binary step, its cut edge.
+  float flatK = 1.0 - smoothstep(${BACK_FLAT_LO.toExponential(2)}, ${BACK_FLAT_HI.toExponential(2)}, fwidth(ndl));
+  float back  = mix(1.0 - step(0.0, ndl), 1.0 - smoothstep(${BACK_BLEND_LO.toFixed(4)}, ${BACK_BLEND_HI.toFixed(4)}, ndl), flatK);
 
   vec3 lawShade  = mix(lit_lin * ${SHADE_LIT_FLOOR.toFixed(4)}, INK, uBite) * (1.0 - ${BACKFACE_DROP.toFixed(4)} * back);
   vec3 explicitShade = uShade;
@@ -1438,11 +1483,25 @@ void main() {
   // decal the one surface in the world that ignores §1.7.
   //
   // IT MOVES NO TABULATED VALUE, by construction and not by luck. On bare paper inkCov is
-  // exactly 0.0, uGlow * back * (1.0 - 0.0) is the same float as uGlow * back (a
+  // exactly 0.0, uGlow * glowBack * (1.0 - 0.0) is the same float as uGlow * glowBack (a
   // multiply by exactly 1.0 is exact in IEEE-754), and mix(x, y, 1.0) is y exactly, so
   // every §1.8 glow swatch is bit-identical to the previous build. Only texels the decal
   // actually inks can change, and they change from the glow to the ink.
-  color = mix(color, uGlowColor, uGlow * back * (1.0 - inkCov));
+  //
+  // THE GATE IS LUMINANCE-EVEN (BACK_BLEND_*, ERRATA 2026-12-05 05:15): between the two ends of
+  // back's smoothstep the paper's weight toward the glow is solved so that its L* walks by
+  // back itself — cube roots of the two luminances mixed by back, cubed, mapped back onto
+  // the linear mix. A plain linear mix spends most of the glow's ~57 L* in the frames nearest
+  // the shade, where L* is steepest in Y. At back 0 and 1 the weight is exactly back, so every
+  // backlit frame (K0's hero header: back exactly 1) is bit-identical to the binary gate.
+  float glowBack = back;
+  if (uGlow > 0.0 && back > 0.0 && back < 1.0) {
+    float yFace = dot(color, vec3(0.2126, 0.7152, 0.0722));
+    float yGlow = dot(uGlowColor, vec3(0.2126, 0.7152, 0.0722));
+    float cr = mix(pow(yFace, 1.0 / 3.0), pow(yGlow, 1.0 / 3.0), back);
+    glowBack = abs(yGlow - yFace) > 1e-5 ? clamp((cr * cr * cr - yFace) / (yGlow - yFace), 0.0, 1.0) : back;
+  }
+  color = mix(color, uGlowColor, uGlow * glowBack * (1.0 - inkCov));
 
   // Horizon objects and sky-facing flats: flat two-tone, no law at all.
   color = mix(color, lit_lin, uUnlit);
@@ -1468,7 +1527,7 @@ void main() {
     // that FACES the lens reads its shade grain SHADE_GRAIN_OCTAVES FINER (a negative shift) at
     // SHADE_GRAIN_GAIN, on a display dense enough to draw it (SHADE_GRAIN_DPR_LO/HI); a grazing
     // face and the ground keep the fine grain at SHADE_GRAIN_GAIN_FLAT.
-    float shadeK = 1.0 - clamp(max(max(f, uUnlit), max(uGlow * back * (1.0 - inkCov), cutK)), 0.0, 1.0);
+    float shadeK = 1.0 - clamp(max(max(f, uUnlit), max(uGlow * glowBack * (1.0 - inkCov), cutK)), 0.0, 1.0);
 #ifdef GROUND
     float faceK = 0.0;
 #else
