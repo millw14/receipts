@@ -205,7 +205,7 @@ export default async function createWorld(opts: WorldOpts): Promise<World> {
   };
 
   const horizon: KitCHorizonProp = createHorizon(mats, null, 1);
-  const oldRoads: KitCOldRoadsProp = createOldRoads(mats, 1);
+  const oldRoads: KitCOldRoadsProp = createOldRoads(mats, 1, { mobile: opts.mobile });
   const crowd: KitCCrowdProp = createCrowd(mats, 1);
   const coins: KitCCoinsProp = createCoins(mats);
   register(horizon, bgScene);

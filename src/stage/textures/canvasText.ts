@@ -31,6 +31,31 @@
  * no kit owner has to re-type the hex.
  */
 
+import { LinearFilter, LinearMipmapLinearFilter, type Texture } from 'three';
+
+/**
+ * ERRATA 2026-12-04 22:20 item 5: the anisotropy every canvas decal asks for. three uploads
+ * `min(texture.anisotropy, renderer.capabilities.getMaxAnisotropy())` (WebGLTextures'
+ * `setTextureParameters`), so asking for 16 IS the renderer's maximum on every GPU whose
+ * EXT_texture_filter_anisotropic limit is 16 or less — measured 16 on the shot machine — with
+ * no renderer handle, no global and no change to the frozen BuildCtx.
+ */
+export const DECAL_ANISOTROPY = 16;
+
+/**
+ * The one build path for a canvas decal's sampling (item 5): a full mip chain read trilinearly
+ * and DECAL_ANISOTROPY. At a grazing angle a texel row of print covers many screen rows; a
+ * texture with fewer taps, or with no mips, samples a few of them and drops the rest, which is
+ * the black hatching and the moiré of the print on the hanging tape. Returns the texture.
+ */
+export function filterDecal<T extends Texture>(tex: T): T {
+  tex.generateMipmaps = true;
+  tex.minFilter = LinearMipmapLinearFilter;
+  tex.magFilter = LinearFilter;
+  tex.anisotropy = DECAL_ANISOTROPY;
+  return tex;
+}
+
 /** Read a CSS custom property off `<html>`, where `next/font` declares the family stacks. */
 const FAM = (v: string): string => {
   if (typeof document === 'undefined') return '';

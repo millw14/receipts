@@ -14,7 +14,7 @@ import { INKPAPER_FRAG } from '../materials/inkpaper.glsl';
 import { createMats } from '../materials/InkPaperMaterial';
 import {
   ATLAS_COLUMNS, ATLAS_GUTTER, ATLAS_MAX_PX, ATLAS_W, K6_CANDLE_BAND_X, NO_LIT_RECT, PERF, PERF4_GAP,
-  PRINT_INK_NEEDLES, PRINT_W, SPANS, TICK_COUNT, applyInkSelectors, atlasItems, fitLine, fitShared,
+  PRINT_GRAZE, PRINT_INK_NEEDLES, PRINT_W, SPANS, TICK_COUNT, applyInkSelectors, atlasItems, fitLine, fitShared, grazeKeep,
   lineAt, liveDecal, packAtlas, patchPrintInk, rowExtent, rowSpecs, type GateState, type LineSpec,
   type Measure,
 } from './printBlocks';
@@ -193,6 +193,71 @@ describe('the ink selectors — patched into the shipped InkPaper fragment', () 
     expect(NO_LIT_RECT[2]).toBeLessThan(0);
     expect(mat.uniforms.uLitRect).toBe(u.uLitRect);
     mat.dispose();
+  });
+});
+
+describe('the grazing sheen (ERRATA 2026-12-04 22:20 item 5)', () => {
+  it('multiplies the print\'s coverage by rcptGraze(|n·v|), after the dissolve, before the ink mix', () => {
+    const out = patchPrintInk(INKPAPER_FRAG)!;
+    for (const u of ['uniform vec3 uGraze;', 'uniform vec3 uGrazeBar;', 'uniform vec4 uGrazeRect;']) expect(out).toContain(u);
+    expect(out).toContain('return mix( g.z, 1.0, smoothstep( g.x, g.y, ndv ) );');
+    const graze = out.indexOf('inkCov *= rcptImp ? 1.0 : rcptGraze( rcptNdv, rcptBar ? uGrazeBar : uGraze );');
+    expect(graze).toBeGreaterThan(-1);
+    expect(graze).toBeGreaterThan(out.indexOf('rcptDissolve( vDecalUv, uDisB'));
+    expect(graze).toBeLessThan(out.indexOf('lit_lin = mix( lit_lin, rcptInk, inkCov );'));
+    expect(out).toContain('float rcptNdv = abs( dot( N, normalize( cameraPosition - vWorld ) ) );');
+    // N is the fragment's own normal, declared ahead of the decal block.
+    expect(out.indexOf('vec3 N = normalize(vNWorld);')).toBeLessThan(graze);
+  });
+
+  it('is OFF on every material that does not opt in (the desk sheet, the mug): (0, 1, 1) at every angle, empty rect', () => {
+    const mat = createMats().make({ lit: 0xffffff, decal: { map: new THREE.Texture(), printFront: { value: 1 }, s0: 0, s1: 1 } });
+    const u = applyInkSelectors(mat, { r: 0xff0000, g: 0x00ff00, b: 0x0000ff });
+    for (const v of [u.uGraze.value, u.uGrazeBar.value]) {
+      const [deep, end, keep] = v.toArray();
+      for (const ndv of [0, 0.01, 0.05, 0.2, 1]) expect(grazeKeep(ndv, { deep, end, keep })).toBe(1);
+    }
+    expect(u.uGrazeRect.value.toArray()).toEqual([...NO_LIT_RECT]);
+    expect(mat.uniforms.uGraze).toBe(u.uGraze);
+    expect(mat.uniforms.uGrazeRect).toBe(u.uGrazeRect);
+    mat.dispose();
+  });
+
+  // |n·v| on the tape under the pixels, measured in page (the camera's ray onto the tape at y 0.03).
+  const HATCH = [0.0538, 0.0572, 0.061, 0.058, 0.0647, 0.0758, 0.1034, 0.1119, 0.1224];   // the barcode, 1440 V7.45 / V11.8, 390 V10.6
+  const K2_WORDS = [0.1144, 0.1354, 0.1557, 0.1799, 0.1856];                             // LONG … HORIZON, 1440 V 5.0
+
+  it('fades the barcode where it hatched to <= 0.6 of its ink, and leaves K2\'s words at full ink', () => {
+    for (const ndv of HATCH) expect(grazeKeep(ndv, PRINT_GRAZE.barcode), String(ndv)).toBeLessThanOrEqual(0.6);
+    for (const ndv of K2_WORDS) expect(grazeKeep(ndv, PRINT_GRAZE.all), String(ndv)).toBe(1);
+    for (const ndv of [0.25, 0.5, 1]) expect(grazeKeep(ndv, PRINT_GRAZE.barcode)).toBe(1);
+  });
+
+  it('POSITIVE CONTROL: one law for every row cannot do both — the barcode\'s law would fade K2\'s words', () => {
+    expect(Math.min(...K2_WORDS.map((ndv) => grazeKeep(ndv, PRINT_GRAZE.barcode)))).toBeLessThan(0.9);
+    expect(Math.max(...HATCH.map((ndv) => grazeKeep(ndv, PRINT_GRAZE.all)))).toBe(1);   // ...and the words' law leaves the phone's barcode black
+  });
+
+  // |n·v| at the blocks.imprint anchor (verifier, kitA6 r1): the K2 holds V 5.9–6.9, and V 7.45.
+  const K2_IMPRINT = [0.0587, 0.0608];
+
+  it('exempts the stamp\'s imprint cell (uDisA, the rect its dissolve reads) from the sheen: K2\'s payoff keeps full ink', () => {
+    const out = patchPrintInk(INKPAPER_FRAG)!;
+    const imp = out.indexOf('bool rcptImp = vDecalUv.x >= uDisA.x && vDecalUv.x <= uDisA.z && vDecalUv.y >= uDisA.y && vDecalUv.y <= uDisA.w;');
+    expect(imp).toBeGreaterThan(out.indexOf('uniform vec4 uDisA;'));
+    const graze = out.indexOf('inkCov *= rcptImp ? 1.0 : rcptGraze( rcptNdv, rcptBar ? uGrazeBar : uGraze );');
+    expect(graze).toBeGreaterThan(imp);
+    // The exemption reads the dissolve's own rect, so the imprint keeps its specks-to-solid arrival.
+    expect(out.indexOf('rcptDissolve( vDecalUv, uDisA, uDisAk, rcptW )')).toBeLessThan(graze);
+    // ...and that cell is not the barcode's, so the barcode keeps its sheen.
+    const { rects } = packAtlas(atlasItems(rowSpecs()));
+    const a = rects.imprint;
+    const b = rects.barcode;
+    expect(a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y).toBe(true);
+  });
+
+  it('POSITIVE CONTROL: without the exemption, the every-row law would take over a quarter of the imprint\'s ink at K2', () => {
+    for (const ndv of K2_IMPRINT) expect(grazeKeep(ndv, PRINT_GRAZE.all), String(ndv)).toBeLessThan(0.8);
   });
 });
 

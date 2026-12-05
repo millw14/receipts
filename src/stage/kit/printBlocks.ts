@@ -43,7 +43,7 @@
 import * as THREE from 'three';
 import { splitDotoNum, dotoWeight, THIN_SPACE, type DotoRun } from '@/design/DotoNum';
 import { BITE, GRAIN } from '../materials/InkPaperMaterial';
-import { canvasFont, ensureCanvasFonts, PRINT_INK, type CanvasFamily } from '../textures/canvasText';
+import { canvasFont, ensureCanvasFonts, filterDecal, PRINT_INK, type CanvasFamily } from '../textures/canvasText';
 import { CANDLE_COUNT } from '../story';
 import { GREEN } from './candles';
 import { PRINT_FRONT_CLAMP, PRINT_FRONT_START, TAPE_W, HANG_Z } from './tape';
@@ -162,7 +162,10 @@ const PRINT_INK_DECL = `uniform sampler2D uDecalMap;
   uniform float uDisAk;
   uniform vec4 uDisB;
   uniform float uDisBk;
-  uniform vec4 uLitRect;`;
+  uniform vec4 uLitRect;
+  uniform vec3 uGraze;
+  uniform vec3 uGrazeBar;
+  uniform vec4 uGrazeRect;`;
 
 /**
  * The unshadowed rect (kitA4 polish r2). `uLitRect` is a decal-UV rect (u0, v0, u1, v1) whose
@@ -186,6 +189,9 @@ const PRINT_INK_LAW = `#ifdef PRINT_DECAL
  * tile, so ~0.21 m specks), and before the branch so the derivatives stay defined.
  */
 const PRINT_INK_FN = /* glsl */ `
+float rcptGraze( float ndv, vec3 g ) {
+  return mix( g.z, 1.0, smoothstep( g.x, g.y, ndv ) );
+}
 float rcptDissolve( vec2 uv, vec4 r, float k, float w ) {
   if ( k >= 0.999 ) return 1.0;
   if ( uv.x < r.x || uv.x > r.z || uv.y < r.y || uv.y > r.w ) return 1.0;
@@ -194,7 +200,44 @@ float rcptDissolve( vec2 uv, vec4 r, float k, float w ) {
 void main() {`;
 
 const PRINT_INK_COV = `float rcptW = texture2D( uWorleyTex, fract( vWorld.xz * 0.6 ) ).r;
-  inkCov = a * fed * rcptDissolve( vDecalUv, uDisA, uDisAk, rcptW ) * rcptDissolve( vDecalUv, uDisB, uDisBk, rcptW );`;
+  inkCov = a * fed * rcptDissolve( vDecalUv, uDisA, uDisAk, rcptW ) * rcptDissolve( vDecalUv, uDisB, uDisBk, rcptW );
+  float rcptNdv = abs( dot( N, normalize( cameraPosition - vWorld ) ) );
+  bool rcptBar = vDecalUv.x >= uGrazeRect.x && vDecalUv.x <= uGrazeRect.z && vDecalUv.y >= uGrazeRect.y && vDecalUv.y <= uGrazeRect.w;
+  bool rcptImp = vDecalUv.x >= uDisA.x && vDecalUv.x <= uDisA.z && vDecalUv.y >= uDisA.y && vDecalUv.y <= uDisA.w;
+  inkCov *= rcptImp ? 1.0 : rcptGraze( rcptNdv, rcptBar ? uGrazeBar : uGraze );`;
+
+/**
+ * The grazing sheen (ERRATA 2026-12-04 22:20 item 5). Thermal paper's top coat is glossy: seen
+ * a few degrees off its plane it reflects the sky and the print under it loses contrast
+ * (Fresnel). Without it, the tape's BARCODE seen 3–7° off the road drew as hard black hatching:
+ * |n·v| 0.054–0.076 at 1440 V 7.45 and V 11.8, 0.103–0.131 at 390 V 10.6 (measured, the
+ * camera's ray onto the tape). Those are resolved bars, not aliasing, which is why a full mip
+ * chain and 16× anisotropy alone left them (pixel diff, before → after).
+ *
+ * TWO LAWS, because the angle alone cannot tell the barcode from the words: K2's LONG / TARGET
+ * / STOP / HORIZON, the rows a reader reads at V 5.0, lie at |n·v| 0.11–0.19 — the same band as
+ * the phone's barcode. So `all` (every row) only takes the extreme streaks under 0.09, and
+ * `barcode` (inside its atlas cell, `uGrazeRect`; the one row of solid parallel bars, and the
+ * one nobody reads) takes the sheen from 0.25 down. `g` = (|n·v| where the fade is deepest,
+ * |n·v| where it ends, the coverage kept at the deepest). Default (0, 1, 1) and an empty rect:
+ * 1 everywhere, so only `createPrintBlocksKit` opts in. `rcptGraze` sits with `rcptDissolve`.
+ *
+ * THE IMPRINT IS EXEMPT (kitA6 polish r1): inside `uDisA` (the stamp's imprint cell, the same rect
+ * its dissolve reads) the sheen is 1. The slam's ON RECORD imprint is ERRATA 22:20's K2 payoff,
+ * and it sits at |n·v| 0.059 at the K2 holds (V 5.9–6.9), where `all` kept 0.73 of its violet
+ * (verifier A/B at 1440 V 7.45: 517 → 148 violet px). A stamp is pressed into the coat, not
+ * printed under it, so it does not take the gloss either.
+ */
+export const PRINT_GRAZE = {
+  all: { deep: 0.03, end: 0.09, keep: 0.5 },
+  barcode: { deep: 0.05, end: 0.25, keep: 0.4 },
+} as const;
+export interface GrazeLaw { deep: number; end: number; keep: number }
+/** The same law in TypeScript, for vitest: the coverage multiplier at |n·v| `ndv`. */
+export function grazeKeep(ndv: number, g: GrazeLaw): number {
+  const t = Math.min(1, Math.max(0, (ndv - g.deep) / (g.end - g.deep)));
+  return g.keep + (1 - g.keep) * t * t * (3 - 2 * t);
+}
 
 const PRINT_INK_MIX = `vec3 rcptSel = texture2D( uDecalMap, vDecalUv ).rgb;
   float rcptSum = rcptSel.r + rcptSel.g + rcptSel.b;
@@ -235,6 +278,11 @@ export interface InkSelectorUniforms {
   uDisB: { value: THREE.Vector4 };
   uDisBk: { value: number };
   uLitRect: { value: THREE.Vector4 };
+  /** The grazing sheen on every row, (deep, end, keep); (0, 1, 1) is off. See `PRINT_GRAZE`. */
+  uGraze: { value: THREE.Vector3 };
+  /** ...and inside `uGrazeRect` (a decal-UV rect, empty by default). */
+  uGrazeBar: { value: THREE.Vector3 };
+  uGrazeRect: { value: THREE.Vector4 };
 }
 
 /** A `uLitRect` no decal UV falls in: u0 > u1. */
@@ -258,6 +306,9 @@ export function applyInkSelectors(
     uDisB: { value: new THREE.Vector4() },
     uDisBk: { value: 1 },
     uLitRect: { value: new THREE.Vector4(...NO_LIT_RECT) },
+    uGraze: { value: new THREE.Vector3(0, 1, 1) },
+    uGrazeBar: { value: new THREE.Vector3(0, 1, 1) },
+    uGrazeRect: { value: new THREE.Vector4(...NO_LIT_RECT) },
   };
   Object.assign(mat.uniforms, u);
   mat.customProgramCacheKey = () => 'rcpt-print-ink-2';
@@ -776,7 +827,7 @@ export function createPrintBlocksKit(
   tex.name = 'blocks.atlas';
   // The channels are ink SELECTORS, not colour: no sRGB decode, so 1.0 stays 1.0 down the mips.
   tex.colorSpace = THREE.NoColorSpace;
-  tex.anisotropy = 8;
+  filterDecal(tex);                     // mips, trilinear, the renderer's max anisotropy (ERRATA 22:20 item 5)
   const H = pack.height;
   const uvRect = (key: string) => {
     const r = pack.rects[key];
@@ -1223,6 +1274,13 @@ export function createPrintBlocksKit(
   });
   liveDecal(mat, tex);
   const inkU = applyInkSelectors(mat, { r: INK_HEX.green, g: INK_HEX.violet, b: INK_HEX.print });
+  // ERRATA 22:20 item 5: the grazing sheen, gentle on every row and early on the barcode.
+  inkU.uGraze.value.set(PRINT_GRAZE.all.deep, PRINT_GRAZE.all.end, PRINT_GRAZE.all.keep);
+  inkU.uGrazeBar.value.set(PRINT_GRAZE.barcode.deep, PRINT_GRAZE.barcode.end, PRINT_GRAZE.barcode.keep);
+  {
+    const q = uvRect('barcode');
+    inkU.uGrazeRect.value.set(q.u0, q.vBot, q.u1, q.vTop);
+  }
   for (const [key, u] of [['imprint', inkU.uDisA], ['result.1', inkU.uDisB]] as const) {
     const q = uvRect(key);
     u.value.set(q.u0, q.vBot, q.u1, q.vTop);

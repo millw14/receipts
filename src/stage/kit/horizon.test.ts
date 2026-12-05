@@ -11,10 +11,10 @@ import {
   CLOUD, CLOUD_CURL, CLOUD_CURLS, CLOUD_DRIFT, CLOUD_SHADE, CLOUD_TABLE, CLOUD_TEAR, CLOUD_WRAP, DAY_T0, DAY_T1, HORIZON_SEED, RIDGE,
   RIDGE_BACK_SHIFT, RIDGE_FRONT_SHIFT, RIDGE_HAZE_STRENGTH, RIDGE_HAZE_TARGET,
   RIDGE_SAMPLES, RIDGE_SEED, RIDGE_STEP, SPINDLE, SPINDLE_TABLE, SPINDLE_TIP,
-  CLOUD_EDGE, CLOUD_FOLDS, SILO, SILO_CORE_R, SILO_SHEET_DEG, SILO_SINK, SILO_SPIRAL, SILO_TABLE, SPINDLE_BASE, SPINDLE_PILE,
+  CLOUD_EDGE, CLOUD_FOLDS, SILO, SILO_CORE_R, SILO_SHEET_DEG, SILO_SINK, SILO_SPIRAL, SILO_TABLE, SILO_YAW_DEG, SPINDLE_BASE, SPINDLE_PILE,
   SPINDLE_RIM, SPINDLE_YAW,
   closeTheta, cloudBands, cloudCurl, cloudOutline, cloudStrip, cloudWrapT, cloudX, curlOutline, hazedRidgeColor, normaliseRidge,
-  ridgeContrast, ridgeEdge, ridgeHaze, ridgeHazeLaw, siloLinePoints, spindleSlipExtent, spindleSlipPanels, spindleSlipPoses,
+  ridgeContrast, ridgeEdge, ridgeHaze, ridgeHazeLaw, siloLinePoints, siloMatrix, siloPlaces, spindleSlipExtent, spindleSlipPanels, spindleSlipPoses,
 } from './horizon';
 import { SKY } from '../materials/SkyDome';
 import {
@@ -1023,19 +1023,34 @@ describe('horizon: the spindles are receipt spikes, not masts (ERRATA 2026-12-04
     expect(SPINDLE_RIM.w * 2).toBeLessThan(SPINDLE_PILE.d * 0.1);
   });
 
-  it('stands every spindle at DESIGN §1.5\'s 250–500 m and every roll at its 380–620 m', () => {
+  it('stands every spindle at DESIGN §1.5\'s 250–500 m and every roll 380–800 m from the origin, ONE reading (ERRATA 2026-12-04 22:20)', () => {
     for (const [x, z] of SPINDLE_TABLE) { const r = Math.hypot(x, z); expect(r).toBeGreaterThanOrEqual(SPINDLE.near); expect(r).toBeLessThanOrEqual(SPINDLE.far); }
-    // The roll table reads §1.5's 380–620 m as |z| (its header) for rows 0 and 1; rows 2, 3 and 4, moved
-    // since, are held to §1.5's literal reading: 380–620 m from the origin (row 3 480 m, rows 2 and 4
-    // 580 m and 440 m east of the printer since the kit5 polish).
-    SILO_TABLE.forEach(([x, z], n) => {
-      const r = n >= 2 ? Math.hypot(x, z) : Math.abs(z);
-      expect(r).toBeGreaterThanOrEqual(SILO.near);
-      expect(r).toBeLessThanOrEqual(SILO.far);
-    });
-    expect(Math.hypot(...SILO_TABLE[3])).toBeCloseTo(480, 0);
+    // "one reading for all five rows, horizontal distance from the origin, band 380–800 m": every row
+    // is read the same way, the horizontal (xz) distance from the origin.
+    expect([SILO.near, SILO.far]).toEqual([380, 800]);
+    const r = SILO_TABLE.map(([x, z]) => Math.hypot(x, z));
+    for (const d of r) { expect(d).toBeGreaterThanOrEqual(SILO.near); expect(d).toBeLessThanOrEqual(SILO.far); }
+    [619.7, 781.8, 480.1].forEach((d, i) => expect(r[i]).toBeCloseTo(d, 1));
     expect(SPINDLE_TABLE).toHaveLength(SPINDLE.count);
     expect(SILO_TABLE).toHaveLength(SILO.count);
+  });
+
+  it('POSITIVE CONTROL: the band can fail — row 1 is outside §1.5\'s old 380–620 m, and a row 820 m out is outside 380–800', () => {
+    const band = (d: number, lo: number, hi: number) => d >= lo && d <= hi;
+    expect(band(Math.hypot(...SILO_TABLE[1]), 380, 620)).toBe(false);          // 781.8 m: why the band was amended
+    expect(band(Math.abs(SILO_TABLE[1][1]), 380, 620)).toBe(true);              // ...and why the old |z| reading hid it (601.3)
+    expect(band(Math.hypot(820 * Math.sin(1), 820 * Math.cos(1)), SILO.near, SILO.far)).toBe(false);
+  });
+
+  it('is THREE rolls (ERRATA 2026-12-04 22:20): rows (558, −160) and (439, −31), in no frame, are deleted', () => {
+    expect(SILO.count).toBe(3);
+    expect(SILO_TABLE).toHaveLength(3);
+    expect(SILO_YAW_DEG).toHaveLength(SILO.count);
+    expect(SILO_SHEET_DEG).toHaveLength(SILO.count);
+    for (const gone of [[558, -160], [439, -31]]) expect(SILO_TABLE.some(([x, z]) => x === gone[0] && z === gone[1])).toBe(false);
+    // The kept three are kit5's rows 0, 1 and 3: the hero roll, the west roll and the K3 roll.
+    expect(SILO_TABLE[1]).toEqual([-499.6, -601.3]);
+    expect(SILO_TABLE[2]).toEqual([-407.1, -254.4]);
   });
 });
 
@@ -1065,12 +1080,16 @@ describe('horizon: polish 2 placements (the hero roll at M0, cloud 0 at K3)', ()
     }
     return b;
   };
-  /** A roll: both end rims of the r 15 × 25 cylinder, sunk SILO_SINK. */
-  const roll = ([x, z]: readonly number[]): THREE.Vector3[] => {
+  /**
+   * A roll: both end rims of the r 15 × 25 cylinder, sunk SILO_SINK, 64 points each, turned `yawDeg`
+   * about its centre through the prop's own `siloMatrix` (the hero roll's SILO_YAW_DEG by default).
+   */
+  const roll = ([x, z]: readonly number[], yawDeg = x === SILO_TABLE[0][0] && z === SILO_TABLE[0][1] ? SILO_YAW_DEG[0] : 0): THREE.Vector3[] => {
     const o: THREE.Vector3[] = [];
-    for (const dz of [-SILO.len / 2, SILO.len / 2]) for (let i = 0; i < 32; i += 1) {
-      const a = (i / 32) * Math.PI * 2;
-      o.push(new THREE.Vector3(x + Math.cos(a) * SILO.r, SILO.r - SILO_SINK + Math.sin(a) * SILO.r, z + dz));
+    const mx = siloMatrix({ x, y: SILO.r - SILO_SINK, z, yawDeg });
+    for (const dz of [-SILO.len / 2, SILO.len / 2]) for (let i = 0; i < 64; i += 1) {
+      const a = (i / 64) * Math.PI * 2;
+      o.push(new THREE.Vector3(Math.cos(a) * SILO.r, Math.sin(a) * SILO.r, dz).applyMatrix4(mx));
     }
     return o;
   };
@@ -1082,11 +1101,11 @@ describe('horizon: polish 2 placements (the hero roll at M0, cloud 0 at K3)', ()
   };
   const PHONES: Array<[number, number]> = [[375, 812], [390, 844], [430, 932]];
   /** CSS px the roll's right edge stands inside the printer's front-right edge at M0 (negative: it peeks). */
-  const m0Inset = (row: readonly number[]): number => {
+  const m0Inset = (row: readonly number[], yawDeg?: number): number => {
     let min = Infinity;
     for (const [w, h] of PHONES) for (const d of [1, 0.97]) {
       const c = cam('M0', w, h, d);
-      const r = box(c, w, h, roll(row));
+      const r = box(c, w, h, roll(row, yawDeg));
       const edge = box(c, w, h, [new THREE.Vector3(HALF_W, 0, 0), new THREE.Vector3(HALF_W, FRONT_TOP_Y, 0)]);
       expect(r.y0).toBeGreaterThan(edge.y0);           // the whole roll is under the printer's front top edge
       min = Math.min(min, edge.x0 - r.x1);
@@ -1094,22 +1113,54 @@ describe('horizon: polish 2 placements (the hero roll at M0, cloud 0 at K3)', ()
     return min;
   };
 
-  it('hides the hero roll behind the printer at M0 (375, 390 and 430 px wide; the hold\'s 3 % dolly)', () => {
-    // 4.2 px on these key poses (the rendered hold, masks at 375 / 390 / 430 px, keeps 6 px and shows 0 px of it)
+  it('hides the hero roll, YAWED, behind the printer at M0 (375, 390 and 430 px wide; the hold\'s 3 % dolly)', () => {
+    // 3.7 px on these key poses with the 25° yaw at (52.1, −617.5); square at (55.1, −617.5) it was 3.8.
     expect(m0Inset(SILO_TABLE[0])).toBeGreaterThanOrEqual(3);
   });
 
   it('POSITIVE CONTROL: the roll at (52.2, −498.5) peeked past the printer\'s right edge at M0', () => {
-    expect(m0Inset([52.2, -498.5])).toBeLessThan(-5);              // −13.7 px: the 10 px of spiral the page showed
+    expect(m0Inset([52.2, -498.5], 0)).toBeLessThan(-5);              // −13.7 px: the 10 px of spiral the page showed
+  });
+
+  it('POSITIVE CONTROL: yawed 25° where it stood square, (55.1, −617.5), the hero roll\'s rim peeked at M0', () => {
+    expect(m0Inset([55.1, -617.5], 0)).toBeGreaterThanOrEqual(3);    // 3.8 px square
+    expect(m0Inset([55.1, -617.5], 25)).toBeLessThan(0);              // −0.55 px: why the row moved 3 m west
   });
 
   it('keeps the hero roll the K0 roll: wholly in frame and >= 40 px clear of the printer at 1440 and 1280', () => {
     for (const [w, h] of [[1440, 900], [1280, 800]] as const) {
       const c = cam('K0', w, h);
       const r = box(c, w, h, roll(SILO_TABLE[0])); const p = box(c, w, h, printerBox());
-      expect(r.x0 - p.x1).toBeGreaterThanOrEqual(40);
-      expect(r.x1).toBeLessThanOrEqual(w - 88);
+      expect(r.x0 - p.x1).toBeGreaterThanOrEqual(40);                // 172 px at 1440, 153 at 1280
+      expect(r.x1).toBeLessThanOrEqual(w - 88);                       // 153 px from the edge at 1440, 136 at 1280
     }
+  });
+
+  /** Degrees between the hero roll's cap normal and the horizontal ray to the K0 eye; + the −X flank's facing. */
+  const capOff = (row: readonly number[], yawDeg: number): { deg: number; flank: number } => {
+    const t = (yawDeg * Math.PI) / 180;
+    const eye = new THREE.Vector3(...KEYS.K0.pos);
+    const v = eye.sub(new THREE.Vector3(row[0], 0, row[1])).setY(0).normalize();
+    const cap = new THREE.Vector3(Math.sin(t), 0, Math.cos(t));
+    const flankX = new THREE.Vector3(-Math.cos(t), 0, Math.sin(t));    // the local −X flank, turned
+    return { deg: (Math.acos(cap.dot(v)) * 180) / Math.PI, flank: flankX.dot(v) };
+  };
+
+  it('yaws the hero roll 20–30° (ERRATA 2026-12-04 22:20), so K0 sees its cap >= 20° off square and its −X flank', () => {
+    expect(SILO_YAW_DEG[0]).toBeGreaterThanOrEqual(20);
+    expect(SILO_YAW_DEG[0]).toBeLessThanOrEqual(30);
+    expect(SILO_YAW_DEG.slice(1)).toEqual([0, 0]);
+    const o = capOff(SILO_TABLE[0], SILO_YAW_DEG[0]);
+    expect(o.deg).toBeGreaterThanOrEqual(20);                         // 28.3°
+    // The flank the sheet's free end is ruled on (SILO_SHEET_DEG 152°, cos < 0) faces the eye.
+    expect(o.flank).toBeGreaterThan(0.4);                             // 0.47
+    expect(Math.cos((SILO_SHEET_DEG[0] * Math.PI) / 180)).toBeLessThan(0);
+  });
+
+  it('POSITIVE CONTROL: square to +Z the hero roll\'s cap stood 3.6° off the K0 eye — the end-on "target"', () => {
+    const o = capOff([55.1, -617.5], 0);
+    expect(o.deg).toBeLessThan(5);                                    // 3.57°
+    expect(o.flank).toBeLessThan(0.1);                                // 0.06: no side to read
   });
 
   /** Cloud 0's box at T, against the printer's, at the K3 hold. */
@@ -1145,77 +1196,27 @@ describe('horizon: polish 2 placements (the hero roll at M0, cloud 0 at K3)', ()
     return c;
   };
   const K2_ARTS = [[1280, 800], [1366, 768], [1440, 900], [1920, 1080]] as const;
-  /** CSS px a roll stands OUTSIDE K2's window (the textL hole), worst artboard; negative when inside it. */
-  const k2Out = (row: readonly number[]): number => {
+  /** CSS px the roll's box stands INSIDE the printer body's box at K2, worst side, worst artboard (negative: it shows). */
+  const k2Behind = (row: readonly number[], yawDeg?: number): number => {
     let min = Infinity;
     for (const [w, h] of K2_ARTS) {
-      const r = box(k2Cam(w, h), w, h, roll(row));
-      const cell = w / holeCellsPerWidth(w); const hc = HOLE_CELLS[KEYS.K2.hole];
-      const hole = { x0: hc.left * cell, x1: w - hc.right * cell, y0: (hc.top ?? 0) * cell, y1: h - (hc.bottom ?? 0) * cell };
-      min = Math.min(min, Math.max(hole.x0 - r.x1, r.x0 - hole.x1, hole.y0 - r.y1, r.y0 - hole.y1));
+      const c = k2Cam(w, h);
+      const r = box(c, w, h, roll(row, yawDeg)); const p = box(c, w, h, printerBox());
+      min = Math.min(min, r.x0 - p.x0, p.x1 - r.x1, r.y0 - p.y0, p.y1 - r.y1);
     }
     return min;
   };
-  /** CSS px of a roll's box that overlap the gate's right leg (x 6.9, z 26, 0.7 m square, 15 m) at K2, worst artboard. */
-  const k2LegLap = (row: readonly number[]): number => {
-    const leg: THREE.Vector3[] = [];
-    for (const a of [-0.35, 0.35]) for (const y of [0, 15]) for (const b of [-0.35, 0.35]) leg.push(new THREE.Vector3(6.9 + a, y, 26 + b));
-    let max = -Infinity;
-    for (const [w, h] of K2_ARTS) {
-      const c = k2Cam(w, h); const r = box(c, w, h, roll(row)); const l = box(c, w, h, leg);
-      max = Math.max(max, Math.min(r.x1, l.x1) - Math.max(r.x0, l.x0));
-    }
-    return max;
-  };
 
-  it('stands rolls 2 and 4 out of K2\'s window, clear of the gate\'s legs (ERRATA 2026-12-04 18:10)', () => {
-    // The page's masks across the hold (V 5.9 / 6.4 / 6.9) keep 25 and 47 px; the key pose 25 and 48.
-    expect(k2Out(SILO_TABLE[2])).toBeGreaterThanOrEqual(20);
-    expect(k2Out(SILO_TABLE[4])).toBeGreaterThanOrEqual(40);
+  it('keeps the yawed hero roll wholly behind the printer at cam4\'s K2, at all four artboards', () => {
+    // 10.9 px at 1280 and 1366 (the left edge binds); 12.3 at 1440, 15.4 at 1920.
+    expect(k2Behind(SILO_TABLE[0])).toBeGreaterThanOrEqual(8);
   });
 
-  it('POSITIVE CONTROL: row 4 at (235.8, −410.9) stood behind the right leg in the K2 window; row 2 at (137.1, −522.9) inside it', () => {
-    expect(k2LegLap([235.8, -410.9])).toBeGreaterThan(40);         // 54.5 px of the roll behind the leg
-    expect(k2Out([235.8, -410.9])).toBeLessThan(-100);
-    expect(k2Out([137.1, -522.9])).toBeLessThan(-100);
-  });
-
-  /**
-   * The kit5 polish's 2a must-fix, held without a camera (cam5 owns 2a's framing): from every eye on
-   * the K0 → K1 → K2 path (the 1a and 2a moves' end stations and 9 points between each pair), the
-   * horizontal angular gap, degrees, between a roll's footprint (x ±15, z ±12.5) and a spindle's
-   * (the 8.6 m slip pile) or the other roll's. Negative when they share a bearing. 1° is 27.3 CSS px
-   * at K2's 38 mm and 39.5 at K1's 55 mm (frame centre, 1440 wide, FILM_GAUGE 35), so >= 1° keeps the
-   * boxes >= 20 px apart at any yaw of the pan.
-   */
-  const bearingGap = (a: readonly number[], b: readonly number[], bRoll: boolean): number => {
-    const eyes: THREE.Vector3[] = [];
-    const path = [KEYS.K0.pos, KEYS.K1.pos, KEYS.K2.pos].map((p) => new THREE.Vector3(...p));
-    for (let s = 0; s < 2; s += 1) for (let k = 0; k <= 10; k += 1) eyes.push(path[s].clone().lerp(path[s + 1], k / 10));
-    const span = (e: THREE.Vector3, [x, z]: readonly number[], hx: number, hz: number): [number, number] => {
-      const az: number[] = [];
-      for (const dx of [-hx, hx]) for (const dz of [-hz, hz]) az.push((Math.atan2(x + dx - e.x, -(z + dz - e.z)) * 180) / Math.PI);
-      return [Math.min(...az), Math.max(...az)];
-    };
-    let gap = Infinity;
-    for (const e of eyes) {
-      const p = span(e, a, 15, 12.5); const q = bRoll ? span(e, b, 15, 12.5) : span(e, b, 8.6, 8.6);
-      gap = Math.min(gap, Math.max(p[0] - q[1], q[0] - p[1]));
-    }
-    return gap;
-  };
-  const rollsGap = (r2: readonly number[], r4: readonly number[]): number => Math.min(
-    ...[r2, r4].flatMap((r) => SPINDLE_TABLE.map((s) => bearingGap(r, s, false))),
-    bearingGap(r2, r4, true),
-  );
-
-  it('stands rolls 2 and 4 off every spindle\'s bearing and off each other\'s, from every eye of 1a and 2a (kit5 polish)', () => {
-    expect(rollsGap(SILO_TABLE[2], SILO_TABLE[4])).toBeGreaterThanOrEqual(1);
-  });
-
-  it('POSITIVE CONTROL: the integration round\'s (395, −430) / (370, −385) shared spindle 2\'s bearing (the 2a stack)', () => {
-    expect(rollsGap([395, -430], [370, -385])).toBeLessThan(-1);
-    expect(bearingGap([395, -430], SPINDLE_TABLE[2], false)).toBeLessThan(0);
+  it('POSITIVE CONTROL: at (51.1, −617.5), 4 m west of the square row, the yawed roll stood within 9 px of the printer\'s left edge at K2', () => {
+    const yaw = SILO_YAW_DEG[0];
+    expect(k2Behind([51.1, -617.5], yaw)).toBeLessThan(k2Behind(SILO_TABLE[0]));
+    expect(k2Behind([51.1, -617.5], yaw)).toBeLessThan(9);            // 8.8 px
+    expect(k2Behind([11.1, -617.5], yaw)).toBeLessThan(0);            // and 40 m further west it shows
   });
 
   it('keeps cloud 0 inside the drift band, so the wrap never moves it during the intro', () => {
@@ -1225,47 +1226,59 @@ describe('horizon: polish 2 placements (the hero roll at M0, cloud 0 at K3)', ()
 });
 
 describe('horizon: the silos\' cut edges and sheet ends (ERRATA 2026-12-04 04:41)', () => {
-  const places = SILO_TABLE.map(([x, z]) => ({ x, y: SILO.r - SILO_SINK, z }));
+  // The prop's own places, the hero roll's 25° yaw included; every check reads a point in its
+  // roll's OWN frame (axis +Z, cap at +len/2), through the inverse of the mesh's `siloMatrix`.
+  const places = siloPlaces();
   const pts = siloLinePoints(places);
   const perSilo = SILO_SPIRAL.turns * 72 + 128 + 48 + 2;
+  const inv = places.map((p) => siloMatrix(p).invert());
+  /** Segment k's end o (0 or 1) in roll n's own frame. */
+  const local = (n: number, k: number, o: 0 | 1) => new THREE.Vector3(pts[k * 6 + o * 3], pts[k * 6 + o * 3 + 1], pts[k * 6 + o * 3 + 2]).applyMatrix4(inv[n]);
 
-  it('is one segment list: spiral, rim, core mouth and sheet end for each of the five', () => {
+  it('is one segment list: spiral, rim, core mouth and sheet end for each of the three', () => {
     expect(pts.length).toBe(perSilo * 6 * SILO.count);
     expect(pts.every(Number.isFinite)).toBe(true);
   });
 
-  it('keeps every cap line on the cap, inside the body\'s radius', () => {
-    places.forEach((p, n) => {
-      const zc = p.z + SILO.len / 2 + 0.06;
+  it('keeps every cap line on the cap, inside the body\'s radius, on the YAWED cap too', () => {
+    places.forEach((_, n) => {
       for (let k = n * perSilo; k < (n + 1) * perSilo - 2; k += 1) {
-        for (const o of [0, 3]) {
-          expect(pts[k * 6 + o + 2]).toBeCloseTo(zc, 9);
-          expect(Math.hypot(pts[k * 6 + o] - p.x, pts[k * 6 + o + 1] - p.y)).toBeLessThan(SILO.r);
+        for (const o of [0, 1] as const) {
+          const q = local(n, k, o);
+          expect(q.z).toBeCloseTo(SILO.len / 2 + 0.06, 9);
+          expect(Math.hypot(q.x, q.y)).toBeLessThan(SILO.r);
         }
       }
     });
   });
 
+  it('POSITIVE CONTROL: the hero roll\'s lines drawn square (no yaw) leave its yawed cap by metres', () => {
+    const square = siloLinePoints(places.map((p) => ({ ...p, yawDeg: 0 })));
+    const q = new THREE.Vector3(square[0], square[1], square[2]).applyMatrix4(inv[0]);
+    expect(Math.abs(q.z - (SILO.len / 2 + 0.06))).toBeGreaterThan(1);
+  });
+
   it('draws the rim within 0.1 m of the cap\'s edge and the mouth on the core tube', () => {
-    const p = places[0];
     const k0 = SILO_SPIRAL.turns * 72;
-    const r = (k: number) => Math.hypot(pts[k * 6] - p.x, pts[k * 6 + 1] - p.y);
+    const r = (k: number) => { const q = local(0, k, 0); return Math.hypot(q.x, q.y); };
     for (let k = k0; k < k0 + 128; k += 1) { expect(r(k)).toBeGreaterThan(SILO.r - 0.1); expect(r(k)).toBeLessThan(SILO.r); }
     for (let k = k0 + 128; k < k0 + 176; k += 1) expect(r(k)).toBeCloseTo(SILO_CORE_R, 9);
   });
 
   it('runs the sheet\'s end from the spiral\'s outer end out to the rim and back the whole length of the body', () => {
-    places.forEach((p, n) => {
+    places.forEach((_, n) => {
       const a = (SILO_SHEET_DEG[n] * Math.PI) / 180;
       const k = (n + 1) * perSilo - 2;
       // The spiral's first point is where the radial stroke starts.
-      expect(pts[n * perSilo * 6]).toBeCloseTo(p.x + Math.cos(a) * SILO_SPIRAL.rOut, 9);
-      expect(pts[k * 6]).toBeCloseTo(p.x + Math.cos(a) * SILO_SPIRAL.rOut, 9);
-      expect(Math.hypot(pts[k * 6 + 3] - p.x, pts[k * 6 + 4] - p.y)).toBeGreaterThan(SILO.r);
-      // The second stroke: along Z only, cap to back.
-      expect(pts[(k + 1) * 6]).toBe(pts[(k + 1) * 6 + 3]);
-      expect(pts[(k + 1) * 6 + 1]).toBe(pts[(k + 1) * 6 + 4]);
-      expect(Math.abs(pts[(k + 1) * 6 + 5] - pts[(k + 1) * 6 + 2])).toBeCloseTo(SILO.len + 0.06, 9);
+      expect(local(n, n * perSilo, 0).x).toBeCloseTo(Math.cos(a) * SILO_SPIRAL.rOut, 9);
+      expect(local(n, k, 0).x).toBeCloseTo(Math.cos(a) * SILO_SPIRAL.rOut, 9);
+      const out = local(n, k, 1);
+      expect(Math.hypot(out.x, out.y)).toBeGreaterThan(SILO.r);
+      // The second stroke: along the roll's own axis only, cap to back.
+      const s0 = local(n, k + 1, 0); const s1 = local(n, k + 1, 1);
+      expect(s0.x).toBeCloseTo(s1.x, 9);
+      expect(s0.y).toBeCloseTo(s1.y, 9);
+      expect(Math.abs(s1.z - s0.z)).toBeCloseTo(SILO.len + 0.06, 9);
     });
   });
 

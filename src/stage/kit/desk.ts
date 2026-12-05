@@ -30,7 +30,7 @@ import * as THREE from 'three';
 import { splitDotoNum, dotoWeight, type DotoRun } from '@/design/DotoNum';
 import { edgeLinesFor, WIDTH } from '../materials/EdgeLines';
 import { BITE, GRAIN } from '../materials/InkPaperMaterial';
-import { canvasFont, ensureCanvasFonts, PRINT_INK } from '../textures/canvasText';
+import { canvasFont, ensureCanvasFonts, filterDecal, PRINT_INK } from '../textures/canvasText';
 import { INK_SELECT, applyInkSelectors, liveDecal } from './printBlocks';
 import { EXAMPLE_SOURCE, LIVE_SOURCE, isExampleMark } from './example';
 import type { CreateDeskSet, DeskSetProp, Mats } from '../types';
@@ -634,7 +634,7 @@ export function createDeskKit(m: Mats): DeskKit {
   sheetTex.name = 'desk.sheet';
   // The channels are ink SELECTORS (printBlocks' `applyInkSelectors`), not colour.
   sheetTex.colorSpace = THREE.NoColorSpace;
-  sheetTex.anisotropy = 4;
+  filterDecal(sheetTex);                // mips, trilinear, the renderer's max anisotropy (ERRATA 22:20 item 5)
   const paperGeo = buildPaperGeometry();
 
   const furnitureMat = m.make({ lit: FURNITURE_LIT, bite: BITE.paper, grain: GRAIN.paper });
@@ -681,8 +681,7 @@ export function createDeskKit(m: Mats): DeskKit {
   const mugTex = new THREE.CanvasTexture(mugCanvas);
   mugTex.name = 'desk.mugBand';
   mugTex.colorSpace = THREE.NoColorSpace;
-  mugTex.generateMipmaps = false;
-  mugTex.minFilter = THREE.LinearFilter;
+  filterDecal(mugTex);                  // 64 × 64, a power of two: the mip chain is 7 levels
   const mugMat = m.make({
     lit: FURNITURE_LIT,
     bite: BITE.paper,
