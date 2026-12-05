@@ -333,32 +333,32 @@ describe('chapters.ts — the ENTRY line prints T 25.6 → 26.2 (§1.4, BUILD-PL
   });
 });
 
-describe('chapters.ts — ERRATA 2026-12-03 21:17: the 3D result print leaves 4b', () => {
+describe('chapters.ts — ERRATA 2026-12-05 10:40 (4b road tape): the 3D result prints over candle 31\'s snap', () => {
   /**
-   * From the re-solved K4 the result block straddles the hole's right edge, so cam3 decided the
-   * print runs behind feed cut 5c (T 32.4 → 33.6) and is first seen at K6. Restore
-   * `reveal('result', 31.5, 32.1)` and the T 32.4 assertion fails.
+   * "printBlocks' result.1 block (TARGET HIT) is revealed only from T 31.3 (candle 31's snap), so the
+   * scene's stamp and the DOM RESULT row resolve together." Supersedes 2026-12-03 21:17, which ran the
+   * print inside feed cut 5c (T 32.7 → 33.3) after K4 had left. Restore 32.7 / 33.3 and the T 31.6 and
+   * T 31.9 assertions fail; start it before the snap and the T 31.29 assertion fails.
    */
-  it('reveals result inside 5c only: 0 through B4\'s hold, 1 by the end of the cut', () => {
-    expect([RESULT_T0, RESULT_T1]).toEqual([32.7, 33.3]);
+  it('reveals result over the snap, CANDLE_31_T → + SNAP_DUR: 0 until T 31.3, 1 by T 31.9, inside B4\'s hold', () => {
+    expect(RESULT_T0).toBe(CANDLE_31_T);
+    expect(RESULT_T1).toBeCloseTo(CANDLE_31_T + SNAP_DUR, 12);
     const l = createLadder('desktop');
-    const cut = l.chapters.find((c) => c.id === '5c');
-    expect([cut?.t0, cut?.t1]).toEqual([32.4, 33.6]);
-    expect(RESULT_T0).toBeGreaterThan(32.4);
-    expect(RESULT_T1).toBeLessThan(33.6);
+    const b4 = l.chapters.find((c) => c.id === '4b');
+    expect(RESULT_T1).toBeLessThanOrEqual(b4?.t1 ?? 0);
     let result: number | undefined;
     const blocks = {
       setImprint: () => {},
       setReveal: (block: string, k: number) => { if (block === 'result') result = k; },
     };
     const tl = buildWorldTimeline({ parts: {} } as unknown as World, l, { blocks });
-    tl.time(32.1);
+    tl.time(31.29);
     expect(result ?? 0).toBe(0);
-    tl.time(32.4);
-    expect(result ?? 0).toBe(0);
-    tl.time(33.0);
+    tl.time(31.6);
     expect(result).toBeCloseTo(0.5, 5);
-    tl.time(33.6);
+    tl.time(31.9);
+    expect(result).toBe(1);
+    tl.time(32.4);
     expect(result).toBe(1);
     tl.kill();
   });

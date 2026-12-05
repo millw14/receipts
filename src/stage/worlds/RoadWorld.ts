@@ -78,6 +78,8 @@ export const GRID = { pitch: 1.6, r: 0.05, tint: '#9A92A3' } as const;
 export const GROUND_FAR = '#CBC5D2';
 /** DESIGN §1.3's fade, 120 → 250 m. */
 export const FADE = { start: 120, end: 250 } as const;
+/** ERRATA 2026-12-05 10:40 (cam8 request): the eye heights over which the aerial fade (`apply`) blends in. */
+export const AERIAL_FADE_Y = [160, 190] as const;
 
 /**
  * ERRATA 2026-12-04 01:18 (b): the key's far plane clips the ground (K1 160, K3 240, …). A
@@ -549,6 +551,20 @@ export function createRoadWorld(opts: RoadWorldOpts = {}): RoadWorld {
     applyDolly();
     baseEye.copy(camera.position);
     groundMat.setFar(camera.far);
+    // ERRATA 2026-12-05 10:40 "M6 on landscape tablets" (cam8 request): the fade runs ALONG THE
+    // GROUND from the point under the lens, 120 → 250 m. C6 hangs 194 m up, 124 m west of the plain,
+    // so a landscape hole's ground runs 25 → 340 m from that point and its east edge is all
+    // `groundFar` (lilac; ΔL* +6.2 / Δb* −10.2 against the strip at 25 %, 1024 / 1133 / 1200). For an
+    // eye over AERIAL_FADE_Y the fade scales with the height (× 1.3 → × 2.6), never nearer than
+    // §1.3's and still inside the far-plane guard. K6 (152 m) and every walking key are under it.
+    const air = span(camera.position.y, AERIAL_FADE_Y[0], AERIAL_FADE_Y[1]);
+    if (air > 0) {
+      const f = groundMat.uniforms.uGroundFade.value as THREE.Vector2;
+      const cap = 0.94 * camera.far;
+      const s = Math.min(Math.max(f.x, 1.3 * camera.position.y), cap - 1);
+      const e = Math.min(Math.max(f.y, 2.6 * camera.position.y), cap);
+      f.set(f.x + (s - f.x) * air, f.y + (e - f.y) * air);
+    }
     debug.fade = groundFade(camera.far);
     placeSun(T);
     const pf = printFrontAt(T);
@@ -565,6 +581,11 @@ export function createRoadWorld(opts: RoadWorldOpts = {}): RoadWorld {
     const raise = board.state().raise;
     stamp.setRetract(retractFromBoard(T, raise));
     stamp.setStow(stowAt(T));
+    // ERRATA 2026-12-05 10:40 (cam8 request, "no stamp hanging over the road before the gate
+    // stands"): the stamp hangs from the beam, so it rides the gate's hinge through the rise. Its
+    // root sits on the gate's hinge axis (0, 0, STAMP_Z = GATE_Z), so the same x turn carries it with
+    // the beam; once standing (hinge 0) the root is identity and every later frame is unchanged.
+    stamp.root.rotation.x = THREE.MathUtils.degToRad(gate.state().hingeDeg);
     // The '901' counter rides down its leg and through the road as the board rises (`counterDropFromBoard`).
     gate.setCounterDrop(counterDropFromBoard(T, raise));
     imprint.setReveal(imprintAt(T));

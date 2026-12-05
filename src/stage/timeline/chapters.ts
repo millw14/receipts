@@ -76,18 +76,24 @@ export const SNAP_DUR = 0.6;
 export const ENTRY_T0 = 25.6;
 export const ENTRY_T1 = 26.2;
 /**
- * ERRATA 2026-12-03 21:17, K4: "the result block is inside the hole or the result print leaves
- * 4b and is first seen at K6 (cam decides and records)". `cam3` DECIDED: it leaves 4b. From
- * the re-solved K4 (pos.y 42.2, pitch −8.97°) the result block (z 78–83) reads fx .9295 →
- * 1.028 at 1440×900 — across the hole's right edge — and forcing it inside costs the chart's
- * anchors (.0308 of ±.02) with the block tangent to the edge at 1.0000 ($SCR/cam3, K4 solves).
- * So the 3D print runs inside feed cut `5c` (T 32.4 → 33.6, both modes), where the window is
- * shut, and K5 / M5 face −z away from it: the first frame that holds it is K6's aerial. It ran
+ * ERRATA 2026-12-05 10:40, "4b road tape (09:15)": "printBlocks' result.1 block (TARGET HIT) is
+ * revealed only from T 31.3 (candle 31's snap), so the scene's stamp and the DOM RESULT row resolve
+ * together". So the result reveal runs over the snap itself, CANDLE_31_T → + SNAP_DUR (T 31.3 →
+ * 31.9, inside B4's hold): printBlocks wipes the result line over k 0 → 0.55 (T 31.3 → 31.63) and
+ * dissolves the TARGET HIT stamp in over k 0.55 → 1 (T 31.63 → 31.9), while the DOM RESULT row
+ * types over V 10.433 → 10.573 at 1440 (src/intro/bandSchedule.ts reads the same CANDLE_31_T). From
+ * the re-solved K4 the stamp (STAMP_C (2.1, 79.75), r 1.45) lies wholly inside the hole at 16:9
+ * (1920 and 1366) and at M4 (390); at 1440 it straddles the hole's right edge.
+ *
+ * SUPERSEDED: ERRATA 2026-12-03 21:17 ("the result block is inside the hole or the result print
+ * leaves 4b and is first seen at K6 (cam decides and records)"), where cam3 decided it leaves 4b and
+ * ran the print T 32.7 → 33.3 inside feed cut `5c`: the scene's slot then stayed blank in K4's frame
+ * while the DOM resolved, and printed only once the camera had left. Before that it ran
  * T 31.5 → 32.1. The DOM scorer's slip (src/intro/ScorerSlip.tsx, DESIGN §4.10's p 0.79) is a
  * separate element and is not moved here.
  */
-export const RESULT_T0 = 32.7;
-export const RESULT_T1 = 33.3;
+export const RESULT_T0 = CANDLE_31_T;
+export const RESULT_T1 = CANDLE_31_T + SNAP_DUR;
 /** The last candle's pop ends here, and so must the tween that drives `setPopped`. */
 export const CANDLE_END_T = CANDLE_T0 + CANDLE_STAGGER * (CANDLE_COUNT - 1) + CANDLE_POP_DUR;
 
