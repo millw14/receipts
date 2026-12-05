@@ -1,0 +1,26 @@
+# What `vercel deploy` must never upload. The Vercel CLI does not read .gitignore, so this list
+# repeats every secret and local-state pattern from it. Deploys normally go out from a clean
+# `git archive` of the branch (scr/tools/deploy-vercel.sh); this file guards a deploy run from here.
+
+# keypairs and secrets (root .keys/ from scripts/gen-keys.ts, programs/*/.keys/)
+.keys
+**/.keys
+*-keypair.json
+id.json
+*.pem
+.env*
+
+# the Lean ledger program: not part of the web app (src/ imports nothing from it)
+programs
+
+# local databases, build output, tooling
+.data
+.pglite
+**/.pglite
+.next
+out
+build
+coverage
+node_modules
+*.tsbuildinfo
+.claude
