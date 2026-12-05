@@ -650,9 +650,18 @@ export function mobileLandscapeLens(
  *       phone's 12 — the printer .258 of the hole at 768 × 1024 (zoom 1.364), the phone's .256.
  * Moves lerp it like the other lens terms (`lensOnLadder`): the crane (6) zooms 1 → 1.364 at 768;
  * the 7c cut switches it behind the shut window.
+ *
+ * `pinY` (cam8 polish, r8 cam8v visual note "M6 at 768x1024: the printer sits .068 of the hole from
+ * its top edge, and its violet cast shadow is cut by the hole's top edge"): the zoom is taken about
+ * the FRAME ROW `pinY` (a fraction of the frame height from its top), not the frame's centre, so that
+ * row stays where the identity lens draws it and the extra field is cropped off the hole's bottom —
+ * the tape's far end, which the phones crop too. shiftY = (pinY − 0.5) × (zoom − 1) frame heights.
+ *   M6  pinY 0.22: C6's printer top (its roll bulge) on the identity lens at 768 × 1024 is .219 of the
+ *       frame — .196 of the hole, against 390 × 844's .187 and 360 × 640's .159 — and stays there.
  */
-export const MOBILE_PORTRAIT_LENS: Partial<Record<KeyId, { aspect: number }>> = {
-  M6: { aspect: 0.55 },
+export interface MobilePortraitLens { aspect: number; pinY?: number }
+export const MOBILE_PORTRAIT_LENS: Partial<Record<KeyId, MobilePortraitLens>> = {
+  M6: { aspect: 0.55, pinY: 0.22 },
 };
 /** The portrait aspect from which `mobilePortraitLens` eases back to the identity (3 : 4). */
 export const MOBILE_PORTRAIT_HOLD_MAX = 0.75;
@@ -660,7 +669,7 @@ export function mobilePortraitLens(
   id: KeyId,
   w: number,
   h: number,
-  table: Partial<Record<KeyId, { aspect: number }>> = MOBILE_PORTRAIT_LENS,
+  table: Partial<Record<KeyId, MobilePortraitLens>> = MOBILE_PORTRAIT_LENS,
 ): { zoom: number; shiftY: number } {
   const L = table[id];
   if (!L || !(h > w) || !(w > 0)) return { zoom: 1, shiftY: 0 };
@@ -668,7 +677,9 @@ export function mobilePortraitLens(
   const hold = Math.max(1, Math.min(a, MOBILE_PORTRAIT_HOLD_MAX) / L.aspect);
   const x = Math.min(Math.max((1 - a) / (1 - MOBILE_PORTRAIT_HOLD_MAX), 0), 1);
   const k = x * x * (3 - 2 * x);
-  return { zoom: 1 + (hold - 1) * k, shiftY: 0 };
+  const zoom = 1 + (hold - 1) * k;
+  // `+ 0` folds the −0 an unpinned or identity lens would give into 0.
+  return { zoom, shiftY: L.pinY === undefined ? 0 : (L.pinY - 0.5) * (zoom - 1) + 0 };
 }
 
 /** DESIGN §3.4's measured shadow texel sizes at 2048², in centimetres. */

@@ -239,8 +239,13 @@ export function lookWaypointAt(mode: Mode, chapter: ChapterId, t: number): [numb
  * hole's lower-left corner holds: 8.6 % here (a plain paper wedge, no letters); the 4.2 % arc
  * (x −27.3) still wiped 5.2 %. The 2a caps on the drawn pose (0.05 V windows): 55.5 deg/V and
  * 3.38 doublings/V (knot-free: 25.2 / 3.39), the printer's image slide 46.2 deg/V (27.3). The look
- * waypoint 18:10 deleted stays deleted; 18:10's "the gate in frame by V 5.05 – 5.10" is superseded
- * by 10:40's "beside the 2a frame is accepted" ($SCR/out/cam8/lab/d2a*.mjs).
+ * waypoint 18:10 deleted stays deleted; 18:10's "the gate in frame by V 5.05 – 5.10" is READ as
+ * superseded by 10:40's "beside the 2a frame is accepted" ($SCR/out/cam8/lab/d2a*.mjs) — cam8's
+ * reading, which the r8 verifier put to the orchestrator: a leg's first in-hole sample (0.01 V) is at
+ * V 5.27 / 5.26 / 5.26 (1440 / 1920 / 1366), and a leg whose top is in frame is <= 5 % only ~26 m out.
+ * A 120-candidate search from these knots that charged every 0.01 V of gate entry after V 5.10
+ * (cam8p/lab/o2a.mjs GATEBY=5.10, legs <= 4.7 %, headline whole from V 5.0) never moved it before
+ * V 5.28 (its 0.04 V census; o3.log).
  */
 export interface PathWaypoint { readonly knots: ReadonlyArray<readonly [number, number, number, number, number]> }
 export const PATH_WAYPOINTS: Partial<Record<Mode, Partial<Record<ChapterId, PathWaypoint>>>> = {

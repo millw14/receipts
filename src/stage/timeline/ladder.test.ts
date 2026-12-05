@@ -1284,14 +1284,17 @@ describe('mobileLandscapeLens — ERRATA 2026-12-05 05:15 (3), the mobile artboa
   });
 
   it('cam8, ERRATA 2026-12-05 10:40 (0): M6 on a portrait tablet holds the horizontal field of w / h 0.55 (the printer >= .25 of the hole at 768 × 1024), phones untouched, eased to the identity at a square', () => {
-    expect(MOBILE_PORTRAIT_LENS).toEqual({ M6: { aspect: 0.55 } });
+    expect(MOBILE_PORTRAIT_LENS).toEqual({ M6: { aspect: 0.55, pinY: 0.22 } });
     expect(MOBILE_PORTRAIT_HOLD_MAX).toBe(0.75);
     // Phones (w / h <= 0.55) are untouched; 360 × 640 (0.5625) takes 2.3 %.
     for (const [w, h] of [[390, 844], [412, 915], [375, 812]] as const) expect(aspectLens('M6', w, h)).toEqual({ zoom: 1, shiftY: 0 });
     expect(aspectLens('M6', 360, 640).zoom).toBeCloseTo(0.5625 / 0.55, 12);
     // Every portrait tablet the mobile artboard serves (0.70 – 0.75) holds the same field: zoom = (w / h) / 0.55.
     for (const [w, h] of [[768, 1024], [810, 1080], [820, 1180], [834, 1194]] as const) {
-      expect(aspectLens('M6', w, h)).toEqual({ zoom: (w / h) / 0.55, shiftY: 0 });
+      const z = (w / h) / 0.55;
+      expect(aspectLens('M6', w, h).zoom).toBeCloseTo(z, 12);
+      // cam8 polish: the zoom is taken about frame row 0.22 (C6's printer top), content moved down.
+      expect(aspectLens('M6', w, h).shiftY).toBeCloseTo((0.22 - 0.5) * (z - 1), 12);
     }
     expect(aspectLens('M6', 768, 1024).zoom).toBeCloseTo(1.3636, 4);
     // Past 3 : 4 it eases (smoothstep) to the identity at a square, where the landscape lens is the
@@ -1306,6 +1309,20 @@ describe('mobileLandscapeLens — ERRATA 2026-12-05 05:15 (3), the mobile artboa
     // POSITIVE CONTROL: with an empty table the portrait tablet is the identity — the frame the
     // page measured the printer at .189 of 768 × 1024's hole in (cam8 in situ, V 13.75 / 13.85 / 14.0).
     expect(mobilePortraitLens('M6', 768, 1024, {})).toEqual({ zoom: 1, shiftY: 0 });
+    // THE PIN (cam8 polish; r8 cam8v: "the printer sits .068 of the hole from its top edge, its cast
+    // shadow cut by the hole's top edge"): a frame row r maps to 0.5 + zoom × (r − 0.5) − shiftY, so
+    // row 0.22 stays put and every row under it moves down; without the pin (the control) the printer
+    // top climbs to 0.5 + 1.364 × (0.22 − 0.5) = 0.118 of the frame. Measured on the page at V 13.85:
+    // the printer top .068 of the hole unpinned (cam8v), .195 pinned (cam8p), 390 × 844's .187.
+    const pinned = aspectLens('M6', 768, 1024), unpinned = mobilePortraitLens('M6', 768, 1024, { M6: { aspect: 0.55 } });
+    const row = (L: { zoom: number; shiftY: number }, r: number) => 0.5 + L.zoom * (r - 0.5) - L.shiftY;
+    expect(row(pinned, 0.22)).toBeCloseTo(0.22, 12);
+    expect(row(pinned, 0.8)).toBeGreaterThan(row(unpinned, 0.8));
+    expect(row(unpinned, 0.22)).toBeCloseTo(0.118, 3);
+    expect(unpinned.shiftY).toBe(0);
+    // Phones keep the identity; 360 × 640's 2.3 % zoom moves its pinned row by nothing.
+    expect(aspectLens('M6', 390, 844)).toEqual({ zoom: 1, shiftY: 0 });
+    expect(row(aspectLens('M6', 360, 640), 0.22)).toBeCloseTo(0.22, 12);
     // The crane (6) lerps M5's identity onto it at 768 × 1024, and the 7c cut switches it off.
     const l = createLadder('mobile');
     expect(lensOnLadder(l, 13.85, 768, 1024).zoom).toBeCloseTo(768 / 1024 / 0.55, 9);
