@@ -9,7 +9,8 @@
  */
 import { describe, expect, it } from 'vitest';
 import {
-  BACK_BLEND_HI, BACK_BLEND_LO, BACK_FLAT_HI, BACK_FLAT_LO, GLOW_HUE_POW, INKPAPER_FRAG, TERMINATOR,
+  BACK_BLEND_HI, BACK_BLEND_LO, BACK_FLAT_HI, BACK_FLAT_LO, BACK_LEVEL_HI, BACK_LEVEL_LO, GLOW_HUE_POW,
+  INKPAPER_FRAG, TERMINATOR,
 } from './inkpaper.glsl';
 import { GRAIN } from './InkPaperMaterial';
 import { sunDirectionAt } from '../camera/light';
@@ -68,12 +69,35 @@ describe('ERRATA 2026-12-05 05:15: +Z panel pop at 3a', () => {
 
   it('keeps the binary step on curved faces and blends only flat ones', () => {
     expect(INKPAPER_FRAG).toContain(
-      `float flatK = 1.0 - smoothstep(${BACK_FLAT_LO.toExponential(2)}, ${BACK_FLAT_HI.toExponential(2)}, fwidth(ndl));`);
+      `float flatK = (1.0 - smoothstep(${BACK_FLAT_LO.toExponential(2)}, ${BACK_FLAT_HI.toExponential(2)}, fwidth(ndl)))`);
     expect(INKPAPER_FRAG).toContain(
       `float back  = mix(1.0 - step(0.0, ndl), 1.0 - smoothstep(${BACK_BLEND_LO.toFixed(4)}, ${BACK_BLEND_HI.toFixed(4)}, ndl), flatK);`);
     expect(BACK_FLAT_LO).toBeLessThan(BACK_FLAT_HI);
     // The old binary line is gone: nothing else in the program reads a second `back`.
     expect(INKPAPER_FRAG).not.toContain('float back = 1.0 - step(0.0, ndl);');
+  });
+
+  it('keeps the binary step on near-level faces: the blend is for faces that stand', () => {
+    // mat7 verifier r1 NIT: K0's low sun (elevation 8.2°) puts the printer roof's top facets at
+    // N·L ∈ (0, 0.10), inside the band; faceted, so fwidth(N·L) is 0 and the flatness gate passes
+    // them. The level gate multiplies flatK, so a face within ~18° of level takes the step exactly.
+    expect(INKPAPER_FRAG).toContain(
+      `* (1.0 - smoothstep(${BACK_LEVEL_LO.toFixed(4)}, ${BACK_LEVEL_HI.toFixed(4)}, abs(N.y)));`);
+    expect(BACK_LEVEL_LO).toBeLessThan(BACK_LEVEL_HI);
+    const levelK = (ny: number) => 1 - smoothstep(BACK_LEVEL_LO, BACK_LEVEL_HI, Math.abs(ny));
+    // Every +Z face the 3a row measures stands (N.y ≈ 0): the gate is exactly 1 there, so the
+    // panel, gate legs, board and printer face blend as before.
+    for (const ny of [0, 0.1, -0.3, 0.5, BACK_LEVEL_LO]) expect(levelK(ny)).toBe(1);
+    // The roof's top facets at K0: N·L ∈ (0, 0.10) for θ 2.6–8.5° off level (N.y ≥ 0.989) → the step exactly.
+    const sun = sunDirectionAt(0);
+    for (const deg of [3, 5, 8]) {
+      const th = (deg * Math.PI) / 180;
+      const n: V3 = [0, Math.cos(th), Math.sin(th)];
+      const ndl = dot(n, [sun.x, sun.y, sun.z]);
+      expect(ndl, `θ ${deg}`).toBeGreaterThan(0); // inside the band on the sun side: the case the gate is for
+      expect(ndl, `θ ${deg}`).toBeLessThan(BACK_BLEND_HI);
+      expect(levelK(n[1]), `θ ${deg}`).toBe(0);
+    }
   });
 
   it('walks the partial frames in OKLab and spares the print as before', () => {

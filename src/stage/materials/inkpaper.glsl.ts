@@ -89,6 +89,15 @@ export const BACKFACE_DROP = 0.38;
  * perfectly even walk, 21.4 with a smoothstep's 1.5× peak. The ±0.10 cut met 1440 (3.71 at dpr 1)
  * only by spending 17.6 of the 57 L* on held frames, and r0 measured it failing 390 (8.10). Logged for the
  * orchestrator: a ruling on which of the two to keep, or a later +Z walk.
+ *
+ * LO IS THE CLOCK'S: the ruled −0.06 clamped up to the +Z N·L on the last held frame (T 21.15).
+ * cam7's 05:15 clock (6d0e775, plane.T 21.36) holds the sun further back there, N·L −0.0414 at
+ * T 21.15, so once it merges LO can open to −0.04 with every held frame still exactly 1 (mat7
+ * polish r2, cam7's keys / light / rig dropped into this tree for the measurement only; panel
+ * per-frame median step): 1440 dpr 1, V 6.90 – 7.34   −0.01: 8.69   −0.04: 6.47   held 0.00 / 0.00
+ *                       390 dpr 2, V 6.00 – 6.65   −0.01: 18.80  −0.04: 14.29  held 0.00 / 0.00
+ * On THIS clock −0.04 would dim the held hold-in (errata0515.test.ts fails it), so it stays −0.01
+ * here; the change is the integrator's, with the clock (scr/out/mat7p2/requests/lo-after-cam7.patch).
  */
 export const BACK_BLEND_LO = -0.01;
 export const BACK_BLEND_HI = 0.10;
@@ -105,6 +114,23 @@ export const BACK_BLEND_HI = 0.10;
  */
 export const BACK_FLAT_LO = 5e-5;
 export const BACK_FLAT_HI = 2e-4;
+
+/**
+ * `back`'s LEVEL GATE: the band above applies to faces that STAND (|N.y| under LO) and fades out
+ * to the binary step on faces within ~18° of level (|N.y| over HI). The +Z crossing the ruling
+ * is about is an AZIMUTH crossing, and the faces it walks — the panel, the gate legs, the board,
+ * the printer face — stand upright (N.y ≈ 0). A near-level face sits at a small N.L for minutes
+ * because the sun is LOW, not because it is crossing: K0's low dawn sun (elevation 8.2°) puts
+ * the printer roof's top facets at N.L ∈ (0, 0.10) (θ 2.6–8.5° off level, N.y > 0.989), inside
+ * the band, so they took a partial `back` on the hero's held frames and lost their faint rim
+ * light: 529 px at stop 0 and 506 at 540 (1440 dpr 1), up to 4.43 / 4.58 L* darker than
+ * df2167e (mat7 verifier r1 NIT; mat7p2 ab/). The flatness gate cannot see them: the roof is
+ * FACETED, each facet one normal, so fwidth(N.L) reads exactly 0 there (a debug render at K0
+ * wrote −log2(fwidth) ≥ 32 on every roof facet), the same as the panel's. With this gate they
+ * are base's, bit for bit; every face with |N.y| ≤ LO is unchanged.
+ */
+export const BACK_LEVEL_LO = 0.8;
+export const BACK_LEVEL_HI = 0.95;
 
 /**
  * The backlit glow's HUE PATH between shade and glow (verifier note, mat7 polish r1): in OKLab, the
@@ -1478,7 +1504,9 @@ void main() {
   // 1 on faces turned from the sun. BLENDED IN TIME, NOT IN SPACE (BACK_BLEND_*, BACK_FLAT_*): a
   // flat face, whose N.L is one number across it, takes the smoothstep, so the sun crossing its
   // plane walks it; a face that curves through N.L = 0 keeps the binary step, its cut edge.
-  float flatK = 1.0 - smoothstep(${BACK_FLAT_LO.toExponential(2)}, ${BACK_FLAT_HI.toExponential(2)}, fwidth(ndl));
+  // A near-level face (BACK_LEVEL_*) keeps the step too: its small N.L is the low sun's, not a crossing.
+  float flatK = (1.0 - smoothstep(${BACK_FLAT_LO.toExponential(2)}, ${BACK_FLAT_HI.toExponential(2)}, fwidth(ndl)))
+              * (1.0 - smoothstep(${BACK_LEVEL_LO.toFixed(4)}, ${BACK_LEVEL_HI.toFixed(4)}, abs(N.y)));
   float back  = mix(1.0 - step(0.0, ndl), 1.0 - smoothstep(${BACK_BLEND_LO.toFixed(4)}, ${BACK_BLEND_HI.toFixed(4)}, ndl), flatK);
 
   vec3 lawShade  = mix(lit_lin * ${SHADE_LIT_FLOOR.toFixed(4)}, INK, uBite) * (1.0 - ${BACKFACE_DROP.toFixed(4)} * back);
