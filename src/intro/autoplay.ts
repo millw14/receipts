@@ -9,14 +9,34 @@
  * deterministic data on its own (below). Add `&dev=1` for `__rcpt` while measuring; it changes
  * nothing else.
  *
+ * RECORDING PROCEDURE. Start the recorder, load the URL, and keep your hands off once the paper
+ * starts to move. The loader (~5 s) is safe: input before its unlock is ignored, so a click to
+ * focus the window, or the recorder's own shortcut, cannot cancel the take. Once the run moves,
+ * any wheel, touch, click or key stops it for good (by design: the reader takes over); a bare
+ * modifier, a Cmd/Ctrl chord and a mouse move do not. A stopped run says so in the console
+ * (`[intro] ?autoplay=1 stopped by …`), and `window.__rcptAutoplay.phase` reads `stopped`. The
+ * server must answer /api/intro once during the loader (`__rcptAutoplay.board` reads `ok`), or the
+ * LEADERBOARD ply has no rows to show.
+ *
  * WHAT IT DOES, in order:
- *   data     the pinned `?shot` dataset, without `?shot`: `pinIntroFeed(INTRO_SHOT)` from
- *            IntroRoot's first layout effect, before any child's effect can start the poll, so
- *            no fetch is issued — clock 2026-12-02T14:40:00Z, mark 142.31, slot 312,447,901;
- *            the seed 0x52435054 is the default seed (`STORY_SEED`, `WORLEY_SEED`, `GRAIN_SEED`).
+ *   data     the pinned `?shot` dataset, without `?shot`: `pinIntroFeed` from IntroRoot's first
+ *            layout effect, before any child's effect can start the poll, so the HUD never polls —
+ *            clock 2026-12-02T14:40:00Z, mark 142.31, slot 312,447,901, `source: 'fallback'`; the
+ *            seed 0x52435054 is the default seed (`STORY_SEED`, `WORLEY_SEED`, `GRAIN_SEED`).
+ *            §4.16 pins the clock, seed, mark and slot, NOT an empty board: `INTRO_SHOT.top5` is
+ *            `[]`, which prints "No settled calls yet", the dead-product line ERRATA 2026-12-04
+ *            22:20 and 2026-12-05 09:15 forbid while the server has rows. So the same layout
+ *            effect issues ONE /api/intro read (the tab's demo choice, as the poll would carry)
+ *            and re-pins with its `top5` and `featuredId` only: the live callers, then the seeded
+ *            example rows under their EXAMPLE rule and DEMO tags, exactly the board a manual visit
+ *            shows. An empty or failed answer is retried (`BOARD_READ`, all inside the ladder's
+ *            first minute), and the empty row stands only when the server keeps answering 0 rows.
+ *            Only a cold entry pins: a hash or a return visit keeps the live feed.
  *   pointer  parked at the hole's centre: `world.setParallax(false)` is exactly the rig's
  *            `nx = ny = 0`, the hole-relative pointer at the hole's centre (Stage.ts `onPointer`).
- *            The cursor hides over the page while it is idle, as a video player's does.
+ *            The cursor and the HUD crosshair (whose T readout is the wall clock) stay hidden
+ *            from the arm to the end of the run, whatever the mouse does, so a nudged mouse
+ *            cannot print 10:20:49 beside the pinned 14:40Z clock in a one-take recording.
  *   humans   head drift on: the default, untouched (only `?shot` turns it off).
  *   scroll   the loader plays as on any cold visit; on its `unlock` cue the run starts and drives
  *            LENIS — `lenis.scrollTo(px, { immediate: true, force: true })` on the loop's one rAF,
@@ -25,30 +45,33 @@
  *            the plies' ScrollTriggers see exactly a manual scroll.
  *   schedule 0.38 V/s through the ladder; a 1.6 s stationary pause at the midpoint of each of the
  *            five beat holds (1b 2b 3b 4b 5b) and of the aerial hold (6h); then the plies and the
- *            footer in 20 s, ending at the document's foot. Every start, stop and change of pace
- *            is a 0.4 s linear velocity ramp (a moving average of the piecewise-linear schedule),
- *            so no card types, no candle pops and no hand writes to a dead stop. Desktop at any
- *            size: 17.0 / 0.38 + 6 × (1.6 + 0.4) + 20 + 0.4 = 77.1 s (DESIGN's 75 ± 4).
+ *            footer in §4.16's 22 s, ending at the document's foot. Every start, stop and change of
+ *            pace is a 0.3 s linear velocity ramp (a moving average of the piecewise-linear
+ *            schedule), so no card types, no candle pops and no hand writes to a dead stop.
+ *            Desktop at any size: 17.0 / 0.38 + 6 × (1.6 + 0.3) + 22 + 0.3 = 78.4 s (75 ± 4).
  *   reduced  the stills path (`prefers-reduced-motion`, `?reduced=1`, the low-end gate) has no
  *            scrubbed entries at all: each reduced chapter is one jump, so every change is the
  *            still's own 0.15 s blink, and it stays on screen as long as its hold does in full
  *            motion (hold / 0.38 V/s, + 1.6 s for the six paused holds); 7b stops twice (the
- *            manifesto, then the proof card), the flow stops at each ply and the footer. 52.8 s.
- *   input    any wheel, touch, pointer press or key (a bare modifier, or a Cmd/Ctrl chord such as
- *            the recorder's own shortcut, excepted) stops it AT ONCE: the driver unhooks in the
- *            capture phase, before Lenis reads the same event, so that event already scrolls from
- *            where the run stood. Lenis is never stopped or locked by the run, and every jump is
- *            `immediate`, so there is no animation left in flight to fight the reader.
+ *            manifesto, then the proof card), the flow stops at each ply and the footer. 54.8 s.
+ *   input    once running, any wheel, touch, pointer press or key (a bare modifier, or a Cmd/Ctrl
+ *            chord such as the recorder's own shortcut, excepted) stops it AT ONCE: the driver
+ *            unhooks in the capture phase, before Lenis reads the same event, so that event
+ *            already scrolls from where the run stood. Lenis is never stopped or locked by the
+ *            run, and every jump is `immediate`, so there is no animation left in flight to fight
+ *            the reader. Before the unlock the loader holds the page and nothing is being driven,
+ *            so input there is ignored (the procedure above).
  *   scope    only on `/` with `autoplay=1` exactly, on a cold entry; never on /app, the share or
  *            OG routes (nothing outside the intro imports this module).
  *
- * `window.__rcptAutoplay` (only while the flag is on) exposes `phase`, the plan, and a per-frame
- * log of `[t, px, V]` for the measurement harness. It is not read by anything in the app.
+ * `window.__rcptAutoplay` (only while the flag is on) exposes `phase`, `board`, the plan, and a
+ * per-frame log of `[t, px, V]` for the measurement harness. It is not read by anything in the app.
  */
 import { useLayoutEffect } from 'react';
 import { INTRO_SHOT } from '@/stage/types';
-import type { Bus, Chapter, ChapterId, IntroData } from '@/stage/types';
-import { pinIntroFeed } from '@/intro/useIntroData';
+import type { Bus, Chapter, ChapterId, IntroData, LeaderRow } from '@/stage/types';
+import { introUrl, parseIntro, pinIntroFeed, type IntroFeed } from '@/intro/useIntroData';
+import { readIntroBoot } from '@/intro/fx/introBoot';
 
 // ---------------------------------------------------------------------------
 // constants
@@ -60,9 +83,9 @@ export const AUTOPLAY = {
   /** DESIGN §4.16: stationary time at each pause. */
   pauseS: 1.6,
   /** Width of every velocity ramp (start, stop, change of pace). Adds `rampS` per pause. */
-  rampS: 0.4,
-  /** The plies and the footer, from V 17.0 to the document's foot. */
-  flowS: 20,
+  rampS: 0.3,
+  /** DESIGN §4.16: the plies and the footer, from V 17.0 to the document's foot. */
+  flowS: 22,
   /** A frame longer than this (a hidden tab, a stall) advances the schedule by this much only. */
   maxStepS: 0.1,
 } as const;
@@ -70,17 +93,24 @@ export const AUTOPLAY = {
 /** The five beat holds and the aerial hold (DESIGN §4.16: "six pauses"). */
 export const PAUSE_CHAPTERS: readonly ChapterId[] = ['1b', '2b', '3b', '4b', '5b', '6h'];
 
-/** The events that hand the scroll back. `pointermove` is not one: a nudged mouse only shows the cursor. */
+/** The events that hand the scroll back. `pointermove` is not one: a nudged mouse changes nothing. */
 export const INPUT_EVENTS = ['wheel', 'touchstart', 'pointerdown', 'keydown'] as const;
 
 const MODIFIER_KEYS = new Set(['Shift', 'Control', 'Alt', 'Meta', 'CapsLock', 'Fn', 'FnLock', 'OS', 'Hyper', 'Super']);
 
-/** The cursor hides after this long without a pointer move (a video player's idle hide). */
-export const CURSOR_IDLE_MS = 1500;
-
 export const AUTOPLAY_ATTR = 'data-r-autoplay';
-const HIDE_ATTR = 'data-r-autoplay-hide';
+/** On `<html>` from the arm to the end of the run: hides the cursor and the HUD crosshair. */
+export const HIDE_ATTR = 'data-r-autoplay-hide';
 const STYLE_ID = 'rcpt-autoplay-css';
+
+/**
+ * The run's one stylesheet. The cursor, and the crosshair's hairlines and T · P readout (the T is
+ * the wall clock, HudTape's `drawCrosshair`), as `?shot` does for the hairlines; the readout keeps
+ * its box (opacity, not display), so the left tape lays out exactly as on a manual visit.
+ */
+export const AUTOPLAY_CSS = `html[${HIDE_ATTR}], html[${HIDE_ATTR}] * { cursor: none !important; }
+html[${HIDE_ATTR}] .r-xhair { display: none !important; }
+html[${HIDE_ATTR}] .r-xhair-read { opacity: 0 !important; transition: none !important; }`;
 
 export type AutoplayPhase = 'armed' | 'running' | 'done' | 'stopped';
 
@@ -378,8 +408,10 @@ export function createAutoplay(d: AutoplayDeps): AutoplayController {
     if (!d.keepParked) d.parallax?.(true);
   };
 
+  // Only a MOVING run is handed back: before the unlock the loader holds the page and nothing is
+  // driven, so a click to focus the window (or any key) there cannot cancel the take.
   const onInput = (e: Event) => {
-    if (!isHandoverInput(e as KeyboardEvent)) return;
+    if (phase !== 'running' || !isHandoverInput(e as KeyboardEvent)) return;
     ctl.stop(`input:${e.type}`);
   };
 
@@ -504,41 +536,153 @@ export function createStillsAutoplay(d: StillsDeps): StillsController {
       d.html?.removeAttribute(AUTOPLAY_ATTR);
     },
   };
-  offInput = listen(d.target, (e) => { if (isHandoverInput(e as KeyboardEvent)) ctl.stop(`input:${e.type}`); });
+  offInput = listen(d.target, (e) => { if (phase === 'running' && isHandoverInput(e as KeyboardEvent)) ctl.stop(`input:${e.type}`); });
   setPhase('armed');
   return ctl;
+}
+
+// ---------------------------------------------------------------------------
+// the board: the pinned `?shot` data, with the server's LEADERBOARD rows (pure + injected)
+// ---------------------------------------------------------------------------
+
+/** What the one /api/intro read contributes to the pinned feed: the board, and nothing else. */
+export interface AutoplayBoard { top5: LeaderRow[]; featuredId: string | null }
+
+export type BoardStatus = 'idle' | 'pending' | 'ok' | 'empty' | 'failed';
+
+/**
+ * The board read's retry: an empty or failed answer is tried again `gapMs` later, at most `tries`
+ * times. Worst case 6 × 6 s + 5 × 3 s = 51 s from the first layout effect, still inside the
+ * ladder's first minute (the plies start ~61 s after load), so the flow's px never changes
+ * under the run. Each try has its own timeout; /api/intro's sources time out at 2 s each.
+ */
+export const BOARD_READ = { tries: 6, gapMs: 3000, timeoutMs: 6000 } as const;
+
+/**
+ * The feed `?autoplay=1` pins: `INTRO_SHOT`'s slot, mark, clock, source and (seeded) ridge, with
+ * the server's `top5` and `featuredId` when it has answered. `source: 'fallback'` and no
+ * `liveMark`, so the HUD prints exactly what a `?shot` still prints.
+ */
+export function autoplayFeed(board: AutoplayBoard | null): IntroFeed {
+  const data: IntroData = board
+    ? { ...INTRO_SHOT, top5: board.top5.slice(0, 5), featuredId: board.featuredId }
+    : INTRO_SHOT;
+  return { data, phase: data.source, okAt: null, failures: 0, polls: 0, liveMark: null };
+}
+
+export interface BoardReadDeps {
+  fetcher(url: string, signal: AbortSignal): Promise<unknown>;
+  url(): string;
+  /** Resolves after `ms`, or at once when `signal` aborts. */
+  sleep(ms: number, signal: AbortSignal): Promise<void>;
+  signal: AbortSignal;
+  tries?: number;
+  gapMs?: number;
+  timeoutMs?: number;
+}
+
+/**
+ * ONE /api/intro answer's board. A parsed answer with rows is taken at once; an answer with no
+ * rows (a board read the server timed out on reads the same as an empty table) or a failed try is
+ * retried. After the last try: the last parsed answer (the server really has no rows: `empty`),
+ * or null (it never answered: `failed`).
+ */
+export async function readBoard(d: BoardReadDeps): Promise<AutoplayBoard | null> {
+  const tries = d.tries ?? BOARD_READ.tries;
+  let last: AutoplayBoard | null = null;
+  for (let i = 0; i < tries && !d.signal.aborted; i += 1) {
+    if (i > 0) await d.sleep(d.gapMs ?? BOARD_READ.gapMs, d.signal);
+    if (d.signal.aborted) break;
+    const ac = new AbortController();
+    const kill = setTimeout(() => ac.abort(), d.timeoutMs ?? BOARD_READ.timeoutMs);
+    const onAbort = () => ac.abort();
+    d.signal.addEventListener('abort', onAbort);
+    try {
+      const res = parseIntro(await d.fetcher(d.url(), ac.signal));
+      if (res) {
+        last = { top5: res.top5.slice(0, 5), featuredId: res.featuredId };
+        if (last.top5.length > 0) return last;
+      }
+    } catch {
+      // a failed try: the next one, if any
+    } finally {
+      clearTimeout(kill);
+      d.signal.removeEventListener('abort', onAbort);
+    }
+  }
+  return d.signal.aborted ? null : last;
+}
+
+/** The pin decision: the flag, and a cold entry (a hash or a return keeps the live feed). */
+export function pinsData(requested: boolean, entryKind: string | null | undefined): boolean {
+  return requested && entryKind === 'cold';
 }
 
 // ---------------------------------------------------------------------------
 // DOM glue: the data pin, the arm, the cursor, the debug global
 // ---------------------------------------------------------------------------
 
-/** The `?shot` dataset as a pinned feed (`pinIntroFeed`'s argument). */
-export function shotFeed(shot: IntroData = INTRO_SHOT) {
-  return { data: shot, phase: shot.source, okAt: null, failures: 0, polls: 0, liveMark: null };
-}
-
 /** Set by IntroRoot once the visit is open: a hash or a return re-enters; only a cold entry plays. */
 let armedEntry: string | null = null;
 let pinHolders = 0;
+let board: { status: BoardStatus; value: AutoplayBoard | null; ac: AbortController | null } = { status: 'idle', value: null, ac: null };
+
+const fetchJson = async (url: string, signal: AbortSignal): Promise<unknown> => {
+  // `no-store`, as the poll's own fetcher (useIntroData's `defaultFetcher`) and for its reason.
+  const r = await fetch(url, { signal, cache: 'no-store', headers: { accept: 'application/json' } });
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  return r.json();
+};
+
+const sleepFor = (ms: number, signal: AbortSignal) => new Promise<void>((resolve) => {
+  const t = setTimeout(done, ms);
+  function done() { clearTimeout(t); signal.removeEventListener('abort', done); resolve(); }
+  signal.addEventListener('abort', done);
+});
+
+/** The page's one board read: once per pinned visit (a StrictMode re-run finds it pending). */
+function startBoardRead(): void {
+  if (board.status !== 'idle') return;
+  const ac = new AbortController();
+  board = { status: 'pending', value: null, ac };
+  void readBoard({ fetcher: fetchJson, url: () => introUrl(), sleep: sleepFor, signal: ac.signal }).then((b) => {
+    if (ac.signal.aborted) return;
+    board = { status: b ? (b.top5.length > 0 ? 'ok' : 'empty') : 'failed', value: b, ac: null };
+    if (b && pinHolders > 0) pinIntroFeed(autoplayFeed(b));
+    if (board.status !== 'ok') console.info(`[intro] ?autoplay=1 board ${board.status}: /api/intro gave no LEADERBOARD rows`);
+  });
+}
+
+function resetBoard(): void {
+  board.ac?.abort();
+  board = { status: 'idle', value: null, ac: null };
+}
 
 /**
  * IntroRoot's hook, both halves in LAYOUT effects, which all run before any passive effect:
- *  - the data: under the flag, pin the `?shot` dataset before a child's effect starts the poll, so
- *    no fetch is ever issued. The unpin waits a task and only fires with no holder left, so a
- *    StrictMode re-run or the next visit's re-pin keeps it, and the store is released when the
- *    intro is really gone (the hand-off hides `/` in an `Activity`, which runs this cleanup);
+ *  - the data: under the flag, on a cold entry, pin the `?shot` dataset before a child's effect
+ *    starts the poll, so the HUD never polls; then the one board read re-pins it with the
+ *    server's rows. The entry is the visit's own (`readIntroBoot`, the object IntroRoot reads: on
+ *    the hydrating render IntroRoot still holds the server's null). The unpin waits a task and
+ *    only fires with no holder left, so a StrictMode re-run or the next visit's re-pin keeps it,
+ *    and the store is released when the intro is really gone (the hand-off hides `/` in an
+ *    `Activity`, which runs this cleanup);
  *  - the arm: the visit's entry kind, so IntroStills' own effect (a child's, in the same commit
  *    as the boot) already sees it.
  */
 export function useAutoplayVisit(entryKind: string | null | undefined): void {
   useLayoutEffect(() => {
-    if (!requestedHere()) return undefined;
+    if (!requestedHere() || !pinsData(true, readIntroBoot().start.entry.kind)) return undefined;
     pinHolders += 1;
-    pinIntroFeed(shotFeed());
+    pinIntroFeed(autoplayFeed(board.value));
+    startBoardRead();
     return () => {
       pinHolders -= 1;
-      window.setTimeout(() => { if (pinHolders === 0) pinIntroFeed(null); }, 0);
+      window.setTimeout(() => {
+        if (pinHolders > 0) return;
+        resetBoard();
+        pinIntroFeed(null);
+      }, 0);
     };
   }, []);
   useLayoutEffect(() => {
@@ -550,6 +694,7 @@ export function useAutoplayVisit(entryKind: string | null | undefined): void {
 interface DebugGlobal {
   readonly phase: AutoplayPhase | 'declined';
   readonly reason: string | null;
+  readonly board?: BoardStatus;
   readonly plan?: unknown;
   readonly log?: AutoplayLog;
   readonly jumps?: StillsController['jumps'];
@@ -561,32 +706,6 @@ function expose(g: DebugGlobal | null): void {
   if (g) w.__rcptAutoplay = g; else delete w.__rcptAutoplay;
 }
 
-/** The idle-hidden cursor: shown on a pointer move, hidden again after CURSOR_IDLE_MS. */
-function hideIdleCursor(): () => void {
-  const html = document.documentElement;
-  if (!document.getElementById(STYLE_ID)) {
-    const s = document.createElement('style');
-    s.id = STYLE_ID;
-    s.textContent = `html[${HIDE_ATTR}], html[${HIDE_ATTR}] * { cursor: none !important; }`;
-    document.head.appendChild(s);
-  }
-  let timer: ReturnType<typeof setTimeout> | null = null;
-  const hide = () => { timer = null; html.setAttribute(HIDE_ATTR, ''); };
-  const onMove = () => {
-    html.removeAttribute(HIDE_ATTR);
-    if (timer) clearTimeout(timer);
-    timer = setTimeout(hide, CURSOR_IDLE_MS);
-  };
-  hide();
-  window.addEventListener('pointermove', onMove, { passive: true });
-  return () => {
-    window.removeEventListener('pointermove', onMove);
-    if (timer) clearTimeout(timer);
-    html.removeAttribute(HIDE_ATTR);
-    document.getElementById(STYLE_ID)?.remove();
-  };
-}
-
 function declined(why: string): null {
   console.info(`[intro] ?autoplay=1 declined: ${why}`);
   expose({ phase: 'declined', reason: why });
@@ -594,22 +713,33 @@ function declined(why: string): null {
 }
 
 /**
- * The cursor comes back when the run is over: at once when the reader stops it, at the first
- * pointer move when it ends at the foot (the recording's last frame stays clean).
+ * The cursor and the crosshair are hidden from the arm, whatever the mouse does, and come back
+ * when the run is over: at once when the reader stops it, at the first pointer move when it ends
+ * at the foot (the recording's last frame stays clean).
  */
-function cursorUntilOver(): (p: AutoplayPhase) => void {
-  const restore = hideIdleCursor();
+function hiddenUntilOver(status: () => { reason: string | null; elapsed: number }): (p: AutoplayPhase) => void {
+  const html = document.documentElement;
+  if (!document.getElementById(STYLE_ID)) {
+    const s = document.createElement('style');
+    s.id = STYLE_ID;
+    s.textContent = AUTOPLAY_CSS;
+    document.head.appendChild(s);
+  }
+  html.setAttribute(HIDE_ATTR, '');
   let on = true;
   const off = () => {
     if (!on) return;
     on = false;
     window.removeEventListener('pointermove', off);
-    restore();
+    html.removeAttribute(HIDE_ATTR);
+    document.getElementById(STYLE_ID)?.remove();
   };
   return (p) => {
     if (!on || p === 'armed' || p === 'running') return;
-    if (p === 'done') window.addEventListener('pointermove', off, { passive: true, once: true });
-    else off();
+    if (p === 'done') { window.addEventListener('pointermove', off, { passive: true, once: true }); return; }
+    const s = status();
+    if (s.reason?.startsWith('input:')) console.info(`[intro] ?autoplay=1 stopped by ${s.reason} at ${s.elapsed.toFixed(2)} s; the scroll is the reader's`);
+    off();
   };
 }
 
@@ -628,7 +758,7 @@ export interface LadderAutoplayWiring {
 export function attachAutoplay(w: LadderAutoplayWiring): AutoplayController | null {
   if (!requestedHere()) return null;
   if (armedEntry !== 'cold') return declined(`entry ${armedEntry ?? 'unknown'} (only a cold load plays)`);
-  const cursor = cursorUntilOver();
+  const cursor = hiddenUntilOver(() => ({ reason: ctl.reason, elapsed: ctl.elapsed }));
   const ctl = createAutoplay({
     bus: w.bus,
     lenis: w.lenis,
@@ -644,6 +774,7 @@ export function attachAutoplay(w: LadderAutoplayWiring): AutoplayController | nu
   expose({
     get phase() { return ctl.phase; },
     get reason() { return ctl.reason; },
+    get board() { return board.status; },
     get plan() { return ctl.plan(); },
     log: ctl.log,
     stop: () => ctl.stop('api'),
@@ -676,7 +807,8 @@ export function startStillsAutoplay(o: {
   if (!requestedHere()) return undefined;
   if (armedEntry !== 'cold') { declined(`entry ${armedEntry ?? 'unknown'} (only a cold load plays)`); return () => expose(null); }
   const plan = planStills({ reduced: o.reduced.chapters, desktop: o.desktop.chapters });
-  const cursor = cursorUntilOver();
+  const t0 = performance.now();
+  const cursor = hiddenUntilOver(() => ({ reason: ctl.reason, elapsed: (performance.now() - t0) / 1000 }));
   const resolve = (at: StillTarget): number | null => {
     if (at.kind === 'v') return Math.round(at.v * o.rvh.px());
     const max = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
@@ -702,6 +834,7 @@ export function startStillsAutoplay(o: {
   expose({
     get phase() { return ctl.phase; },
     get reason() { return ctl.reason; },
+    get board() { return board.status; },
     plan,
     jumps: ctl.jumps,
     stop: () => ctl.stop('api'),

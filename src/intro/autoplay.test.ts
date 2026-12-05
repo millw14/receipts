@@ -4,10 +4,12 @@
  */
 import { describe, expect, it } from 'vitest';
 import { createLadder } from '@/stage/timeline/ladder';
+import { INTRO_SHOT, type LeaderRow } from '@/stage/types';
 import { MANIFESTO_REDUCED_P } from '@/intro/ManifestoTape';
 import {
-  AUTOPLAY, INPUT_EVENTS, PAUSE_CHAPTERS, STILLS_7B, autoplayPx, autoplayRequested, autoplayVelocity, createAutoplay,
-  createStillsAutoplay, isHandoverInput, pausePoints, planAutoplay, planStills, stillIndexAt, type AutoplayPhase,
+  AUTOPLAY, AUTOPLAY_CSS, BOARD_READ, HIDE_ATTR, INPUT_EVENTS, PAUSE_CHAPTERS, STILLS_7B, autoplayFeed, autoplayPx,
+  autoplayRequested, autoplayVelocity, createAutoplay, createStillsAutoplay, isHandoverInput, pausePoints, pinsData,
+  planAutoplay, planStills, readBoard, stillIndexAt, type AutoplayPhase,
 } from './autoplay';
 
 const desktop = createLadder('desktop');
@@ -67,9 +69,12 @@ describe('pause points: the midpoints of the five beat holds and the aerial hold
 
 describe('the full-motion schedule', () => {
   it('total is 75 ± 4 s on both artboards, and is 17.0 / 0.38 + 6 × (1.6 + ramp) + flow + ramp on desktop', () => {
+    // DESIGN §4.16: 44.7 s of ladder + 9.6 s of pauses + 22 s of plies-and-footer autoscroll.
+    expect(AUTOPLAY.flowS).toBe(22);
+    expect(AUTOPLAY.rampS).toBe(0.3);
     const expected = 17.0 / 0.38 + 6 * (AUTOPLAY.pauseS + AUTOPLAY.rampS) + AUTOPLAY.flowS + AUTOPLAY.rampS;
     expect(planD.total).toBeCloseTo(expected, 6);
-    expect(planD.total).toBeCloseTo(77.137, 2);
+    expect(planD.total).toBeCloseTo(78.437, 2);
     expect(Math.abs(planD.total - 75)).toBeLessThanOrEqual(4);
     expect(Math.abs(planM.total - 75)).toBeLessThanOrEqual(4);
     // the run does not depend on the viewport height on the desktop artboard (V is the unit)
@@ -101,7 +106,7 @@ describe('the full-motion schedule', () => {
     }
   });
 
-  it('cruises at 0.38 V/s through the ladder and changes pace only through 0.4 s ramps', () => {
+  it('cruises at 0.38 V/s through the ladder and changes pace only through 0.3 s ramps', () => {
     const rvh = D1440.rvhPx;
     // mid-leg between 1b and 2b: full cruise
     const mid = (planD.pauses[0].t1 + planD.pauses[1].t0) / 2;
@@ -162,7 +167,7 @@ describe('the reduced run (stills path): one jump per stop, no scrubbed entries'
     expect(by.get('6h')).toBeCloseTo((d('6h').v1 - d('6h').v0) / 0.38 + 1.6, 3);
     expect(by.get('H')).toBeCloseTo((d('H').v1 - d('H').v0) / 0.38, 3);
     expect(by.get('7b manifesto')! + by.get('7b proof')!).toBeCloseTo((d('7b').v1 - d('7b').v0) / 0.38, 3);
-    expect(plan.total).toBeCloseTo(52.79, 1);
+    expect(plan.total).toBeCloseTo(54.79, 1);
     expect(plan.total).toBeLessThan(planD.total);
   });
   it('stillIndexAt walks the stops in order', () => {
@@ -261,13 +266,21 @@ describe('stop on input', () => {
     });
   }
 
-  it('input before the unlock cancels the run: it never starts', () => {
+  it('input before the unlock (the loader) is ignored: a click to focus the window cannot cancel the take', () => {
     const r = rig();
+    r.target.dispatchEvent(new Event('pointerdown'));
     r.target.dispatchEvent(new Event('wheel'));
+    r.target.dispatchEvent(keyEvent(' '));
+    expect(r.ctl.phase).toBe('armed');
+    expect(r.ctl.reason).toBeNull();
     r.ctl.start();
     r.run(0, 3);
+    expect(r.ctl.phase).toBe('running');
+    expect(r.lenis.calls).toBeGreaterThan(0);
+    // positive control on the same rig: once it moves, the same click hands the scroll back
+    r.target.dispatchEvent(new Event('pointerdown'));
     expect(r.ctl.phase).toBe('stopped');
-    expect(r.lenis.calls).toBe(0);
+    expect(r.ctl.reason).toBe('input:pointerdown');
   });
 
   it('a pointer move, a bare modifier or a Cmd/Ctrl chord (the recorder shortcut) does not stop it', () => {
@@ -370,6 +383,16 @@ describe('the reduced controller', () => {
     for (const [i, j] of s.ctl.jumps.entries()) expect(j[0]).toBeCloseTo(s.plan.stops[i].t0, 3);
   });
 
+  it('input before start is ignored; once running it stops', () => {
+    const s = stills();
+    s.target.dispatchEvent(new Event('wheel'));
+    expect(s.ctl.phase).toBe('armed');
+    s.ctl.start();
+    expect(s.ctl.phase).toBe('running');
+    s.target.dispatchEvent(new Event('wheel'));
+    expect(s.ctl.phase).toBe('stopped');
+  });
+
   it('any input stops it; nothing jumps after', () => {
     const s = stills();
     s.ctl.start();
@@ -380,5 +403,118 @@ describe('the reduced controller', () => {
     s.advance(60000);
     expect(s.jumps).toHaveLength(n);
     expect(s.timers).toHaveLength(0);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// the data: the pinned ?shot values, the server's board (ERRATA 2026-12-04 22:20, 2026-12-05 09:15)
+// ---------------------------------------------------------------------------
+
+const row = (rank: number, wallet: string, flags: { demo?: true; example?: true } = {}): LeaderRow =>
+  ({ rank, wallet, calls: 4, winRate: 0.5, avgReturn: 0.012, last10: ['W', 'L'], ...flags }) as LeaderRow;
+
+/** A /api/intro answer as the route writes it: live values, the example fill, a live featured id. */
+const answer = (top5: LeaderRow[], featuredId: string | null = 'call-1') => ({
+  slot: 476_800_123, solMark: 231.07, at: '2026-12-05T10:00:00.000Z', source: 'live', featuredId, top5, ridge: [1, 2, 3],
+});
+const FILL = [row(1, 'Live1'), row(2, 'Demo1', { demo: true, example: true }), row(3, 'Demo2', { demo: true, example: true })];
+
+const never = new AbortController().signal;
+const instant = () => Promise.resolve();
+
+describe('the pinned feed: ?shot values with the server board', () => {
+  it('keeps INTRO_SHOT\'s slot, mark, clock, source and seeded ridge; takes top5 and featuredId', () => {
+    const f = autoplayFeed({ top5: FILL, featuredId: 'call-1' });
+    expect(f.data.slot).toBe(312_447_901);
+    expect(f.data.solMark).toBe(142.31);
+    expect(f.data.at).toBe('2026-12-02T14:40:00.000Z');
+    expect(f.data.source).toBe('fallback');
+    expect(f.data.ridge).toEqual([]);
+    expect(f.data.top5).toEqual(FILL);
+    expect(f.data.featuredId).toBe('call-1');
+    // the HUD prints what a ?shot still prints: no live mark, the fallback chip
+    expect(f.phase).toBe('fallback');
+    expect(f.liveMark).toBeNull();
+    // the example fill keeps its flags, so the ply draws the EXAMPLE rule and the DEMO tags
+    expect((f.data.top5[1] as LeaderRow & { example?: boolean }).example).toBe(true);
+  });
+  it('before the server answers, it is INTRO_SHOT itself', () => {
+    expect(autoplayFeed(null).data).toBe(INTRO_SHOT);
+  });
+  it('never more than five rows', () => {
+    const many = Array.from({ length: 8 }, (_, i) => row(i + 1, `W${i}`));
+    expect(autoplayFeed({ top5: many, featuredId: null }).data.top5).toHaveLength(5);
+  });
+});
+
+describe('the one board read', () => {
+  it('the autoplay feed\'s top5 is never empty when the server has rows', async () => {
+    const urls: string[] = [];
+    const b = await readBoard({ fetcher: async (u) => { urls.push(u); return answer(FILL); }, url: () => '/api/intro', sleep: instant, signal: never });
+    expect(urls).toEqual(['/api/intro']); // one read, not a poll
+    expect(b).toEqual({ top5: FILL, featuredId: 'call-1' });
+    expect(autoplayFeed(b).data.top5.length).toBeGreaterThan(0);
+  });
+
+  it('a failed try or an empty answer (a board the server timed out on) is tried again', async () => {
+    const seq: Array<() => unknown> = [() => { throw new Error('HTTP 502'); }, () => ({ nope: 1 }), () => answer([]), () => answer(FILL)];
+    let n = 0;
+    const gaps: number[] = [];
+    const b = await readBoard({
+      fetcher: async () => seq[n++](), url: () => '/api/intro', signal: never,
+      sleep: async (ms) => { gaps.push(ms); },
+    });
+    expect(n).toBe(4);
+    expect(gaps).toEqual([BOARD_READ.gapMs, BOARD_READ.gapMs, BOARD_READ.gapMs]);
+    expect(b?.top5).toEqual(FILL);
+  });
+
+  it('the server that keeps answering 0 rows gets its honest empty board; one that never answers, null', async () => {
+    let n = 0;
+    const empty = await readBoard({ fetcher: async () => { n += 1; return answer([], null); }, url: () => '/x', sleep: instant, signal: never });
+    expect(n).toBe(BOARD_READ.tries);
+    expect(empty).toEqual({ top5: [], featuredId: null });
+    const dead = await readBoard({ fetcher: async () => { throw new Error('offline'); }, url: () => '/x', sleep: instant, signal: never });
+    expect(dead).toBeNull();
+  });
+
+  it('a hung try times out and the next one is made; the whole read fits inside the ladder\'s first minute', async () => {
+    let n = 0;
+    const b = await readBoard({
+      fetcher: (_u, signal) => {
+        n += 1;
+        if (n === 1) return new Promise((_r, reject) => signal.addEventListener('abort', () => reject(new Error('aborted'))));
+        return Promise.resolve(answer(FILL));
+      },
+      url: () => '/x', sleep: instant, signal: never, timeoutMs: 20,
+    });
+    expect(n).toBe(2);
+    expect(b?.top5).toHaveLength(3);
+    const worstS = (BOARD_READ.tries * BOARD_READ.timeoutMs + (BOARD_READ.tries - 1) * BOARD_READ.gapMs) / 1000;
+    // the plies start after the loader (~5 s) and the ladder's travel and pauses
+    expect(worstS).toBeLessThan(planD.ladderEndT);
+  });
+
+  it('a teardown aborts it: no try after, and no board', async () => {
+    const ac = new AbortController();
+    let n = 0;
+    const p = readBoard({ fetcher: async () => { n += 1; ac.abort(); return answer([]); }, url: () => '/x', sleep: instant, signal: ac.signal });
+    expect(await p).toBeNull();
+    expect(n).toBe(1);
+  });
+});
+
+describe('the pin and the hidden pointer', () => {
+  it('pins only under the flag, on a cold entry', () => {
+    expect(pinsData(true, 'cold')).toBe(true);
+    for (const k of ['hash', 'return', null, undefined]) expect(pinsData(true, k)).toBe(false);
+    expect(pinsData(false, 'cold')).toBe(false);
+  });
+  it('the run\'s stylesheet hides the cursor, the crosshair hairlines and the wall-clock readout', () => {
+    expect(AUTOPLAY_CSS).toContain(`html[${HIDE_ATTR}] .r-xhair { display: none !important; }`);
+    expect(AUTOPLAY_CSS).toContain(`html[${HIDE_ATTR}] .r-xhair-read { opacity: 0 !important;`);
+    expect(AUTOPLAY_CSS).toContain('cursor: none !important');
+    // the readout keeps its box: the left tape lays out as on a manual visit
+    expect(AUTOPLAY_CSS).not.toMatch(/r-xhair-read \{ display/);
   });
 });
