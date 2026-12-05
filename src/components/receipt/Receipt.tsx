@@ -51,6 +51,8 @@ function Row({ k, v, strong = false, className = "" }: { k: ReactNode; v: ReactN
 
 /** The line under a seeded demo row's barcode, where a live slip prints its signature (app8). */
 export const SEEDED_SIG_LINE = "NO SIGNATURE · SEEDED ROW";
+/** A seeded demo row's entry key: the seed set it, no mark was read at a stamp (18:15). */
+export const SEEDED_ENTRY_KEY = "Entry · seeded";
 /** A seeded demo row's line under SCAN TO OPEN: the QR opens the page, there is nothing to verify. */
 export const SEEDED_SCAN_LINE = "Seeded demo data, not on chain.";
 
@@ -260,7 +262,9 @@ export function Receipt({
             <span className="rc-nowrap">Trade call ·</span> <span className="rc-nowrap">stamped on Solana</span>
           </div>
         )}
-        <div className="rc-sub">Priced by Phoenix perps</div>
+        {/* A seeded entry was chosen by the seed inside a Phoenix candle, never read at a stamp:
+            its slip names no pricing source (ERRATA 2026-12-04 18:15, 2026-12-05 09:15). */}
+        {r.demo ? null : <div className="rc-sub">Priced by Phoenix perps</div>}
       </header>
       <div className="rc-rule rc-rule--dbl" aria-hidden="true" />
 
@@ -283,7 +287,7 @@ export function Receipt({
       <div className="rc-rule" aria-hidden="true" />
 
       <Row
-        k={draft ? "Entry ≈ live mark" : "Entry @ mark"}
+        k={draft ? "Entry ≈ live mark" : r.demo ? SEEDED_ENTRY_KEY : "Entry @ mark"}
         v={
           pending ? (
             <span>

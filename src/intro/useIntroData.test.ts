@@ -86,9 +86,9 @@ describe('confirmsEmpty: a 0-row answer is the server\'s word only with fill off
   it('fill: false confirms on every read', () => {
     for (const d of ['auto', 'on', 'off'] as const) expect(confirmsEmpty(false, d)).toBe(true);
   });
-  it('fill: true (examples due, none came) and null (the board read failed) never confirm', () => {
+  it('fill: true (examples due, none exist: an unseeded board) confirms; null (the board read failed) never does', () => {
     for (const d of ['auto', 'on', 'off'] as const) {
-      expect(confirmsEmpty(true, d)).toBe(false);
+      expect(confirmsEmpty(true, d)).toBe(true);
       expect(confirmsEmpty(null, d)).toBe(false);
     }
   });
@@ -119,8 +119,9 @@ describe('reduceFeed: the board', () => {
     expect(feed.data.featuredId).toBe('call-1'); // adopted with the board, 10 s after the first answer
   });
 
-  it('fill: true or null with 0 rows holds the skeleton', () => {
-    expect(run([answer([], true), answer([], null)]).views).toEqual(['skeleton', 'skeleton']);
+  it('null with 0 rows holds the skeleton; fill: true with 0 rows (an unseeded board, auto read) prints the empty line', () => {
+    expect(run([answer([], null), answer([], null)]).views).toEqual(['skeleton', 'skeleton']);
+    expect(run([answer([], null), answer([], true)]).views).toEqual(['skeleton', 'empty']);
   });
 
   it('never reaching the server is the skeleton, however many polls fail', () => {
@@ -133,11 +134,17 @@ describe('reduceFeed: the board', () => {
     expect(run([null, null, null, answer(ROWS)]).views).toEqual(['skeleton', 'skeleton', 'skeleton', 'rows']);
   });
 
-  it('after rows: one miss keeps them; two revert to the fallback column (§5.8 rule 2), drawn as the skeleton', () => {
-    const { views, feed } = run([answer(ROWS), null, null]);
-    expect(views).toEqual(['rows', 'rows', 'skeleton']);
+  it('after rows: misses keep the printed board; the mark and slot revert (§5.8 rule 2, as ruled)', () => {
+    const { views, feed } = run([answer(ROWS), null, null, null]);
+    expect(views).toEqual(['rows', 'rows', 'rows', 'rows']);
     expect(feed.phase).toBe('fallback');
-    expect(feed.data.top5).toEqual([]);
+    expect(feed.data.top5).toEqual(ROWS);
+    expect(feed.data.slot).toBe(INTRO_FALLBACK.slot);
+    expect(feed.liveMark).toBeNull();
+  });
+  it('a board never printed still reverts to the skeleton after two misses', () => {
+    const { views } = run([answer([], null), null, null]);
+    expect(views).toEqual(['skeleton', 'skeleton', 'skeleton']);
   });
 
   it('after the revert the next good answer lands at once, inside the 30 s window', () => {

@@ -30,7 +30,7 @@ vi.mock("@/lib/client/tx", () => ({ useSignAndSend: () => async () => [], humanE
 
 const { VerifyPanel, SEEDED_STATE } = await import("./VerifyPanel");
 const { TakePanel, EXAMPLE_CTA } = await import("./TakePanel");
-const { Receipt, SEEDED_SIG_LINE, SEEDED_SCAN_LINE } = await import("@/components/receipt/Receipt");
+const { Receipt, SEEDED_SIG_LINE, SEEDED_SCAN_LINE, SEEDED_ENTRY_KEY } = await import("@/components/receipt/Receipt");
 const { SEEDED_STAMP } = await import("@/components/receipt/Stamp");
 const { fromCall } = await import("@/components/receipt/model");
 
@@ -159,6 +159,21 @@ describe("The receipt on a seeded demo row", () => {
     expect(slip).toContain("5xKq9fA2bT1cR8mWnD3vLpQe7sYtHjZ4uGkXa2Nc6VbE9rTfPwMy1oKiJdSh3gLqUzAx8BnCv5eRt7YwQp2Hm</div>");
     expect(slip).not.toContain(SEEDED_SIG_LINE);
     expect(slip).not.toContain(SEEDED_STAMP.text);
+  });
+});
+
+describe("The slip never pairs a seeded entry with Phoenix (ERRATA 18:15, 09:15)", () => {
+  it("a seeded slip names no pricing source and keys its entry as seeded", () => {
+    const html = receipt(call({ demo: true }), "full");
+    expect(html).not.toMatch(/phoenix/i);
+    expect(html).toContain(SEEDED_ENTRY_KEY);
+    expect(html).not.toContain("Entry @ mark");
+  });
+  it("the control: a live slip is priced by Phoenix perps at the mark", () => {
+    const html = receipt(call(), "full");
+    expect(html).toContain("Priced by Phoenix perps");
+    expect(html).toContain("Entry @ mark");
+    expect(html).not.toContain(SEEDED_ENTRY_KEY);
   });
 });
 

@@ -567,7 +567,11 @@ export function autoplayFeed(board: AutoplayBoard | null): IntroFeed {
   const data: IntroData = board
     ? { ...INTRO_SHOT, top5: board.top5.slice(0, 5), featuredId: board.featuredId }
     : INTRO_SHOT;
-  return { data, phase: data.source, okAt: null, failures: 0, polls: 0, liveMark: null };
+  // After app9 merges (IntroFeed.board, boardOf; ERRATA 2026-12-05 09:15): a board the read has not
+  // filled (pending, failed, or 0 rows) is 'pending', so the ply draws skeleton rows, never the
+  // "No settled calls yet" line. Without this, boardOf() reads a pinned 'fallback' feed with
+  // top5 [] as 'empty'.
+  return { data, phase: data.source, okAt: null, failures: 0, polls: 0, liveMark: null, board: data.top5.length > 0 ? 'answered' : 'pending' };
 }
 
 export interface BoardReadDeps {

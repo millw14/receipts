@@ -157,7 +157,7 @@ export type WireLeaderRow = LeaderRow & { demo?: true; example?: true };
  * `featuredId` is "See a live receipt" (§4.6), so outside demo mode it is drawn from live rows
  * only: an example never stands in for a live receipt.
  */
-async function board(mode: DemoMode): Promise<{ featuredId: string | null; top5: WireLeaderRow[] }> {
+async function board(mode: DemoMode): Promise<{ featuredId: string | null; top5: WireLeaderRow[]; fill: boolean }> {
   const { callers, fill, byCaller } = await rankedBoard("return", mode);
   const calls = [...byCaller.values()].flat().filter((c) => mode === "on" || !c.demo);
 
@@ -183,7 +183,7 @@ async function board(mode: DemoMode): Promise<{ featuredId: string | null; top5:
     ...(s.demo && fill ? { example: true as const } : {}),
   }));
 
-  return { featuredId, top5 };
+  return { featuredId, top5, fill };
 }
 
 /** 120 daily closes, oldest first, raw USD (§1.5, §5.8). */
@@ -263,7 +263,10 @@ export async function GET(req: Request) {
     const source: IntroData["source"] = mark ? "live" : held ? "cache" : "fallback";
     const solMark = mark ? mark.price : held ? held.price : FALLBACK_MARK;
 
-    const body: IntroData = {
+    // `fill` (beside the frozen seven): whether the example fill was due on this read, or `null`
+    // when the board read failed or was skipped (`?hud=1`), so the LEADERBOARD ply can tell an
+    // empty board from a failed one (ERRATA 2026-12-05 09:15; src/intro/useIntroData.ts).
+    const body: IntroData & { fill: boolean | null } = {
       slot,
       solMark,
       at,
@@ -271,6 +274,7 @@ export async function GET(req: Request) {
       featuredId: b?.featuredId ?? null,
       top5: b?.top5 ?? [],
       ridge: value(ridgeR) ?? [],
+      fill: b ? b.fill : null,
     };
     return json(body, { maxAge: 5, swr: 25 });
   } catch (e) {

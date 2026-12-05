@@ -179,7 +179,8 @@ function Figures({
     <div ref={ref}>
       <dl className={s.figs} data-cols={cols} style={{ ["--cols" as string]: cols }}>
         <div className={s.fig}>
-          <dt className="label">Entry · mark</dt>
+          {/* a seeded entry is no mark: the line under it says "seeded" (18:15) */}
+          <dt className="label">{call.demo ? "Entry" : "Entry · mark"}</dt>
           <dd className={s.figVal}>
             <Price v={call.entry} size={size} />
           </dd>

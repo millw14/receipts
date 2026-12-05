@@ -149,8 +149,10 @@ export function boardSay(view: BoardView, reached: boolean, metWait: boolean): B
  * `?demo=1` read never fills, so without the field those two may confirm.
  */
 export function confirmsEmpty(fill: boolean | null | undefined, demo: DemoChoice): boolean {
-  if (fill === false) return true;
-  if (fill === true || fill === null) return false;
+  // Ruled (orchestrator, after r8): any boolean is the server's word. `true` with 0 rows means the
+  // examples were due and none exist (an unseeded deploy): the board is empty, not unread.
+  if (fill === true || fill === false) return true;
+  if (fill === null) return false;
   return demo !== 'auto';
 }
 
@@ -314,17 +316,24 @@ export function reduceFeed(
     // One miss: keep the last good values, say they are not fresh. The last live mark holds, STALE.
     return { feed: { ...prev, data: { ...prev.data, source: 'cache' }, phase: 'cache', failures, polls }, slowAt: ctx.slowAt, ridge: ctx.ridge };
   }
-  // §5.8 rule 2: two in a row revert to the fallback values; the horizon keeps its shape. The
-  // fallback board is not the server's word, so the ply draws its skeleton until one lands.
+  // §5.8 rule 2: two in a row revert to the fallback values; the horizon keeps its shape. Ruled
+  // (orchestrator, after r8): a board already printed stays printed through the outage (it is a
+  // settled record, not a live price); only the mark, the slot and the source revert. A board
+  // never printed is not the server's word, so the ply draws its skeleton until one lands.
+  const held = prev.data.top5.length > 0;
   return {
     feed: {
-      data: { ...INTRO_FALLBACK, ridge: prev.data.ridge },
+      data: {
+        ...INTRO_FALLBACK,
+        ridge: prev.data.ridge,
+        ...(held ? { top5: prev.data.top5, featuredId: prev.data.featuredId } : {}),
+      },
       phase: 'fallback',
       okAt: prev.okAt,
       failures,
       polls,
       liveMark: null,
-      board: 'pending',
+      board: held ? 'answered' : 'pending',
       boardMisses: 0,
     },
     slowAt: ctx.slowAt,
