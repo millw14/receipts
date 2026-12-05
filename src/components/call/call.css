@@ -314,6 +314,15 @@
   transform: translate(-100%, -50%);
   margin-top: 0;
 }
+/* beside or under the ring when the ENTRY tag holds the space above it (CallChart placeReturn) */
+.rc-retLab[data-side="right"] {
+  transform: translate(0, -50%);
+  margin-top: 0;
+}
+.rc-retLab[data-side="below"] {
+  transform: translate(-50%, 0);
+  margin-top: 0;
+}
 /* the leverage readout: the × is a unit in Martian, not a second violet glyph
    (a large violet × read like a close button) */
 .rc-levBig .r-num-unit {
@@ -785,8 +794,12 @@
   color: var(--r-violet);
   font-weight: 500;
 }
+/* The value may give way (the leader keeps its 10 px), so a value wider than its row breaks
+   inside the ticket instead of running past it: at 360 a BTC "35 434.62 / 52 697.64" ended at
+   x 357 against the card's right edge at 338 (ERRATA 2026-12-05 09:15). */
 .rc-sumVal {
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
   text-align: right;
   font-family: var(--r-ff-mono), ui-monospace, monospace;
   font-variation-settings: "wdth" 100;
@@ -795,6 +808,30 @@
 }
 .rc-sumMain {
   white-space: nowrap;
+}
+/* A two-part value (TakePanel's `wrap`) breaks only between its parts: never inside a figure. */
+.rc-sumMain[data-wrap] {
+  white-space: normal;
+}
+.rc-sumPart {
+  white-space: nowrap;
+}
+/* Phones: TARGET / STOP always prints the stop under the target, the digits flush right with
+   every other value in the column. The slash hangs left of the stop, outside the value's box,
+   so the box is one figure wide and the leader runs up to the target like every other row's. */
+@media (max-width: 399.98px) {
+  .rc-sumMain[data-wrap="pair"] {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+  }
+  .rc-sumMain[data-wrap="pair"] > .rc-sumPart {
+    position: relative;
+  }
+  .rc-sumMain[data-wrap="pair"] .rc-sumSlash {
+    position: absolute;
+    right: 100%;
+  }
 }
 .rc-sumSub {
   margin-left: 6px;
@@ -858,15 +895,28 @@
   color: var(--r-violet);
 }
 
+/* The CTA never sizes the ticket (min-width 0 and the buttons' max-width): a label wider than
+   the ticket (none of TakePanel's, measured) clips inside its own button instead of pushing
+   every row past the card. */
 .rc-cta {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 12px 16px;
+  min-width: 0;
 }
 .rc-cta > a,
 .rc-cta > button {
   flex: none;
+  max-width: 100%;
+}
+/* A 360 phone's ticket is 282 px inside its gutters and "Connect wallet to copy" is 288 px at
+   the button's 20 px label padding: a grid sizes to its widest child, so the whole ticket body
+   ran 6 px into its right gutter (every value ended at x 324, not 318). 14 px fits it. */
+@container rc-ticket (max-width: 295.98px) {
+  .rc-cta > .btn[data-scale="app"] {
+    --r-btn-pad: 14px;
+  }
 }
 .rc-ctaStamp {
   flex: none;

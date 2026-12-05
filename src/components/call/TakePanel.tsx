@@ -21,6 +21,9 @@ import { s } from "./styles";
 
 const PRESETS = [10, 25, 50, 100];
 
+/** Below this inner width (px) the copy button takes `stageLabel`'s short forms. */
+const NARROW_TICKET = 380;
+
 /** The disabled CTA of a seeded row's ticket outside demo mode (app8): one line at 360. */
 export const EXAMPLE_CTA = "Example only";
 
@@ -32,24 +35,31 @@ interface Prompt {
   total: number;
 }
 
-function stageLabel(stage: SendStage, step: Step | null, p: Prompt): string {
+/**
+ * The copy button's label for each step. `short` is the narrow ticket's (under 380 px inside its
+ * gutters: every phone): the button's label never wraps, and the long forms measure 316 to 372 px,
+ * which would widen a 282 to 336 px ticket past its card. The short forms (22 characters at most)
+ * fit 282 px.
+ */
+export function stageLabel(stage: SendStage, step: Step | null, p: Prompt, short = false): string {
   const of = p.total > 1 ? ` · ${p.n} of ${p.total}` : "";
+  const ofs = p.total > 1 ? ` · ${p.n}/${p.total}` : "";
   if (stage === "signing") {
-    if (step === "onboard") return `Approve account setup${of}…`;
-    if (step === "deposit") return `Approve USDC deposit${of}…`;
-    if (step === "trade") return `Approve the order${of}…`;
+    if (step === "onboard") return short ? `Approve setup${ofs}…` : `Approve account setup${of}…`;
+    if (step === "deposit") return short ? `Approve deposit${ofs}…` : `Approve USDC deposit${of}…`;
+    if (step === "trade") return short ? `Approve order${ofs}…` : `Approve the order${of}…`;
   }
   if (stage === "sending") {
-    if (step === "onboard") return "Creating your Phoenix account…";
-    if (step === "deposit") return "Depositing margin on Phoenix…";
+    if (step === "onboard") return short ? "Creating account…" : "Creating your Phoenix account…";
+    if (step === "deposit") return short ? "Depositing margin…" : "Depositing margin on Phoenix…";
   }
   switch (stage) {
     case "building":
       return "Preparing order…";
     case "signing":
-      return "Approve in your wallet…";
+      return short ? "Approve in wallet…" : "Approve in your wallet…";
     case "sending":
-      return "Placing order on Phoenix…";
+      return short ? "Placing order…" : "Placing order on Phoenix…";
     case "confirming":
       return "Recording your copy…";
     case "done":
@@ -104,8 +114,27 @@ async function rebuildPast(args: BuildTakeRequest, done: Set<Step>): Promise<Bui
   );
 }
 
-/** One line of the dashed summary: key, dotted leader, value. */
-function Line({ k, v, sub, mark }: { k: string; v: ReactNode; sub?: ReactNode; mark?: "builder" }) {
+/**
+ * One line of the dashed summary: key, dotted leader, value.
+ *
+ * `wrap` lets a two-part value break between its parts (each `Part` stays whole) instead of
+ * running past the ticket: `pair` is TARGET / STOP, which breaks at " / " whenever it does not
+ * fit and always below 400 px, the stop under the target with its slash leading so the digits
+ * stay flush right (ERRATA 2026-12-05 09:15); `soft` breaks only when the value does not fit.
+ */
+function Line({
+  k,
+  v,
+  sub,
+  mark,
+  wrap,
+}: {
+  k: string;
+  v: ReactNode;
+  sub?: ReactNode;
+  mark?: "builder";
+  wrap?: "pair" | "soft";
+}) {
   return (
     <div className={s.sumRow}>
       <dt className={s.sumKey} data-key={mark}>
@@ -113,7 +142,9 @@ function Line({ k, v, sub, mark }: { k: string; v: ReactNode; sub?: ReactNode; m
       </dt>
       <span className="r-lead" aria-hidden="true" />
       <dd className={s.sumVal}>
-        <span className={s.sumMain}>{v}</span>
+        <span className={s.sumMain} data-wrap={wrap}>
+          {v}
+        </span>
         {sub && <span className={s.sumSub}>{sub}</span>}
       </dd>
     </div>
@@ -171,6 +202,16 @@ export function TakePanel({
   const [prompt, setPrompt] = useState<Prompt>({ n: 1, total: 1 });
   const [done, setDone] = useState<string | null>(null);
   const reqId = useRef(0);
+  // The ticket's own inner width decides the button's label form (`stageLabel`'s `short`).
+  const bodyRef = useRef<HTMLDivElement | null>(null);
+  const [narrow, setNarrow] = useState(false);
+  useEffect(() => {
+    const el = bodyRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(([e]) => setNarrow(e.contentRect.width < NARROW_TICKET));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
 
   const marginN = Number(margin) || 0;
   const valid = marginN >= 1 && marginN <= 100_000;
@@ -332,7 +373,7 @@ export function TakePanel({
         </div>
         <div className="perf" />
 
-        <div className={s.ticketBody}>
+        <div ref={bodyRef} className={s.ticketBody}>
           <div className={s.ticketGrid}>
             {/* the order: margin and leverage */}
             <div className="grid content-start gap-7">
@@ -426,10 +467,13 @@ export function TakePanel({
             <dl className={s.summary}>
               <Line
                 k="Position"
+                wrap="soft"
                 v={
                   <>
-                    <span className={long ? "text-r-long" : "text-r-short"}>{long ? "LONG ▲" : "SHORT ▼"}</span>{" "}
-                    <Usd v={shown.notionalUsd} size={13} />
+                    <span className={`${s.sumPart} ${long ? "text-r-long" : "text-r-short"}`}>{long ? "LONG ▲" : "SHORT ▼"}</span>{" "}
+                    <span className={s.sumPart}>
+                      <Usd v={shown.notionalUsd} size={13} />
+                    </span>
                   </>
                 }
                 sub={
@@ -455,9 +499,16 @@ export function TakePanel({
               />
               <Line
                 k="Target / stop"
+                wrap="pair"
                 v={
                   <>
-                    <Price v={call.tp} size={13} burn={false} /> / <Price v={call.sl} size={13} burn={false} />
+                    <span className={s.sumPart}>
+                      <Price v={call.tp} size={13} burn={false} />
+                    </span>{" "}
+                    <span className={s.sumPart}>
+                      <span className={s.sumSlash}>/{" "}</span>
+                      <Price v={call.sl} size={13} burn={false} />
+                    </span>
                   </>
                 }
                 sub="attached"
@@ -573,7 +624,7 @@ export function TakePanel({
                 <PaperButton label={EXAMPLE_CTA} icon="close" scale="app" disabled />
               ) : (
                 <PaperButton
-                  label={publicKey ? stageLabel(stage, step, prompt) : "Connect wallet to copy"}
+                  label={publicKey ? stageLabel(stage, step, prompt, narrow) : "Connect wallet to copy"}
                   icon={!publicKey ? "wallet" : busy ? "clock" : "copy"}
                   scale="app"
                   onClick={copy}

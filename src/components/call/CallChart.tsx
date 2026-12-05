@@ -53,6 +53,51 @@ function timeLabel(ms: number, spanMs: number) {
   return hm;
 }
 
+type Box = { l: number; r: number; t: number; b: number };
+export type RetSide = "above" | "right" | "left" | "below";
+const overlaps = (a: Box, c: Box, gap = 4) => a.l < c.r + gap && c.l < a.r + gap && a.t < c.b + gap && c.t < a.b + gap;
+
+/** The ENTRY tag's box, from its text: 11 px mono at +.06em measures ~8.4 px a glyph plus 11 px of padding. */
+export function entryTagBox(x: number, entryY: number, below: boolean, chars: number): Box {
+  const w = chars * 8.4 + 12;
+  const t = below ? entryY + 4 : entryY - 22;
+  return { l: x, r: x + w, t, b: t + 17 };
+}
+
+/**
+ * Where the settled return is written: above the settling candle (the default), else beside the
+ * ring (right, then left), else under it; the first place that stays inside the plot and clears
+ * the ENTRY tag. A settle in the first minutes sits under the tag, and the return printed over
+ * it (+2.00 % on 'ENTRY 49 754.00', 8 of 12 settled demo charts at 1440 / 1024 / 390 / 360).
+ * Near the right edge the left side comes first, as before (the TARGET / STOP labels are there).
+ */
+export function placeReturn(o: {
+  ring: { x: number; y: number; rx: number; ry: number };
+  highY: number;
+  plot: Box;
+  tag: Box | null;
+  w: number;
+  h?: number;
+}): { side: RetSide; left: number; top: number } {
+  const { ring, plot, tag, w } = o;
+  const h = o.h ?? 28;
+  const cx = Math.min(Math.max(ring.x, plot.l + w / 2), plot.r - w / 2);
+  const T = Math.max(o.highY - 10, plot.t + 34);
+  const below = ring.y + ring.ry + 6;
+  const R = ring.x + ring.rx + 6;
+  const L = ring.x - ring.rx - 6;
+  const at: Record<RetSide, { left: number; top: number; box: Box }> = {
+    above: { left: cx, top: T, box: { l: cx - w / 2, r: cx + w / 2, t: T - 10 - h, b: T - 10 } },
+    right: { left: R, top: ring.y, box: { l: R, r: R + w, t: ring.y - h / 2, b: ring.y + h / 2 } },
+    left: { left: L, top: ring.y, box: { l: L - w, r: L, t: ring.y - h / 2, b: ring.y + h / 2 } },
+    below: { left: cx, top: below, box: { l: cx - w / 2, r: cx + w / 2, t: below, b: below + h } },
+  };
+  const order: RetSide[] = ring.x > plot.r - 80 ? ["left", "above", "below"] : ["above", "right", "left", "below"];
+  const inside = (b: Box) => b.l >= plot.l && b.r <= plot.r && b.t >= plot.t - 4 && b.b <= plot.b;
+  const pick = order.find((k) => inside(at[k].box) && !(tag && overlaps(at[k].box, tag))) ?? order[0];
+  return { side: pick, left: at[pick].left, top: at[pick].top };
+}
+
 /** A ballpoint ring: two slightly offset elliptical passes, like a pen circling a figure twice. */
 function ringPath(cx: number, cy: number, rx: number, ry: number) {
   const pts: string[] = [];
@@ -143,8 +188,6 @@ export function CallChart({ call, bars, now }: { call: CallView; bars: Bar[]; no
         ry: Math.max(16, (y(settle.l) - y(settle.h)) / 2 + 12),
       }
     : null;
-  // near the right edge the return would run into the TARGET/STOP labels: print it left of the ring
-  const retLeft = ring != null && ring.x > M.l + plotW - 80;
 
   // right-edge rails: [value, label, ink]; ENTRY is labelled in place, on its rail
   const rails: [number, string, string][] = [];
@@ -191,6 +234,21 @@ export function CallChart({ call, bars, now }: { call: CallView; bars: Bar[]; no
   const entryY = call.entry != null ? y(call.entry) : null;
   // keep the ENTRY tag inside the plot: above its rail, or below it near the top
   const entryTagBelow = entryY != null && entryY - M.t < 30;
+  const entryChars =
+    6 +
+    fmtPrice(call.entry).length +
+    (narrow ? 0 : 15 + (call.entrySlot ? 8 + call.entrySlot.toLocaleString("en-US").length : 0));
+  // the return, written where it clears the ENTRY tag (placeReturn)
+  const ret =
+    settle && ring && call.returnPct != null
+      ? placeReturn({
+          ring,
+          highY: y(settle.h),
+          plot: { l: M.l, r: M.l + plotW, t: M.t, b: M.t + PLOT_H },
+          tag: entryY != null ? entryTagBox(M.l + 8, entryY, entryTagBelow, entryChars) : null,
+          w: fmtPct(call.returnPct).length * 13.2 + 2,
+        })
+      : null;
 
   return (
     <div ref={wrapRef} className={s.chartWrap}>
@@ -370,18 +428,11 @@ export function CallChart({ call, bars, now }: { call: CallView; bars: Bar[]; no
       )}
 
       {/* the return, printed beside the ballpoint ring (numbers stay in DotoNum) */}
-      {settle && ring && call.returnPct != null && (
+      {ret && call.returnPct != null && (
         <span
           className={s.retLab}
-          data-side={retLeft ? "left" : undefined}
-          style={
-            retLeft
-              ? { left: ring.x - ring.rx - 6, top: ring.y }
-              : {
-                  left: Math.min(Math.max(ring.x, M.l + 40), M.l + plotW - 40),
-                  top: Math.max(y(settle.h) - 10, M.t + 34),
-                }
-          }
+          data-side={ret.side === "above" ? undefined : ret.side}
+          style={{ left: ret.left, top: ret.top }}
         >
           <DotoNum
             value={call.returnPct}
