@@ -1347,7 +1347,7 @@ describe('ERRATA 20:28 — the visor push is cut', () => {
 });
 
 describe('ERRATA 20:34 — the skin slot\'s grain', () => {
-  it('runs the skin at 0.8 × GRAIN.figure, the Caller\'s sweater at GRAIN.sweater and every other figure slot at 1.0 ×', () => {
+  it('runs the skin at 0.8 × GRAIN.figure; the Caller\'s sweater, hood and shoes at GRAIN.sweater, her trousers at GRAIN.trousers, her earcups at GRAIN.paper; every other figure slot at 1.0 ×', () => {
     expect(SKIN_GRAIN_K).toBe(0.8);
     for (const spec of [CALLER, AUDITOR]) {
       const f = createFigure(spec, mats) as PaperFigure;
@@ -1365,9 +1365,20 @@ describe('ERRATA 20:34 — the skin slot\'s grain', () => {
         }
       });
       expect([...byInk.get(spec.palette.skin.toUpperCase())!]).toEqual([GRAIN.figure * 0.8]);
-      // ERRATA 2026-12-04 22:20: the Caller's sweater (top / top2, and the pen that wears `top`) reads GRAIN.sweater.
-      const sweater = spec.id === 'caller' ? spec.palette.top.toUpperCase() : null;
-      for (const [hex, set] of byInk) if (hex !== spec.palette.skin.toUpperCase()) expect([...set], hex).toEqual([hex === sweater ? GRAIN.sweater : GRAIN.figure]);
+      // The Caller's own grains, by ink. ERRATA 2026-12-04 22:20: her sweater (top / top2, and the pen
+      // that wears `top`) reads GRAIN.sweater. ERRATA 2026-12-05 05:15 ("figure mottle beyond the
+      // sweater"): her trousers (`bottom`, which also dresses her lower legs) read GRAIN.trousers, her
+      // hood (`hair`) and shoes (`shoes`, which also dress her headband) the sweater's dark-violet
+      // GRAIN.sweater, and her earcups (`accent`, with the pen clip) the lit paper's GRAIN.paper.
+      const own = new Map<string, number>(spec.id === 'caller' ? [
+        [spec.palette.top.toUpperCase(), GRAIN.sweater],
+        [spec.palette.hair.toUpperCase(), GRAIN.sweater],
+        [spec.palette.shoes.toUpperCase(), GRAIN.sweater],
+        [spec.palette.bottom.toUpperCase(), GRAIN.trousers],
+        [spec.palette.accent.toUpperCase(), GRAIN.paper],
+      ] : []);
+      for (const [hex, k] of own) expect([...byInk.get(hex)!], hex).toEqual([k]);
+      for (const [hex, set] of byInk) if (hex !== spec.palette.skin.toUpperCase()) expect([...set], hex).toEqual([own.get(hex) ?? GRAIN.figure]);
       f.dispose();
     }
   });

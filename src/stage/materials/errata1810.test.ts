@@ -164,7 +164,8 @@ describe('item 1: the crane and aerial shadows have clean edges', () => {
 describe('item 1: shade fibre', () => {
   it('leaves lit paper on the old grain bit for bit', () => {
     // shadeK 0 => shadeShift 0.0 and shadeGain mix(1.0, x, 0.0) = 1.0 exactly.
-    expect(INKPAPER_FRAG).toContain('float shadeK = 1.0 - clamp(max(max(f, uUnlit), max(uGlow * back * (1.0 - inkCov), cutK)), 0.0, 1.0);');
+    // ERRATA 2026-12-05 05:15 carries the glow's own weight (glowBack, equal to back at 0 and 1) here.
+    expect(INKPAPER_FRAG).toContain('float shadeK = 1.0 - clamp(max(max(f, uUnlit), max(uGlow * glowBack * (1.0 - inkCov), cutK)), 0.0, 1.0);');
     expect(INKPAPER_FRAG).toContain(`float shadeShift = ${SHADE_GRAIN_OCTAVES.toFixed(4)} * shadeK * faceK * dprK;`);
     // ERRATA 22:20 (mat6) scales the FACING gain by the tone law's toneK; the shape mix(1.0, x, shadeK)
     // is what keeps lit paper exact (errata2220.test.ts pins the tone law itself).

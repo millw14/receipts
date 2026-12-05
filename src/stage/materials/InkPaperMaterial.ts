@@ -94,7 +94,15 @@ export const GRAIN = {
    * with an acceptance on it. Logged for the integrator, not resolved here.
    */
   clean: 0.36,
-  /** paper surfaces (σ_L* ≈ 4) */
+  /**
+   * paper surfaces (σ_L* ≈ 4). Also the Caller's EARCUPS (her `accent` slot, lit `#E9E64A`, with the
+   * pen clip; mat7 polish r1, ERRATA 2026-12-05 05:15 "figure mottle beyond the sweater"): a bright
+   * face at her head, and at `GRAIN.figure` the noisiest thing on her once the knit was quieted.
+   * B1 (1440 dpr 2, scroll 3240, 16 px tiles, mat6's A / B): earcup A 5.611 / B 4.140 at L* 87.9
+   * on 1.0 → A 3.076 / B 2.307 at 0.5, against the desk top beside her at L* 84.6, A 3.067 / B
+   * 2.296 — the lit paper at its own tone, which is what a bright slot matches (the printer face
+   * is the dark slots' mate). WIRED in buildPaper.ts `slotMaterial`'s grain line.
+   */
   paper: 0.5,
   /** figures (σ_L* ≈ 7) */
   figure: 1,
@@ -116,10 +124,40 @@ export const GRAIN = {
    * 0.189), a little under because a lit face keeps the coarser lit blob, which puts more of its
    * σ in the band.
    *
-   * WIRED BY `fig` (buildPaper.ts `slotMaterial`, the Caller's `top` and `top2`), not here: the
-   * slot is fig's. Until that lands she draws at `GRAIN.figure`.
+   * WIRED in buildPaper.ts `slotMaterial`'s grain line: the Caller's `top` and `top2`, and since
+   * mat7 polish r1 (ERRATA 2026-12-05 05:15, "figure mottle beyond the sweater") her other dark
+   * violets, the HOOD (`hair`, `#302171`) and the SHOES (`shoes`, `#16112B`, which also dress her
+   * headband). With the sweater and trousers quieted the hood became the noisiest face on her, a
+   * mottled cap over a smooth knit. Measured as above (A / B):
+   *   B1 hood, 1440 dpr 2 (32 px)   A 1.644, B 1.205 at 1.0 → A 0.356, B 0.352 at 0.18 (L* 17.0)
+   *   M1 shoes, 390 dpr 2 (16 px)   A 1.029 / 1.105, B 0.947 / 1.106 at 1.0
+   *                              →  A 0.296 / 0.294, B 0.490 / 0.800 at 0.18 (L* 6.9; B reads the
+   *                                 toe's facet edge in a 16 px tile)
+   *   the printer face              B1 A 0.459, B 0.342; M1 A 0.408, B 0.316
    */
   sweater: 0.18,
+  /**
+   * The Caller's trousers (her `bottom` slot, lit `#6F6A9E`, bite 0.55): ERRATA 2026-12-05 05:15,
+   * "figure mottle beyond the sweater" — her trousers and the legs under her read as quiet as the
+   * printer face beside them. At `GRAIN.figure` they carried the same mottle the sweater did
+   * before 22:20, about seven times the printer's; the lower legs at M1 are this slot too.
+   *
+   * MEASURED by mat6's method (/?shot=1 1440 × 900 dpr 2 at K1, scroll 3240; and M1, 390 × 844
+   * dpr 2, scroll 2659; A = mat5v's 3–12 px annulus, B = the DoG; the M1 shins are 18 px facets,
+   * so they and the printer beside them take 16 px tiles):
+   *   K1 left thigh (11 tiles)     A 3.441, B 2.477 at 1.0 → A 0.394, B 0.286 at 0.11 (0.464 / 0.340 at 0.13)
+   *   M1 shins, lit facets (16 px)  A 3.351 / 3.435, B 2.810 / 2.853 at 1.0
+   *                              →  A 0.396 / 0.405, B 0.350 / 0.350 at 0.11 (0.458 / 0.506, 0.408 / 0.414 at 0.13)
+   *   the printer face             K1 A 0.459, B 0.342 (32 px); M1 A 0.408, B 0.316 (16 px)
+   * 0.11 is the largest of the steps tried that holds both views at or under the printer on A;
+   * at 0.13 the M1 shins read 112–124 % of it. A positive control at 0.0 reads A 0 / B 0 on the
+   * same tiles, so the metric is reading this slot's grain and not the ink edge beside it. The
+   * figure is lit at L* 47 against the printer's 22, which is why the factor sits below the
+   * sweater's 0.18: the tone law gives the lighter face more σ at the same amplitude.
+   *
+   * WIRED in buildPaper.ts `slotMaterial`'s grain line (the Caller's `bottom`).
+   */
+  trousers: 0.11,
   /** flat crowd dolls */
   doll: 0.6,
 } as const;

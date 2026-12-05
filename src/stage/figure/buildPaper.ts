@@ -160,7 +160,7 @@ const slotMaterial = (m: Mats, spec: FigureSpec, slot: Slot): THREE.ShaderMateri
   lit: spec.palette[slot],
   shade: SLOT_SHADE[spec.id][slot],
   bite: SLOT_BITE[spec.id][slot],
-  grain: slot === 'skin' ? GRAIN.figure * SKIN_GRAIN_K : spec.id === 'caller' && (slot === 'top' || slot === 'top2') ? GRAIN.sweater : GRAIN.figure,
+  grain: slot === 'skin' ? GRAIN.figure * SKIN_GRAIN_K : spec.id !== 'caller' ? GRAIN.figure : slot === 'top' || slot === 'top2' || slot === 'hair' || slot === 'shoes' ? GRAIN.sweater : slot === 'bottom' ? GRAIN.trousers : slot === 'accent' ? GRAIN.paper : GRAIN.figure,
   receiveShadow: false,
 });
 
