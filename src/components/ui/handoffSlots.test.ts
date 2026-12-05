@@ -110,6 +110,67 @@ describe("handoffSlots: the table", () => {
   });
 });
 
+/**
+ * The wrap EDGES (817, 569, 544, 409) are where real type wraps: no CSS number states them, so the
+ * pins above cannot catch them moving. These pin every input they depend on instead. If one of
+ * these fails, the edges have probably moved: re-measure (handoffSlots.ts, above TAPE_HEAD_STATES),
+ * then update TAPE_HEAD_STATES, MEASURED and the pin that failed.
+ */
+describe("handoffSlots: the wrap edges' inputs (re-measure when one moves)", () => {
+  const feed = read("src/components/feed/feed.css");
+  const globals = read("src/app/globals.css");
+  const tape = read("src/components/feed/Tape.tsx");
+  const page = read("src/app/(app)/app/page.tsx");
+  const pick = (d: Record<string, string>, keys: string[]) => Object.fromEntries(keys.map((k) => [k, d[k]]));
+  const TYPE = ["font-family", "font-variation-settings", "font-size", "font-weight", "letter-spacing", "text-transform"];
+
+  it("the words: the title, its label, the filter chips, the view ticket, the ballpoint aside", () => {
+    expect(page).toMatch(/<Tape title="Today’s tape\." \/>/);
+    const labels = (block: string) => [...block.matchAll(/label: "([^"]+)"/g)].map((m) => m[1]);
+    const filters = /const FILTERS = \[([\s\S]*?)\] as const;/.exec(tape)![1];
+    const views = /const VIEWS = \[([\s\S]*?)\] as const;/.exec(tape)![1];
+    expect(labels(filters)).toEqual(["All", "Open", "Settled", "Winners"]);
+    expect(labels(views)).toEqual(["Receipts", "Ledger"]);
+    expect([...views.matchAll(/icon: "([^"]+)"/g)].map((m) => m[1])).toEqual(["logo", "menu"]);
+    expect(tape).toMatch(/<Hand voice="caller">every call, losers included ↓<\/Hand>/);
+    expect(tape).toMatch(/<span className="live-dot" \/>\s*<span>Updates live<\/span>/);
+  });
+
+  it("the type and the spacing they are set in", () => {
+    // globals.css nests .chip inside @layer components: read the first `.chip {` block in the file
+    expect(pick(decls(globals, ".chip"), [...TYPE, "gap", "padding", "white-space"])).toEqual({
+      "font-family": "var(--r-ff-mono), ui-monospace, monospace",
+      "font-variation-settings": '"wdth" 100',
+      "font-size": "11px",
+      "font-weight": undefined,
+      "letter-spacing": "0.08em",
+      "text-transform": "uppercase",
+      gap: "6px",
+      padding: "0 12px 0 14px",
+      "white-space": "nowrap",
+    });
+    expect(pick(decls(feed, ".feed-views button"), [...TYPE, "gap", "padding"])).toEqual({
+      "font-family": "var(--r-ff-mono), ui-monospace, monospace",
+      "font-variation-settings": '"wdth" 100',
+      "font-size": "11px",
+      "font-weight": undefined,
+      "letter-spacing": "0.08em",
+      "text-transform": "uppercase",
+      gap: "7px",
+      padding: "0 12px",
+    });
+    expect(pick(decls(feed, ".feed-views svg"), ["width"])).toEqual({ width: "13px" });
+    expect(pick(decls(feed, ".feed-filters"), ["gap", "flex-wrap"])).toEqual({ gap: "8px", "flex-wrap": "wrap" });
+    expect(pick(decls(feed, ".feed-controls"), ["gap", "flex-wrap"])).toEqual({ gap: "12px 20px", "flex-wrap": "wrap" });
+    expect(pick(decls(feed, ".feed-aside"), ["--r-fs-hand", "padding-right", "white-space"])).toEqual({
+      "--r-fs-hand": "22px",
+      "padding-right": "4px",
+      "white-space": "nowrap",
+    });
+    expect(pick(decls(feed, ".feed-shead .r-shead-text"), ["font-size", "font-weight"])).toEqual({ "font-size": "56px", "font-weight": "820" });
+  });
+});
+
 describe("the hand-off sheet sits on this constant (src/intro/Handoff.tsx)", () => {
   it("imports it, or the seven tops it still carries equal it (±0.1 px)", () => {
     const src = read("src/intro/Handoff.tsx");

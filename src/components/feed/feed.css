@@ -470,6 +470,18 @@
   }
 }
 
+/* A demo row's DEMO tag rides with the caller (app8), so it is in the row's first view; below
+   400 px the time column gives up 8 px of its right pad and the tag 4 px of its margin, so the
+   tag stays clear of the pinned PnL at 360 (it slid 7 px under it). Header and rows alike. */
+@media (max-width: 399.98px) {
+  .fl-table tr > :first-child {
+    padding-right: 4px;
+  }
+  .fl-demo {
+    margin-left: 6px;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .feed-in {
     animation: none;

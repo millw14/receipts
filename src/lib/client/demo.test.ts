@@ -6,7 +6,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { INTRO_URL, introUrl } from "@/intro/useIntroData";
-import { demoMode, demoOn, demoParam } from "./demo";
+import { demoMode, demoOn, demoParam, exitDemo, exitDemoUrl } from "./demo";
 
 describe("the tab's demo choice", () => {
   const store = new Map<string, string>();
@@ -52,5 +52,16 @@ describe("the tab's demo choice", () => {
   it("on the server there is no choice", () => {
     expect(demoMode()).toBe("auto");
     expect(introUrl()).toBe(INTRO_URL);
+  });
+  it("Exit demo leaves for live rows only, not for the default (which would print the same rows as examples)", () => {
+    let replaced = "";
+    g.window = { location: { search: "?demo=1", href: "http://x/app?demo=1", replace: (u: string) => void (replaced = u) } };
+    expect(demoMode()).toBe("on");
+    exitDemo();
+    expect(replaced).toBe("http://x/app?demo=0");
+    expect(store.get("receipts.demo")).toBe("0");
+    setUrl("");
+    expect(demoMode()).toBe("off");
+    expect(exitDemoUrl("http://x/c/abc?fresh=1")).toBe("http://x/c/abc?fresh=1&demo=0");
   });
 });

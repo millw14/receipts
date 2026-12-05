@@ -35,11 +35,22 @@ export function demoParam(): "1" | "0" | null {
   return m === "on" ? "1" : m === "off" ? "0" : null;
 }
 
+/**
+ * `Exit demo` leaves for live rows only (`?demo=0`), not for the default: while the live tape is
+ * thin the default prints the same seeded rows again under the example rule, and an Exit that
+ * kept them on screen would look as if it had done nothing. The choice stays for the tab like any
+ * other, and rides in the URL too, so it holds where session storage is unavailable.
+ */
 export function exitDemo() {
   try {
-    sessionStorage.removeItem(KEY);
+    sessionStorage.setItem(KEY, "0");
   } catch {}
-  const url = new URL(window.location.href);
-  url.searchParams.delete("demo");
-  window.location.replace(url.toString());
+  window.location.replace(exitDemoUrl(window.location.href));
+}
+
+/** The page `exitDemo` reloads: the same URL with `demo=0`. */
+export function exitDemoUrl(href: string): string {
+  const url = new URL(href);
+  url.searchParams.set("demo", "0");
+  return url.toString();
 }

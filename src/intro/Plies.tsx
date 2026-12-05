@@ -207,7 +207,7 @@ function MiniStamp({ r }: { r: 'W' | 'L' }) {
  * such row arrives flagged (`WireLeaderRow` in src/app/api/intro/route.ts, riding on the frozen
  * `LeaderRow`): `demo` prints the DEMO tag beside the wallet, as the app's board does, and
  * `example` marks the segment, so the example rule (`ui/ExampleRule`, the app's own) is drawn
- * once above its first row. Ranks run on from the last live caller.
+ * once above its first row. Only the live rows are ranked: an example prints the absent dash.
  */
 function Leaderboard({ rows, copy }: { rows: LeaderRow[] | null; copy: PliesCopy['leaderboard'] }) {
   const has = !!rows && rows.length > 0;
@@ -243,7 +243,12 @@ function Leaderboard({ rows, copy }: { rows: LeaderRow[] | null; copy: PliesCopy
               </div>
             ) : null}
             <div className="r-ply-row" role="row" data-demo={flags(row).demo ? '' : undefined}>
-              <span role="cell" className="r-ply-c r-ply-c0"><DotoNum value={row.rank} frac={0} size={28} className="r-ply-rank" /></span>
+              <span role="cell" className="r-ply-c r-ply-c0">
+                {/* An example is never ranked: its number would read as a place in the live order. */}
+                {flags(row).example
+                  ? <DotoNum value={null} absentWhole={1} frac={0} size={28} tone="ink-3" className="r-ply-rank" label="Example, not ranked" />
+                  : <DotoNum value={row.rank} frac={0} size={28} className="r-ply-rank" />}
+              </span>
               <span role="cell" className="r-ply-c r-ply-c1">
                 <span className="r-ply-seal" aria-hidden="true"><Identicon seed={row.wallet} size={28} /></span>
                 <span className="r-ply-addr" title={row.wallet}>{shortWallet(row.wallet)}</span>

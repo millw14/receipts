@@ -272,6 +272,16 @@ describe.each([0, 1, 5, 6, 7])("with %i live calls and the demo seed", (n) => {
     expect(on.top5.some((r) => r.example)).toBe(false);
     expect(on.top5.some((r) => r.demo)).toBe(true);
   });
+
+  it("the /app HUD's poll (?hud=1) skips the board and the ridge, and still answers all seven fields", async () => {
+    const res = await introGET(new Request("http://x/api/intro?hud=1"));
+    const hud = (await res.json()) as Record<string, unknown>;
+    expect(Object.keys(hud).sort()).toEqual(["at", "featuredId", "ridge", "slot", "solMark", "source", "top5"]);
+    expect(hud).toMatchObject({ slot: 7, solMark: 100, source: "live", featuredId: null, top5: [], ridge: [] });
+    // the control: the same database answers a board without the flag
+    const full = (await (await introGET(new Request("http://x/api/intro"))).json()) as { top5: unknown[] };
+    expect(full.top5.length).toBeGreaterThan(0);
+  });
 });
 
 describe("cursor paging across the live / example boundary", () => {

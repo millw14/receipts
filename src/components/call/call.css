@@ -506,6 +506,22 @@
 .rc-checkState[data-ok="-"] {
   color: var(--r-ink-3);
 }
+/* A seeded demo row's chain checks (app8): no verdict, a footnote. The hole holds an asterisk in
+   label ink, and the state ("Seeded demo row · not on chain") is long, so the head may wrap it
+   under the title instead of squeezing the title to one word a line. */
+.rc-hole[data-ok="d"] {
+  color: var(--r-ink-3);
+  box-shadow:
+    inset 0 0 0 1.5px var(--r-ink-3),
+    2px 2px 0 rgb(34 29 43 / 0.1);
+}
+.rc-checkHead[data-ok="d"] {
+  flex-wrap: wrap;
+  row-gap: 2px;
+}
+.rc-checkState[data-ok="d"] {
+  color: var(--r-ink-3);
+}
 .rc-checkBody {
   margin-top: 6px;
   font-size: 13.5px;

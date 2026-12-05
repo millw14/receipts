@@ -68,11 +68,8 @@ export function CallRow({ call: c, now }: { call: CallView; now: number | null }
           <Glyph seed={c.caller} size={18} />
           <span>{shortAddr(c.caller)}</span>
         </Link>
-      </td>
-      <td>
-        <Link href={`/c/${c.id}`} className="fl-mkt" aria-label={`${c.dir} ${c.market} call by ${shortAddr(c.caller)}`}>
-          <span className="fl-doto-mkt">{marketLabel(c.market)}</span>
-        </Link>
+        {/* DEMO rides with the caller, in the row's first view: below 768 the ledger scrolls
+            sideways under its pinned PnL, and the market column is already out of sight (app8). */}
         {c.demo && (
           <>
             <span className="fl-demo" aria-hidden="true">
@@ -81,6 +78,11 @@ export function CallRow({ call: c, now }: { call: CallView; now: number | null }
             <span className="sr-only">Demo data: not a real call.</span>
           </>
         )}
+      </td>
+      <td>
+        <Link href={`/c/${c.id}`} className="fl-mkt" aria-label={`${c.dir} ${c.market} call by ${shortAddr(c.caller)}`}>
+          <span className="fl-doto-mkt">{marketLabel(c.market)}</span>
+        </Link>
       </td>
       <td>
         <SideTag dir={c.dir} />

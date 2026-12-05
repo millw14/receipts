@@ -226,6 +226,11 @@ export async function GET(req: Request) {
 
   try {
     const mode = demoMode(q);
+    // `?hud=1`: the /app header's HUD, which polls every 5 s and prints only the slot and the SOL
+    // mark. It skips the board (since the example fill, a COUNT and two full call reads ranked
+    // twice) and the 120-day ridge; the answer still carries all seven fields, `top5: []` and
+    // `ridge: []` being their documented "unknown". The intro's own poll never sends it.
+    const hud = q.hud != null;
     const [slotR, markR, boardR, ridgeR] = await Promise.allSettled([
       withTimeout(
         rpcCall<number>("getSlot", [{ commitment: "confirmed" }], {
@@ -235,8 +240,8 @@ export async function GET(req: Request) {
         "getSlot",
       ),
       withTimeout(getMarkPrice("SOL"), "mark-price"),
-      withTimeout(board(mode), "board"),
-      withTimeout(ridgeSeries(), "ridge"),
+      hud ? Promise.resolve(null) : withTimeout(board(mode), "board"),
+      hud ? Promise.resolve(null) : withTimeout(ridgeSeries(), "ridge"),
     ]);
 
     const read = value(markR);

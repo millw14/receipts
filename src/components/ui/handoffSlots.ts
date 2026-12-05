@@ -67,7 +67,18 @@ export interface TapeHeadState {
   labelWraps: boolean;
 }
 
-/** The states, widest first, each edge measured on /app at a 1 px step. */
+/**
+ * The states, widest first, each edge measured on /app at a 1 px step.
+ *
+ * The heights above are /app's CSS and the test reads them from it; the EDGES (817, 569, 544, 409)
+ * are where real type wraps, which no file states: the filter chips' and the view ticket's labels
+ * in the mono, the ballpoint aside in the hand face, the title in Doto. handoffSlots.test.ts pins
+ * every input those edges depend on (the labels, the aside, the title, the fonts, sizes, tracking,
+ * paddings and gaps), so a change to any of them fails there. Then RE-MEASURE: serve /app (next
+ * dev), hold /api/calls so the loading frame stays up, and read `.feed .r-load-slot`'s top at
+ * every edge and one px either side (app8's probe: scr/out/app8/t/slots.mjs, WIDTHS=… to choose);
+ * move the edges here and the MEASURED rows in the test to match, then update the pins.
+ */
 export const TAPE_HEAD_STATES: readonly TapeHeadState[] = [
   { minW: 1240, maxW: Infinity, controlRows: 1, titleLines: 1, labelWraps: false },
   { minW: 817, maxW: 1239, controlRows: 1, titleLines: 1, labelWraps: false },

@@ -2,6 +2,7 @@
 
 import { useWallet } from "@solana/wallet-adapter-react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useDemoOn } from "@/components/chrome/DemoPill";
 import { useToast } from "@/components/ui/Toast";
 import { useNavClick } from "@/components/ui/useNavClick";
 import { useWalletModal } from "@/components/wallet/WalletModal";
@@ -146,6 +147,11 @@ export function TakePanel({
   const toast = useToast();
   const signAndSend = useSignAndSend();
   const toCaller = useNavClick(`/u/${call.caller}`);
+  // A seeded demo row met OUTSIDE demo mode — an example the tape or the board led here (ERRATA
+  // 2026-12-04 22:20) — is a walk-through: the ticket prices a copy, but it never submits one
+  // (no wallet prompt, no order). Demo mode (?demo=1) keeps the full flow: the note frames it.
+  const inDemoMode = useDemoOn();
+  const example = call.demo === true && !inDemoMode;
   // The ruler runs to the market's own max (DESIGN §8: "range up to market.maxLeverage"): a
   // hidden 25× cap printed "25× MAX" on BTC, whose Phoenix max is 40×. The server still checks
   // the size tier (a large copy can allow less), and its reason shows as the quote's notice.
@@ -205,6 +211,8 @@ export function TakePanel({
   }, [taker, call.id, marginN, lev, valid, settled, closed, quoteKey]);
 
   async function copy() {
+    // An example ticket never submits (its button is disabled; this is the belt to that brace).
+    if (example) return;
     if (!publicKey) {
       openWallet();
       return;
@@ -537,6 +545,16 @@ export function TakePanel({
             </p>
           )}
 
+          {example && (
+            <p className={s.notice} data-tone="example">
+              <Glyph name="asterisk" size={14} className={s.noticeIco} />
+              <span>
+                A seeded example, not a real call: this ticket shows how a copy is priced, but it can’t place one. Copy a
+                live call from the tape.
+              </span>
+            </p>
+          )}
+
           {done ? (
             <div className={s.cta}>
               <StampMark label="Copied" tone="violet" size="sm" seed={done} className={s.ctaStamp} />
@@ -545,13 +563,17 @@ export function TakePanel({
             </div>
           ) : (
             <div className={s.cta}>
-              <PaperButton
-                label={publicKey ? stageLabel(stage, step, prompt) : "Connect wallet to copy"}
-                icon={!publicKey ? "wallet" : busy ? "clock" : "copy"}
-                scale="app"
-                onClick={copy}
-                disabled={!!publicKey && (!valid || busy || closed)}
-              />
+              {example ? (
+                <PaperButton label="Example only · can’t be copied" icon="close" scale="app" disabled />
+              ) : (
+                <PaperButton
+                  label={publicKey ? stageLabel(stage, step, prompt) : "Connect wallet to copy"}
+                  icon={!publicKey ? "wallet" : busy ? "clock" : "copy"}
+                  scale="app"
+                  onClick={copy}
+                  disabled={!!publicKey && (!valid || busy || closed)}
+                />
+              )}
             </div>
           )}
 

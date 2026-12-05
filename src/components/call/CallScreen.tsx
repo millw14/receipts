@@ -7,7 +7,9 @@ import { type ReactNode, useCallback, useEffect, useState } from "react";
 import { fromCall } from "@/components/receipt/model";
 import { Printer } from "@/components/receipt/Printer";
 import { Receipt } from "@/components/receipt/Receipt";
+import { useDemoOn } from "@/components/chrome/DemoPill";
 import { ErrorVoid } from "@/components/ui/ErrorVoid";
+import { ExampleRule } from "@/components/ui/ExampleRule";
 import { couldntLoad } from "@/components/ui/errorCopy";
 import { Glyph } from "@/components/ui/Glyph";
 import { SectionHead } from "@/components/ui/SectionHead";
@@ -28,6 +30,9 @@ import { TakePanel } from "./TakePanel";
 import { VerifyPanel } from "./VerifyPanel";
 import { s } from "./styles";
 
+/** The example rule's line over a seeded receipt met outside demo mode (the rule's word: EXAMPLE). */
+export const EXAMPLE_RECEIPT_LINE = "Seeded demo receipt. Not a real call, not on chain.";
+
 /** Receipt ids this tab has already printed: the Printer feeds once per id, on first view (§8.2). */
 const printedIds = new Set<string>();
 
@@ -39,7 +44,8 @@ function statusWord(c: CallView, left: number | null) {
     case "pending":
       return "Pricing";
     case "open":
-      return left != null && left <= 0 ? "Settling" : "Live";
+      // A seeded demo row is open, never "Live": nothing about it is live activity (app8).
+      return left != null && left <= 0 ? "Settling" : c.demo ? "Open" : "Live";
     case "target":
       return "Target hit";
     case "stopped":
@@ -278,6 +284,7 @@ export function CallScreen({ id }: { id: string }) {
   const now = useNow(1000);
   const pin = usePinHeight();
   const [firstView] = useState(() => !printedIds.has(id));
+  const inDemoMode = useDemoOn();
   const loaded = !!detail.data;
   useEffect(() => {
     if (loaded) printedIds.add(id);
@@ -303,6 +310,10 @@ export function CallScreen({ id }: { id: string }) {
   const word = statusWord(call, left);
   const print = fresh || firstView;
   const long = call.dir === "long";
+  // A seeded demo row reached outside demo mode (an example card on the tape, an example caller on
+  // the board): the page says what it is in its first frame, under the id row, before the receipt
+  // (ERRATA 2026-12-04 22:20). In demo mode the demo note and its header tab already say it.
+  const example = call.demo === true && !inDemoMode;
 
   return (
     <div className="shell pt-8 lg:pt-12">
@@ -310,7 +321,7 @@ export function CallScreen({ id }: { id: string }) {
           ring already says it; a screen reader still hears it), the gap
           closes to 12 px, and the way back never breaks. At 360 the row needs
           337 px of 328 with the word, and the id wrapped under the ring. */}
-      <div className="mb-8 flex items-center justify-between gap-3 sm:gap-4">
+      <div className={`${example ? "mb-4" : "mb-8"} flex items-center justify-between gap-3 sm:gap-4`}>
         <p className="label min-w-0 [overflow-wrap:anywhere]">
           <span className="label-idx">{"{R}"}</span>&nbsp;&nbsp;<span className="max-[399.98px]:sr-only">Receipt </span>
           {call.id}
@@ -319,6 +330,7 @@ export function CallScreen({ id }: { id: string }) {
           ← The tape
         </Link>
       </div>
+      {example && <ExampleRule className="mb-8" line={EXAMPLE_RECEIPT_LINE} />}
 
       {fresh && (
         <motion.div

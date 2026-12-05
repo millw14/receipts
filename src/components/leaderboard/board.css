@@ -145,6 +145,31 @@
 .lb-card-rank {
   line-height: 0.82;
 }
+/* An example slip (no live caller to deal) is not ranked: where the numeral would be, the DEMO
+   overprint the tape strikes into a demo receipt's barcode (receipt.css `.rc-over-mark`, md),
+   at the same overprint strength, never stamp-red (ERRATA 03:54). Ink, not a control. */
+.lb-card-over {
+  --lb-over: color-mix(in srgb, var(--r-violet) 30%, transparent);
+  display: inline-block;
+  margin: 0 0 4px 2px;
+  rotate: -3deg;
+  font-family: var(--r-ff-stencil), Impact, sans-serif;
+  font-weight: 800;
+  font-size: 30px;
+  line-height: var(--r-bl-stencil, 0.78em);
+  letter-spacing: 0.08em;
+  white-space: nowrap;
+  text-transform: uppercase;
+  padding: 0.2em 0.2em 0.14em 0.28em;
+  color: var(--lb-over);
+  border: 3px double var(--lb-over);
+  border-radius: 3px;
+  mix-blend-mode: multiply;
+  pointer-events: none;
+  user-select: none;
+  -webkit-mask-image: var(--r-speckle-sm);
+  mask-image: var(--r-speckle-sm);
+}
 .lb-card-total {
   display: grid;
   justify-items: end;

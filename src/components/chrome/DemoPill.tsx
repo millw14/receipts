@@ -10,7 +10,12 @@ import "./chrome.css";
 /** Demo mode is fixed for the life of the document: `?demo=` and the session flag. */
 const subscribeNever = () => () => {};
 const serverOff = () => false;
-const useDemoOn = () => useSyncExternalStore(subscribeNever, demoOn, serverOff);
+/**
+ * Demo mode proper (`?demo=1`), read without a hydration mismatch: `false` on the server and in
+ * the hydrating render, the tab's real answer after. The /c screen reads it to tell a seeded row
+ * met in demo mode (the note frames it) from one met as an example (the screen frames it itself).
+ */
+export const useDemoOn = () => useSyncExternalStore(subscribeNever, demoOn, serverOff);
 
 /** The DESIGN §8.2 line. One string: the whole note prints it and the tab's slip prints it. */
 export const DEMO_LINE = "Seeded rows, overprinted DEMO. Not real calls.";

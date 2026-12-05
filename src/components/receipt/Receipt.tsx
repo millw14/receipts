@@ -147,6 +147,10 @@ export function Receipt({
   const url = r.id ? `${origin.replace(/\/$/, "")}/c/${r.id}` : origin;
   // §7.12: the same receipt always stamps at the same angle.
   const angle = stampRotation(r.id ?? undefined);
+  // A seeded demo row is OPEN, never "live", and takes no highlighter: the pen marks a reader's
+  // emphasis on live activity, and nothing about a seeded row is live (app8, ERRATA 2026-12-04 22:20).
+  const hl = !r.demo && ret != null && ret > 0 ? "hl" : "";
+  const openWord = r.demo ? "Open" : "Live";
 
   if (variant === "compact") {
     const status = settled
@@ -193,9 +197,9 @@ export function Receipt({
         <div className="rc-rule" aria-hidden="true" />
         <div className="rc-c-ret">
           <div>
-            <span className="rc-label">{settled ? "Final" : "Live"} · unlevered</span>
+            <span className="rc-label">{settled ? "Final" : openWord} · unlevered</span>
             <span className="rc-big">
-              <span className={ret != null && ret > 0 ? "hl" : ""}>
+              <span className={hl}>
                 <PctNum x={ret} size={30} />
               </span>
             </span>
@@ -338,12 +342,12 @@ export function Receipt({
           )}
 
           <div className="rc-return">
-            <div className="rc-label">Return · unlevered · {settled ? "final" : "live"}</div>
+            <div className="rc-label">Return · unlevered · {settled ? "final" : openWord.toLowerCase()}</div>
             <span className="rc-big">
               {pending ? (
                 <DotoNum value={null} absentWhole={1} frac={2} unit="%" size={44} label="pricing" />
               ) : (
-                <span className={ret != null && ret > 0 ? "hl" : ""}>
+                <span className={hl}>
                   <PctNum x={ret} size={44} />
                 </span>
               )}

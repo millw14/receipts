@@ -4,7 +4,7 @@ import Link from "next/link";
 import { Fragment, useMemo, useState, type ReactNode } from "react";
 import { IntNum, PctNum } from "@/components/receipt/nums";
 import { ErrorVoid } from "@/components/ui/ErrorVoid";
-import { ExampleRule, exampleStart, sortSegments } from "@/components/ui/ExampleRule";
+import { ExampleRule, exampleStart, rankOf, sortSegments } from "@/components/ui/ExampleRule";
 import { couldntLoad } from "@/components/ui/errorCopy";
 import { Glyph } from "@/components/ui/Glyph";
 import { LoadingSlot } from "@/components/ui/LoadingSlot";
@@ -28,10 +28,12 @@ import "./board.css";
  *
  * NEVER AN EMPTY FIRST IMPRESSION (ERRATA 2026-12-04 22:20). With no demo flag, while the live tape
  * is thin, the API returns every live caller and then the seeded demo callers (`fill`), each ranked
- * on its own rows. The board keeps them apart: a sort reorders each segment on its own, the ranks
- * run on from the last live caller, the deal holds live callers only (or, with none, the example
- * three under the rule), and the example rule (`ui/ExampleRule`) sits above the first demo caller
- * in the deal, the field or the rail. Each demo caller keeps its DEMO tag.
+ * on its own rows. The board keeps them apart: a sort reorders each segment on its own, only the
+ * live callers are ranked (1..n; an example prints the absent dash in the rank column, and a dealt
+ * example slip says EXAMPLE and carries the DEMO overprint where the numeral would be), the deal
+ * holds live callers only (or, with none, the example three under the rule), and the example rule
+ * (`ui/ExampleRule`) sits above the first demo caller in the deal, the field or the rail. Each
+ * demo caller keeps its DEMO tag.
  */
 const SORTS = [
   { key: "total", label: "Total return", get: (s: CallerStats) => s.totalReturnPct },
@@ -154,21 +156,48 @@ function Row({ k, v }: { k: string; v: ReactNode }) {
   );
 }
 
-/** One of the three dealt slips. */
-function Dealt({ s, rank }: { s: CallerStats; rank: number }) {
+/** The rank column of a field or rail row: the live rank, or an example's absent dash. */
+function RankNum({ rank, size }: { rank: number | null; size: number }) {
+  return rank == null ? (
+    <DotoNum value={null} absentWhole={1} frac={0} size={size} tone="ink-3" label="Example, not ranked" />
+  ) : (
+    <DotoNum value={rank} frac={0} size={size} label={`Rank ${rank}`} />
+  );
+}
+
+/**
+ * One of the three dealt slips. `pos` is its place in the deal (the slip's angle, centre raised);
+ * `example`: a seeded caller dealt because the board has no live one. An example slip is not
+ * ranked: its head says EXAMPLE where a live slip says RANKED BY RECEIPTS, and the rank numeral's
+ * place takes the DEMO overprint the tape strikes into a demo receipt's barcode, so the podium
+ * reads as example data even cropped out of the page.
+ */
+function Dealt({ s, pos, example = false }: { s: CallerStats; pos: number; example?: boolean }) {
   return (
-    <li data-rank={rank}>
-      <article className="rc rc--compact lb-card" aria-label={`Rank ${rank}: ${shortAddr(s.wallet, 5)}`}>
+    <li data-rank={pos}>
+      <article
+        className="rc rc--compact lb-card"
+        data-example={example || undefined}
+        aria-label={example ? `Example, not ranked: ${shortAddr(s.wallet, 5)}` : `Rank ${pos}: ${shortAddr(s.wallet, 5)}`}
+      >
         <div className="lb-card-top">
-          <span>Ranked by receipts</span>
+          <span>{example ? "Example" : "Ranked by receipts"}</span>
           <span>
             <IntNum n={s.settled} /> settled
           </span>
         </div>
         <div className="lb-card-head">
           <span className="lb-card-rank">
-            <span className="sr-only">Rank </span>
-            <DotoNum value={rank} frac={0} size={64} label={String(rank)} />
+            {example ? (
+              <span className="lb-card-over" aria-hidden="true">
+                Demo
+              </span>
+            ) : (
+              <>
+                <span className="sr-only">Rank </span>
+                <DotoNum value={pos} frac={0} size={64} label={String(pos)} />
+              </>
+            )}
           </span>
           <span className="lb-card-total">
             <span className="rc-label">Total</span>
@@ -273,7 +302,7 @@ export function LeaderTable({ limit, showSorts = true, minSettled = 0 }: { limit
                 ) : null}
                 <li className="lb-li" data-demo={s.demo || undefined}>
                   <span className="lb-li-rank">
-                    <DotoNum value={i + 1} frac={0} size={22} label={`Rank ${i + 1}`} />
+                    <RankNum rank={rankOf(i, ex)} size={22} />
                   </span>
                   {s.demo ? (
                     // The rail's one demo mark: the board's DEMO tag beside the wallet.
@@ -302,7 +331,7 @@ export function LeaderTable({ limit, showSorts = true, minSettled = 0 }: { limit
         {deal.length > 0 && (
           <ol className="lb-deal" data-n={deal.length} aria-label={ex === 0 ? "Top three, examples" : "Top three"}>
             {deal.map((s, i) => (
-              <Dealt key={s.wallet} s={s} rank={i + 1} />
+              <Dealt key={s.wallet} s={s} pos={i + 1} example={rankOf(i, ex) == null} />
             ))}
           </ol>
         )}
@@ -341,7 +370,7 @@ export function LeaderTable({ limit, showSorts = true, minSettled = 0 }: { limit
                         ) : null}
                         <tr className="lb-row" data-demo={s.demo || undefined}>
                           <td className="lb-rank">
-                            <DotoNum value={offset + i + 1} frac={0} size={22} label={`Rank ${offset + i + 1}`} />
+                            <RankNum rank={rankOf(offset + i, ex)} size={22} />
                           </td>
                           <td>
                             <span className="inline-flex items-center gap-3">

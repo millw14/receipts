@@ -20,24 +20,30 @@ import { s } from "./styles";
 // written on in --r-violet; a mismatch is a --r-graphite cross; a check still
 // waiting on data is an empty ring.
 
+/** What a check on a SEEDED demo row says in place of a verdict it cannot give (app8). */
+export const SEEDED_STATE = "Seeded demo row · not on chain";
+
 function Check({
   ok,
   title,
   bodyRef,
   children,
 }: {
-  ok: boolean | null;
+  /** `"seeded"`: the check is about the chain, and a seeded demo row was never on it. */
+  ok: boolean | null | "seeded";
   title: string;
   /** Set when the sentence can be handed focus (see `useRetryFocus`). */
   bodyRef?: Ref<HTMLDivElement>;
   children: ReactNode;
 }) {
-  const k = ok == null ? "-" : ok ? "1" : "0";
-  const word = ok == null ? "pending" : ok ? "passes" : "fails";
+  const k = ok === "seeded" ? "d" : ok == null ? "-" : ok ? "1" : "0";
+  const word = ok === "seeded" ? SEEDED_STATE : ok == null ? "pending" : ok ? "passes" : "fails";
   return (
     <li className={s.check}>
       <span className={s.hole} data-ok={k} aria-label={word} role="img">
-        {ok == null ? (
+        {ok === "seeded" ? (
+          <Glyph name="asterisk" size={14} />
+        ) : ok == null ? (
           <Glyph name="ring" size={14} />
         ) : ok ? (
           <Glyph name="tick" size={18} draw drawMs={520} />
@@ -46,7 +52,7 @@ function Check({
         )}
       </span>
       <div className={s.checkCard}>
-        <div className={s.checkHead}>
+        <div className={s.checkHead} data-ok={k}>
           <p className={s.checkTitle}>{title}</p>
           <span className={s.checkState} data-ok={k} aria-hidden="true">
             {word}
@@ -158,6 +164,9 @@ export function VerifyPanel({
   now: number | null;
 }) {
   const toCaller = useNavClick(`/u/${call.caller}`);
+  // A seeded demo row (scripts/seed-demo.ts): the two checks about the chain say it was never on it.
+  // The entry and scoring checks still run, on real Phoenix candles (ERRATA 2026-12-04 19:45).
+  const seeded = call.demo === true;
   const t0 = new Date(call.createdAt).getTime();
   const sorted = [...bars].sort((a, b) => a.t - b.t);
   const stamp = useStampCandle(call, sorted, timeframe, now);
@@ -186,21 +195,30 @@ export function VerifyPanel({
 
   return (
     <ol className={s.spike}>
-      <Check ok={!!call.sig} title="Signed by the caller, on Solana">
-        The receipt is a transaction signed by <span className={s.mono}>{call.caller.slice(0, 8)}…</span> at slot{" "}
-        <span className={s.mono}>
-          <DotoNum value={call.slot} group size={12.5} burn={false} />
-        </span>
-        , <NumText text={fmtUtc(call.createdAt)} size={12.5} className="whitespace-nowrap" />.{" "}
-        <span className="inline-flex flex-wrap gap-x-3">
-          <PaperLink href={solscanTx(call.sig)} external>
-            Solscan
-          </PaperLink>
-          <PaperLink href={explorerTx(call.sig)} external>
-            Explorer
-          </PaperLink>
-        </span>
-      </Check>
+      {/* A seeded demo row was never signed or sent: its signature is the seed's, so the check
+          says so instead of passing, and links to no explorer (app8, ERRATA 2026-12-04 22:20). */}
+      {seeded ? (
+        <Check ok="seeded" title="Signed by the caller, on Solana">
+          No wallet signed this one. The demo seed wrote it straight into this site’s database, so there is no
+          transaction to look up.
+        </Check>
+      ) : (
+        <Check ok={!!call.sig} title="Signed by the caller, on Solana">
+          The receipt is a transaction signed by <span className={s.mono}>{call.caller.slice(0, 8)}…</span> at slot{" "}
+          <span className={s.mono}>
+            <DotoNum value={call.slot} group size={12.5} burn={false} />
+          </span>
+          , <NumText text={fmtUtc(call.createdAt)} size={12.5} className="whitespace-nowrap" />.{" "}
+          <span className="inline-flex flex-wrap gap-x-3">
+            <PaperLink href={solscanTx(call.sig)} external>
+              Solscan
+            </PaperLink>
+            <PaperLink href={explorerTx(call.sig)} external>
+              Explorer
+            </PaperLink>
+          </span>
+        </Check>
+      )}
       <Check ok={entryInBar} title="Entry matches Phoenix’s mark at that minute" bodyRef={bodyRef}>
         {call.entry == null ? (
           "Entry is still being priced."
@@ -286,13 +304,23 @@ export function VerifyPanel({
           "Candle data for the touch isn’t loaded yet."
         )}
       </Check>
-      <Check ok={true} title="Can’t be edited or deleted">
-        Receipts only reads the chain. Every call by this wallet is rebuilt from its own transaction history on the{" "}
-        <PaperLink href={`/u/${call.caller}`} onClick={toCaller}>
-          caller’s scorecard
-        </PaperLink>
-        , so a losing call can’t quietly vanish.
-      </Check>
+      {seeded ? (
+        <Check ok="seeded" title="Can’t be edited or deleted">
+          A live receipt is rebuilt from its wallet’s own transaction history on the{" "}
+          <PaperLink href={`/u/${call.caller}`} onClick={toCaller}>
+            caller’s scorecard
+          </PaperLink>
+          . A seeded row has no history behind it: it lives only in this site’s database.
+        </Check>
+      ) : (
+        <Check ok={true} title="Can’t be edited or deleted">
+          Receipts only reads the chain. Every call by this wallet is rebuilt from its own transaction history on the{" "}
+          <PaperLink href={`/u/${call.caller}`} onClick={toCaller}>
+            caller’s scorecard
+          </PaperLink>
+          , so a losing call can’t quietly vanish.
+        </Check>
+      )}
     </ol>
   );
 }

@@ -5,8 +5,10 @@
  * sort keys) never mixes the example segment into the live one. The tab's demo choice is pinned in
  * src/lib/client/demo.test.ts.
  */
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { EXAMPLE_RULE, exampleStart, sortSegments } from "./ExampleRule";
+import { EXAMPLE_RULE, EXAMPLE_RULE_CSS, exampleStart, rankOf, sortSegments } from "./ExampleRule";
 
 type Row = { id: string; demo?: boolean; score: number };
 const live = (id: string, score: number): Row => ({ id, score });
@@ -41,8 +43,33 @@ describe("sortSegments: a client sort never lets an example outrank a live row",
   });
 });
 
+describe("rankOf: live rows rank 1..n, examples are never ranked", () => {
+  it("at 0, 1, 3 and 5 live callers the examples carry no number", () => {
+    for (const n of [0, 1, 3, 5]) {
+      const rows = [...Array.from({ length: n }, (_, i) => live(`l${i}`, i)), demo("x", 9), demo("y", 8)];
+      const ex = exampleStart(rows, true);
+      expect(rows.map((_, i) => rankOf(i, ex))).toEqual([...Array.from({ length: n }, (_, i) => i + 1), null, null]);
+    }
+  });
+  it("without an example segment (demo mode, live only) every row is ranked as before", () => {
+    expect([0, 1, 2].map((i) => rankOf(i, -1))).toEqual([1, 2, 3]);
+  });
+});
+
 describe("the rule's words", () => {
   it("say plainly what the rows below are", () => {
     expect(EXAMPLE_RULE).toEqual({ word: "EXAMPLE", line: "Seeded rows, overprinted DEMO. Not real calls.", demo: "DEMO" });
+  });
+});
+
+describe("the rule's leader never shrinks to a stub (app8 polish)", () => {
+  it("the words sit in one box and the leader beside it on a wrapping row, so a narrow host puts the leader under the text", () => {
+    const css = EXAMPLE_RULE_CSS.replace(/\s+/g, " ");
+    expect(css).toMatch(/\.r-exr\{display:flex;flex-wrap:wrap;/);
+    expect(css).toMatch(/\.r-exr-m\{display:flex;flex:0 1 auto;/);
+    // the leader asks for 24 px and grows: on its own row it runs the host's full width
+    expect(css).toMatch(/\.r-exr-dots\{flex:1 0 24px;/);
+    const src = readFileSync(path.join(__dirname, "ExampleRule.tsx"), "utf8");
+    expect(src).toMatch(/<span className="r-exr-m">\s*<span className="r-exr-k">\{word\}<\/span>\s*<span className="r-exr-t">\{line\}<\/span>\s*<\/span>\s*<span className="r-exr-dots"/);
   });
 });
