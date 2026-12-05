@@ -22,7 +22,7 @@
  */
 import * as THREE from 'three';
 import { ANCHOR_ALIASES, INTRO_SHOT } from '@/stage/types';
-import type { BuildCtx, BusMap, CameraRig, IntroData, Mats, Mode, Prop, Tier, World } from '@/stage/types';
+import type { BuildCtx, BusMap, CameraRig, IntroData, Mats, Mode, Pose, Prop, Tier, World } from '@/stage/types';
 import { TIER_SHADOW_RES } from '@/stage/quality';
 import { peekStage } from '@/stage/Stage';
 import { createLadder } from '@/stage/timeline/ladder';
@@ -43,9 +43,9 @@ import { createPrinterKit } from '@/stage/kit/printer';
 import { createTapeKit, printFrontAt } from '@/stage/kit/tape';
 import { createPrintBlocksKit, type PrintBlocksKit } from '@/stage/kit/printBlocks';
 import { PAD_C, PAD_L, PAD_TOP_Y, PAD_W, PAD_YAW, PHONE_L, PHONE_T, PHONE_W, createDeskKit } from '@/stage/kit/desk';
-import { counterFadeAt, createGate } from '@/stage/kit/gate';
+import { counterDropFromBoard, createGate } from '@/stage/kit/gate';
 import {
-  IMPRINT_AIM, IMPRINT_FADE, IMPRINT_FREEZE_T, createImprint, createStamp, imprintAt, retractFromBoard, stampFadeAt,
+  IMPRINT_AIM, IMPRINT_FADE, IMPRINT_FREEZE_T, createImprint, createStamp, imprintAt, retractFromBoard, stowAt,
 } from '@/stage/kit/stamp';
 import { createBoard } from '@/stage/kit/board';
 import { isExampleData } from '@/stage/kit/example';
@@ -55,7 +55,9 @@ import { createFinishTapes } from '@/stage/kit/finishTapes';
 import { SPIKE_SLIP_NAMES, createSpike, type KitBSpikeProp } from '@/stage/kit/spike';
 import { createHorizon } from '@/stage/kit/horizon';
 import { createOldRoads } from '@/stage/kit/oldRoads';
-import { AUDITOR, CALLER, auditorMoves, callerMoves, createFigure, padToWorld, type PaperFigure } from '@/stage/figure';
+import {
+  AUDITOR, AUDITOR_REST, CALLER, auditorMoves, callerMoves, createFigure, padToWorld, type PaperFigure,
+} from '@/stage/figure';
 import { seatedRest } from '@/stage/figure/buildPaper';
 import { PEN_T0, padLines, penSchedule } from '@/stage/figure/pen';
 
@@ -120,10 +122,20 @@ export function drawnFlat(T: number): { gate: boolean; board: boolean } {
  * prop turns it into an ordered dither on its card (`setFade`): opaque, no second program.
  */
 export const FLAT_FADE_T = 0.3;
+/**
+ * ERRATA 2026-12-05 05:15 (3a ghosts: "no prop sits at partial opacity … for more than two frames
+ * of a move"): the BOARD's dither is the last 0.12 T of its 0.3 (T 20.88 → 21.0; drawn from 20.7,
+ * at fade 0 until 20.88). Its flat card lies in frame across the tape at 3a's start (a 500 × 28 px
+ * strip at 1440), and the 0.3 T dither held it part-drawn for 4 VIEW frames (V 6.92 – 6.98, k .2 –
+ * .8); 0.12 T is one 0.02 V frame at 1440 (V 6.98, k .5) — still a dissolve, not 14:55's one-frame
+ * pop. The gate keeps 0.3: through its fade (T 13.3 → 13.6) it is out of frame (0 px at 1440).
+ */
+export const BOARD_FADE_T = 0.12;
 export function flatFade(T: number): { gate: number; board: number } {
+  const boardUp = BOARD_DRAW_T + FLAT_FADE_T;
   return {
     gate: span(T, GATE_DRAW_T, GATE_DRAW_T + FLAT_FADE_T),
-    board: span(T, BOARD_DRAW_T, BOARD_DRAW_T + FLAT_FADE_T),
+    board: span(T, boardUp - BOARD_FADE_T, boardUp),
   };
 }
 
@@ -157,14 +169,56 @@ export function counterSlot(d: Pick<IntroData, 'slot' | 'solMark' | 'at'>): numb
 }
 
 /**
- * ERRATA 2026-12-04 22:20 (spent props at the close): the post-exit candles 32–39, the finish
- * tapes, their poles and the fallen ribbon fold flat over the CLOSING half of feed cut 7c
- * (T 45.0–46.2; `cutWindow` shuts over its first 0.45, T 45.0 → 45.54, and opens from 0.55,
- * 45.66), and are flat — not drawn — from T 45.6, inside the shut window. The same schedule as
- * the gate and board at 4c (T 27.0–27.6 inside 27.0–28.2). K7 then frames the spike and the
- * slips against the chart's first 32 candles only.
+ * ERRATA 2026-12-04 22:20 (spent props at the close) and 2026-12-05 05:15 (candles at the close):
+ * EVERY candle (kit/candles.ts `SPENT_ALL`) and its drop line, the finish tapes, their poles and
+ * the fallen ribbon fold flat over the CLOSING half of feed cut 7c (T 45.0–46.2; `cutWindow` shuts
+ * over its first 0.45, T 45.0 → 45.54, and opens from 0.55, 45.66), and are flat — not drawn — from
+ * T 45.6, inside the shut window. The same schedule as the gate and board at 4c (T 27.0–27.6 inside
+ * 27.0–28.2). K7 / M7 then frame the spike and the slips with no candle in the hole; the crane and
+ * the aerial (T < 45.0) keep the whole staircase.
  */
 export const SPENT_T = [45.0, 45.6] as const;
+
+/**
+ * THE AUDITOR'S K2 MARK (ERRATA 2026-12-05 05:15, "K2 Auditor": "his K2 mark moves ~0.6 m off the
+ * right gate leg toward the tape, a clear paper gap between his silhouette and the leg at 1440 and
+ * 1920"; art6 POLISH #13). From K2's eye (−12.15, 2.4, 64.5) his §2.2 mark (4.80, 30.20) lies on the
+ * line of sight to the right leg (6.9, 26): at 1440 V 5.9–6.9 his 25 px silhouette (x 613–639 in the
+ * hole) stood wholly in front of the leg's 38 (613–651), and read as part of it.
+ *
+ * The move is along −x, toward the tape, and it is 0.9 m, not ~0.6: measured with the masks of
+ * `aud.js` (renders with each of him and the gate hidden, shadows off), −0.6 m only brings his right
+ * edge onto the leg's left edge (gap −3 … +2 px at 1440 and 1920 V 5.9–6.9), −0.8 m opens 5–11 px,
+ * −0.9 m opens 9–16 px of paper, −1.0 m 13–22. At −0.9 he stands at x 3.90, on the tape's edge
+ * (`TAPE_HALF` 4.0), a step from where §2.2 put him.
+ *
+ * "KEEP HIS OTHER MARKS": he is at §2.2's mark everywhere else — K0's road, the K3 hold (cam's K3
+ * head anchor .82/.70 and the board's right post are solved against it), K4–K7. So the K2 mark is
+ * a pose the WORLD switches (`auditorK2At`), on desktop only, and only where he is not seen:
+ *   - in, T 8–12: he leaves the frame on 1a by T ~4.5 and re-enters on the 2a → 2b move at
+ *     T ~16.1 (measured with `vis.js`, him and his shadow: 0 px in the hole for T 5–16 at 1440);
+ *   - back, T 21.0–23.4, smoothstepped: WITH his §2.5 pivot (`auditor.pivot`, same span, same
+ *     ease), so the 0.9 m reads as the step he takes as he turns. It cannot be hidden: from the
+ *     shifted mark he never leaves 3a's frame (2000–9900 px of him in the hole at 1440, 1920, 1366
+ *     and 1280 across T 22.0–22.7, `vis.js`), unlike §2.2's mark, which 3a's pan clears.
+ * Mobile keeps §2.2's mark: at M2 he already stands beside the leg (gap +0.7 px at 390 V 5.85), and
+ * the M3 camera holds him in frame through all of 3a (T 21.2–23.3), so no return could be hidden.
+ */
+export const AUDITOR_K2_SHIFT: readonly [number, number] = [-0.9, 0];
+export const AUDITOR_K2_IN: readonly [number, number] = [8.0, 12.0];
+export const AUDITOR_K2_OUT: readonly [number, number] = [21.0, 23.4];
+/** How much of `AUDITOR_K2_SHIFT` the Auditor stands at, at path-time T: 0 (§2.2's mark) → 1 (K2's). */
+export function auditorK2At(T: number, mode: Mode): number {
+  if (mode !== 'desktop' || !Number.isFinite(T)) return 0;
+  const s = (t0: number, t1: number) => { const p = span(T, t0, t1); return p * p * (3 - 2 * p); };
+  return s(AUDITOR_K2_IN[0], AUDITOR_K2_IN[1]) * (1 - s(AUDITOR_K2_OUT[0], AUDITOR_K2_OUT[1]));
+}
+/** The Auditor's rest pose with `k` of the K2 shift applied to its root (the figure's placement). */
+export function auditorRestAt(k: number): Pose {
+  if (!(k > 0)) return AUDITOR_REST;
+  const [x, y, z] = AUDITOR_REST.rootPos;
+  return { ...AUDITOR_REST, rootPos: [x + AUDITOR_K2_SHIFT[0] * k, y, z + AUDITOR_K2_SHIFT[1] * k] };
+}
 
 /** §2.5's phone: out of the waistcoat pocket mid-move (31.4 → 35.34), in the palm from 32.8. */
 export const PHONE_IN_HAND_T = 32.8;
@@ -354,6 +408,8 @@ export function createRoadWorld(opts: RoadWorldOpts = {}): RoadWorld {
 
   // ---- state ---------------------------------------------------------------------------------
   let lastT = 0;
+  /** The share of the Auditor's K2 shift his rest carries (`auditorK2At`); 0 is §2.2's mark. */
+  let auditorK = 0;
   let dolly = 1;
   let parallax = !shot;
   let cssW = typeof window === 'undefined' ? 1440 : window.innerWidth;
@@ -435,7 +491,10 @@ export function createRoadWorld(opts: RoadWorldOpts = {}): RoadWorld {
     gate.root.visible = flat.gate && fade.gate > 0 && !(r.cleared && r.gate <= 0);
     board.root.visible = flat.board && fade.board > 0 && !(r.cleared && r.board <= 0);
     plumb.root.visible = r.board > 0;
-    stamp.root.visible = r.gate > 0;
+    // Stowed (`stowAt` 1, T ≥ 22.2) the stamp lies behind the beam, out of every story frame: 0 px
+    // of it or its shadow in the hole at 1440 / 1920 / 1366 / 1280 and 390 / 360 / 768 / 1024 from
+    // T 22.2 through the K3 hold (`vis.js`, kitB7) — so it is not drawn there (2 calls and a caster).
+    stamp.root.visible = r.gate > 0 && stowAt(T) < 1;
     // The imprint is drawn for K2 and dissolves out in 3a (`imprintAt`); it never outlives the stamp.
     imprint.root.visible = r.gate > 0;
     phone.visible = T >= PHONE_IN_HAND_T;
@@ -492,13 +551,14 @@ export function createRoadWorld(opts: RoadWorldOpts = {}): RoadWorld {
     // kitA's flat stamp cell dissolves in as the K2 anamorphic mark dissolves out (`kitAImprintAt`).
     // Re-asserted after `tl.time`, pure in T, over `cam`'s chapters.ts slam ramp into the same field.
     blocks?.setReveal('imprint', kitAImprintAt(T));
-    // ERRATA 2026-12-04 22:20, K3 stamp: option A — the stamp rides the board's rise (the hinge k
-    // the timeline just applied) to the beam's cap — then fallback B, a dissolve once it has
-    // parked above the standing board. Re-asserted here, pure in T.
-    stamp.setRetract(retractFromBoard(T, board.state().raise));
-    stamp.setFade(stampFadeAt(T));
-    // The counter stands down while the board rises (kit/gate.ts `counterFadeAt`).
-    gate.setCounterFade(counterFadeAt(T));
+    // ERRATA 2026-12-04 22:20, K3 stamp, option A: the stamp rides the board's rise (the hinge k
+    // the timeline just applied) up its rod — then ERRATA 2026-12-05 05:15 (3a ghosts): it leaves by
+    // MOTION, never opacity — the arm swings up behind the beam (`stowAt`). Re-asserted, pure in T.
+    const raise = board.state().raise;
+    stamp.setRetract(retractFromBoard(T, raise));
+    stamp.setStow(stowAt(T));
+    // The '901' counter rides down its leg and through the road as the board rises (`counterDropFromBoard`).
+    gate.setCounterDrop(counterDropFromBoard(T, raise));
     imprint.setReveal(imprintAt(T));
     aimImprint();
     const spent = span(T, SPENT_T[0], SPENT_T[1]);
@@ -507,6 +567,12 @@ export function createRoadWorld(opts: RoadWorldOpts = {}): RoadWorld {
     applyVisibility(T);
     applyPad(T);
     horizon.setTime(T);
+    // The Auditor's K2 mark (`auditorK2At`): his rest's root, switched while he is out of frame.
+    const ak = auditorK2At(T, mode);
+    if (ak !== auditorK) {
+      auditorK = ak;
+      auditor.setRest(auditorRestAt(ak));
+    }
     for (const f of figures) f.setTime(T);
     desk.setMugTime(T);
     applyLod();

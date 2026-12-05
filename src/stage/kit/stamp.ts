@@ -114,24 +114,46 @@ export const KNOB_PROFILE: ReadonlyArray<readonly [number, number]> = (() => {
 })();
 /**
  * ERRATA 2026-12-04 22:20, K3 stamp (option A): while the board rises (T 21.0–22.2) the stamp
- * RETRACTS this far above its rest, so its die bottom parks at REST_Y + RETRACT_RISE = 8.9 m —
- * over the ~7.68 m cam5 measured as the height that clears the K3 board by 8 px (7.66–7.69 at
- * 1440 / 1920 / 1366) — and its crown at 8.9 + 5.97 = 14.87, under the beam's 15.0.
+ * RETRACTS this far above its rest — die bottom at REST_Y + RETRACT_RISE = 8.0 m, over the ~7.68 m
+ * cam5 measured as the height that clears the K3 board by 8 px (7.66–7.69 at 1440 / 1920 / 1366),
+ * crown at 8.0 + 5.97 = 13.97 — and then STOWS (`STOW_T`, below).
  *
- * THE BEAM CAPS OPTION A AT 8.9 m. 7.68 m clears the BOARD; it does not clear the FRAME. With the
- * die parked at 8.9 the K3 hold still shows its violet underside hanging from the window's top
- * edge (kitB6 verifier, `k3pix.js`: 5824 CSS px² and 38 px deep at 1440 T 24.0, 727 px² at 1920,
- * 440 px² at 1366, 5832 px² and 57 px deep at 390 V 7.3); leaving the frame needs the die at
- * ~9.43 m at 1440 and more on mobile, which puts the crown 0.4 m and more INTO the 0.9 m beam —
- * and the knob (2.2 m across) and body (1.8 m deep) cannot telescope into a 0.9 m-deep beam
- * without breaking through its faces in 3a, where the beam is in frame. So option A runs to the
- * cap, and ERRATA 22:20's fallback B takes the remainder: the stamp dissolves (`STAMP_FADE_T`),
- * never an instant hide.
+ * 8.0, not kitB6's 8.9: the beam caps a straight lift (at 8.9 the K3 hold still showed the die's
+ * violet underside hanging from the window's top edge, 38 px deep at 1440 and 57 at 390, and a die
+ * high enough to leave the frame, ~9.43 m, needs the crown inside the 0.9 m beam), so the stamp now
+ * leaves by swinging up behind the beam, and the swing needs room: every point of the head must
+ * stay over `STOW_CLEAR` m from the hinge (the rod's top, under the beam's centre) or it would sweep
+ * through the beam's 0.9 × 0.9 section. The crown is the head's nearest point: 15.0 − 13.97 = 1.03.
  */
-export const RETRACT_RISE = 3.4;
+export const RETRACT_RISE = 2.5;
 export const RETRACT_T: readonly [number, number] = [21.0, 22.2];
 /** The crown above the die's bottom: the head, the neck less the seat, and the knob. */
 export const CROWN_ABOVE_DIE = DIE_H + BODY_H + NECK_H - KNOB_SEAT + KNOB_STEM_H + KNOB_GRIP_H + KNOB_DOME_H;
+/**
+ * THE STAMP LEAVES BY MOTION, NEVER BY OPACITY (ERRATA 2026-12-05 05:15, "3a ghosts": "no prop
+ * sits at partial opacity on a held frame or for more than two frames of a move: the stamp leaves
+ * by motion or occlusion"; art6 POLISH #14). kitB6's fallback B dissolved the parked stamp over
+ * T 21.6–22.2, and through 1440 V 7.20–7.34 and 390 V 6.25–6.45 it read as a ~50 % ghost of a
+ * violet slab — digital, in a paper world.
+ *
+ * So once it has lifted with the board, the head SWINGS UP BEHIND THE BEAM: the rod is an arm hinged
+ * at its top, under the beam's centre (0, `BEAM_Y`, `STAMP_Z`), and the arm turns `STOW_DEG` about
+ * +x, the die travelling back (−z, away from every story camera) and up, until the head lies past
+ * level behind the beam, above the K3 and M3 frames. The swing is a smoothstep in T over `STOW_T`,
+ * starting as the retract parks (the board's raise passes 0.9 at T ~21.3) and ending with the
+ * board's rise; scrubbed back it swings down again. The die bottom's distance from the hinge is then
+ * 15.0 − 8.0 = 7.0 m.
+ */
+export const STOW_T: readonly [number, number] = [21.2, 22.2];
+export const STOW_DEG = 105;
+/** The beam's half-section diagonal: a point nearer the hinge than this could sweep through it. */
+export const STOW_CLEAR = Math.hypot(0.9, 0.45);
+/** The swing's progress 0 → 1 at path-time T, smoothstepped at both ends. Pure in T. */
+export function stowAt(T: number): number {
+  if (Number.isNaN(T)) return 0;
+  const p = ramp(T, STOW_T[0], STOW_T[1]);
+  return p * p * (3 - 2 * p);
+}
 /**
  * The retract's k, DRIVEN BY THE BOARD (ERRATA 22:20: "driven inside the kit/world from the
  * board-rise progress"). `boardRaise` is the hinge k the board last applied — `cam`'s
@@ -147,19 +169,6 @@ export function retractFromBoard(T: number, boardRaise: number): number {
   if (T >= RETRACT_T[1]) return 1;
   const r = clamp01(Number.isFinite(boardRaise) ? boardRaise : 0);
   return r * (2 - r);
-}
-/**
- * FALLBACK B FOR THE REMAINDER: the stamp's mesh and its outline dissolve on InkPaper's ordered
- * threshold (`uDither`, the flat gate's and board's fade-in pattern) over the second half of the
- * board's rise, T 21.6 → 22.2, when the board has stood (raise ≥ 1 from T 21.42) and the die has
- * parked above it — so what dissolves is a stamp that has already retracted, not one that blinks
- * out where it struck. At 0 it is not drawn (no draw call, no shadow); scrubbed back it returns.
- */
-export const STAMP_FADE_T: readonly [number, number] = [21.6, 22.2];
-/** The stamp's presence 1 → 0 at path-time T, smoothstepped at both ends. */
-export function stampFadeAt(T: number): number {
-  const p = ramp(T, STAMP_FADE_T[0], STAMP_FADE_T[1]);
-  return 1 - p * p * (3 - 2 * p);
 }
 /** The head's top, above the die's bottom: where the rod meets it. */
 export const HEAD_TOP = DIE_H + BODY_H;
@@ -238,13 +247,24 @@ export interface KitBStampProp extends StampProp {
    */
   setRetract(k: number): void;
   /**
-   * ERRATA 2026-12-04 22:20 fallback B (`STAMP_FADE_T`): 1 drawn, 0 → not drawn; between, the mesh
-   * and its outline dissolve on one ordered threshold. Opaque throughout: a discard, no blend.
+   * ERRATA 2026-12-05 05:15 (3a ghosts): swing the head and its rod `STOW_DEG` × k about the rod's
+   * top, up and back behind the beam (`stowAt`). Composes with the drop, squash and retract, which
+   * place the head ALONG the rod; the stow turns the rod.
+   */
+  setStow(k: number): void;
+  /**
+   * 1 drawn, 0 → not drawn; between, the mesh and its outline dissolve on one ordered threshold.
+   * Opaque throughout: a discard, no blend. The world no longer drives it (ERRATA 2026-12-05 05:15:
+   * the stamp leaves by motion — `setStow` — never by opacity); kept for the dev harness.
    */
   setFade(k: number): void;
   /** The measured state BUILD-PLAN §5's "stamp die at y 0.06, squash .94" reads. */
   state(): {
-    drop: number; retract: number; fade: number; dieBottomY: number; crownY: number; squash: number; rodLength: number;
+    /** `dieBottomY` / `crownY` are measured ALONG the rod, before the stow turns it. */
+    drop: number; retract: number; stow: number; fade: number; dieBottomY: number; crownY: number; squash: number;
+    rodLength: number;
+    /** The head's lowest world y with the stow applied (its 8 box corners and the knob's rim). */
+    lowestY: number;
     draws: number; segments: number;
   };
 }
@@ -266,7 +286,16 @@ export const createStamp = ((m: Mats): KitBStampProp => {
    */
   const head = new THREE.Object3D();
   head.name = 'stamp.head';
-  root.add(head);
+  /**
+   * The stow's hinge (ERRATA 2026-12-05 05:15): the rod's top, under the beam's centre. `head`
+   * hangs from it, so the head's y in the hinge's frame is (die bottom − `BEAM_Y`), and `setStow`
+   * turns the hinge about +x. At stow 0 the hinge is identity and every world position is as before.
+   */
+  const hinge = new THREE.Object3D();
+  hinge.name = 'stamp.hinge';
+  hinge.position.set(0, BEAM_Y, 0);
+  root.add(hinge);
+  hinge.add(head);
 
   // ---- the die's printed face: `ON RECORD`, mirrored ----------------------------------
   const face = document.createElement('canvas');
@@ -413,14 +442,17 @@ export const createStamp = ((m: Mats): KitBStampProp => {
   let drop = 0;
   let squash = 1;
   let retract = 0;
+  let stow = 0;
   let fade = 1;
 
   let rodLength = 0;
+  let dieY = REST_Y;
 
   function apply(): void {
     const y = THREE.MathUtils.lerp(REST_Y, CONTACT_Y, drop) + RETRACT_RISE * retract;
+    dieY = y;
     const sxz = 1 / Math.sqrt(squash);
-    head.position.y = y;
+    head.position.y = y - BEAM_Y;
     head.scale.set(sxz, squash, sxz);
     head.updateMatrix();
     // The rod spans the beam's underside down to the top of the squashed head. It does not
@@ -459,6 +491,13 @@ export const createStamp = ((m: Mats): KitBStampProp => {
       retract = next;
       apply();
     },
+    setStow(k: number) {
+      const next = clamp01(Number.isFinite(k) ? k : 0);
+      if (next === stow) return;
+      stow = next;
+      hinge.rotation.x = THREE.MathUtils.degToRad(STOW_DEG) * stow;
+      hinge.updateMatrix();
+    },
     setFade(k: number) {
       fade = clamp01(Number.isFinite(k) ? k : 1);
       const u = mat.uniforms.uDither as { value: number } | undefined;
@@ -468,14 +507,36 @@ export const createStamp = ((m: Mats): KitBStampProp => {
       lines.visible = fade > 0;
     },
     state() {
+      // The head's lowest point in the stamp's frame (root: world minus STAMP_Z), stow applied: the
+      // body's and die's box corners and the knob's grip rim, through hinge ∘ head.
+      root.updateMatrixWorld(true);
+      const toRoot = new THREE.Matrix4().multiplyMatrices(hinge.matrix, head.matrix);
+      const v = new THREE.Vector3();
+      let lowestY = Infinity;
+      const hw = Math.max(BODY_W, DIE_W + 2 * CUSHION_PROUD) / 2;
+      const hd = Math.max(BODY_D, DIE_D + 2 * CUSHION_PROUD) / 2;
+      for (const yy of [0, HEAD_TOP]) for (const xx of [-hw, hw]) for (const zz of [-hd, hd]) {
+        v.set(xx, yy, zz).applyMatrix4(toRoot);
+        lowestY = Math.min(lowestY, v.y);
+      }
+      const knobY = HEAD_TOP + NECK_H - KNOB_SEAT + KNOB_STEM_H;
+      for (let i = 0; i < 16; i += 1) {
+        const a = (i / 16) * Math.PI * 2;
+        for (const yy of [knobY, knobY + KNOB_GRIP_H]) {
+          v.set(Math.sin(a) * KNOB_R, yy, Math.cos(a) * KNOB_R).applyMatrix4(toRoot);
+          lowestY = Math.min(lowestY, v.y);
+        }
+      }
       return {
         drop,
         retract,
+        stow,
         fade,
-        dieBottomY: head.position.y,
-        crownY: head.position.y + CROWN_ABOVE_DIE * squash,
+        dieBottomY: dieY,
+        crownY: dieY + CROWN_ABOVE_DIE * squash,
         squash,
         rodLength,
+        lowestY,
         draws: [mesh, lines].filter((o) => o.visible).length,
         segments: L.count,
       };
@@ -528,24 +589,30 @@ export const IMPRINT_CANVAS = { w: 1024, h: 176 } as const;
 export const IMPRINT_Y = 0.034;
 export const IMPRINT_GRID = { nu: 8, nv: 24 } as const;
 /**
- * The reveal: the lift starts at 19.5 (`SLAM.liftT0`), and by 19.7 the die is ~0.5 m up, which
- * at K2 clears ~20 px of the tape behind its foot. Legible from V 6.567: 0.33 V before the 3a
- * move at V 6.9.
+ * The reveal: as the lift starts at 19.5 (`SLAM.liftT0`). ERRATA 2026-12-05 05:15 ("no prop sits
+ * at partial opacity on a held frame, or for more than two frames of a move"): the mark is NOT
+ * under the die from K2's eye — it lies on the tape in front of it (forced to full, it shows its
+ * whole 2250 px at 1440 from T 18.85 on) — so nothing hides the dissolve, and kitB6's 19.5 → 19.7
+ * ran 3 VIEW frames (1440 V 6.52 / 6.54 / 6.56, k .3 / .6 / .9) on the K2 HOLD. Now 0.06 T: one
+ * 0.02 V step at 1440 (V 6.500 → 6.520), so no 0.02 V frame holds it part-printed. Legible from
+ * V 6.52: 0.38 V before the 3a move at V 6.9.
  */
-export const IMPRINT_REVEAL: readonly [number, number] = [19.5, 19.7];
+export const IMPRINT_REVEAL: readonly [number, number] = [19.5, 19.56];
 /**
  * ...and the same dissolve run backwards as the 3a move leaves K2's eye. The mark is drawn for
  * that one eye, and the move swings the camera fast once it starts: measured at 1440 (kitB6p
  * `imp3a`), the letters lean 0° at T 21.0, 18° at 21.2, 60° at 21.4 and 73° at 21.6 — from 21.4
  * they lie on the tape as hatched italic strokes, the damage the art pass named (kitB6 verifier
- * visual note, 3a T 21.2–21.6, when this ran 21.0 → 21.8). And from T 20.7 the board's flat card
- * dithers in across the tape over the mark (RoadWorld `flatFade`, 20.7 → 21.0). So the mark goes
- * as the card comes: T 20.7 → 21.1, from the last frame of the K2 hold (V 6.9) — it was legible
- * from V 6.567, 0.33 V before the move — to V 7.03, before the shear passes ~10°. kitA's flat
- * stamp frame dissolves in over the same span (RoadWorld `kitAImprintAt`), and the K3 hold never
- * sees this mark.
+ * visual note, 3a T 21.2–21.6, when this ran 21.0 → 21.8). So the mark hands over to kitA's flat
+ * stamp frame (RoadWorld `kitAImprintAt`, the same span) as the board's flat card comes
+ * (RoadWorld `flatFade`, 20.88 → 21.0) and before the shear starts at 21.0.
+ *
+ * ERRATA 2026-12-05 05:15 (3a ghosts): kitB6's 20.7 → 21.1 held BOTH marks part-printed for 6
+ * VIEW frames at 1440 (V 6.92 – 7.02); nothing occludes the mark there (forced to full it shows
+ * 2230–2300 px through T 21.0 – 21.4). Now 0.06 T, between the 0.02 V frames V 6.98 and 7.00 at
+ * 1440: each frame shows one whole mark, and the hand-over is the one step between.
  */
-export const IMPRINT_FADE: readonly [number, number] = [20.7, 21.1];
+export const IMPRINT_FADE: readonly [number, number] = [20.94, 21.0];
 /** The imprint's dissolve k at path-time T: in as the die lifts, out as the camera leaves K2. */
 export function imprintAt(T: number): number {
   return ramp(T, IMPRINT_REVEAL[0], IMPRINT_REVEAL[1]) * (1 - ramp(T, IMPRINT_FADE[0], IMPRINT_FADE[1]));

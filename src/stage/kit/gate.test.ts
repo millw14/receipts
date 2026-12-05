@@ -17,8 +17,8 @@ import { INKPAPER_FRAG } from '../materials/inkpaper.glsl';
 import { INTRO_SHOT } from '../types';
 import { PRINT_INK } from '../textures/canvasText';
 import {
-  COUNTER_DOT_HEX, COUNTER_DOT_NEEDLE, COUNTER_H, COUNTER_W, COUNTER_Y, DOT_DIGITS, LEG_W, LEG_X, LINE_GROUP, LINE_GROUP_ATTRIBUTE,
-  counterDigits, counterFadeAt, counterSlideRows, createGate, inPlateBox, inPlateDepth, paperLineMaterial, patchCounterDots, patchPlateDepth,
+  COUNTER_DOT_HEX, COUNTER_DOT_NEEDLE, COUNTER_DROP, COUNTER_DROP_T, COUNTER_H, COUNTER_W, COUNTER_Y, DOT_DIGITS, LEG_W, LEG_X,
+  LINE_GROUP, LINE_GROUP_ATTRIBUTE, counterDigits, counterDropFromBoard, counterFadeAt, counterSlideRows, createGate, inPlateBox, inPlateDepth, paperLineMaterial, patchCounterDots, patchPlateDepth,
   patchPlateDissolve,
 } from './gate';
 
@@ -280,6 +280,93 @@ describe('the counter stands down while the board rises (kitB6 polish, K3 \'9SOL
     const m = paperLineMaterial();
     expect(m.vertexShader).toContain(`attribute float ${LINE_GROUP_ATTRIBUTE};`);
     expect(m.fragmentShader).toContain('float kbKeep = vKbGroup < 1.5 ? uGroupFade : 1.0 - uGroupFade;');
+    gate.dispose();
+  });
+});
+
+describe('the counter leaves by MOTION (ERRATA 2026-12-05 05:15, 3a ghosts: "the 901 counter drops with the board\'s rise")', () => {
+  it('rides the board\'s raise down: 0 before the rise, all the way under the road once the board stands', () => {
+    expect(COUNTER_DROP_T).toEqual([21.0, 22.2]);
+    // the whole plate goes under the road (plate top + clearance)
+    expect(COUNTER_Y + COUNTER_H / 2 - COUNTER_DROP).toBeLessThan(0);
+    expect(counterDropFromBoard(19.2, 0)).toBe(0);              // K2, V 6.4
+    expect(counterDropFromBoard(20.99, 0.5)).toBe(0);           // a stale raise before the rise moves nothing
+    expect(counterDropFromBoard(21.2, 0.5)).toBeCloseTo(0.25, 12);
+    expect(counterDropFromBoard(21.42, 1)).toBe(1);
+    expect(counterDropFromBoard(21.66, 1.12)).toBe(1);          // the board's 12 % overshoot holds it under
+    for (const T of [22.2, 24.0, 25.5, 26.9, 27.3]) expect(counterDropFromBoard(T, 0.3)).toBe(1);   // K3 hold, fold
+    expect(counterDropFromBoard(21.2, Number.NaN)).toBe(0);
+    for (let r = 0; r < 1; r += 0.05) expect(counterDropFromBoard(21.5, r + 0.05)).toBeGreaterThan(counterDropFromBoard(21.5, r));
+  });
+
+  it('setCounterDrop slides the plate, its window and its 12 edges down the leg; opaque; uncovers the leg score', () => {
+    const gate = createGate(createMats());
+    gate.setSlot(INTRO_SHOT.slot);
+    gate.setRaise(1);
+    const solid = gate.root.getObjectByName('gate.solid') as THREE.Mesh;
+    const mat = solid.material as THREE.ShaderMaterial;
+    const P = solid.geometry.attributes.position as THREE.BufferAttribute;
+    const lines = gate.root.getObjectByName('gate.outline.solid') as THREE.Mesh;
+    const lmat = lines.material as THREE.ShaderMaterial;
+    const G = lines.geometry.getAttribute(LINE_GROUP_ATTRIBUTE) as THREE.InstancedBufferAttribute;
+    const S = lines.geometry.getAttribute('instanceStart') as THREE.InterleavedBufferAttribute;
+    const E = lines.geometry.getAttribute('instanceEnd') as THREE.InterleavedBufferAttribute;
+    const PLATE_VERTS = 36 + 6;
+    const y0 = Array.from({ length: P.count }, (_, i) => P.getY(i));
+    const sy0 = Array.from({ length: S.count }, (_, i) => [S.getY(i), E.getY(i)]);
+    const g0 = Array.from({ length: G.count }, (_, i) => G.getX(i));
+    const outs = g0.flatMap((g, i) => (g === LINE_GROUP.out ? [i] : []));
+    const ins = g0.flatMap((g, i) => (g === LINE_GROUP.in ? [i] : []));
+    expect(outs).toHaveLength(12);
+    expect(gate.counter()).toMatchObject({ drop: 0, fade: 1, drawn: true });
+    for (const k of [0.25, 0.6, 1]) {
+      gate.setCounterDrop(k);
+      const dy = COUNTER_DROP * k;
+      for (let i = 0; i < P.count; i += 1) {
+        const want = i >= P.count - PLATE_VERTS ? y0[i] - dy : y0[i];   // legs, beam and tabs stay
+        expect(P.getY(i)).toBeCloseTo(want, 5);
+      }
+      for (let i = 0; i < S.count; i += 1) {
+        const plate = outs.includes(i);
+        expect(S.getY(i)).toBeCloseTo(plate ? sy0[i][0] - dy : sy0[i][0], 5);
+        expect(E.getY(i)).toBeCloseTo(plate ? sy0[i][1] - dy : sy0[i][1], 5);
+      }
+      // never a dissolve: the plate's threshold and the lines' group fade stay 1
+      expect(mat.uniforms.uPlateFade.value).toBe(1);
+      expect(lmat.uniforms.uGroupFade.value).toBe(1);
+      // the plate's 12 edges stay `out` (drawn at group fade 1)
+      for (const i of outs) expect(G.getX(i)).toBe(LINE_GROUP.out);
+      // a leg dash is held back exactly where the plate (± its clearance) now covers it
+      const top = COUNTER_Y + COUNTER_H / 2 - dy + 0.12;
+      const bottom = COUNTER_Y - COUNTER_H / 2 - dy - 0.12;
+      let covered = 0;
+      for (let i = 0; i < G.count; i += 1) {
+        if (g0[i] === LINE_GROUP.out) continue;
+        const onLegFront = Math.abs((S.getX(i) + E.getX(i)) / 2 + LEG_X) < 1e-6 && Math.abs((S.getZ(i) + E.getZ(i)) / 2 - LEG_W / 2) < 1e-6
+          && Math.abs(S.getX(i) - E.getX(i)) < 1e-6;
+        if (!onLegFront) { expect(G.getX(i)).toBe(g0[i]); continue; }
+        const lo = Math.min(S.getY(i), E.getY(i));
+        const hi = Math.max(S.getY(i), E.getY(i));
+        const want = hi > bottom && lo < top ? LINE_GROUP.in : LINE_GROUP.none;
+        expect(G.getX(i), `dash ${i} at ${lo.toFixed(2)}–${hi.toFixed(2)}, k ${k}`).toBe(want);
+        if (want === LINE_GROUP.in) covered += 1;
+      }
+      if (k === 1) expect(covered).toBe(0);                 // under the road: the score runs unbroken
+      expect(gate.counter().drop).toBe(k);
+      expect(gate.counter().drawn).toBe(k < 1);
+    }
+    // the dots print on the window's own uv, so they ride with it: still every dot
+    gate.setCounter(0, 0.7);
+    arcs.length = 0;
+    gate.setCounter(0, 1);
+    expect(arcs).toHaveLength(dotsIn('901'));
+    // still two draws standing (kitB4, ERRATA 04:37: gate ≤ 2)
+    expect(gate.state().draws).toBe(2);
+    // Positive control: back at 0 everything is where it was built, and the covered dashes are held again.
+    gate.setCounterDrop(0);
+    for (let i = 0; i < P.count; i += 1) expect(P.getY(i)).toBeCloseTo(y0[i], 6);
+    for (let i = 0; i < G.count; i += 1) expect(G.getX(i)).toBe(g0[i]);
+    expect(ins.length).toBeGreaterThanOrEqual(4);
     gate.dispose();
   });
 });

@@ -143,6 +143,33 @@ export function counterFadeAt(T: number): number {
   return 1 - p * p * (3 - 2 * p);
 }
 /**
+ * THE COUNTER DROPS WITH THE BOARD'S RISE (ERRATA 2026-12-05 05:15, "3a ghosts": "no prop sits at
+ * partial opacity on a held frame or for more than two frames of a move … the '901' counter drops
+ * with the board's rise or folds into the leg"; art6 POLISH #14). `counterFadeAt`'s dissolve read as
+ * a ~50 % ghost through 1440 V 7.20–7.34 and 390 V 6.25–6.45. Now the plate — paper, window, dots,
+ * cut lines — SLIDES DOWN the left leg as the board goes up, a counterweight, and passes through the
+ * road at the leg's foot (a die-cut tab into its slot), so from the board's standing on it is gone
+ * and the leg carries its one unbroken score, as before. It stays whole and opaque the whole way.
+ *
+ * `COUNTER_DROP` takes the plate's top edge 0.12 m under the road. The world drives the drop from
+ * the board's applied raise (`counterDropFromBoard`), as the stamp's retract is.
+ */
+export const COUNTER_DROP = COUNTER_Y + COUNTER_H / 2 + 0.12;
+/** The window over which the counter rides the board (the board's rise, chapters.ts T 21.0–22.2). */
+export const COUNTER_DROP_T: readonly [number, number] = [21.0, 22.2];
+/**
+ * The drop 0 → 1 at path-time T, from the hinge k the board last applied: `r²` on the clamped raise,
+ * so the plate starts slowly and falls into the road as the board reaches upright (raise ≥ 1 from
+ * T ~21.42, under the 12 % overshoot); 0 before the rise, 1 after it (the board's fold at 27.0 lowers
+ * the board, not the counter). Pure in T, because the board's raise is.
+ */
+export function counterDropFromBoard(T: number, boardRaise: number): number {
+  if (!(T >= COUNTER_DROP_T[0])) return 0;
+  if (T >= COUNTER_DROP_T[1]) return 1;
+  const r = THREE.MathUtils.clamp(Number.isFinite(boardRaise) ? boardRaise : 0, 0, 1);
+  return r * r;
+}
+/**
  * The counter plate in the standing gate's own frame (the solid mesh's object space), for the
  * dissolve. A fragment is the plate's if it lies in the plate's x/y extent (plus `margin`) and is
  * one of the plate's faces, told apart from the left leg's by its FACE NORMAL: the plate's front
@@ -552,13 +579,19 @@ export interface KitBGateProp extends GateProp {
   setSlot(slot: number): void;
   /**
    * The counter's presence (`counterFadeAt`): 1 printed, 0 not drawn at all — plate, window, dots
-   * and the plate's cut lines dissolve together on one ordered threshold; no flip.
+   * and the plate's cut lines dissolve together on one ordered threshold; no flip. The world no
+   * longer drives it (ERRATA 2026-12-05 05:15: the counter leaves by motion, `setCounterDrop`).
    */
   setCounterFade(k: number): void;
-  /** What the counter prints, for the acceptance read-out. */
+  /**
+   * ERRATA 2026-12-05 05:15 (3a ghosts): slide the whole counter plate `COUNTER_DROP` × k down the
+   * left leg and through the road (`counterDropFromBoard`). Opaque at every k.
+   */
+  setCounterDrop(k: number): void;
+  /** What the counter prints, for the acceptance read-out. `drawn`: any of the plate above the road. */
   counter(): {
     digits: string; k: number; dotsPatched: boolean | null; platePatched: boolean | null;
-    depthPatched: boolean | null; fade: number; drawn: boolean;
+    depthPatched: boolean | null; fade: number; drop: number; plateTopY: number; drawn: boolean;
   };
   /** What `setRaise` last applied, for the acceptance read-out. */
   state(): {
@@ -662,16 +695,26 @@ export const createGate = ((m: Mats): KitBGateProp => {
   solid.receiveShadow = true;
   solid.customDepthMaterial = solidDepth;
   hinge.add(solid);
+  // The plate and its window are the merge's LAST vertices (`setCounterDrop` slides them): their
+  // count, and their standing y.
+  const vertsOf = (g: THREE.BufferGeometry): number => (g.index ? g.index.count : g.attributes.position.count);
+  const PLATE_VERTS = vertsOf(plateGeo) + vertsOf(windowGeo);
+  const plateV0 = solidGeo.attributes.position.count - PLATE_VERTS;
+  const plateY0 = Float32Array.from({ length: PLATE_VERTS }, (_, i) => solidGeo.attributes.position.getY(plateV0 + i));
 
   // Its lines: the cut edges of legs, beam and plate in ink; the tabs; the scores.
   const SL = new PaperLines();
   SL.edges(legGeo, at(-LEG_X, LEG_H / 2, 0));
   SL.edges(legGeo, at(LEG_X, LEG_H / 2, 0));
   SL.edges(beamGeo, at(0, LEG_H + BEAM_H / 2, 0));
-  // The plate's cut edges dissolve out with it (`setCounterFade`).
+  // The plate's cut edges dissolve out with it (`setCounterFade`), and slide with it (`setCounterDrop`).
   SL.groupNow = LINE_GROUP.out;
+  const plateSeg0 = SL.count;
   SL.edges(plateGeo, at(...plateAt));
+  const plateSeg1 = SL.count;
   SL.groupNow = LINE_GROUP.none;
+  /** The left leg's front-face score dashes: [segment, low y, high y], for `setCounterDrop`. */
+  const legFrontDashes: Array<[number, number, number]> = [];
   for (const x of [-LEG_X, LEG_X]) tabLines(SL, x, LEG_W / 2, 1, LEG_W, TAB_TIP, TAB_D, TAB_T);
   {
     // A score down the middle of each leg's front and back face, stopping a dash short of the
@@ -690,6 +733,7 @@ export const createGate = ((m: Mats): KitBGateProp => {
             const y0 = Math.min(SL.pos[s * 6 + 1], SL.pos[s * 6 + 4]);
             const y1 = Math.max(SL.pos[s * 6 + 1], SL.pos[s * 6 + 4]);
             if (y1 > plate0 && y0 < plate1) SL.group[s] = LINE_GROUP.in;
+            legFrontDashes.push([s, y0, y1]);
           }
         }
       }
@@ -702,6 +746,37 @@ export const createGate = ((m: Mats): KitBGateProp => {
   const solidLineMat = fadingPaperLineMaterial();
   const solidLines = SL.build('gate.outline.solid', solidLineMat);
   hinge.add(solidLines);
+  // The plate's 12 cut edges, as built: `setCounterDrop` rewrites their y in the line buffer.
+  const lineBuf = (solidLines.geometry.getAttribute('instanceStart') as THREE.InterleavedBufferAttribute).data;
+  const plateSegY0 = Float32Array.from({ length: (plateSeg1 - plateSeg0) * 2 }, (_, i) => (
+    lineBuf.array[(plateSeg0 + (i >> 1)) * 6 + (i & 1) * 3 + 1] as number
+  ));
+  const lineGroups = solidLines.geometry.getAttribute(LINE_GROUP_ATTRIBUTE) as THREE.InstancedBufferAttribute;
+  /** A dash within this of the plate's edge counts as covered (the build's own clearance). */
+  const DASH_CLEAR = 0.12;
+  let counterDrop = 0;
+  /**
+   * Slide the plate down the leg by `COUNTER_DROP` × k (ERRATA 2026-12-05 05:15): its 42 vertices
+   * (the colour and the shadow pass read the same buffer), its 12 cut edges, and which of the leg's
+   * front score dashes it covers — a covered dash is held back (group `in` at the gate's group fade
+   * 1, as the plate's own dashes always were), an uncovered one draws, so the score shows above the
+   * plate as it leaves and runs unbroken once it is under the road.
+   */
+  function applyDrop(): void {
+    const dy = COUNTER_DROP * counterDrop;
+    const P = solidGeo.attributes.position as THREE.BufferAttribute;
+    for (let i = 0; i < PLATE_VERTS; i += 1) P.setY(plateV0 + i, plateY0[i] - dy);
+    P.needsUpdate = true;
+    solidGeo.computeBoundingSphere();
+    const A = lineBuf.array as Float32Array;
+    for (let i = 0; i < plateSegY0.length; i += 1) A[(plateSeg0 + (i >> 1)) * 6 + (i & 1) * 3 + 1] = plateSegY0[i] - dy;
+    lineBuf.needsUpdate = true;
+    solidLines.geometry.computeBoundingSphere();
+    const top = COUNTER_Y + COUNTER_H / 2 - dy + DASH_CLEAR;
+    const bottom = COUNTER_Y - COUNTER_H / 2 - dy - DASH_CLEAR;
+    for (const [s, y0, y1] of legFrontDashes) lineGroups.setX(s, y1 > bottom && y0 < top ? LINE_GROUP.in : LINE_GROUP.none);
+    lineGroups.needsUpdate = true;
+  }
 
   // ---- the flat card: ONE mesh, its own lines ------------------------------------------
   /**
@@ -856,8 +931,18 @@ export const createGate = ((m: Mats): KitBGateProp => {
       plateFade.value = next;
       solidLineMat.uniforms.uGroupFade.value = next;
     },
+    setCounterDrop(k: number) {
+      const next = THREE.MathUtils.clamp(Number.isFinite(k) ? k : 0, 0, 1);
+      if (next === counterDrop) return;
+      counterDrop = next;
+      applyDrop();
+    },
     counter() {
-      return { digits, k: counterK, dotsPatched, platePatched, depthPatched, fade: counterFade, drawn: counterFade > 0 };
+      const plateTopY = COUNTER_Y + COUNTER_H / 2 - COUNTER_DROP * counterDrop;
+      return {
+        digits, k: counterK, dotsPatched, platePatched, depthPatched, fade: counterFade, drop: counterDrop, plateTopY,
+        drawn: counterFade > 0 && plateTopY > 0,
+      };
     },
     state() {
       return {
