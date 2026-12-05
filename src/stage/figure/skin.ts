@@ -578,16 +578,59 @@ export const THUMB = {
   yawDeg: 38,
 } as const;
 
+/*
+ * fig7, ERRATA 12-04 22:20 ("a thumb split on the mittens"). §2.3's thumb ran PARALLEL to the
+ * paddle — rooted at its side and turned 38° only about its own length — so it fused with the
+ * paddle into one block: the art pass's "block mittens" at the B1 hold. `THUMB_SPLIT` swings it
+ * out of that line, per hand. The root, the radii, the 38° section turn and the 1.0 weighting to
+ * the hand are §2.3's. The ruling is the Caller's, so only her build asks for it (`spread`); the
+ * Auditor keeps §2.3's.
+ *
+ *   `spreadDeg`  about the hand's Z (the palm normal), in the paddle's own plane, tip away from
+ *                the fingers: a V of background between thumb and fingers.
+ *   `opposeDeg`  about the hand's X, tip toward +Z — the palm, and the side the pen's barrel
+ *                leaves the fist on (`accessories.ts` `PEN_EXIT` z +0.024).
+ *
+ * handL, the resting / mug hand: 40° of spread (B1, dpr 2: 24° still lay along the top as a
+ * lump; 40° opens the V). handR, the writing hand: its wrist is ROLLED thumb-up (`rig.ts`
+ * `WRIST_ROLL_DEG`), so the same spread lifted the thumb straight up off the pen — 31.6–39.3 mm
+ * above `PEN_EXIT` at T 9.0 / 10.8 / 11.8 against §2.3's 4.2–10.9, a thumbs-up beside an
+ * unsupported barrel (fig7 verifier MF1). It opposes toward the barrel instead: 15° toward +Z with
+ * 10° of spread. Its tip (the vertex furthest from the hand origin, skinned at the posed T) then
+ * stands 6.6 / 0.2 / 6.5 mm over `PEN_EXIT` at T 9.0 / 10.8 / 11.8 and 53.3 mm off the barrel's
+ * line (§2.3's: 10.8 / 4.2 / 10.9 and 56.9), and it lies along the mitten's top toward the pen.
+ *
+ * What it cannot do at B1 (measured, a CPU raster of every Caller part at /dev/figure K1 T 10.8,
+ * dpr 2, that reproduces the `?ids=1` mask's thumb px exactly: 373 / 1083 / 147 for §2.3's, the
+ * 40° spread and 40° of opposition). K1 sits 0.56 m over the hand and ~5 m out, so screen-up is
+ * world-up (44.7 px a 50 mm rise; 4.9 px for 50 mm of depth). A strip of background between thumb
+ * and mitten needs the thumb's lower edge over the mitten's top, and in a grid of 168 swings
+ * (spread −20…50°, opposition −30…60°) none with the tip ≤ 12 mm over `PEN_EXIT` opens one (0
+ * columns; a 1-row sliver beside it on 5 of them): the lowest-tipped swing that does (50° / 40°,
+ * 1 column) stands 19.7 mm over `PEN_EXIT` and 82 mm off the barrel.
+ */
+export const THUMB_SPLIT: Record<'L' | 'R', { spreadDeg: number; opposeDeg: number }> = {
+  L: { spreadDeg: 40, opposeDeg: 0 },
+  R: { spreadDeg: 10, opposeDeg: 15 },
+};
+
 export function thumbGeometry(
-  rig: Rig, side: 'L' | 'R', opts: { caps?: boolean } = {},
+  rig: Rig, side: 'L' | 'R',
+  opts: { caps?: boolean; spread?: boolean; split?: { spreadDeg: number; opposeDeg: number } } = {},
 ): { geometry: THREE.BufferGeometry; triangles: number } {
   const bone = (side === 'L' ? 'handL' : 'handR') as Exclude<BoneName, 'root'>;
   // The thumb is not in §2.2's scale table, so it rides the hand bone's own factor.
   const k = rig.handScale;
   const hand = new THREE.Matrix4().copy(rig.bones[bone].matrixWorld);
   const sx = side === 'L' ? 1 : -1;
+  // `split` names the swing outright (tests, inspection); `spread` asks for this hand's own.
+  const split = opts.split ?? (opts.spread ? THUMB_SPLIT[side] : { spreadDeg: 0, opposeDeg: 0 });
   const local = new THREE.Matrix4()
     .makeTranslation(THUMB.at[0] * sx * k, THUMB.at[1] * k, THUMB.at[2] * k)
+    // fig7: the split — the thumb's axis (−Y) swung toward ±X, away from the paddle (`spreadDeg`),
+    // then toward +Z, the palm and the pen (`opposeDeg`, about X: −Y → +Z is a negative turn).
+    .multiply(new THREE.Matrix4().makeRotationZ(THREE.MathUtils.degToRad(split.spreadDeg * sx)))
+    .multiply(new THREE.Matrix4().makeRotationX(THREE.MathUtils.degToRad(-split.opposeDeg)))
     .multiply(new THREE.Matrix4().makeRotationY(THREE.MathUtils.degToRad(-THUMB.yawDeg * sx)));
   const m = hand.clone().multiply(local);
   const rot = new THREE.Matrix4().extractRotation(m);

@@ -58,8 +58,8 @@ import {
   type SkinPoint,
 } from './lines';
 import {
-  BAND, CUP, FRINGE_T, GARTER, HEAD_CENTRE_Y, VISOR, bandMesh, bandPath, bobCut, brimWidth, cropMesh,
-  cupMesh, garterMesh, hairMesh, noseMesh, penClipMesh, penMesh, pencilMesh, shellRings,
+  BAND, CUP, GARTER, HEAD_CENTRE_Y, VISOR, bandMesh, bandPath, bobCut, brimWidth, cropMesh,
+  cupMesh, garterMesh, hairMesh, noseMesh, penClipMesh, penMesh, pencilMesh, windowRings,
   visorInkLit, visorMesh,
 } from './accessories';
 import { evalPose } from './pose';
@@ -166,10 +166,12 @@ const slotMaterial = (m: Mats, spec: FigureSpec, slot: Slot): THREE.ShaderMateri
 
 /**
  * The Caller's head score lines' segment counts: §2.3's fringe 16 and band 12, ERRATA 20:25's hem
- * line, 16 — the fringe's own count — and ERRATA 23:32's two window sides, 8 each (hem to fringe,
- * one segment per head band and a split on the longer ones).
+ * line, 16 — the fringe's own count — and ERRATA 23:32's two window sides, hem to fringe. 23:32's
+ * sides were 8 each (one segment per head band and a split on the longer ones); fig7's profile
+ * (`WINDOW_PROFILE`) puts a corner on every one of `windowRings`' 11 bands, and `resampleCorners`
+ * keeps every corner, so each side is 11: one segment a band.
  */
-export const SCORE = { fringe: 16, hem: 16, band: 12, side: 8, inseam: 8 } as const;
+export const SCORE = { fringe: 16, hem: 16, band: 12, side: 11, inseam: 8 } as const;
 /** ERRATA 12-04 03:40 (5): the Auditor's inseam score starts this far down the thigh. */
 export const INSEAM_FROM = 0.12;
 /**
@@ -301,12 +303,12 @@ function scorePoints(rig: Rig, spec: FigureSpec, headCentre: THREE.Object3D): Sk
     pts.push(...ringPoints(rig, 'forearmR', 0.92, r('forearmR', 0.92) * SCORE_PROUD, 24, 1, 'hex', on('forearmR', 0.92)));
     // ERRATA 23:32: "Score lines run on the fringe, on both window sides and on the hem." All
     // on the shell's cut edges, 1 mm proud: the fringe across the face window (§2.3's 16), each
-    // window side from the hem up to the fringe (8), and the hem round the whole cut ring 0,
+    // window side from the hem up to the fringe (`SCORE.side`), and the hem round the whole cut ring 0,
     // window edge → back → window edge (20:25's 16).
     {
-      const rings = shellRings(HEAD_SIDES);
-      const fi = rings.findIndex((x) => x.t === FRINGE_T);
-      const cuts = rings.slice(0, fi + 1).map((rg) => bobCut(rg, HEAD_SIDES, 0.001));
+      // fig7: on `windowRings`, so both side scores follow `WINDOW_PROFILE`'s cuts.
+      const cuts = windowRings(HEAD_SIDES).map((rg) => bobCut(rg, HEAD_SIDES, 0.001));
+      const fi = cuts.length - 1;
       pts.push(...polylinePoints(rig, 'head', headCentre, resampleCorners(cuts[fi].winShell, SCORE.fringe)));
       for (const end of [0, -1]) {
         const side = cuts.map((ct) => ct.shell.at(end)!);
@@ -656,7 +658,7 @@ export const createFigure: CreateFigure = (spec: FigureSpec, m: Mats): Figure =>
 
   // ---- the two thumbs ------------------------------------------------------
   for (const side of ['L', 'R'] as const) {
-    const t = thumbGeometry(rig, side);
+    const t = thumbGeometry(rig, side, { spread: spec.id === 'caller' });   // fig7: her split
     const mesh = new THREE.SkinnedMesh(t.geometry, slotMaterial(m, spec, 'skin'));
     mesh.name = `${spec.id}.thumb${side}`;
     mesh.castShadow = true;
