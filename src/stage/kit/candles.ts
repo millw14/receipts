@@ -100,6 +100,18 @@ const TAPE_Y = 0.02;
 export const DROP_DASH: readonly [number, number] = [0.3, 0.3];
 /** The chart casts no shadow (kitB4 polish 1): see the note at `fills.castShadow`. */
 export const CANDLES_CAST_SHADOW = false;
+/**
+ * THE DROP LINES ARE SPENT AT THE CLOSE TOO (kitB6 verifier r1, on the art pass's K7 MAJOR "field
+ * of black specks and dashes"; ERRATA 2026-12-04 22:20's "spent props at the close" read for the
+ * defect it was written against). The ruling folds candles 32–39, but the dash field the art pass
+ * saw at 1440 V 17.0 (x ≈ 1115–1260, y ≈ 120–480; also 1920 V 17.0 and 390 V 14.5–15.65) is the
+ * dashed drop lines of candles 0–31, 3–14 m of 0.3 / 0.3 dashes each, seen end-on from K7: hiding
+ * the chart drops the dark px there from 5014 to 547, hiding any other part leaves 4770–5810
+ * (verifier's measurement). So over the same `setSpent` window, behind 7c's shut cut, every drop
+ * line draws back up into its own candle's low: the candles stand, their dashes are gone by the
+ * shut frame. `false` restores the ruling's letter (32–39 only), for the orchestrator's re-rule.
+ */
+export const SPENT_DROPS = true;
 /** Where an unpopped candle's geometry is parked: under the ground, behind the depth test. */
 export const PARK_Y = -1;
 /**
@@ -373,7 +385,8 @@ export interface KitBCandlesProp extends CandlesProp {
   /** `draws` counts this prop's own draw objects: ONE instanced mesh, fills and lines in it. */
   /**
    * ERRATA 2026-12-04 22:20 (spent props at the close): the post-exit candles (32–39, the dithered
-   * ones) fold back down into their own lows as k runs 0 → 1, and at 1 they are out of `count`.
+   * ones) fold back down into their own lows as k runs 0 → 1, and at 1 they are out of `count`;
+   * every candle's drop line draws back up into its low on the same fold (`SPENT_DROPS`).
    * The world drives it over the 7c cut's closing window, so they are gone by its shut frame.
    */
   setSpent(k: number): void;
@@ -588,8 +601,9 @@ export const createCandles = ((m: Mats, s: StoryValues): KitBCandlesProp => {
       // The drop line: from the low down toward the tape, drawn over 0.2 path-s once the pop has
       // started. ONE segment from the low; the shader cuts it into DROP_DASH dashes by the
       // metres walked from the low, so dash k spans [low − k·0.6, low − k·0.6 − 0.3] as before.
+      // At the close it draws back up into the low on the spent fold (`SPENT_DROPS`).
       const t0 = POP_T0 + POP_STAGGER * r.i;
-      const d = THREE.MathUtils.clamp((T - t0) / DROP_DUR, 0, 1);
+      const d = THREE.MathUtils.clamp((T - t0) / DROP_DUR, 0, 1) * (SPENT_DROPS ? fold : 1);
       const end = r.lowY + (TAPE_Y - r.lowY) * d;
       setLineAt(fills, base + I_DROP, 0, r.lowY, r.z, 0, end, r.z);
     });

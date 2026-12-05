@@ -20,7 +20,7 @@ import { CANDLE_COUNT, FIRST_TOUCH, storyFrom } from '../story';
 import type { Mats } from '../types';
 import {
   GREEN, INK_LINES_DEFINE, INK_LINES_PATCHABLE, INK_LINE_NEEDLES, INSTANCE_LINE_ATTRIBUTE,
-  LAW_SHADE_SENTINEL, PARK_Y, PER_CANDLE, POP_DUR, POP_STAGGER, POP_T0, RED, STAND_IN,
+  LAW_SHADE_SENTINEL, PARK_Y, PER_CANDLE, POP_DUR, POP_STAGGER, POP_T0, RED, SPENT_DROPS, STAND_IN,
   createCandles, patchInkLineShaders, setLineFlag,
 } from './candles';
 
@@ -180,6 +180,38 @@ describe('spent props: the post-exit candles fold behind 7c (ERRATA 2026-12-04 2
     c.setSpent(0);
     expect(c.state().popped).toBe(CANDLE_COUNT);
     expect(mesh.count).toBe(CANDLE_COUNT * PER_CANDLE);
+    c.dispose();
+  });
+
+  it('every drop line draws back up into its low on the same fold; the candles 0-31 stand (SPENT_DROPS)', () => {
+    expect(SPENT_DROPS).toBe(true);
+    const c = createCandles(NO_MATS, story);
+    const mesh = meshesOf(c.root)[0];
+    const I_DROP = PER_CANDLE - 1;
+    const M = () => mesh.instanceMatrix.array as Float32Array;
+    /** The drop line's run in metres (its matrix's y column) and its top (the origin). */
+    const drop = (n: number) => {
+      const o = (n * PER_CANDLE + I_DROP) * 16;
+      return { len: Math.hypot(M()[o + 4], M()[o + 5], M()[o + 6]), top: M()[o + 13] };
+    };
+    const body = (n: number) => M()[(n * PER_CANDLE) * 16 + 5];      // the body's y scale
+    c.setPopped(lastPop + 1);
+    const rows = c.rows();
+    // Positive control, not spent: each drop runs from the candle's low to the tape (y 0.02).
+    c.setSpent(0);
+    for (const r of rows) expect(drop(r.i).len, `candle ${r.i}`).toBeCloseTo(r.lowY - 0.02, 4);
+    // half-way: half the run (the fold's smoothstep is 0.5 at 0.5), still hanging from the low
+    c.setSpent(0.5);
+    for (const r of rows.filter((q) => q.i <= FIRST_TOUCH)) {
+      expect(drop(r.i).len, `candle ${r.i}`).toBeCloseTo((r.lowY - 0.02) * 0.5, 4);
+      expect(drop(r.i).top).toBeCloseTo(r.lowY, 6);
+    }
+    // spent: zero-length (the line path throws it out of the clip volume); the bodies of 0-31 stand
+    c.setSpent(1);
+    for (const r of rows.filter((q) => q.i <= FIRST_TOUCH)) {
+      expect(drop(r.i).len, `candle ${r.i}`).toBe(0);
+      expect(body(r.i), `candle ${r.i}`).toBeCloseTo(r.bodyHi - r.bodyLo, 6);
+    }
     c.dispose();
   });
 

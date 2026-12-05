@@ -17,7 +17,9 @@ import { INKPAPER_FRAG } from '../materials/inkpaper.glsl';
 import { INTRO_SHOT } from '../types';
 import { PRINT_INK } from '../textures/canvasText';
 import {
-  COUNTER_DOT_HEX, COUNTER_DOT_NEEDLE, DOT_DIGITS, counterDigits, counterFadeAt, counterSlideRows, createGate, patchCounterDots,
+  COUNTER_DOT_HEX, COUNTER_DOT_NEEDLE, COUNTER_H, COUNTER_W, COUNTER_Y, DOT_DIGITS, LEG_W, LEG_X, LINE_GROUP, LINE_GROUP_ATTRIBUTE,
+  counterDigits, counterFadeAt, counterSlideRows, createGate, inPlateBox, inPlateDepth, paperLineMaterial, patchCounterDots, patchPlateDepth,
+  patchPlateDissolve,
 } from './gate';
 
 const arcs: Array<{ x: number; y: number }> = [];
@@ -126,7 +128,7 @@ describe('createGate: the counter is never a blank box', () => {
     // the dot colour is the tape's paper, in linear
     const c = mat.uniforms.uCounterDot.value as THREE.Color;
     expect(c.getHexString()).toBe(new THREE.Color(COUNTER_DOT_HEX).getHexString());
-    expect(mat.customProgramCacheKey()).toBe('rcpt-gate-counter-dots');
+    expect(mat.customProgramCacheKey()).toBe('rcpt-gate-counter-dots+plate');
     // still two draws standing (kitB4, ERRATA 04:37: gate ≤ 2)
     gate.setRaise(1);
     expect(gate.state().draws).toBe(2);
@@ -144,36 +146,140 @@ describe('the counter stands down while the board rises (kitB6 polish, K3 \'9SOL
     for (let T = 20.9; T < 22.3; T += 0.01) expect(Math.abs(counterFadeAt(T + 0.05) - counterFadeAt(T))).toBeLessThan(0.1);
   });
 
-  it('at 0 the window is the plate\'s paper and no dot is drawn — a blank plaque, never a violet box', () => {
+  it('the plate test: the plate and window are in it, the leg under and around them is not', () => {
+    const PZ: [number, number, number] = [0, 0, 1];
+    const NZ: [number, number, number] = [0, 0, -1];
+    const PX: [number, number, number] = [1, 0, 0];
+    const PY: [number, number, number] = [0, 1, 0];
+    // the window's centre, the plate's front corner, its top, its end, its overhanging back face
+    expect(inPlateBox(-LEG_X, COUNTER_Y, LEG_W / 2 + 0.084, PZ)).toBe(true);
+    expect(inPlateBox(-LEG_X - COUNTER_W / 2, COUNTER_Y + COUNTER_H / 2, LEG_W / 2 + 0.08, PZ)).toBe(true);
+    expect(inPlateBox(-LEG_X, COUNTER_Y + COUNTER_H / 2, LEG_W / 2 + 0.001, PY)).toBe(true);
+    expect(inPlateBox(-LEG_X + COUNTER_W / 2, COUNTER_Y, LEG_W / 2 + 0.04, PX)).toBe(true);
+    expect(inPlateBox(-LEG_X + 1.0, COUNTER_Y, LEG_W / 2, NZ)).toBe(true);
+    // MSAA extrapolates an edge pixel's position past its face (the 1 px ticks at 1440 V 7.4):
+    // a centimetre or ten past the plate's corner is still the plate
+    expect(inPlateBox(-LEG_X + COUNTER_W / 2 + 0.08, COUNTER_Y - COUNTER_H / 2 - 0.08, LEG_W / 2 + 0.08, PZ)).toBe(true);
+    expect(inPlateBox(-LEG_X + COUNTER_W / 2, COUNTER_Y, LEG_W / 2 - 0.06, PX)).toBe(true);
+    // the leg's own front face behind the plate, its sides, its back, the leg above and below the plate
+    expect(inPlateBox(-LEG_X, COUNTER_Y, LEG_W / 2, PZ)).toBe(false);
+    expect(inPlateBox(-LEG_X + LEG_W / 2, COUNTER_Y, 0, PX)).toBe(false);
+    expect(inPlateBox(-LEG_X, COUNTER_Y, -LEG_W / 2, NZ)).toBe(false);
+    expect(inPlateBox(-LEG_X, COUNTER_Y + COUNTER_H, LEG_W / 2, PZ)).toBe(false);
+    expect(inPlateBox(-LEG_X, COUNTER_Y - COUNTER_H, LEG_W / 2, PZ)).toBe(false);
+    // the right leg's counterpart is never in it
+    expect(inPlateBox(LEG_X, COUNTER_Y, LEG_W / 2 + 0.05, PZ)).toBe(false);
+    // Every vertex of the plate and window (the merge's last 36 + 6) is in it; no leg, beam or tab
+    // vertex is — by the colour pass's test and by the shadow pass's.
+    const gate = createGate(createMats());
+    const solid = gate.root.getObjectByName('gate.solid') as THREE.Mesh;
+    const P = solid.geometry.attributes.position;
+    const N = solid.geometry.attributes.normal;
+    const PLATE_VERTS = 36 + 6;
+    let inside = 0;
+    for (let i = 0; i < P.count; i += 1) {
+      const isPlate = i >= P.count - PLATE_VERTS;
+      expect(inPlateBox(P.getX(i), P.getY(i), P.getZ(i), [N.getX(i), N.getY(i), N.getZ(i)]), `vertex ${i}`).toBe(isPlate);
+      expect(inPlateDepth(P.getX(i), P.getY(i), P.getZ(i)), `vertex ${i}`).toBe(isPlate);
+      if (isPlate) inside += 1;
+    }
+    expect(inside).toBe(PLATE_VERTS);
+    gate.dispose();
+  });
+
+  it('the dissolve is patched into the colour pass and the shadow pass', () => {
+    const frag = patchPlateDissolve(patchCounterDots(INKPAPER_FRAG)!);
+    expect(frag).not.toBeNull();
+    expect(frag!.split('kbInPlate(vObject, vNObject) && bayer4(gl_FragCoord.xy) > uPlateFade) discard;').length - 1).toBe(1);
+    expect(frag!.indexOf('uniform float uPlateFade;')).toBeLessThan(frag!.indexOf('void main() {'));
+    // Positive control: a fragment without InkPaper's object-space varying is refused.
+    expect(patchPlateDissolve('void main() { gl_FragColor = vec4(1.0); }')).toBeNull();
+    const depth = { vertexShader: THREE.ShaderLib.depth.vertexShader, fragmentShader: THREE.ShaderLib.depth.fragmentShader };
+    expect(patchPlateDepth(depth)).toBe(true);
+    expect(depth.vertexShader).toContain('vKbObject = transformed;');
+    expect(depth.fragmentShader).toContain('kbInPlate(vKbObject) && kbPlateBayer4(gl_FragCoord.xy) > uPlateFade) discard;');
+    expect(patchPlateDepth({ vertexShader: 'void main() {}', fragmentShader: 'void main() {}' })).toBe(false);
+    // and the solid gate draws its shadow with that material
+    const gate = createGate(createMats());
+    const solid = gate.root.getObjectByName('gate.solid') as THREE.Mesh;
+    expect(solid.customDepthMaterial).toBeInstanceOf(THREE.MeshDepthMaterial);
+    gate.dispose();
+  });
+
+  it('dissolves the WHOLE counter on one threshold; the window keeps its ink and every dot (never a blank box)', () => {
     const gate = createGate(createMats());
     gate.setSlot(INTRO_SHOT.slot);
-    let solid: THREE.Mesh | null = null;
-    gate.root.traverse((o) => { if (o.name === 'gate.solid') solid = o as THREE.Mesh; });
-    const geo = (solid as unknown as THREE.Mesh).geometry;
-    const C = geo.attributes.color as THREE.BufferAttribute;
+    gate.setRaise(1);
+    const solid = gate.root.getObjectByName('gate.solid') as THREE.Mesh;
+    const mat = solid.material as THREE.ShaderMaterial;
+    const lines = gate.root.getObjectByName('gate.outline.solid') as THREE.Mesh;
+    const lmat = lines.material as THREE.ShaderMaterial;
+    const C = solid.geometry.attributes.color as THREE.BufferAttribute;
     const n = C.count;
-    const windowHex = (): string => new THREE.Color(C.getX(n - 1), C.getY(n - 1), C.getZ(n - 1)).getHexString();
-    // the window is the merge's last part, printed in printInk
-    expect(windowHex()).toBe(new THREE.Color(PRINT_INK).getHexString());
-    // its neighbour, the plate, is the card paper the window turns to
-    const plateHex = new THREE.Color(C.getX(n - 7), C.getY(n - 7), C.getZ(n - 7)).getHexString();
-    expect(plateHex).not.toBe(windowHex());
-    arcs.length = 0;
-    gate.setCounterFade(0);
-    expect(arcs).toHaveLength(0);
-    expect(windowHex()).toBe(plateHex);
-    for (let i = n - 6; i < n; i += 1) expect(new THREE.Color(C.getX(i), C.getY(i), C.getZ(i)).getHexString()).toBe(plateHex);
-    expect(gate.counter().fade).toBe(0);
-    // cam's T 24.6 re-flip lands on a blank plaque: still nothing drawn
-    arcs.length = 0;
+    const hex = (i: number): string => new THREE.Color(C.getX(i), C.getY(i), C.getZ(i)).getHexString();
+    const ink = new THREE.Color(PRINT_INK).getHexString();
+    for (const k of [1, 0.5, 0.15, 0]) {
+      arcs.length = 0;
+      gate.setCounterFade(k);
+      // the plate, the shadow pass (same uniform object) and the plate's lines share one threshold
+      expect(mat.uniforms.uPlateFade.value).toBe(k);
+      expect(lmat.uniforms.uGroupFade.value).toBe(k);
+      // the window stays printInk and the digits are not redrawn fainter: no blank window at any k
+      for (let i = n - 6; i < n; i += 1) expect(hex(i)).toBe(ink);
+      expect(gate.counter().fade).toBe(k);
+      expect(gate.counter().drawn).toBe(k > 0);
+    }
+    // the dots are drawn at full strength whenever the canvas is drawn (fade has no say)
     gate.setCounter(0, 0.7);
-    gate.setCounter(0, 1);
-    expect(arcs).toHaveLength(0);
-    // Positive control: back at 1 every dot prints and the window is printInk again.
     arcs.length = 0;
-    gate.setCounterFade(1);
+    gate.setCounter(0, 1);
     expect(arcs).toHaveLength(dotsIn('901'));
-    expect(windowHex()).toBe(new THREE.Color(PRINT_INK).getHexString());
+    // the shared program is untouched: other props' lines keep group fade 1
+    expect(paperLineMaterial().uniforms.uGroupFade.value).toBe(1);
+    expect(lmat).not.toBe(paperLineMaterial());
+    expect(lmat.fragmentShader).toBe(paperLineMaterial().fragmentShader);
+    // still two draws standing (kitB4, ERRATA 04:37: gate ≤ 2)
+    expect(gate.state().draws).toBe(2);
+    // Positive control: back at 1 nothing is dropped.
+    gate.setCounterFade(1);
+    expect(mat.uniforms.uPlateFade.value).toBe(1);
+    gate.dispose();
+  });
+
+  it('the plate\'s 12 cut edges dissolve out; the leg score it covered dissolves in', () => {
+    const gate = createGate(createMats());
+    const lines = gate.root.getObjectByName('gate.outline.solid') as THREE.Mesh;
+    const G = lines.geometry.getAttribute(LINE_GROUP_ATTRIBUTE) as THREE.InstancedBufferAttribute;
+    const S = lines.geometry.getAttribute('instanceStart') as THREE.InterleavedBufferAttribute;
+    const E = lines.geometry.getAttribute('instanceEnd') as THREE.InterleavedBufferAttribute;
+    expect(G.count).toBe(S.count);
+    let out = 0;
+    let inn = 0;
+    for (let i = 0; i < G.count; i += 1) {
+      const g = G.getX(i);
+      const mid = [(S.getX(i) + E.getX(i)) / 2, (S.getY(i) + E.getY(i)) / 2, (S.getZ(i) + E.getZ(i)) / 2];
+      if (g === LINE_GROUP.out) {
+        out += 1;
+        // both ends on the plate's corners (a back edge's middle runs along the leg's face)
+        expect(inPlateDepth(S.getX(i), S.getY(i), S.getZ(i))).toBe(true);
+        expect(inPlateDepth(E.getX(i), E.getY(i), E.getZ(i))).toBe(true);
+      } else if (g === LINE_GROUP.in) {
+        inn += 1;
+        // on the left leg's front face, across the plate's height
+        expect(mid[0]).toBeCloseTo(-LEG_X, 6);
+        expect(mid[2]).toBeCloseTo(LEG_W / 2, 6);
+        expect(Math.abs(mid[1] - COUNTER_Y)).toBeLessThan(COUNTER_H / 2 + 0.4);
+      } else {
+        expect(g).toBe(LINE_GROUP.none);
+      }
+    }
+    expect(out).toBe(12);
+    // 1.4 m of plate + 2 × 0.12 m clearance at a 0.34 m period: at least 4 dashes come in
+    expect(inn).toBeGreaterThanOrEqual(4);
+    // the line shader carries the groups (vertex attribute, fragment discard)
+    const m = paperLineMaterial();
+    expect(m.vertexShader).toContain(`attribute float ${LINE_GROUP_ATTRIBUTE};`);
+    expect(m.fragmentShader).toContain('float kbKeep = vKbGroup < 1.5 ? uGroupFade : 1.0 - uGroupFade;');
     gate.dispose();
   });
 });
