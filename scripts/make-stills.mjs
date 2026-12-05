@@ -1,45 +1,79 @@
 #!/usr/bin/env node
 /**
- * scripts/make-stills.mjs — the 32 reduced-motion / low-end stills. Owner `mobile`.
- * DESIGN §9.2: `public/intro/stills/{K0..K7,M0..M7}-{d,m}.webp`.
+ * scripts/make-stills.mjs — the 32 reduced-motion / low-end stills. Owner `stills` (was `mobile`).
+ * DESIGN §9.2, ERRATA 2026-12-05 05:15: `public/intro/stills/{K0..K7,M0..M7}-{d,m}.webp`.
+ *
+ * ONE COMMAND (re-run at freeze, BUILD-PLAN §5 "Stills regeneration"):
+ *
+ *   PGLITE_DATA_DIR=$PWD/.pglite NEXT_PUBLIC_DEV_PAGES=1 ./node_modules/.bin/next dev -p 3329 &
+ *   SK=/path/to/shotkit/shot.mjs node scripts/make-stills.mjs --base http://localhost:3329
+ *
+ * It captures all 32, one browser at a time, checks each against the page's own probe, encodes
+ * WebP at q78 and exits 1 on any failure. ~15 s a still. Options:
+ *   --base URL        the running server (default http://localhost:$PORT or :3000)
+ *   --keys K3,M3      a subset (default all 16)     --density d,m   (default both)
+ *   --out DIR         default public/intro/stills   --tmp DIR       PNG scratch (default os tmp)
+ *   --quality 78      --max-kb 220                  --wait 6000     ms after load and after scroll
+ *   --at K2=20.5      override a key's payoff T for one run (exploration; never committed)
+ *   --sk PATH         shotkit's shot.mjs (or env SK)
  *
  *   d  desktop density, 1920 × 1080, q78 (≈ 160 kB)
  *   m  mobile density,  780 × 1688,  q78
- *   every file ≤ 220 kB, and the old proof still `P.webp` is deleted.
- *   `smartSubsample` keeps chroma at full resolution where it matters, so the 1-device-px
- *   violet hairlines and the paper speckle do not smear into the paper at 4:2:0. Quality
- *   stays q78 — that number is §9.2's.
+ *   every file ≤ 220 kB (a still over the cap at q78 gets its flat-area grain quieted, edges kept;
+ *   see THE SIZE CAP below); the old proof still `P.webp` is deleted. `smartSubsample` keeps chroma at
+ *   full resolution, so the 1-device-px violet hairlines and the paper speckle do not smear into
+ *   the paper at 4:2:0. Quality stays q78 — that number is §9.2's.
  *
- * HOW. Each still is a shotkit capture of `/dev/stage?world=road&still=<key>&chapter=<hold>&shot=1`
- * on a running dev server (`NEXT_PUBLIC_DEV_PAGES=1`), encoded to WebP with sharp. Run them
- * one at a time — this script never runs two browsers at once.
+ * WHAT IS CAPTURED: THE LIVE INTRO'S OWN CANVAS. Each still is a shotkit capture of
+ * `/?shot=1&tier=high[&mobile=1]` — the real intro, on its `?shot=1` pinned data — scrolled to
+ * the key's payoff and with every DOM element hidden (`visibility`), so the PNG is the one
+ * full-viewport stage canvas and nothing else: no PaperWindow, no cards, no HUD. That is the
+ * world StillsFallback stands in for, built exactly as the intro builds it (`stageBoot.ts`:
+ * `exampleStory()`, `exampleData(data)`, so the board says EXAMPLE · ENTRY MARK and the tape's
+ * time ticks print the example call's clock).
+ *   WHY NOT `/dev/stage` (DESIGN §9.2's URL). Two reasons, both measured 2026-12-05:
+ *   (1) The 32 files this replaces were Wave 1b block-outs because they were rendered on
+ *       2026-12-03 18:23 (c9c3063), when `_worlds/road.ts` still delegated to the STUB RoadWorld;
+ *       the real one landed at 31fe743 (12-04 02:10) and the script was never re-run.
+ *   (2) `/dev/stage` builds the world on `storyFrom(142.31, Date.UTC(2026, 11, 3))`, not the
+ *       intro's `exampleStory()` (the example's own clock, 2026-12-02 14:40 UTC). At K4 T 32.2 the
+ *       two frames differ in 401 px of 2 073 600, every one of them in the printed time ticks.
+ *   The live page has no such seam, and anything the intro later changes in how it boots the
+ *   world (data, story, dolly) is in the next run of this script for free.
  *
- * WHY `chapter=` AS WELL AS `still=`. On `/dev/stage`, `still=<key>` moves the page's OWN
- * `createCameraRig` and redraws once; the world renders through the WORLD's camera, and
- * the page's per-frame scroll handler sets it from `scrollY` on the very next frame. So
- * `still=` alone yields the V 0 frame for every key (measured: `still=M3`, `still=M7` and
- * `still=M3&T=25.5` give byte-identical PNGs; filed REQUESTS [to-core]). `chapter=<hold>`
- * scrolls to the key's hold chapter, where the camera sits exactly on the key for the whole
- * chapter (measured: the 3b start and the 3b midpoint give byte-identical PNGs), so the
- * world camera is AT the key. `still=` is kept so the URL is still the one BUILD-PLAN names.
+ * WHICH FRAME: EACH BEAT'S PAYOFF (ERRATA 2026-12-05 05:15; §9.2 "figures sit in each beat's end
+ * pose, baked into the stills"). Path time T advances THROUGH a hold — the camera sits on the
+ * key, the world keeps playing — and several holds open before their beat lands (K2's hold opens
+ * at T 17.7, the slam is at 18.9; K4's at 28.2, candle 31 snaps at 31.3). So each key names a T
+ * inside its hold chapter (PAYOFF below, with the reason), the same T for K and M: both ladders
+ * give every hold the same T window. The scroll px is V(T) × innerHeight, with V(T) from
+ * `src/stage/timeline/ladder.ts`'s own rows (read from the source, so a re-timed ladder moves the
+ * stills with it), and after each capture the page's `__rcpt.probe()` must report that chapter,
+ * that key and |T − target| ≤ 0.02 — so a drifted ladder fails loudly instead of shipping a
+ * wrong frame.
  *
- * WHICH ARTBOARD. The page picks its ladder from the viewport (`< 1240` px → mobile):
- *   K*-d  1920 × 1080 @1                        desktop ladder
- *   K*-m  1560 × 3376 @0.5 → 780 × 1688        desktop ladder (≥ 1240 wide), portrait
+ * WHICH ARTBOARD. The intro picks its ladder from the viewport (`< 1240` px → mobile) or `mobile=1`:
+ *   K*-d  1920 × 1080 @1                        desktop ladder         (SERVED: landscape)
+ *   K*-m  1560 × 3376 @0.5 → 780 × 1688        desktop ladder, portrait
  *   M*-d  1920 × 1080 @1, `mobile=1`           mobile ladder, landscape
- *   M*-m   390 ×  844 @2 → 780 × 1688, mobile  mobile ladder
+ *   M*-m   390 ×  844 @2 → 780 × 1688, mobile  mobile ladder          (SERVED: portrait)
  * StillsFallback SERVES two of the four sets, chosen by aspect on either artboard (ERRATA
- * 2026-12-03 19:02): K*-d in landscape (w > h), M*-m in portrait. K*-m and M*-d are still
- * made, because §9.2 and BUILD-PLAN count 32 files.
+ * 2026-12-03 19:02): K*-d in landscape (w > h), M*-m in portrait. K*-m and M*-d are still made,
+ * because §9.2 and BUILD-PLAN count 32 files.
  *
- * usage
- *   SK=/path/to/shot.mjs node scripts/make-stills.mjs [--base http://localhost:3000]
- *        [--keys K3,M3] [--density d,m] [--out public/intro/stills] [--tmp DIR]
- *        [--quality 78] [--max-kb 220] [--wait 3500] [--sk /path/to/shot.mjs]
- * Exits 1 if any still failed, came back blank twice, or is over the size cap.
+ * WHY `tier=high`. A still is a picture, not a frame budget: §9.3's tier table turns the shadow
+ * stipple and MSAA off and caps DPR at 1.5 on the mobile tier for speed, which a pre-rendered
+ * image does not need. Pinning the tier also makes the run independent of the capturing machine
+ * (a host reporting deviceMemory ≤ 4 would otherwise render the LOW tier: no springs, 1024 px
+ * shadows). The world, the camera and the ladder are the same at every tier.
+ *
+ * GUARDS. A capture is rejected and retried once (with twice the wait) if it is blank (every
+ * channel's σ < 4), if the stage canvas is not the one canvas on the page (the intro's frame gate
+ * can tear WebGL down for the stills path — never capture the stills themselves), or if the probe
+ * disagrees with the plan.
  */
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, rmSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -51,10 +85,25 @@ const opt = (name, dflt) => {
   const i = args.indexOf(`--${name}`);
   return i === -1 ? dflt : args[i + 1];
 };
+const optAll = (name) => args.flatMap((a, i) => (a === `--${name}` && args[i + 1] ? [args[i + 1]] : []));
 
 const ALL_KEYS = ['K0', 'K1', 'K2', 'K3', 'K4', 'K5', 'K6', 'K7', 'M0', 'M1', 'M2', 'M3', 'M4', 'M5', 'M6', 'M7'];
-/** The hold chapter of each key: the camera sits on the key for the whole chapter. */
-const HOLD = { 0: 'H', 1: '1b', 2: '2b', 3: '3b', 4: '4b', 5: '5b', 6: '6h', 7: '7b' };
+
+/**
+ * Each beat's payoff: its hold chapter and the path T inside it (DESIGN §3.2's world schedule,
+ * `timeline/chapters.ts`, `figure/moves.ts`, `kit/stamp.ts`). Shared by K and M.
+ */
+const PAYOFF = {
+  0: { hold: 'H', T: 0, why: 'the hero as the page opens: the hold has no event, print front held at 6 m' },
+  1: { hold: '1b', T: 12.05, why: 'the call written: all three pad lines done (write ends 12.03), pen still down, before the pen-rest lift at 12.1' },
+  2: { hold: '2b', T: 20.5, why: 'after the slam: ON RECORD at full (19.7), stamp lifted clear (20.4), before the imprint fade (20.7)' },
+  3: { hold: '3b', T: 26.6, why: 'LOCKED: digits locked (24.9), plumb hung (25.6), ENTRY printed (26.2), before the fold (27.0)' },
+  4: { hold: '4b', T: 32.2, why: 'target hit: candle 31 snapped the target (31.3-31.9), all 40 candles up (31.98), before the cut (32.4)' },
+  5: { hold: '5b', T: 36.2, why: 'copied: the tap done (35.96), the Auditor settled over the phone (36.2), before he looks up (36.3)' },
+  6: { hold: '6h', T: 43.3, why: 'the aerial: every road and outcome ink on; the hold has no event (T 44.9 differs in 5 px, the mug)' },
+  7: { hold: '7b', T: 46.3, why: 'the spike: every slip on the pin; the hold has no event (T 50.5 is byte-identical)' },
+};
+
 const DENSITY = {
   d: { w: 1920, h: 1080 },
   m: { w: 780, h: 1688 },
@@ -67,11 +116,24 @@ const outDir = path.resolve(ROOT, opt('out', 'public/intro/stills'));
 const tmpDir = path.resolve(opt('tmp', path.join(os.tmpdir(), 'rcpt-stills')));
 const quality = Number(opt('quality', 78));
 const maxKB = Number(opt('max-kb', 220));
-const wait = String(Number(opt('wait', 3500)));
+const wait = Number(opt('wait', 6000));
 const SK = opt('sk', process.env.SK);
+const atOverride = Object.fromEntries(optAll('at').map((s) => {
+  const [k, t] = s.split('=');
+  return [k, Number(t)];
+}));
 
+/** Hide every DOM node but the stage canvas; the dev overlay and the dev HUD go too. */
 const HIDE = "document.addEventListener('DOMContentLoaded',()=>{const s=document.createElement('style');"
-  + "s.textContent='[data-rcpt-hud],nextjs-portal{display:none!important}';document.head.appendChild(s)});";
+  + "s.textContent='body *{visibility:hidden!important}canvas[data-rcpt-stage]{visibility:visible!important}"
+  + "nextjs-portal,[data-rcpt-hud]{display:none!important}';document.head.appendChild(s)});";
+
+/** Read at capture time, right after the screenshot. */
+const PROBE = '(()=>{const p=window.__rcpt&&window.__rcpt.probe();const s=window.__rcpt&&window.__rcpt.stage;'
+  + 'return {V:p&&p.V,T:p&&p.T,chapter:p&&p.chapter,key:p&&p.key,calls:p&&p.info.calls,'
+  + "canvases:document.querySelectorAll('canvas').length,stage:document.querySelectorAll('canvas[data-rcpt-stage]').length,"
+  + "stills:document.querySelectorAll('[data-r-stills]').length,tier:s&&s.tier,dpr:s&&s.dpr,"
+  + 'w:innerWidth,h:innerHeight,scrollY}})()';
 
 function fail(msg) {
   console.error(`make-stills: ${msg}`);
@@ -80,18 +142,101 @@ function fail(msg) {
 
 for (const k of keys) if (!ALL_KEYS.includes(k)) fail(`unknown key '${k}'`);
 for (const d of densities) if (!(d in DENSITY)) fail(`unknown density '${d}' (d or m)`);
+for (const k of Object.keys(atOverride)) if (!ALL_KEYS.includes(k) || !Number.isFinite(atOverride[k])) fail(`bad --at '${k}'`);
 if (!SK || !existsSync(SK)) fail('set SK (or --sk) to shotkit\'s shot.mjs');
 
-/** URL + shotkit viewport args for one still. */
+/**
+ * The hold rows of `ladder.ts`'s DESKTOP and MOBILE tables, read from the source so this script
+ * cannot drift from the ladder. Each row: { id, v0, v1, t0, t1 }.
+ */
+function readLadder() {
+  const src = readFileSync(path.join(ROOT, 'src/stage/timeline/ladder.ts'), 'utf8');
+  const table = (name) => {
+    const m = src.match(new RegExp(`const ${name}: Row\\[\\] = \\[([\\s\\S]*?)\\n\\];`));
+    if (!m) fail(`ladder.ts: no ${name} table`);
+    const rows = {};
+    for (const r of m[1].matchAll(/id: '(\w+)',\s*v0: ([\d.]+),\s*v1: ([\d.]+),\s*t0: ([\d.]+),\s*t1: ([\d.]+)/g)) {
+      rows[r[1]] = { v0: Number(r[2]), v1: Number(r[3]), t0: Number(r[4]), t1: Number(r[5]) };
+    }
+    return rows;
+  };
+  return { desktop: table('DESKTOP'), mobile: table('MOBILE') };
+}
+const LADDER = readLadder();
+
+/** URL, viewport and scroll for one still. */
 function plan(key, density) {
   const mobileKey = key.startsWith('M');
-  const q = new URLSearchParams({ world: 'road', still: key, chapter: HOLD[key[1]], shot: '1' });
+  const pay = PAYOFF[key[1]];
+  const T = atOverride[key] ?? pay.T;
+  const row = LADDER[mobileKey ? 'mobile' : 'desktop'][pay.hold];
+  if (!row) fail(`ladder.ts has no '${pay.hold}' row`);
+  if (!(T >= row.t0 && T <= row.t1)) fail(`${key}: T ${T} is outside ${pay.hold} (T ${row.t0}–${row.t1})`);
+  const V = row.v0 + ((T - row.t0) / (row.t1 - row.t0)) * (row.v1 - row.v0);
+  const q = new URLSearchParams({ shot: '1', tier: 'high' });
   if (mobileKey) q.set('mobile', '1');
   let vp;
-  if (density === 'd') vp = ['--w', '1920', '--h', '1080', '--dpr', '1'];
-  else if (mobileKey) vp = ['--w', '390', '--h', '844', '--dpr', '2', '--mobile'];
-  else vp = ['--w', '1560', '--h', '3376', '--dpr', '0.5'];
-  return { url: `${base}/dev/stage?${q}`, vp };
+  let cssH;
+  if (density === 'd') { vp = ['--w', '1920', '--h', '1080', '--dpr', '1']; cssH = 1080; }
+  else if (mobileKey) { vp = ['--w', '390', '--h', '844', '--dpr', '2', '--mobile']; cssH = 844; }
+  else { vp = ['--w', '1560', '--h', '3376', '--dpr', '0.5']; cssH = 3376; }
+  return { url: `${base}/?${q}`, vp, px: Math.round(V * cssH), V, T, hold: pay.hold };
+}
+
+/**
+ * THE SIZE CAP, MET AT q78. The world's paper and ground carry a per-device-px grain (σ_Y 3–8,
+ * DESIGN §1.7), and WebP spends most of its bits on it: at q78 the aerial and the spike came out
+ * at 344 and 370 kB. Quality stays §9.2's 78, so a still over the cap is re-encoded from a copy
+ * whose grain is QUIETED in flat areas only — each pixel within ±EDGE of its σ 1.5 local mean
+ * takes a σ `s` Gaussian of itself; every pixel past that (ink lines, type, silhouettes, die-cut
+ * edges) and its 8 neighbours keep their captured value exactly. The smallest `s` in QUIET that
+ * fits is used and reported; a still under the cap is never touched.
+ */
+const QUIET = [0.6, 0.7, 0.8, 1.0];
+const EDGE = 28;
+async function quietGrain(file, s) {
+  const read = (img) => img.removeAlpha().raw().toBuffer({ resolveWithObject: true });
+  const [a, soft, mean] = await Promise.all([read(sharp(file)), read(sharp(file).blur(s)), read(sharp(file).blur(1.5))]);
+  const { width: w, height: h } = a.info;
+  const edge = new Uint8Array(w * h);
+  for (let p = 0, i = 0; p < w * h; p += 1, i += 3) {
+    const d = Math.max(
+      Math.abs(a.data[i] - mean.data[i]), Math.abs(a.data[i + 1] - mean.data[i + 1]), Math.abs(a.data[i + 2] - mean.data[i + 2]));
+    if (d > EDGE) edge[p] = 1;
+  }
+  const out = Buffer.from(soft.data);
+  for (let y = 0; y < h; y += 1) {
+    for (let x = 0; x < w; x += 1) {
+      let keep = 0;
+      for (let dy = -1; dy <= 1 && !keep; dy += 1) {
+        for (let dx = -1; dx <= 1 && !keep; dx += 1) {
+          const yy = y + dy;
+          const xx = x + dx;
+          if (yy >= 0 && yy < h && xx >= 0 && xx < w && edge[yy * w + xx]) keep = 1;
+        }
+      }
+      if (keep) {
+        const i = (y * w + x) * 3;
+        out[i] = a.data[i]; out[i + 1] = a.data[i + 1]; out[i + 2] = a.data[i + 2];
+      }
+    }
+  }
+  return sharp(out, { raw: { width: w, height: h, channels: 3 } });
+}
+
+/** Encode at q78; over the cap, re-encode with the least grain quieting that fits. */
+async function encode(file, target, webp) {
+  const fit = (img) => img.resize(target.w, target.h, { fit: 'cover' })
+    .webp({ quality, effort: 6, smartSubsample: true }).toBuffer();
+  let buf = await fit(sharp(file));
+  let quiet = null;
+  for (const s of QUIET) {
+    if (buf.length / 1024 <= maxKB) break;
+    buf = await fit(await quietGrain(file, s));
+    quiet = s;
+  }
+  await sharp(buf).toFile(webp);
+  return quiet;
 }
 
 /** A frame with no structure: every channel's standard deviation under 4 (of 255). */
@@ -100,12 +245,30 @@ async function isBlank(file) {
   return st.channels.slice(0, 3).every((c) => c.stdev < 4);
 }
 
-function capture(url, vp, png) {
-  const r = spawnSync(process.execPath, [SK, url, png, ...vp, '--wait', wait, '--inject', HIDE], {
-    encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
-  return { ok: r.status === 0 && existsSync(png), log: `${r.stdout ?? ''}${r.stderr ?? ''}`.trim() };
+function capture(p, png, ms) {
+  // shotkit writes `<stem>-<px>.png` for a scroll position.
+  const stem = png.slice(0, -'.png'.length);
+  const written = `${stem}-${p.px}.png`;
+  rmSync(written, { force: true });
+  const r = spawnSync(process.execPath, [SK, p.url, png, ...p.vp, '--wait', String(ms), '--scroll', String(p.px),
+    '--inject', HIDE, '--eval-each', PROBE], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+  const log = `${r.stdout ?? ''}${r.stderr ?? ''}`.trim();
+  const line = log.split('\n').find((l) => l.startsWith(`eval[${p.px}]:`));
+  let probe = null;
+  try { probe = line ? JSON.parse(line.slice(line.indexOf(':') + 1)) : null; } catch { probe = null; }
+  return { ok: r.status === 0 && existsSync(written), file: written, probe, log };
+}
+
+/** Why a capture does not match its plan, or null. */
+function mismatch(key, p, probe) {
+  if (!probe) return 'no probe';
+  if (probe.stage !== 1 || probe.canvases !== 1) return `canvases ${probe.canvases}, stage ${probe.stage}`;
+  if (probe.stills) return 'the page took the stills path';
+  if (probe.chapter !== p.hold) return `chapter ${probe.chapter}, want ${p.hold}`;
+  if (probe.key !== key) return `key ${probe.key}, want ${key}`;
+  if (!(Math.abs(probe.T - p.T) <= 0.02)) return `T ${probe.T}, want ${p.T}`;
+  if (probe.tier !== 'high') return `tier ${probe.tier}`;
+  return null;
 }
 
 mkdirSync(outDir, { recursive: true });
@@ -115,37 +278,40 @@ const rows = [];
 let bad = 0;
 for (const key of keys) {
   for (const density of densities) {
-    const { url, vp } = plan(key, density);
+    const p = plan(key, density);
     const png = path.join(tmpDir, `${key}-${density}.png`);
     const webp = path.join(outDir, `${key}-${density}.webp`);
     const target = DENSITY[density];
     let note = '';
-    let shot = capture(url, vp, png);
-    if (shot.ok && await isBlank(png)) {
-      note = 'blank once, retried';
-      shot = capture(url, vp, png);
+    let shot = null;
+    let why = null;
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      shot = capture(p, png, attempt ? wait * 2 : wait);
+      why = !shot.ok ? `shotkit: ${shot.log.split('\n').slice(-2).join(' | ')}`
+        : (await isBlank(shot.file)) ? 'blank'
+          : mismatch(key, p, shot.probe);
+      if (!why) break;
+      note = `retried (${why})`;
     }
-    if (!shot.ok) {
+    if (why) {
       bad += 1;
-      rows.push({ file: path.basename(webp), status: 'FAIL', note: shot.log.split('\n').slice(-3).join(' | ') });
+      rows.push({ file: path.basename(webp), status: 'FAIL', T: p.T, note: why });
       continue;
     }
-    if (await isBlank(png)) {
-      bad += 1;
-      rows.push({ file: path.basename(webp), status: 'BLANK', note: 'blank twice' });
-      continue;
-    }
-    const meta = await sharp(png).metadata();
-    let img = sharp(png);
+    const meta = await sharp(shot.file).metadata();
     if (meta.width !== target.w || meta.height !== target.h) {
-      img = img.resize(target.w, target.h, { fit: 'cover' });
       note = `${note ? `${note}; ` : ''}resized ${meta.width}×${meta.height}`;
     }
-    await img.webp({ quality, effort: 6, smartSubsample: true }).toFile(webp);
+    const quiet = await encode(shot.file, target, webp);
+    if (quiet !== null) note = `${note ? `${note}; ` : ''}grain quieted σ ${quiet}`;
     const kb = statSync(webp).size / 1024;
     const over = kb > maxKB;
     if (over) bad += 1;
-    rows.push({ file: path.basename(webp), status: over ? 'OVER' : 'ok', size: `${target.w}×${target.h}`, kB: kb.toFixed(1), note });
+    rows.push({
+      file: path.basename(webp), status: over ? 'OVER' : 'ok', size: `${target.w}×${target.h}`, kB: kb.toFixed(1),
+      chapter: shot.probe.chapter, T: Number(shot.probe.T.toFixed(3)), V: Number(shot.probe.V.toFixed(4)),
+      calls: shot.probe.calls, dpr: shot.probe.dpr, note,
+    });
   }
 }
 
@@ -159,5 +325,5 @@ for (const f of existsSync(outDir) ? readdirSync(outDir) : []) {
 
 console.table(rows);
 const count = readdirSync(outDir).filter((f) => f.endsWith('.webp')).length;
-console.log(`make-stills: ${count} .webp in ${path.relative(ROOT, outDir)}; ${bad} problem(s)`);
+console.log(`make-stills: ${count} .webp in ${path.relative(ROOT, outDir) || outDir}; ${bad} problem(s)`);
 process.exit(bad ? 1 : 0);
