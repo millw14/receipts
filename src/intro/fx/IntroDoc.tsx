@@ -186,7 +186,7 @@ function StillCard({ side, eyebrow, title, titleId, body, lines, cta, example }:
         <ul className="r-rd-lines" data-example={example ? '' : undefined}>
           {lines.map((l) => (
             <li key={l.label} className="r-rd-row">
-              <span>{l.label}</span><span className="r-rd-lead" aria-hidden="true" /><span>{l.value}</span>
+              <span>{l.label}</span><span className="r-rd-lead" aria-hidden="true" /><StillValue v={l.value} />
             </li>
           ))}
         </ul>
@@ -199,6 +199,22 @@ function StillCard({ side, eyebrow, title, titleId, body, lines, cta, example }:
 }
 
 /** A Doto line's closing period as the §7.13 `.r-dp` square: Doto's own '.' is a plus-shaped dot cluster. */
+/**
+ * A row's value as the motion card prints it. The slot's groups are split by U+2009 THIN SPACE,
+ * as DotoNum prints a grouped number below 32 px on the scrubbed cards, the bands and the HUD
+ * (ERRATA 2026-12-03 19:11), so the reduced stills read '312 447 901' like every other surface
+ * (introO r6; they read '312,447,901'). A screen reader still gets the comma form, as DotoNum's.
+ */
+export function StillValue({ v }: { v: string }) {
+  if (!/\d,\d{3}/.test(v)) return <span>{v}</span>;
+  return (
+    <span>
+      <span aria-hidden="true">{v.replace(/(\d),(?=\d{3}(?!\d))/g, '$1\u2009')}</span>
+      <span className="r-sr">{v}</span>
+    </span>
+  );
+}
+
 function Stop({ s }: { s: string }) {
   return s.endsWith('.') ? <>{s.slice(0, -1)}<span className="r-dp" aria-hidden="true" /></> : <>{s}</>;
 }

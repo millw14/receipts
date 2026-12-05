@@ -57,23 +57,38 @@
 }
 
 /*
- * The flow's text under the nav card. The plies scroll in the document, so their text blocks
- * are cut by a scroll-driven clip: the view timeline's start edge is inset to the gutter line,
- * and over `exit-crossing` the clip's top inset grows by exactly the distance the block has
- * risen past that line (the range starts 40 px early with a −40 px inset, so the cut is exact
- * for glyphs that overhang a block's top by up to 40 px). The sheets' paper still slides under
- * the card; only the ink is cut. A browser without view timelines keeps the uncut text.
+ * The flow's text under the nav card: it FADES over the 40 px under the gutter line (ERRATA
+ * 2026-12-04 22:20 allows the 40 px fade; the hard cut at +4 px left half-glyphs that read as a
+ * mask, introO polish). The plies scroll in the document, so the fade rides a view timeline whose
+ * start edge is inset to the gutter line. Two mask layers, positioned in the block's own box:
+ *   1. the fade, 40 px tall, transparent at its top: its top edge IS the gutter line;
+ *   2. solid ink-through, from the fade's foot down (200 % of the block, so its overflow below
+ *      is kept).
+ * Nothing above layer 1 is painted (mask-clip: no-clip keeps the sides and the foot, which
+ * repeat-x and layer 2 cover). The range starts 80 px early with the fade at −80…−40 px, so a
+ * glyph that overhangs a block's top by up to 40 px is whole at rest; from there the fade's top
+ * tracks the gutter line exactly: −80 px → the block's bottom (100 %), over the block's height
+ * + 80 px of scroll. The timeline reads layout, not transforms; nothing translates the flow while
+ * a block is near the line (the plies feed in below 45 %, the hand-off keeps the flow seated).
+ * A browser without view timelines or no-clip masks keeps the uncut text.
  */
-@supports (animation-timeline: view()) {
+@supports (animation-timeline: view()) and (mask-clip: no-clip) {
   .r-gcut {
+    mask-image: linear-gradient(to bottom, transparent, #000), linear-gradient(#000, #000);
+    mask-size: 100% 40px, 100% 200%;
+    mask-repeat: repeat-x;
+    mask-origin: border-box;
+    mask-clip: no-clip;
     animation: r-gcut linear both;
     animation-timeline: view(block var(--r-gutter-y) 0px);
-    animation-range: exit-crossing -40px exit-crossing 100%;
+    animation-range: exit-crossing -80px exit-crossing 100%;
   }
 }
+/* Layer 1's top (its size is 40 px, so a % position is (height − 40 px) × p): −80 px → 100 %.
+   Layer 2's top (its size is 200 %, so a % position is −height × p): −40 px → 100 % + 40 px. */
 @keyframes r-gcut {
-  from { clip-path: inset(-40px -100vw -100vh -100vw); }
-  to { clip-path: inset(100% -100vw -100vh -100vw); }
+  from { mask-position: 0 -80px, 0 -40px; }
+  to { mask-position: 0 calc(100% + 40px), 0 calc(-100% + 40px); }
 }
 
 /* ========================================================================== *
@@ -911,6 +926,16 @@ button.r-link[aria-expanded="true"] .r-navcard-chev { transform: rotate(180deg);
   /* Top: the nav card's gutter line (--r-gutter-y), so the print riding the paper up as the hole
      opens slides under the card instead of printing in the paper around it. */
   clip-path: inset(var(--r-gutter-y) 0 calc(100% - var(--r-win-t)) 0);
+  /* …and it fades into that line rather than being sliced at it (introO r6; ERRATA 22:20 allows
+     the 40 px fade). The fade's depth grows from 0 over the first 40 px of scroll (--r-hf): the
+     hero at rest is untouched — its title sits 14 px under the line on a 390 phone — and the
+     print riding up dissolves into the card's edge. Without scroll timelines it keeps the cut. */
+  mask-image: linear-gradient(to bottom, transparent var(--r-gutter-y), #000 calc(var(--r-gutter-y) + var(--r-hf)));
+}
+@property --r-hf { syntax: '<length>'; inherits: false; initial-value: 0px; }
+@keyframes r-hero-fade { from { --r-hf: 0px; } to { --r-hf: 40px; } }
+@supports (animation-timeline: scroll()) {
+  .r-hero { animation: r-hero-fade linear both; animation-timeline: scroll(root block); animation-range: 0px 40px; }
 }
 .r-hero-ride,
 .r-hero-over-ride {

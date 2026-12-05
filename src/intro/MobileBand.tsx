@@ -67,6 +67,7 @@ import { COMPOSER_TIMING, composerSchedule } from './ComposerCard';
 import { AERIAL, B5, BEATS, COMPOSER, TICKET, firstSentence } from './copy';
 import { getDirector } from './director';
 import { chapterIndex } from './Marginalia';
+import { BAND_FREEZE_FROM } from './bandSchedule';
 import { ExampleTag } from './ExampleTag';
 import { useReducedMotion } from './gate';
 
@@ -442,9 +443,11 @@ function useBandToggle(
     if (!el) return undefined;
     const chapters = new Set(key.split(','));
     const frozenAt = freezeFrom ? chapterIndex(freezeFrom) : Infinity;
+    const snapAt = chapterIndex(BAND_FREEZE_FROM);
     let isOpen = false;
     let pend: boolean | null = null;
     let frozen = false;
+    let snapped = false;
     const open = () => {
       isOpen = true;
       el.removeAttribute('inert');
@@ -469,6 +472,10 @@ function useBandToggle(
       // frame already carries the final print down.
       const fz = chapterIndex(s.chapter) >= frozenAt;
       if (fz !== frozen) { frozen = fz; el.toggleAttribute('data-frozen', fz); }
+      // From 7b on nothing in a band moves (BAND_FREEZE_FROM): a band closing there (a jump from
+      // 5b, a flick past 7c) or still feeding down when the reader arrives is shut on this frame.
+      const late = chapterIndex(s.chapter) >= snapAt;
+      if (late !== snapped) { snapped = late; el.toggleAttribute('data-snap', late); }
       if (resultAt !== undefined) {
         const pd = s.V < resultAt;
         if (pd !== pend) {
@@ -943,6 +950,12 @@ const BAND_CSS = `
     transform ${YIELD_S}s ${FEED_OUT} 0s,
     visibility 0s linear ${YIELD_S}s;
 }
+/* From 7b on (BAND_FREEZE_FROM) a closed band is shut on the frame, its ink with it: nothing in a
+   band slides or un-burns over the manifesto (art pass 2026-12-04 22:20). */
+.mb[data-snap][data-open="0"],
+.mb[data-snap][data-open="0"] *,
+.mb[data-snap][data-open="0"] *::before,
+.mb[data-snap][data-open="0"] *::after { transition: none !important; animation: none !important; }
 /* fitBands(): the sheet's natural height, read with the shared min-height AND the 40 % guard
    released (under the guard a band that overflows measures exactly the cap) */
 .mb[data-measure] { max-height: none !important; }

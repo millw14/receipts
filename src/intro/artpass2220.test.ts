@@ -13,9 +13,8 @@ import { CUT_OPEN_P, createLadder, vOfT } from '@/stage/timeline/ladder';
 import { EXAMPLE_SOURCE, LIVE_SOURCE } from '@/stage/kit/example';
 import {
   AERIAL_WINDOW, B1_WINDOW, B2_WINDOW, B3_WINDOW, B4_RESULT_DESKTOP, B4_RESULT_MOBILE_V, B4_WINDOW, B5_WINDOW,
-  BAND_SWITCH_P, bandWindow, spikeBandOpen, spikeBandYield,
+  BAND_FREEZE_FROM, BAND_SWITCH_P, SPIKE_YIELD_P, bandWindow, spikeBandOpen, spikeBandYield,
 } from './bandSchedule';
-import { MANIFESTO_SCREEN_P } from './ManifestoTape';
 import { EXAMPLE_MARK, exampleValues, lineValue } from './fx/introCopy';
 import { SPIKE_BEATS, SPIKE_IN } from './SpikeCard';
 import { HANDOFF_LABEL_CLEAR_S, HANDOFF_STAMP_S, HANDOFF_T } from './Handoff';
@@ -77,14 +76,25 @@ describe('mobile bands never run ahead of the picture (art pass 22:20)', () => {
     expect(aerial[0][1]).toBeCloseTo(at60('7c'), 2);
     expect(spike[0][0]).toBeCloseTo(aerial[0][1], 3);
   });
-  it('yields the spike band to the manifesto inside 7b and never brings it back (it froze at 7b)', () => {
+  it('closes the spike band inside 7c: no band is open, or moves, once 7b starts (introO r6)', () => {
     const spike = openSpans(['7c', '7b'], spikeBandOpen);
     expect(spike).toHaveLength(1);
+    const c7 = chapter(MOBILE, '7c');
     const c = chapter(MOBILE, '7b');
-    expect(spike[0][1]).toBeCloseTo(c.v0 + MANIFESTO_SCREEN_P[0] * (c.v1 - c.v0), 2);
-    for (const p of [0.2, 0.5, 0.77, 0.8, 0.97, 1]) expect(spikeBandOpen('7b', p)).toBe(false);
-    expect(spikeBandYield('7b')).toBe(true);
-    expect(spikeBandYield('7c')).toBe(false);
+    expect(spike[0][1]).toBeCloseTo(c7.v0 + SPIKE_YIELD_P * (c7.v1 - c7.v0), 2);
+    expect(spike[0][1]).toBeLessThan(c.v0);
+    // the 0.4 s yield fits in what is left of 7c at the sweep rate the checker used (0.01 V / ~87 ms)
+    expect(read('intro', 'MobileBand.tsx')).toContain('export const MOBILE_BAND_YIELD_S = 0.4;');
+    expect((1 - SPIKE_YIELD_P) * (c7.v1 - c7.v0)).toBeGreaterThan((0.4 / 0.087) * 0.01);
+    for (const p of [0, 0.05, 0.1, 0.2, 0.5, 0.77, 0.8, 0.97, 1]) expect(spikeBandOpen('7b', p)).toBe(false);
+    expect(spikeBandYield('7c')).toBe(true);
+    expect(spikeBandYield('7b')).toBe(false);
+    expect(BAND_FREEZE_FROM).toBe('7b');
+  });
+  it('snaps a band shut when it closes at or past 7b (a jump from 5b leaves nothing under the manifesto)', () => {
+    const band = read('intro', 'MobileBand.tsx');
+    expect(band).toContain('const late = chapterIndex(s.chapter) >= snapAt;');
+    expect(band).toContain('.mb[data-snap][data-open="0"]');
   });
   it('reads the window rule the same way for any pair', () => {
     const w = bandWindow('2a', '3a');
@@ -179,10 +189,11 @@ describe('the hand-off (art pass 22:20)', () => {
     expect(src).toContain("from.querySelectorAll<HTMLElement>('.btn-label')");
     expect(src).toContain('duration: HANDOFF_STAMP_S, ease: easeOf(\'slam\') }, T.close);');
   });
-  it('drops the flow with the window and never reverts a ply under its stub', () => {
+  it('keeps the flow seated (no drop uncovering the stale window) and never reverts a ply under its stub', () => {
     const src = read('intro', 'Handoff.tsx');
-    expect(src).toContain("document.querySelector<HTMLElement>('[data-r-flow]')");
-    expect(src).toMatch(/clipPath: `inset\(\$\{Math\.max\(0, -flowTop\)\.toFixed\(1\)\}px 0px 0px 0px\)`/);
+    // introO polish: the drop uncovered the last WebGL frame for 100–200 ms (checker, r6).
+    expect(src).not.toMatch(/dropFlow/);
+    expect(src).not.toMatch(/tl\.to\([^)]*flow/);
     expect(read('intro', 'IntroExperience.tsx')).toContain('for (const t of ScrollTrigger.getAll()) t.kill(false);');
   });
 });
@@ -196,7 +207,10 @@ describe('the nav gutter never carries text (art pass 22:20)', () => {
   it('cuts the fixed card layers at it, and the scrolling flow as it crosses it', () => {
     const css = read('intro', 'intro.css');
     expect(css).toContain('animation-timeline: view(block var(--r-gutter-y) 0px);');
-    expect(css).toMatch(/@keyframes r-gcut \{\s*from \{ clip-path: inset\(-40px/);
+    // introO r6: a 40 px fade (the ruling's second option), its top edge on the gutter line
+    expect(css).toContain('mask-size: 100% 40px, 100% 200%;');
+    expect(css).toContain('animation-range: exit-crossing -80px exit-crossing 100%;');
+    expect(css).toMatch(/@keyframes r-gcut \{\s*from \{ mask-position: 0 -80px, 0 -40px; \}\s*to \{ mask-position: 0 calc\(100% \+ 40px\), 0 calc\(-100% \+ 40px\); \}/);
     expect(read('intro', 'IntroExperience.tsx')).toContain('.r-intro :is(.r-bc, .r-spike, .r-mf, .r-hero-over, .r-rd-layer) { clip-path: inset(var(--r-gutter-y) 0 0 0); }');
     expect(read('intro', 'Plies.tsx')).toContain('r-ply-col r-gcut');
     expect(read('intro', 'IntroFooter.tsx')).toContain('r-foot-col r-gcut');
@@ -208,5 +222,31 @@ describe('ERRATA 01:10 — the focus pill clears an open band during the dive', 
     const ix = read('intro', 'IntroExperience.tsx');
     expect(ix).toContain("html.style.setProperty('--r-band-b', `${b}px`)");
     expect(read('intro', 'MobileBand.tsx')).toContain('export function readOpenBandHeight(): number');
+  });
+});
+
+describe('introO r6 polish (checker round 1)', () => {
+  it('types the hand-off slit only where the slot line is on screen (not over the plies or the footer)', () => {
+    const src = read('intro', 'Handoff.tsx');
+    expect(src).toContain('shown = !flow || flow.getBoundingClientRect().top > y;');
+    expect(src).toContain('onUpdate: () => { if (shown) slit.textContent = text.slice(0, Math.round(o.n)); },');
+  });
+  it('fades the hero print into the gutter line by how far it has scrolled, so the hero at rest is untouched', () => {
+    const css = read('intro', 'intro.css');
+    expect(css).toContain('mask-image: linear-gradient(to bottom, transparent var(--r-gutter-y), #000 calc(var(--r-gutter-y) + var(--r-hf)));');
+    expect(css).toContain("@property --r-hf { syntax: '<length>'; inherits: false; initial-value: 0px; }");
+    expect(css).toMatch(/\.r-hero \{ animation: r-hero-fade linear both; animation-timeline: scroll\(root block\); animation-range: 0px 40px; \}/);
+  });
+  it('closes the footer column up on short phones so its title rests under the gutter fade', () => {
+    const f = read('intro', 'IntroFooter.tsx');
+    expect(f).toContain('@media (max-width: 1239.98px) and (max-height: 760px) {');
+  });
+  it('prints the slot on the reduced stills with the motion cards\' thin-space groups, the comma for a reader', () => {
+    const doc = read('intro', 'fx', 'IntroDoc.tsx');
+    expect(doc).toContain("v.replace(/(\\d),(?=\\d{3}(?!\\d))/g, '$1\\u2009')");
+    expect(doc).toContain('<span className="r-sr">{v}</span>');
+    const thin = '312,447,901'.replace(/(\d),(?=\d{3}(?!\d))/g, '$1 ');
+    expect(thin).toBe('312 447 901');
+    expect('———,———,———'.replace(/(\d),(?=\d{3}(?!\d))/g, '$1 ')).toBe('———,———,———');
   });
 });

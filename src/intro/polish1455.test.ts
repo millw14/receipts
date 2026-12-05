@@ -24,8 +24,8 @@ describe('7b — the spike band never covers the manifesto', () => {
     expect(MOBILE_BAND_YIELD_S).toBeLessThanOrEqual(0.4);
     expect(band).toContain('if (want) open(); else close(inside && !!yields.current?.(s.chapter, s.p));');
     // ERRATA 2026-12-04 22:20 (the band freezes once 7b starts): the band yields to the manifesto
-    // inside 7b and does not come back to re-type, so every close inside 7b is a yield
-    expect(read('intro', 'bandSchedule.ts')).toContain("export const spikeBandYield = (ch: ChapterId): boolean => ch === '7b';");
+    // inside 7c, before 7b starts, and does not come back to re-type (introO r6)
+    expect(read('intro', 'bandSchedule.ts')).toContain("export const spikeBandYield = (ch: ChapterId): boolean => ch === '7c';");
     expect(exp).toContain('yieldAt={spikeBandYield}');
     expect(band).toMatch(/\.mb\[data-motion="full"\]\[data-open="0"\]\[data-yield="1"\] \{\s*transition:\s*transform \$\{YIELD_S\}s \$\{FEED_OUT\} 0s,/);
   });

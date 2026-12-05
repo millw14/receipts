@@ -10,7 +10,6 @@
 import type { ChapterId } from '@/stage/types';
 import { CANDLE_31_T, SNAP_DUR } from '@/stage/timeline/chapters';
 import { createLadder, vOfT } from '@/stage/timeline/ladder';
-import { MANIFESTO_SCREEN_P } from './ManifestoTape';
 
 /**
  * Art pass 2026-12-04 22:20: "each band switches at ≥ 60 % of its approach chapter", so a band's
@@ -24,17 +23,29 @@ export const bandWindow = (approach: ChapterId | null, next: ChapterId | null) =
   ch === approach ? p >= BAND_SWITCH_P : ch === next ? p < BAND_SWITCH_P : true;
 
 /**
- * The spike's band: up from 7c p 0.6 (its approach, the rule above) and yielding the hole to the
- * manifesto (§4.12) as the tape starts to print (7b p ≈ 0.10). On a 360 × 640 phone the tape's 21
- * rows at the receipt role's 12 px floor need 480 px under the HUD tape: the band and the tape
- * cannot share the height, so the band gives way. It does not come back after the tape drops: from
- * 7b on its print is frozen (art pass 22:20, "the mobile band freezes once 7b starts" — it used to
- * return and type its proof lines again), and the plies follow the manifesto.
+ * From this chapter on no band moves or reprints (art pass 2026-12-04 22:20, "the mobile band
+ * freezes once 7b starts"; introO checker: no band text change or slide after 7b's start V). A band
+ * that is still open, or still feeding down, when the reader reaches it (a keyboard jump from 5b,
+ * a fast flick past 7c) is snapped shut on that frame instead of leaving over the manifesto.
  */
+export const BAND_FREEZE_FROM: ChapterId = '7b';
+
+/**
+ * The spike's band: up from 7c p 0.6 (its approach, the rule above) and down again before 7b
+ * starts, so it never moves inside 7b. It gives the hole to the manifesto (§4.12): on a 360 × 640
+ * phone the tape's 21 rows at the receipt role's 12 px floor need 480 px under the HUD tape, so
+ * the band and the tape cannot share the height. Its yield (0.4 s, MOBILE_BAND_YIELD_S) starts at
+ * SPIKE_YIELD_P of 7c, which leaves the 0.4 s about 0.06 V of 7c's 0.40 at a steady scroll; a
+ * faster reader meets the snap at 7b's start (BAND_FREEZE_FROM). It does not come back after the
+ * tape drops (it used to return and type its proof lines again); the plies follow the manifesto.
+ * Its time on screen is short (7c p 0.60–0.85, ≈ 0.10 V): a frozen return after the manifesto
+ * needs an ERRATA ruling (REQUESTS, introO r6).
+ */
+export const SPIKE_YIELD_P = 0.85;
 export const spikeBandOpen = (ch: ChapterId, p: number): boolean =>
-  ch === '7c' ? p >= BAND_SWITCH_P : ch === '7b' && p < MANIFESTO_SCREEN_P[0];
-/** Its close inside 7b is a yield: the paper feeds straight down, its print unchanged. */
-export const spikeBandYield = (ch: ChapterId): boolean => ch === '7b';
+  ch === '7c' && p >= BAND_SWITCH_P && p < SPIKE_YIELD_P;
+/** Its close inside 7c is a yield: the paper feeds straight down, its print unchanged. */
+export const spikeBandYield = (ch: ChapterId): boolean => ch === '7c';
 
 /* Each band's window (the beats' approach → hold → the next approach's switch). B5 closes as the
    crane starts (chapter 6 carries no band, ERRATA 19:45); the aerial's band opens on 6h. */

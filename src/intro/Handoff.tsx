@@ -10,8 +10,9 @@
  *         paper (the beat cards with the composer, scorer and ticket they carry, the proof card,
  *         the manifesto) is swallowed with it: `html[data-r-ho]` clips them to the window's
  *         top and bottom edges, so they go into the slot instead of floating over shut paper;
- *         the flow below (the three plies with their stub tabs, the footer) drops away with it
- *         on the same toss, so no ply's tab stands over the shut window (ERRATA 22:20)
+ *         the flow below (the three plies with their stub tabs, the footer) stays seated, each
+ *         tab with its section, until the sheet covers them (ERRATA 22:20; the teardown keeps
+ *         the plies' scrubbed state, see IntroExperience `teardownForHandoff`)
  *   0.45  `PRINTING YOUR TAPE…` types into the slit, 0.02 s a glyph, in ink under the slot line
  *   0.57  the window is shut: nothing of the 3D is visible, so the WebGL stage, Lenis and every
  *         ScrollTrigger are torn down here (the teardown accept runs 50 ms after the push and
@@ -223,30 +224,32 @@ export function Handoff({ from, engine, reduced, readV, onTeardown }: HandoffPro
       html.setAttribute(HANDOFF_ATTR, '1');
       engine.tweenTo('slot', { dur: 0.45, ease: 'toss' });
     }, undefined, T.close);
-    // The flow (the plies with their stub tabs, the footer) drops away on the same toss, by
-    // exactly the part of it that is on screen, so it is gone as the window shuts and no stub is
-    // left standing over the shut paper once the triggers are torn down (ERRATA 22:20). What was
-    // above the viewport at the press is cut off first, so the drop never pulls it into view.
-    const flow = document.querySelector<HTMLElement>('[data-r-flow]');
-    const flowTop = flow ? flow.getBoundingClientRect().top : Number.POSITIVE_INFINITY;
-    const dropFlow = flow && flowTop < window.innerHeight ? flow : null;
-    if (dropFlow) {
-      tl.set(dropFlow, { clipPath: `inset(${Math.max(0, -flowTop).toFixed(1)}px 0px 0px 0px)` }, T.close);
-      tl.to(dropFlow, { y: window.innerHeight - Math.max(flowTop, 0) + 2, duration: T.teardown - T.close, ease: easeOf('toss') }, T.close);
-    }
+    // The flow (the plies with their stub tabs, the footer) stays seated: it is paper over the
+    // shut window, and the sheet feeds down over it at 0.72 like over everything else. Dropping
+    // it uncovered the window's last WebGL frame for 100–200 ms. The FAQ tab used to be left alone
+    // over the shut paper because the teardown's trigger kill REVERTED each ply's form to y 100 %
+    // under its clip while its stub stayed; the teardown now kills them with kill(false), so every
+    // tab stays with its section until the sheet covers both (ERRATA 2026-12-04 22:20).
     // 0.45: the slit types, in ink, just under the slot line.
     const slit = slitRef.current;
     if (slit) {
       const text = HANDOFF.slit;
       const o = { n: 0 };
+      // The slit types under the slot line only where that line is on screen: pressed from the
+      // plies or the footer, the flow's paper covers the shut window, and the words printed over
+      // the FAQ rows or the small print instead (introO r6, measured at 1024 × 768 from the end).
+      let shown = true;
       tl.call(() => {
         const h = engine.hole();
-        slit.style.top = `${Math.round(h.y + h.height / 2 + 12)}px`;
+        const y = Math.round(h.y + h.height / 2 + 12);
+        const flow = document.querySelector<HTMLElement>('[data-r-flow]');
+        shown = !flow || flow.getBoundingClientRect().top > y;
+        slit.style.top = `${y}px`;
+        if (shown) slit.style.opacity = '1';
       }, undefined, T.slit);
-      tl.set(slit, { opacity: 1 }, T.slit);
       tl.to(o, {
         n: text.length, duration: Math.min(0.38, 0.02 * text.length), ease: `steps(${text.length})`,
-        onUpdate: () => { slit.textContent = text.slice(0, Math.round(o.n)); },
+        onUpdate: () => { if (shown) slit.textContent = text.slice(0, Math.round(o.n)); },
       }, T.slit);
     }
     // 0.57: shut. Tear down what the shut window hides.
@@ -281,7 +284,6 @@ export function Handoff({ from, engine, reduced, readV, onTeardown }: HandoffPro
     return () => {
       tl.kill();
       if (lifted.length) gsap.set(lifted, { clearProps: 'opacity' });
-      if (dropFlow) gsap.set(dropFlow, { clearProps: 'transform,clipPath' });
       html.removeAttribute(HANDOFF_ATTR);
     };
   }, [from, engine, reduced, router]);

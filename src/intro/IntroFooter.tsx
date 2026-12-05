@@ -359,6 +359,15 @@ const CSS = String.raw`
   background: var(--r-paper);
 }
 .r-foot-nb { white-space: nowrap; }
+/* Short phones (introO r6): the footer IS the end of the page, so at max scroll its title sits
+   (its height from the title to the core) above the viewport's bottom. At 360 × 640 that put
+   'Make the' under the nav strip (title top 29 px against the gutter line at 52 px, motion and
+   reduced). Below 1240 px and 760 px of height the column closes up — the CTA, the small print
+   and its rows — so the title rests whole under the gutter's 40 px fade (glyph top ≥ 92 px). */
+@media (max-width: 1239.98px) and (max-height: 760px) {
+  .r-foot-cta { margin-top: calc(40 * var(--f-u)); }
+  .r-foot-print { margin-top: calc(40 * var(--f-u)); margin-bottom: 28px; row-gap: calc(10 * var(--f-u)); }
+}
 .r-foot-print p:first-child { letter-spacing: 0.08em; color: var(--r-ink-2); }
 
 /* END OF ROLL (ERRATA 03:52 + 04:40 (d)). The paper's last 54u, in the tint: a perforation line
