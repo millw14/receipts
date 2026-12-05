@@ -29,8 +29,9 @@ vi.mock("@/components/ui/Toast", () => ({ useToast: () => () => {} }));
 vi.mock("@/lib/client/tx", () => ({ useSignAndSend: () => async () => [], humanError: (e: unknown) => String(e) }));
 
 const { VerifyPanel, SEEDED_STATE } = await import("./VerifyPanel");
-const { TakePanel } = await import("./TakePanel");
-const { Receipt } = await import("@/components/receipt/Receipt");
+const { TakePanel, EXAMPLE_CTA } = await import("./TakePanel");
+const { Receipt, SEEDED_SIG_LINE, SEEDED_SCAN_LINE } = await import("@/components/receipt/Receipt");
+const { SEEDED_STAMP } = await import("@/components/receipt/Stamp");
 const { fromCall } = await import("@/components/receipt/model");
 
 const NOW = Date.UTC(2026, 11, 5, 2, 0, 0);
@@ -91,10 +92,15 @@ describe("VerifyPanel on a seeded demo row", () => {
 describe("The copy ticket on a seeded demo row", () => {
   it("outside demo mode: a walk-through that cannot submit (no wallet prompt)", () => {
     const html = ticket(call({ demo: true }));
-    expect(html).toContain("Example only · can’t be copied");
+    expect(EXAMPLE_CTA).toBe("Example only");
+    expect(html).toContain(EXAMPLE_CTA);
     expect(html).toContain("A seeded example, not a real call");
     expect(html).not.toContain("Connect wallet to copy");
-    expect(html).toMatch(/<button[^>]*disabled=""[^>]*>[\s\S]*?Example only · can’t be copied/);
+    expect(html).toMatch(/<button[^>]*disabled=""[^>]*>[\s\S]*?Example only</);
+  });
+  it("its CTA stays short: a PaperButton label never wraps, and the 30-char label overflowed a 390 phone", () => {
+    // "Connect wallet to copy" (22 chars) is the longest label that sits in the ticket at 360.
+    expect(EXAMPLE_CTA.length).toBeLessThanOrEqual("Connect wallet to copy".length);
   });
   it("in demo mode the full flow stays (the demo note frames it)", () => {
     h.demoOn = true;
@@ -125,6 +131,34 @@ describe("The receipt on a seeded demo row", () => {
     expect(receipt(live, "compact")).toMatch(/>Live · unlevered</);
     expect(receipt(live, "compact")).toMatch(/class="hl"/);
     expect(receipt(live, "full")).toMatch(/Return · unlevered · live/);
+  });
+  it("makes no chain claim: header, slot, stamp, signature line and scan line all say seeded", () => {
+    const slip = receipt(call({ demo: true }), "full");
+    // header sub-line
+    expect(slip).toMatch(/Trade call ·<\/span> <span class="rc-nowrap">seeded demo<\/span><br\/><span class="rc-nowrap">not on chain/);
+    expect(slip).not.toMatch(/stamped on Solana/i);
+    // the status stamp: no "On record", no seed slot
+    expect(slip).toContain(SEEDED_STAMP.text);
+    expect(slip).toContain(SEEDED_STAMP.sub);
+    expect(slip).not.toMatch(/On record/i);
+    expect(slip).not.toMatch(/380,000,013|380\.000\.013|380 000 013/);
+    // the signature line and the scan block
+    expect(slip).toContain(SEEDED_SIG_LINE);
+    expect(slip).not.toContain("5xKq9fA2bT1cR8mWnD3vLpQe7sYtHjZ4uGkXa2Nc6VbE9rTfPwMy1oKiJdSh3gLqUzAx8BnCv5eRt7YwQp2Hm</div>");
+    expect(slip).toContain("SCAN TO OPEN");
+    expect(slip).not.toContain("SCAN TO VERIFY");
+    expect(slip).toContain(SEEDED_SCAN_LINE);
+    expect(slip).not.toMatch(/Check it on Solana/);
+  });
+  it("the control: a live slip keeps its chain lines (stamped on Solana, On record at its slot, SCAN TO VERIFY)", () => {
+    const slip = receipt(call(), "full");
+    expect(slip).toMatch(/stamped on Solana/);
+    expect(slip).toMatch(/On record/);
+    expect(slip).toContain("SCAN TO VERIFY");
+    expect(slip).toMatch(/Check it on Solana, not on our word\./);
+    expect(slip).toContain("5xKq9fA2bT1cR8mWnD3vLpQe7sYtHjZ4uGkXa2Nc6VbE9rTfPwMy1oKiJdSh3gLqUzAx8BnCv5eRt7YwQp2Hm</div>");
+    expect(slip).not.toContain(SEEDED_SIG_LINE);
+    expect(slip).not.toContain(SEEDED_STAMP.text);
   });
 });
 

@@ -61,4 +61,10 @@ describe("receipt stamps (DESIGN §8.2)", () => {
   it("an open receipt with no slot says solana", () => {
     expect(stampFor({ ...BASE, slot: null })).toEqual({ text: "On record", sub: "solana", tone: "blue" });
   });
+
+  it("an open seeded demo row is never 'On record': it says seeded, not on chain (app8)", () => {
+    expect(stampFor({ ...BASE, demo: true })).toEqual({ text: "Seeded demo", sub: "not on chain", tone: "blue" });
+    // settled demo rows keep their outcome stamp: the outcome is scored from Phoenix candles
+    expect(stampFor({ ...BASE, demo: true, status: "target", returnPct: 6.6667 })?.text).toBe("Target hit");
+  });
 });

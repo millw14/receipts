@@ -21,6 +21,9 @@ import { s } from "./styles";
 
 const PRESETS = [10, 25, 50, 100];
 
+/** The disabled CTA of a seeded row's ticket outside demo mode (app8): one line at 360. */
+export const EXAMPLE_CTA = "Example only";
+
 type Step = BuildTakeResponse["step"];
 
 /** Which wallet prompt this is, out of how many the copy is expected to take. */
@@ -564,7 +567,10 @@ export function TakePanel({
           ) : (
             <div className={s.cta}>
               {example ? (
-                <PaperButton label="Example only · can’t be copied" icon="close" scale="app" disabled />
+                // Short on purpose: a PaperButton label never wraps, and the longer "Example only ·
+                // can’t be copied" (363 px) pushed the ticket past a 390 phone. The notice above
+                // already says it can’t place a copy.
+                <PaperButton label={EXAMPLE_CTA} icon="close" scale="app" disabled />
               ) : (
                 <PaperButton
                   label={publicKey ? stageLabel(stage, step, prompt) : "Connect wallet to copy"}
