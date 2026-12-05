@@ -11,8 +11,9 @@ import { CUT_CLOSE_P, CUT_OPEN_P, createLadder } from '@/stage/timeline/ladder';
 import { ANCHOR_ALIASES } from '@/stage/types';
 import {
   AUDITOR_K2_IN, AUDITOR_K2_OUT, AUDITOR_K2_SHIFT, AUDITOR_PHONE_LIT, BOARD_DRAW_T, BOARD_FADE_T, FADE, FLAT_FADE_T, GATE_DRAW_T, IMPRINT_T,
-  SPENT_T, auditorK2At, auditorRestAt, buildAuditorPhone, counterSlot, drawnFlat, flatFade, groundFade, kitAImprintAt, raises,
+  SPENT_T, auditorK2At, auditorRestAt, buildAuditorPhone, counterSlot, drawnFlat, flatFade, gateDrawT, groundFade, kitAImprintAt, raises,
 } from './RoadWorld';
+import { GATE_RISE } from '@/stage/timeline/chapters';
 import { BEAM_Y, IMPRINT_FADE, IMPRINT_REVEAL, REST_Y, RETRACT_RISE, imprintAt } from '@/stage/kit/stamp';
 import { COUNTER_DROP, counterDigits } from '@/stage/kit/gate';
 import { INTRO_SHOT, type IntroData } from '@/stage/types';
@@ -329,5 +330,35 @@ describe('the Auditor\'s K2 mark (ERRATA 2026-12-05 05:15, "K2 Auditor")', () =>
     expect(r.rootYaw).toBe(AUDITOR_REST.rootYaw);
     // positive control: the shifted mark is off the right leg's sight-line by the measured 0.9 m
     expect(auditorRestAt(1).rootPos[0]).toBeCloseTo(3.9, 12);
+  });
+});
+
+describe('RoadWorld — ERRATA 2026-12-05 05:15 (1): the mobile gate rises after 2a\'s eye has passed it (cam7 request)', () => {
+  /**
+   * chapters.ts drives the mobile gate over GATE_RISE.mobile (T 16.2 – 17.7). `raises` (which the
+   * stamp's and the imprint's visibility read), `drawnFlat` and `flatFade` follow the same table,
+   * so no stamp hangs over a flat gate on the mobile ladder (it is in the hole from T ~15.5 at 390).
+   * Desktop is unchanged. Read the mobile gate off 13.6 – 15.4 again and these fail.
+   */
+  it('mobile raises / drawnFlat / flatFade follow GATE_RISE.mobile; desktop is unchanged', () => {
+    const [m0, m1] = GATE_RISE.mobile;
+    expect(raises(15.4, 'mobile').gate).toBe(0);
+    expect(raises(m0, 'mobile').gate).toBe(0);
+    expect(raises(m0 + 0.01, 'mobile').gate).toBeGreaterThan(0);
+    expect(raises((m0 + m1) / 2, 'mobile').gate).toBeCloseTo(0.5, 6);
+    expect(raises(m1, 'mobile').gate).toBe(1);
+    expect(raises(21.6, 'mobile').board).toBeCloseTo(0.5, 6);
+    expect(gateDrawT('mobile')).toBeCloseTo(m0 - 0.3, 9);
+    expect(drawnFlat(gateDrawT('mobile') - 0.01, 'mobile').gate).toBe(false);
+    expect(drawnFlat(gateDrawT('mobile'), 'mobile').gate).toBe(true);
+    expect(flatFade(m0, 'mobile').gate).toBe(1);
+    expect(flatFade(m0 - FLAT_FADE_T / 2, 'mobile').gate).toBeCloseTo(0.5, 6);
+    // desktop: the same numbers as before
+    expect(gateDrawT()).toBe(GATE_DRAW_T);
+    expect(raises(13.6).gate).toBe(0);
+    expect(raises(14.5).gate).toBeCloseTo(0.5, 6);
+    expect(raises(14.5, 'desktop')).toEqual(raises(14.5));
+    expect(drawnFlat(13.3, 'desktop')).toEqual(drawnFlat(13.3));
+    expect(flatFade(13.45, 'desktop')).toEqual(flatFade(13.45));
   });
 });

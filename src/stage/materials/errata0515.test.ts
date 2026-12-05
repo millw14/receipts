@@ -42,8 +42,8 @@ const chroma = (c: V3) => { const l = toLab(c); return Math.hypot(l[1], l[2]); }
 const hue = (c: V3) => { const l = toLab(c); return ((Math.atan2(l[2], l[1]) * 180) / Math.PI + 360) % 360; };
 
 describe('ERRATA 2026-12-05 05:15: +Z panel pop at 3a', () => {
-  it('blends back over N·L [−0.01, 0.10] and finishes before the terminator opens', () => {
-    expect([BACK_BLEND_LO, BACK_BLEND_HI]).toEqual([-0.01, 0.1]);
+  it('blends back over N·L [−0.04, 0.10] and finishes before the terminator opens', () => {
+    expect([BACK_BLEND_LO, BACK_BLEND_HI]).toEqual([-0.04, 0.1]);
     // Past HI a +Z face is on the sun side with back exactly 0, so the lit flip (TERMINATOR) and
     // the backface blend never overlap: they are two separate events on the clock.
     expect(BACK_BLEND_HI).toBeLessThan(TERMINATOR);
@@ -61,8 +61,16 @@ describe('ERRATA 2026-12-05 05:15: +Z panel pop at 3a', () => {
       const T = 17.7 + i * 0.01;
       expect(backFlat(sunDirectionAt(T).z), `T ${T.toFixed(2)}`).toBe(1);
     }
-    for (let i = 0; i <= 26; i += 1) {
-      const T = 22.0 + i * 0.05;
+    // The blend's end is read off the clock (r8 integration: on cam7's light.ts it lands at
+    // T ~22.2, so a literal 22.0 start failed the merged tree). It must land on 3a's move
+    // (T 21.15 – 23.4), and from there through the +Z walk's end (T 23.3) back is exactly 0.
+    let done = NaN;
+    for (let i = 0; i <= 225; i += 1) {
+      const T = 21.15 + i * 0.01;
+      if (backFlat(sunDirectionAt(T).z) === 0) { done = T; break; }
+    }
+    expect(done, 'the +Z blend ends on the 3a move').toBeLessThan(22.5);
+    for (let T = done; T <= 23.3 + 1e-9; T += 0.05) {
       expect(backFlat(sunDirectionAt(T).z), `T ${T.toFixed(2)}`).toBe(0);
     }
   });

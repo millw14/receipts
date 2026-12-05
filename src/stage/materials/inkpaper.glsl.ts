@@ -99,7 +99,7 @@ export const BACKFACE_DROP = 0.38;
  * On THIS clock −0.04 would dim the held hold-in (errata0515.test.ts fails it), so it stays −0.01
  * here; the change is the integrator's, with the clock (scr/out/mat7p2/requests/lo-after-cam7.patch).
  */
-export const BACK_BLEND_LO = -0.01;
+export const BACK_BLEND_LO = -0.04;
 export const BACK_BLEND_HI = 0.10;
 
 /**

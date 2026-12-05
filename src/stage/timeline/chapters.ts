@@ -18,7 +18,8 @@
  * stub world: that would take `/dev/stage` down for every other owner.
  *
  * Schedules, all from DESIGN §1.4 / §3.2 / §4.8 and the 12-03 ERRATA:
- *   gate      rises T 13.6 -> 15.4 (8 % overshoot), folds flat T 27.0 -> 27.6 behind cut `4c`
+ *   gate      rises T 13.6 -> 15.4 (8 % overshoot; T 16.2 -> 17.7 on the mobile ladder, `GATE_RISE`),
+ *             folds flat T 27.0 -> 27.6 behind cut `4c`
  *   stamp     falls T 18.60 -> 18.90, squash 18.90 -> 18.96, holds to 19.36, lifts 19.5 -> 20.4
  *   imprint   ramps T 18.9 -> 19.4 (the die makes it; RULED 12-03, contact IS 18.9)
  *   board     rises T 21.0 -> 22.2 (12 % overshoot), digits lock at 24.6, folds flat 27.0 -> 27.6
@@ -39,7 +40,7 @@
 import { gsap } from 'gsap';
 import { STAGGER } from '@/design/tokens';
 import { CANDLE_COUNT } from '../story';
-import type { BuildWorldTimeline, IntroData, Ladder, RevealBlock, World } from '../types';
+import type { BuildWorldTimeline, IntroData, Ladder, Mode, RevealBlock, World } from '../types';
 
 type Fn = (...args: never[]) => unknown;
 const has = (o: unknown, k: string): boolean =>
@@ -131,6 +132,25 @@ export function tickWindow(i: number): [number, number] {
 export const GATE_OVERSHOOT = 0.08;
 export const BOARD_OVERSHOOT = 0.12;
 
+/**
+ * The gate's rise in path time, per ladder (cam7 polish r1; ERRATA 2026-12-05 05:15 (1): "the
+ * gate's rise (T 13.6–15.4) reads with the printer face in frame"). Desktop and reduced keep
+ * DESIGN §1.3's T 13.6 – 15.4. On the MOBILE ladder M1 stands between the printer and the gate
+ * (z 11.52 < GATE_Z 26) looking at the printer, and 2a's eye crosses the gate's plane at T 14.96:
+ * 1.36 T of that rise happened behind the lens and the gate first entered the hole already risen
+ * (T 16.33 / 16.02 / 15.86 at 390 / 360 / 768). The mobile gate rises T 16.2 – 17.7 instead,
+ * ending on 2a's last frame (M2): a leg or the beam is inside the hole on 10 of 10 frames (every
+ * 0.05 V, V 4.815 – 5.300) at 390x844, 360x640 and 768x1024, with the whole printer face in it
+ * ($SCR/out/cam7/lab/gaterise.mjs; T 15.9 – 17.7 misses its k 0 frame at 390 / 360).
+ * RoadWorld's `raises` / `drawnFlat` / `flatFade` read this table, so the stamp and the imprint are
+ * not drawn over a gate that still lies flat.
+ */
+export const GATE_RISE: Readonly<Record<Mode, readonly [number, number]>> = {
+  desktop: [13.6, 15.4],
+  mobile: [16.2, 17.7],
+  reduced: [13.6, 15.4],
+};
+
 const smoothRise = (t: number) => t * t * (3 - 2 * t);
 /** The follow-through bump: 0 at both ends, so it moves the peak and neither endpoint. */
 const settleBump = (t: number) => Math.sin(Math.PI * t) * (1 - t);
@@ -214,7 +234,8 @@ export const buildWorldTimeline: BuildWorldTimeline = (world: World, ladder: Lad
   };
 
   // ---- gate: rise, then fold flat behind feed cut `4c` ---------------------
-  ramp('gate', 'setRaise', 13.6, 15.4, (k) => call(part('gate'), 'setRaise', overshoot(k, GATE_OVERSHOOT)));
+  const gateRise = GATE_RISE[ladder.at(0).mode];
+  ramp('gate', 'setRaise', gateRise[0], gateRise[1], (k) => call(part('gate'), 'setRaise', overshoot(k, GATE_OVERSHOOT)));
   ramp('gate', 'setRaise', 27.0, 27.6, (k) => call(part('gate'), 'setRaise', 1 - k));
 
   // ---- stamp: the slam. T 18.90 IS CONTACT (RULED 12-03) ------------------

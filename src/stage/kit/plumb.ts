@@ -27,7 +27,7 @@ import { LineSegmentsGeometry } from '../materials/lines/LineSegmentsGeometry';
 import type { CreatePlumb, Mats, PlumbProp } from '../types';
 
 /** DESIGN §1.3: "From (2.4, 4.1, 28.8) to the bob tip at y 0.03". */
-export const PLUMB_AT: readonly [number, number, number] = [2.4, 4.1, 28.8];
+export const PLUMB_AT: readonly [number, number, number] = [1.9, 4.1, 28.8];
 export const BOB_R = 0.25;
 export const BOB_H = 0.6;
 export const TIP_Y = 0.03;

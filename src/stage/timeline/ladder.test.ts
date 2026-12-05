@@ -315,7 +315,10 @@ const AUDIT_TABLE: Record<'desktop' | 'mobile', Array<[ChapterId, number, number
   // 3.9437 / 40.9843 (was [3.95, 42.4], 3.9538 / 42.4481). K4 and K7 are reached by the 4c / 7c
   // cuts, so no desktop move changes; desktop is unchanged.
   desktop: [['1a', 3.60, 28.0], ['2a', 3.39, 25.2], ['3a', 2.63, 52.5], ['6', 3.16, 81.5]],
-  mobile: [['1a', 3.97, 25.8], ['2a', 3.90, 20.3], ['3a', 2.01, 73.7], ['6', 3.94, 41.0]],
+  // RE-MEASURED 2026-12-05 (cam7 polish r2, req/m6-c6-*.patch: M6 re-stationed west of the plain,
+  // ERRATA 05:15's M6 re-rule), by this file's own `auditLadder`: mobile 6 3.8575 / 43.8388 (was
+  // [3.94, 41.0], 3.9437 / 40.9843). No desktop move changes.
+  mobile: [['1a', 3.97, 25.8], ['2a', 3.90, 20.3], ['3a', 2.01, 73.7], ['6', 3.86, 43.8]],
 };
 
 describe('audit() — DESIGN §3.0, on BOTH artboards', () => {
@@ -419,7 +422,9 @@ describe('audit() — DESIGN §3.0, on BOTH artboards', () => {
       // cam6 polish r1 (K4 back on cam4's station, the verifier's option (b)): desktop 4c and 5c
       // return to cam5's 123.62 / 112.43.
       [d, '4c', 3.448, 123.62], [d, '5c', 3.621, 112.43], [d, '7c', 1.097, 122.45],
-      [m, '4c', 1.539, 145.80], [m, '5c', 3.047, 175.15], [m, '7c', 3.906, 94.71],
+      // cam7 polish r2 (req/m6-c6-*.patch, M6 re-stationed): mobile 7c 3.783302 / 100.6600 (was
+      // 3.906 / 94.71).
+      [m, '4c', 1.539, 145.80], [m, '5c', 3.047, 175.15], [m, '7c', 3.783, 100.66],
     ];
     for (const [l, id, dbl, deg] of spec) {
       const j = cutJump(l, id);
@@ -563,6 +568,9 @@ const ARTBOARDS: Record<'desktop' | 'mobile', Array<[number, number]>> = {
  * way (plain slerp, auditLadder's windows; the instrument reproduces the other seven rows to the
  * last digit); it was [3.9538218729690997, 42.38013590691943]. Its level-hold cost reads 0.152 %
  * (40.984309 against 40.922204), inside the 0.5 % bar.
+ * cam7 polish r2 (req/m6-c6-*.patch, M6 re-stationed west of the plain): mobile 6 re-measured the
+ * same way ($SCR/out/cam7p2/lab/legacy6.mjs, which reproduces the cam6 row to the last digit); it
+ * was [3.943675399351829, 40.92220405037482].
  */
 const PRE_2115: Record<'desktop' | 'mobile', Record<string, [number, number]>> = {
   desktop: {
@@ -571,7 +579,7 @@ const PRE_2115: Record<'desktop' | 'mobile', Record<string, [number, number]>> =
   },
   mobile: {
     '1a': [3.968381293491474, 25.689984760159497], '2a': [3.9019420114933094, 20.272239981722066],
-    '3a': [2.004597224180215, 73.5608431371973], '6': [3.943675399351829, 40.92220405037482],
+    '3a': [2.004597224180215, 73.5608431371973], '6': [3.8575381243144022, 43.5067775271078],
   },
 };
 
@@ -584,7 +592,9 @@ const PRE_2115: Record<'desktop' | 'mobile', Record<string, [number, number]>> =
  * (reads 0.598 %)"): the bound is the ruled 0.6 %, not the 0.61 % cam4 wrote. cam5 re-reads
  * 0.5983 % (25.843677 against 25.689985); desktop 1a / 2a / 3a read 0.091 / 0.062 / 0.032 %.
  */
-const LEVEL_HOLD_COST: Record<'desktop' | 'mobile', Record<string, number>> = { desktop: {}, mobile: { '1a': 0.006 } };
+// cam7 polish r2 (req/m6-c6-*.patch): the re-stationed M6 puts the crane's level-hold cost at
+// 0.763 % (43.838751 against 43.506778): a waiver to 0.8 % rides with the request.
+const LEVEL_HOLD_COST: Record<'desktop' | 'mobile', Record<string, number>> = { desktop: {}, mobile: { '1a': 0.006, '6': 0.008 } };
 
 const movesOf = (l: Ladder) => l.chapters.filter((c) => c.from && !c.cut);
 

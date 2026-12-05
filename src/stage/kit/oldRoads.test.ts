@@ -11,7 +11,7 @@ import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import {
   COLUMN_CAP_MAX_M, COLUMN_LEN_SHARE, COLUMN_LETTER_GAP, COLUMN_WORD_GAP, GLYPH_TURN, IMPRINT_ACROSS, IMPRINT_RULE_INSET_M,
-  IMPRINT_RULE_M, STAMP_HALF_SHARE, type StampLayout,
+  IMPRINT_RULE_M, IMPRINT_SKEW_DEG, STAMP_HALF_SHARE, type StampLayout,
   columnBox, columnCaps, columnFit, columnGlyphs, columnSetCap, mobileArtboard, roadRows, roadToWorld, speckleCell,
   stampHalfLength,
 } from './oldRoads';
@@ -76,11 +76,54 @@ function pxPerM(cam: THREE.PerspectiveCamera, w: number, h: number, r: { x: numb
 }
 
 const M6 = { cam: keyCam('M6', 390, 844), w: 390, h: 844 };
+/**
+ * The M6 the column law was SET on (cam6, 22:20: pos (0, 250, 33), look (0, 2.0155, 68.3923),
+ * 30 mm), kept for the two positive controls below: ERRATA 2026-12-05 05:15 re-rules M6 to a frame
+ * that leads with the printer (cam7 polish r2: the crane ends west of the plain, 52.5 mm), 1.7×
+ * the CSS px per metre on the roads, where neither the r0 law nor a 30 m road can miss the 7.4 px
+ * floor any more. The floor itself is still read at M6.
+ */
+const M6_SET = (() => {
+  const c = new THREE.PerspectiveCamera(50, 390 / 844, 1, 5000);
+  c.filmGauge = FILM_GAUGE;
+  c.setFocalLength(30);
+  c.up.set(0, 0, -1);
+  c.position.set(0, 250, 33);
+  c.lookAt(new THREE.Vector3(0, 2.0155, 68.3923));
+  c.updateMatrixWorld(true);
+  c.updateProjectionMatrix();
+  return { cam: c, w: 390, h: 844 };
+})();
+/** The page's M6 hole at 390 × 844 (V 13.85): x, y, w, h in CSS px. */
+const M6_HOLE = [16, 64, 358, 644] as const;
+/**
+ * How far road `r`'s column stamp reaches into the M6 hole: the largest inside-distance of its
+ * four ink-box corners (rule and inset included, pressed at the hand skew), CSS px; <= 0 when no
+ * part of it is in the frame. The set's cap is the one the atlas draws (GLYPH_W 0.95).
+ */
+function stampReachM6(r: { x: number; z: number; yawDeg: number; label: Parameters<typeof columnBox>[0] }): number {
+  const f = columnBox(r.label, columnSetCap(roadRows(), 0.95), 0.95);
+  const sk = (IMPRINT_SKEW_DEG * Math.PI) / 180;
+  let best = -Infinity;
+  for (const [a, b] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
+    const dx0 = (a * f.widthM) / 2, dz0 = (b * f.lenM) / 2;
+    const [x, z] = roadToWorld(r, dx0 * Math.cos(sk) - dz0 * Math.sin(sk), dx0 * Math.sin(sk) + dz0 * Math.cos(sk));
+    const p = new THREE.Vector3(x, 0.015, z).project(M6.cam);
+    const sx = ((p.x + 1) / 2) * M6.w, sy = ((1 - p.y) / 2) * M6.h;
+    const [hx, hy, hw, hh] = M6_HOLE;
+    best = Math.max(best, Math.min(sx - hx, hx + hw - sx, sy - hy, hy + hh - sy));
+  }
+  return best;
+}
 const K6 = { cam: keyCam('K6', 1440, 900), w: 1440, h: 900 };
 
 describe('oldRoads: the stamps read upright on both artboards (ERRATA 2026-12-04 22:20 item 4)', () => {
-  it('M6, column: every letter has its right to screen right and its top up, within 15°, never mirrored', () => {
-    for (const r of roadRows()) {
+  it('M6, column: every letter IN THE FRAME has its right to screen right and its top up, within 15°, never mirrored', () => {
+    // cam7 polish r2 (ERRATA 05:15's M6 re-rule): M6 now frames the printer and three of the six
+    // stamps; the other three lie wholly outside the hole, where their letters cannot be read.
+    const inFrame = roadRows().filter((r) => stampReachM6(r) > 0);
+    expect(inFrame.length).toBeGreaterThanOrEqual(3);
+    for (const r of inFrame) {
       const a = glyphOnScreen(M6.cam, M6.w, M6.h, r, 'column');
       expect(Math.abs(a.right), `road ${r.i} right ${a.right}`).toBeLessThan(15);
       expect(Math.abs(a.up - 90), `road ${r.i} up ${a.up}`).toBeLessThan(15);
@@ -98,10 +141,14 @@ describe('oldRoads: the stamps read upright on both artboards (ERRATA 2026-12-04
   });
 
   it('POSITIVE CONTROL: the desktop set at M6 is on its side — reading down the screen, tops to the right (the shipped defect)', () => {
-    for (const r of roadRows()) {
+    // cam7 polish r2: graded on the stamps in the re-ruled M6's frame, the instrument above failing
+    // it by over 60° (the 22:20 M6, straight down, read it within 20° of −90° / 0°; the r2 M6 looks
+    // 56° down from the west, which turns the along set's tops up to 21° off the screen's right).
+    for (const r of roadRows().filter((q) => stampReachM6(q) > 0)) {
       const a = glyphOnScreen(M6.cam, M6.w, M6.h, r, 'along');
-      expect(Math.abs(a.right + 90), `road ${r.i} right ${a.right}`).toBeLessThan(20);
-      expect(Math.abs(a.up), `road ${r.i} up ${a.up}`).toBeLessThan(20);
+      expect(Math.abs(a.right + 90), `road ${r.i} right ${a.right}`).toBeLessThan(25);
+      expect(Math.abs(a.up), `road ${r.i} up ${a.up}`).toBeLessThan(25);
+      expect(Math.abs(a.right), `road ${r.i} right ${a.right}`).toBeGreaterThan(60);
     }
   });
 
@@ -174,19 +221,19 @@ describe('oldRoads: the column\'s size (ERRATA 2026-12-04 22:20 item 4)', () => 
     }
   });
 
-  it('POSITIVE CONTROL: fitted road by road, the caps would differ by over 10 % (not one set), and the smallest would miss 7.4 px', () => {
+  it('POSITIVE CONTROL: fitted road by road, the caps would differ by over 10 % (not one set), and the smallest would miss 7.4 px at the M6 the law was set on', () => {
     const caps = roadRows().map((r) => columnFit(r.len, r.label, GLYPH_W).capM);
     expect(Math.max(...caps) / Math.min(...caps)).toBeGreaterThan(1.1);
     // The shipped r0 law (34 % half length, 0.22 letter gap, per road): road 1's STOPPED OUT at 2.21 m.
     const b = IMPRINT_RULE_INSET_M + IMPRINT_RULE_M;
     const r1 = roadRows()[1];
     const old = (2 * 0.34 * r1.len * COLUMN_LEN_SHARE - 2 * b) / (10 + 8 * 0.22 + COLUMN_WORD_GAP);
-    expect(old * pxPerM(M6.cam, M6.w, M6.h, r1)).toBeLessThan(7.4);
+    expect(old * pxPerM(M6_SET.cam, M6_SET.w, M6_SET.h, r1)).toBeLessThan(7.4);
   });
 
-  it('POSITIVE CONTROL: the floor can fail — the same column on a 30 m road', () => {
+  it('POSITIVE CONTROL: the floor can fail — the same column on a 30 m road, at the M6 the law was set on', () => {
     const r = roadRows()[1];
-    expect(columnFit(30, r.label, GLYPH_W).capM * pxPerM(M6.cam, M6.w, M6.h, r)).toBeLessThan(7.4);
+    expect(columnFit(30, r.label, GLYPH_W).capM * pxPerM(M6_SET.cam, M6_SET.w, M6_SET.h, r)).toBeLessThan(7.4);
   });
 
   it('cuts the speckle at a third of the stem, as the along set\'s 10 px is to its ~30-texel stems', () => {

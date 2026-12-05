@@ -12,7 +12,7 @@ import { CANDLE_COUNT, FIRST_TOUCH } from '../story';
 import type { World } from '../types';
 import {
   BOARD_OVERSHOOT, CANDLE_31_T, CANDLE_END_T, CANDLE_POP_DUR, CANDLE_STAGGER, CANDLE_T0, ENTRY_T0, ENTRY_T1,
-  GATE_OVERSHOOT, OUTCOME_PARTS, OUTCOME_T0, OUTCOME_T1, RESULT_T0, RESULT_T1, SNAP_DUR, TICK_COUNT, TICK_EVERY,
+  GATE_OVERSHOOT, GATE_RISE, OUTCOME_PARTS, OUTCOME_T0, OUTCOME_T1, RESULT_T0, RESULT_T1, SNAP_DUR, TICK_COUNT, TICK_EVERY,
   buildWorldTimeline, overshoot, tickWindow,
 } from './chapters';
 import { createLadder } from './ladder';
@@ -393,5 +393,40 @@ describe('chapters.ts — ERRATA 2026-12-04 04:38 (a): ONE writer for the imprin
     expect(imprint).toBe(0);
     expect(imprintCalls).toBe(0);
     tl.kill();
+  });
+});
+
+describe('chapters.ts — ERRATA 2026-12-05 05:15 (1): the mobile gate rises after 2a\'s eye has passed it', () => {
+  /**
+   * cam7 polish r1. On the mobile ladder the eye crosses the gate's plane at T 14.96, so the
+   * desktop rise (T 13.6 – 15.4) ran behind the lens. Desktop keeps §1.3's window; mobile rises
+   * T 16.2 – 17.7, ending on 2a's last frame. Put the mobile ramp back on 13.6 and the mobile
+   * assertions fail.
+   */
+  it('drives setRaise over GATE_RISE[mode]: desktop T 13.6 – 15.4, mobile T 16.2 – 17.7', () => {
+    expect(GATE_RISE.desktop).toEqual([13.6, 15.4]);
+    expect(GATE_RISE.mobile).toEqual([16.2, 17.7]);
+    const m = createLadder('mobile');
+    expect(m.chapters.find((c) => c.id === '2a')?.t1).toBe(GATE_RISE.mobile[1]);
+    for (const mode of ['desktop', 'mobile'] as const) {
+      let raise: number | undefined;
+      const gate = { setRaise: (k: number) => { raise = k; } };
+      const tl = buildWorldTimeline({ parts: {} } as unknown as World, createLadder(mode), { gate });
+      const [g0, g1] = GATE_RISE[mode];
+      tl.time(g0 + 0.5 * (g1 - g0));
+      expect(raise).toBeGreaterThan(0.3);
+      expect(raise).toBeLessThan(1 + GATE_OVERSHOOT + 1e-6);
+      tl.time(g1);
+      expect(raise).toBeCloseTo(1, 5);
+      // scrubbed back to just before its window, the gate lies flat again
+      tl.time(g0 - 0.05);
+      expect(raise).toBe(0);
+      // and halfway through the DESIGN §1.3 window: risen on desktop, still flat on mobile
+      tl.time(g1);
+      tl.time(14.5);
+      if (mode === 'desktop') expect(raise).toBeGreaterThan(0.3);
+      else expect(raise).toBe(0);
+      tl.kill();
+    }
   });
 });

@@ -327,7 +327,22 @@ export const KEYS: Keys = {
   M3: { id: 'M3', pos: [10.52, 2.52, 36.42], look: [-1.1589, 0.1749, 27.7738], f: 22, hole: 'mobile', far: 240, shadowBox: [[-9.5, 0, 8.5], [7, 13, 34]] },
   M4: { id: 'M4', pos: [-10, 9.5, 30.5], look: [3.7662, 0.1111, 69.8841], f: 24, hole: 'mobile', far: 420, shadowBox: [[-1.5, 0, 78], [17, 15.5, 93]] },
   M5: { id: 'M5', pos: [6.42, 1.54, 35.12], look: [5.1479, 0.7297, 30.1701], f: 30, hole: 'mobile',  far: 260, shadowBox: [[-9.5, 0, -1.5], [7, 10.5, 31.5]] },
-  M6: { id: 'M6', pos: [0, 250, 33], look: [0, 2.0155, 68.3923], f: 30, up: [0, 0, -1], hole: 'mobile',  far: 620, shadowBox: [[-9, 0, -31.5], [19.5, 15.5, 93]] },
+  // cam7 polish r2, 2026-12-05, ERRATA 05:15 "M6, re-rules DESIGN §3.1's M6 row" + the r1
+  // verifier ("a lens between 30 and 78 mm that keeps the printer at >= .25 with at least half of
+  // the outcome stamps in the hole, so the 6h legend still describes the frame"). No straight-down
+  // M6 does both: the three stamps that can share a frame with the printer (TARGET HIT x −26 /
+  // z 33, STOPPED OUT x 41 / z 22, TARGET HIT x 35 / z −14; EXPIRED, ON RECORD and the second
+  // STOPPED OUT lie past the tape's end at z 98–100) need ~77 m of ground across the hole, and an
+  // eye within 15 m of the centreline holds the printer under .25 of 360's hole whenever it keeps
+  // the three. So the crane ends WEST of the plain, looking east and down 56.4° (up stays −z, so
+  // the road still runs down the hole): the printer, nearest, leads the frame at .317 / .256 of
+  // the hole's width (mesh box fy .187 → .367 / .169 → .363 at 390×844 / 360×640), three stamps
+  // wholly inside (>= 8.0 / 38.3 px) and upright within 14° (kitA's 15° row), the other three
+  // wholly outside, and the hole's bottom-centre lands on the tape (z 72.2 / 66.9). Move 6 goes
+  // 3.94 / 41.0 -> 3.86 / 43.8 and cut 7c 3.906 / 94.71 -> 3.783 / 100.66 (DESIGN §3.0 / §3.5,
+  // re-ruled); the crane's level hold costs 0.763 %. $SCR/out/cam7p2/lab/m6opt2.mjs (DMAX 240,
+  // VISM 0, GMAX 14, WMIN .256). Previous (cam6): pos (0, 250, 33), look (0, 2.0155, 68.3923), f 30.
+  M6: { id: 'M6', pos: [-124.339, 193.772, 2.188], look: [1.349, 2.0155, 22.153], f: 52.505, up: [0, 0, -1], hole: 'mobile',  far: 620, shadowBox: [[-9, 0, -31.5], [19.5, 15.5, 93]] },
   M7: { id: 'M7', pos: [4.80, 6.60, 108], look: [0.012, 5.2755, 92.04], f: 34, hole: 'mobile', far: 260, shadowBox: [[-0.5, 0, 91], [1, 13, 93]] },
 };
 

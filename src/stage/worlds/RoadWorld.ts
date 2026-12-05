@@ -26,7 +26,7 @@ import type { BuildCtx, BusMap, CameraRig, IntroData, Mats, Mode, Pose, Prop, Ti
 import { TIER_SHADOW_RES } from '@/stage/quality';
 import { peekStage } from '@/stage/Stage';
 import { createLadder } from '@/stage/timeline/ladder';
-import { buildWorldTimeline, pushData } from '@/stage/timeline/chapters';
+import { GATE_RISE, buildWorldTimeline, pushData } from '@/stage/timeline/chapters';
 import { createCameraRig } from '@/stage/camera/rig';
 import { KEYS } from '@/stage/camera/keys';
 import {
@@ -91,13 +91,17 @@ export function groundFade(far: number): { start: number; end: number } {
   return { start, end };
 }
 
-/** DESIGN §1.3: the gate and the board rise and fold flat behind feed cut `4c` (T 27.0–27.6). */
+/**
+ * DESIGN §1.3: the gate and the board rise and fold flat behind feed cut `4c` (T 27.0–27.6). The
+ * gate rises over chapters.ts's `GATE_RISE[mode]` (cam7 polish r1, ERRATA 2026-12-05 05:15 (1)):
+ * T 13.6 – 15.4, and T 16.2 – 17.7 on the mobile ladder, after 2a's eye has passed the gate.
+ */
 const span = (T: number, t0: number, t1: number): number => THREE.MathUtils.clamp((T - t0) / (t1 - t0), 0, 1);
-export function raises(T: number): { gate: number; board: number; cleared: boolean } {
+export function raises(T: number, mode: Mode = 'desktop'): { gate: number; board: number; cleared: boolean } {
   const fold = 1 - span(T, 27.0, 27.6);
   // 1e-4 snaps the float tail of a fold (T 27.599999… from V 9.2 × 3) to flat, so `cleared`
   // hides the props on the frame they land rather than at an unreachable exact 0.
-  const g = span(T, 13.6, 15.4) * fold;
+  const g = span(T, GATE_RISE[mode][0], GATE_RISE[mode][1]) * fold;
   const b = span(T, 21.0, 22.2) * fold;
   return { gate: g < 1e-4 ? 0 : g, board: b < 1e-4 ? 0 : b, cleared: T >= 27.0 };
 }
@@ -110,8 +114,12 @@ export function raises(T: number): { gate: number; board: number; cleared: boole
  */
 export const GATE_DRAW_T = 13.3;
 export const BOARD_DRAW_T = 20.7;
-export function drawnFlat(T: number): { gate: boolean; board: boolean } {
-  return { gate: T >= GATE_DRAW_T, board: T >= BOARD_DRAW_T };
+/** The gate's draw T on `mode`'s ladder: the same 0.3 T ahead of its rise (`GATE_RISE`); 15.9 on mobile. */
+export function gateDrawT(mode: Mode = 'desktop'): number {
+  return GATE_DRAW_T + (GATE_RISE[mode][0] - GATE_RISE.desktop[0]);
+}
+export function drawnFlat(T: number, mode: Mode = 'desktop'): { gate: boolean; board: boolean } {
+  return { gate: T >= gateDrawT(mode), board: T >= BOARD_DRAW_T };
 }
 
 /**
@@ -131,10 +139,10 @@ export const FLAT_FADE_T = 0.3;
  * pop. The gate keeps 0.3: through its fade (T 13.3 → 13.6) it is out of frame (0 px at 1440).
  */
 export const BOARD_FADE_T = 0.12;
-export function flatFade(T: number): { gate: number; board: number } {
+export function flatFade(T: number, mode: Mode = 'desktop'): { gate: number; board: number } {
   const boardUp = BOARD_DRAW_T + FLAT_FADE_T;
   return {
-    gate: span(T, GATE_DRAW_T, GATE_DRAW_T + FLAT_FADE_T),
+    gate: span(T, gateDrawT(mode), gateDrawT(mode) + FLAT_FADE_T),
     board: span(T, boardUp - BOARD_FADE_T, boardUp),
   };
 }
@@ -481,11 +489,11 @@ export function createRoadWorld(opts: RoadWorldOpts = {}): RoadWorld {
   }
 
   function applyVisibility(T: number): void {
-    const r = raises(T);
+    const r = raises(T, mode);
     // ERRATA 04:35: not drawn while still lying flat ahead of the raise (see `drawnFlat`), and
     // ERRATA 14:55: faded in over the 0.3 s before it (`flatFade`); at fade 0 nothing is drawn.
-    const flat = drawnFlat(T);
-    const fade = flatFade(T);
+    const flat = drawnFlat(T, mode);
+    const fade = flatFade(T, mode);
     gate.setFade(fade.gate);
     board.setFade(fade.board);
     gate.root.visible = flat.gate && fade.gate > 0 && !(r.cleared && r.gate <= 0);
