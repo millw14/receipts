@@ -41,6 +41,11 @@ export const EXAMPLE_RULE_CSS = `
 .r-exr-t{flex:0 1 auto;min-width:0;padding-top:1px;text-wrap:pretty}
 .r-exr-dots{flex:1 0 24px;height:4px;margin-bottom:6px;
   background:radial-gradient(circle,var(--r-ink-3) .85px,transparent 1.1px) 0 50%/6px 4px repeat-x;opacity:.75}
+.r-exr[data-blank] .r-exr-k{color:transparent;box-shadow:none;
+  background:linear-gradient(var(--r-paper-lo),var(--r-paper-lo)) 0 50%/100% 12px no-repeat}
+.r-exr[data-blank] .r-exr-b{color:transparent;-webkit-box-decoration-break:clone;box-decoration-break:clone;
+  background:linear-gradient(var(--r-paper-lo),var(--r-paper-lo)) 0 50%/100% 8px no-repeat}
+.r-exr[data-blank] .r-exr-dots{visibility:hidden}
 `;
 
 export interface ExampleRuleProps {
@@ -48,18 +53,31 @@ export interface ExampleRuleProps {
   line?: string;
   className?: string;
   style?: CSSProperties;
+  /**
+   * The rule's skeleton (a host's loading state, before it knows whether examples follow): the
+   * same words, typeset and wrapped exactly as the rule, printed as blank paper bars, so the rows
+   * that land under a real rule take the place the skeleton held. Hidden from screen readers and
+   * from `[data-example-rule]` (it is not a rule yet).
+   */
+  blank?: boolean;
 }
 
 /** The rule itself, as a block. Hosts put it in a grid cell, a table cell or a list item. */
-export function ExampleRule({ word = EXAMPLE_RULE.word, line = EXAMPLE_RULE.line, className, style }: ExampleRuleProps): ReactNode {
+export function ExampleRule({ word = EXAMPLE_RULE.word, line = EXAMPLE_RULE.line, className, style, blank }: ExampleRuleProps): ReactNode {
   return (
-    <div className={className ? `r-exr ${className}` : "r-exr"} style={style} data-example-rule="">
+    <div
+      className={className ? `r-exr ${className}` : "r-exr"}
+      style={style}
+      data-example-rule={blank ? undefined : ""}
+      data-blank={blank ? "" : undefined}
+      aria-hidden={blank || undefined}
+    >
       <style href="rcpt-example-rule" precedence="medium">
         {EXAMPLE_RULE_CSS}
       </style>
       <span className="r-exr-m">
         <span className="r-exr-k">{word}</span>
-        <span className="r-exr-t">{line}</span>
+        <span className="r-exr-t">{blank ? <span className="r-exr-b">{line}</span> : line}</span>
       </span>
       <span className="r-exr-dots" aria-hidden="true" />
     </div>

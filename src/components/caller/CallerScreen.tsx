@@ -54,6 +54,10 @@ function Money({ v }: { v: number | null }) {
   );
 }
 
+/** What a seeded demo wallet's statement prints where a real one offers "Verify from chain". */
+export const SEEDED_WALLET_LINE =
+  "Seeded demo wallet. The demo seed wrote its calls straight into this site’s database, so there is nothing on chain to verify.";
+
 function VerifyBadge({ wallet, onRepaired }: { wallet: string; onRepaired?: () => void }) {
   const [state, setState] = useState<{ busy: "verify" | "repair" | null; res: VerifyResponse | null; err: string | null }>({
     busy: null,
@@ -236,11 +240,14 @@ export function CallerScreen({ wallet }: { wallet: string }) {
                     >
                       {copied ? "Copied ✓" : "Copy address"}
                     </button>
-                    <span className="label">
-                      <PaperLink href={solscanAccount(wallet)} external>
-                        Solscan
-                      </PaperLink>
-                    </span>
+                    {/* A seeded wallet has no account on chain to look up (app9 polish). */}
+                    {!st?.demo && (
+                      <span className="label">
+                        <PaperLink href={solscanAccount(wallet)} external>
+                          Solscan
+                        </PaperLink>
+                      </span>
+                    )}
                     {st?.builderRegistered && <span className="label text-r-ink-2">Earns builder fees on copies</span>}
                   </div>
                 </div>
@@ -255,7 +262,15 @@ export function CallerScreen({ wallet }: { wallet: string }) {
               )}
             </header>
             <div className={s.rule} />
-            <VerifyBadge wallet={wallet} onRepaired={detail.refresh} />
+            {st?.demo ? (
+              // Every call here is a seeded demo row: none was ever sent to Solana, so a scan of the
+              // chain would only report them missing (app9 polish; VerifyPanel says the same per row).
+              <div className={s.verify}>
+                <p className={s.scan}>{SEEDED_WALLET_LINE}</p>
+              </div>
+            ) : (
+              <VerifyBadge wallet={wallet} onRepaired={detail.refresh} />
+            )}
             <div className={s.rule} />
             <dl className={s.stats}>
               <Stat

@@ -35,7 +35,7 @@ import { prefersReducedMotion } from '@/stage/quality';
 import type { LeaderRow } from '@/stage/types';
 import { feedEase } from './eases';
 import { Faq, type FaqItem } from './Faq';
-import { useIntroBoard } from './useIntroData';
+import { useFillRead, useIntroBoard } from './useIntroData';
 
 // ---------------------------------------------------------------------------
 // Props
@@ -69,6 +69,8 @@ export interface PliesCopy {
      * from them; ERRATA 2026-12-05 09:15). Absent: `BOARD_LOADING`.
      */
     loading?: string;
+    /** The same live region's line once the board has printed. Absent: `BOARD_LOADED`. */
+    loaded?: string;
   };
   proofs: {
     stub: string;
@@ -209,6 +211,8 @@ function MiniStamp({ r }: { r: 'W' | 'L' }) {
 
 /** The board's screen-reader line while it waits (PliesCopy.leaderboard.loading's default). */
 export const BOARD_LOADING = 'Loading the leaderboard';
+/** The same live region once the rows (or the empty line) print (PliesCopy.leaderboard.loaded's default). */
+export const BOARD_LOADED = 'Leaderboard loaded';
 /** Skeleton rows: the five the board holds, so the ply keeps its height when they land. */
 const SKELETON_ROWS = 5;
 
@@ -226,16 +230,22 @@ function Leaderboard({ rows, copy }: { rows: LeaderRow[] | null; copy: PliesCopy
   // off); while /api/intro is slow, failing or unconfirmed the board holds skeleton rows.
   const board = useIntroBoard();
   const view = has ? 'rows' : board === 'empty' ? 'empty' : 'skeleton';
+  // A default read may print its rows under the example rule: the skeleton keeps the rule's place.
+  const fillRead = useFillRead();
   const flags = (r: LeaderRow) => r as LeaderRow & { demo?: boolean; example?: boolean };
   const exAt = has ? rows.findIndex((r) => flags(r).example === true) : -1;
   const demoWord = copy.demo ?? EXAMPLE_RULE.demo;
   return (
     <div className="r-ply-lb" data-board={view}>
-      {/* The rule row, the DEMO tag and the skeleton rows; the ply's own sheet is domC's. The
-          skeleton is the ply's own row grid with blank bars where its figures print, a blank seal
-          and ten empty stamp frames: blank paper waiting for the printer, no shimmer. Its only
-          motion is the loader's (§5.5): the bars breathe, a row at a time, and hold still under
-          reduced motion. */}
+      {/* The rule row, the DEMO tag and the skeleton; the ply's own sheet is domC's.
+          THE SKELETON is DESIGN §8.4's wait at the ply's scale: the 6 px slot bar with its scanning
+          print head (`ui/LoadingSlot`'s own classes, ui.css; the loader's one permitted wall-clock
+          motion, §5.5, the head holding still under reduced motion) laid over the top of blank
+          sheets that do not move: the ply's own row grid with blank bars where its figures print,
+          a blank seal and three empty stamp frames, as many as a seeded caller's row prints. It
+          takes the height the rows will: on a default read the first sheet is the example rule's
+          own words set blank (`ExampleRule blank`, so it wraps as the rule does at every width),
+          then four rows; below 1240 a row's stamp line keeps the DEMO tag's 20 px. */}
       <style href="rcpt-ply-example" precedence="medium">{`
 .r-ply-exr{display:block;padding:calc(22 * var(--p-u)) 0 calc(10 * var(--p-u));border-bottom:1px dashed var(--r-rule)}
 .r-ply-exr>[role="cell"]{display:block}
@@ -245,7 +255,8 @@ function Leaderboard({ rows, copy }: { rows: LeaderRow[] | null; copy: PliesCopy
   -webkit-mask-image:var(--r-speckle-sm);mask-image:var(--r-speckle-sm)}
 .r-ply-c5>.r-ply-demo{display:none}
 @media (max-width:1239.98px){.r-ply-c1>.r-ply-demo{display:none}.r-ply-c5>.r-ply-demo{display:inline-block;margin-left:10px}}
-.r-ply-sk .r-ply-skb,.r-ply-sk .r-ply-sks{animation:r-ply-sk .9s var(--r-ease-pen) calc(var(--sk-i) * .12s) infinite alternate both}
+.r-ply-skbody{position:relative}
+.r-ply-skslot{position:absolute;z-index:1;left:0;right:0;top:-6px;pointer-events:none}
 .r-ply-skb{display:block;flex:none;height:8px;background:var(--r-paper-lo)}
 .r-ply-skb[data-w="rank"]{width:max(calc(26 * var(--p-u)),14px);height:12px}
 .r-ply-skb[data-w="addr"]{flex:0 1 auto;min-width:0;width:max(calc(132 * var(--p-u)),84px)}
@@ -254,11 +265,13 @@ function Leaderboard({ rows, copy }: { rows: LeaderRow[] | null; copy: PliesCopy
 .r-ply-skb[data-w="avg"]{width:max(calc(64 * var(--p-u)),42px);height:12px}
 .r-ply-sks{flex:none;width:32px;height:32px;background:var(--r-paper-lo);box-shadow:inset 0 0 0 1px var(--r-hair)}
 .r-ply-skm{flex:none;display:inline-block;width:var(--mini);height:var(--mini);box-sizing:border-box;border:1px solid var(--r-rule);border-radius:2px}
-@keyframes r-ply-sk{to{opacity:.4}}
-@media (prefers-reduced-motion:reduce){.r-ply-sk .r-ply-skb,.r-ply-sk .r-ply-sks{animation:none}}
+@media (max-width:1239.98px){.r-ply-sk>.r-ply-c5{min-height:20px}}
 `}</style>
       <p className="r-ply-aside r-ply-aside-lb">{copy.aside}</p>
-      {view === 'skeleton' ? <p className="sr-only" role="status">{`${copy.loading ?? BOARD_LOADING}…`}</p> : null}
+      {/* One live region for the board's whole life, so the end of the wait is announced too. */}
+      <p className="sr-only" role="status">
+        {view === 'skeleton' ? `${copy.loading ?? BOARD_LOADING}…` : `${copy.loaded ?? BOARD_LOADED}.`}
+      </p>
       <div className="r-ply-table" role="table" aria-label={copy.stub} aria-busy={view === 'skeleton' || undefined}>
         {copy.columns && view !== 'empty' ? (
           <div className="r-ply-row r-ply-head" role="row">
@@ -298,21 +311,32 @@ function Leaderboard({ rows, copy }: { rows: LeaderRow[] | null; copy: PliesCopy
             </div>
           </Fragment>
         )) : view === 'skeleton' ? (
-          Array.from({ length: SKELETON_ROWS }, (_, i) => (
-            <div key={i} className="r-ply-row r-ply-sk" data-skel="" aria-hidden="true" style={{ '--sk-i': i } as CSSProperties}>
-              <span className="r-ply-c r-ply-c0"><span className="r-ply-skb" data-w="rank" /></span>
-              <span className="r-ply-c r-ply-c1">
-                <span className="r-ply-sks" />
-                <span className="r-ply-skb" data-w="addr" />
-              </span>
-              <span className="r-ply-c r-ply-c2"><span className="r-ply-skb" data-w="n" /></span>
-              <span className="r-ply-c r-ply-c3"><span className="r-ply-skb" data-w="pct" /></span>
-              <span className="r-ply-c r-ply-c4"><span className="r-ply-skb" data-w="avg" /></span>
-              <span className="r-ply-c r-ply-c5">
-                {Array.from({ length: 10 }, (_, j) => <span key={j} className="r-ply-skm" />)}
-              </span>
+          <div className="r-ply-skbody" data-skel="" aria-hidden="true">
+            <div className="r-ply-skslot">
+              <div className="r-load-slot"><span className="r-load-head" /></div>
+              <div className="r-load-lip" />
             </div>
-          ))
+            {fillRead ? (
+              <div className="r-ply-exr r-ply-skx">
+                <ExampleRule blank word={copy.example?.word} line={copy.example?.line} />
+              </div>
+            ) : null}
+            {Array.from({ length: fillRead ? SKELETON_ROWS - 1 : SKELETON_ROWS }, (_, i) => (
+              <div key={i} className="r-ply-row r-ply-sk">
+                <span className="r-ply-c r-ply-c0"><span className="r-ply-skb" data-w="rank" /></span>
+                <span className="r-ply-c r-ply-c1">
+                  <span className="r-ply-sks" />
+                  <span className="r-ply-skb" data-w="addr" />
+                </span>
+                <span className="r-ply-c r-ply-c2"><span className="r-ply-skb" data-w="n" /></span>
+                <span className="r-ply-c r-ply-c3"><span className="r-ply-skb" data-w="pct" /></span>
+                <span className="r-ply-c r-ply-c4"><span className="r-ply-skb" data-w="avg" /></span>
+                <span className="r-ply-c r-ply-c5">
+                  {Array.from({ length: 3 }, (_, j) => <span key={j} className="r-ply-skm" />)}
+                </span>
+              </div>
+            ))}
+          </div>
         ) : (
           <div className="r-ply-row r-ply-empty" role="row">
             <span role="cell"><PaperLink href={copy.emptyHref}>{copy.empty}</PaperLink></span>

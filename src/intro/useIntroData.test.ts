@@ -303,17 +303,39 @@ describe('the ply\'s server render', () => {
     const { PLIES_COPY } = await import('./fx/introCopy');
     const html = renderToString(createElement(Plies, { leaderboard: [], copy: PLIES_COPY }));
     expect(html).toContain('data-board="skeleton"');
-    expect((html.match(/data-skel=""/g) ?? []).length).toBe(5);
+    expect((html.match(/data-skel=""/g) ?? []).length).toBe(1);
     expect(html).toContain('aria-busy="true"');
     expect(html).toContain('Loading the leaderboard…');
     expect(html).not.toContain(PLIES_COPY.leaderboard.empty);
   });
-  it('positive control: rows render as rows', async () => {
+  it('the skeleton is §8.4\'s wait: a slot bar with its print head over still sheets', async () => {
+    const { Plies } = await import('./Plies');
+    const { PLIES_COPY } = await import('./fx/introCopy');
+    const html = renderToString(createElement(Plies, { leaderboard: [], copy: PLIES_COPY }));
+    expect((html.match(/class="r-load-slot"/g) ?? []).length).toBe(1);
+    expect((html.match(/class="r-load-head"/g) ?? []).length).toBe(1);
+    // no breathing bars: the head is the only motion (the ply's sheet is in the render: control)
+    expect(html).toContain('.r-ply-skslot{position:absolute');
+    expect(html).not.toMatch(/@keyframes r-ply-sk|animation:r-ply-sk/);
+  });
+  it('a default read keeps the example rule\'s place (its words set blank) over four rows of three frames', async () => {
+    const { Plies } = await import('./Plies');
+    const { PLIES_COPY } = await import('./fx/introCopy');
+    const html = renderToString(createElement(Plies, { leaderboard: [], copy: PLIES_COPY }));
+    expect((html.match(/class="r-ply-row r-ply-sk"/g) ?? []).length).toBe(4);
+    expect((html.match(/class="r-ply-skm"/g) ?? []).length).toBe(12);
+    // the blank rule: the rule's own markup, hidden, and not counted as a rule
+    expect(html).toMatch(/class="r-ply-exr r-ply-skx"><div class="r-exr" data-blank="" aria-hidden="true">/);
+    expect(html).not.toContain('data-example-rule');
+  });
+  it('positive control: rows render as rows, the same live region saying the board has printed', async () => {
     const { Plies } = await import('./Plies');
     const { PLIES_COPY } = await import('./fx/introCopy');
     const html = renderToString(createElement(Plies, { leaderboard: ROWS, copy: PLIES_COPY }));
     expect(html).toContain('data-board="rows"');
     expect(html).not.toContain('data-skel');
+    expect(html).not.toContain('r-load-slot');
     expect(html).toContain('A1');
+    expect(html).toMatch(/<p class="sr-only" role="status">Leaderboard loaded\.<\/p>/);
   });
 });

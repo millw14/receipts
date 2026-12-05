@@ -66,6 +66,14 @@
  * A 0-row answer that cannot be confirmed never replaces rows already printed, and neither it nor
  * a pending board spends the 30 s slow-adoption window: the next confirmed answer lands at once.
  *
+ * OPEN (asked of the orchestrator, round r8 polish): on a default read (no `?demo`) of a board with
+ * no live call AND no seeded caller (an unseeded deploy) the empty line can never print, with or
+ * without the patch: the route answers `fill: true` whenever fewer than 6 live calls exist, so its
+ * 0 rows carry `fill: true`, which the letter of 09:15 ("0 rows with fill off") does not accept, and
+ * the ply holds its skeleton. A seeded deploy never reaches that state (the fill prints the seeded
+ * callers). If `fill: true` with 0 rows is ruled the server's word (examples were due and none
+ * exist), `confirmsEmpty` takes any boolean (scr/out/app9/p/confirms-fill.patch).
+ *
  * Retries: a failed poll retries after 1, 2, 4, then 8 s (`nextPollIn`), each attempt's timeout
  * growing 4 → 10 → 16 s (`fetchTimeoutFor`) so a server that answers in 8 s is still heard; an
  * answered-but-unconfirmed board re-asks after 1, 2, 4, then every 5 s. Nothing gives up while
@@ -495,6 +503,19 @@ export function useIntroData(o?: FeedOptions): IntroData {
 /** Read the feed WITHOUT starting a poll (a consumer that renders beside one that does). */
 export function useIntroFeedPassive(): IntroFeed {
   return useSyncExternalStore(subscribeIntro, getIntroFeed, serverFeed);
+}
+
+const subscribeNever = () => () => {};
+const fillReadNow = () => demoMode() === 'auto';
+const fillReadServer = () => true;
+
+/**
+ * Whether this tab's board read is the default one (no `?demo` choice): its answer may hang the
+ * rows under the example rule, so the ply's skeleton keeps the rule's place (it is the first
+ * impression of a thin tape, ERRATA 2026-12-04 22:20). The server render assumes the default.
+ */
+export function useFillRead(): boolean {
+  return useSyncExternalStore(subscribeNever, fillReadNow, fillReadServer);
 }
 
 const boardNow = () => boardOf(getIntroFeed());
