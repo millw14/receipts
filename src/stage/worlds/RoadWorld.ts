@@ -21,7 +21,7 @@
  * but never a reason to draw: it rides the loop's forced frames), and the rig's parallax.
  */
 import * as THREE from 'three';
-import { ANCHOR_ALIASES } from '@/stage/types';
+import { ANCHOR_ALIASES, INTRO_SHOT } from '@/stage/types';
 import type { BuildCtx, BusMap, CameraRig, IntroData, Mats, Mode, Prop, Tier, World } from '@/stage/types';
 import { TIER_SHADOW_RES } from '@/stage/quality';
 import { peekStage } from '@/stage/Stage';
@@ -43,12 +43,14 @@ import { createPrinterKit } from '@/stage/kit/printer';
 import { createTapeKit, printFrontAt } from '@/stage/kit/tape';
 import { createPrintBlocksKit, type PrintBlocksKit } from '@/stage/kit/printBlocks';
 import { PAD_C, PAD_L, PAD_TOP_Y, PAD_W, PAD_YAW, PHONE_L, PHONE_T, PHONE_W, createDeskKit } from '@/stage/kit/desk';
-import { createGate } from '@/stage/kit/gate';
-import { createStamp } from '@/stage/kit/stamp';
+import { counterFadeAt, createGate } from '@/stage/kit/gate';
+import {
+  IMPRINT_AIM, IMPRINT_FADE, IMPRINT_FREEZE_T, createImprint, createStamp, imprintAt, retractFromBoard, stampFadeAt,
+} from '@/stage/kit/stamp';
 import { createBoard } from '@/stage/kit/board';
 import { isExampleData } from '@/stage/kit/example';
 import { createPlumb } from '@/stage/kit/plumb';
-import { POP_T0, createCandles } from '@/stage/kit/candles';
+import { POP_T0, createCandles, type KitBCandlesProp } from '@/stage/kit/candles';
 import { createFinishTapes } from '@/stage/kit/finishTapes';
 import { SPIKE_SLIP_NAMES, createSpike, type KitBSpikeProp } from '@/stage/kit/spike';
 import { createHorizon } from '@/stage/kit/horizon';
@@ -125,8 +127,44 @@ export function flatFade(T: number): { gate: number; board: number } {
   };
 }
 
-/** The imprint's ramp (DESIGN §1.4, RULED 12-03: contact IS 18.9). */
+/**
+ * THE TAPE'S STAMP MARK IS A CROSS-DISSOLVE OF TWO PRINTS (kitB6 verifier must-fix, regression).
+ * ERRATA 2026-12-04 22:20 gives K2 its own anamorphic ON RECORD (the stamp kit's `createImprint`,
+ * revealed over `IMPRINT_REVEAL` as the die lifts, and dissolved out over `IMPRINT_FADE` as 3a
+ * leaves K2's eye). kitA's flat 'imprint' cell (DESIGN §1.4; the violet double frame, and under
+ * exampleData 18:15's 'EXAMPLE · ENTRY MARK', the printed tape's matching line) is the mark every
+ * LATER key reads — the K6 crane, the aerial hold and its legend. It was held at 0 for every T,
+ * so from 3a to the end the hero receipt carried no stamp. It now dissolves IN over the same
+ * `IMPRINT_FADE` the anamorphic mark dissolves out over: K2 shows only the anamorphic mark, every
+ * key from K3 on shows kitA's, and no frame shows both whole. (The REQUEST to kitA6 to drop the
+ * cell is withdrawn.) `IMPRINT_T` is DESIGN §1.4's slam ramp, kept for the record.
+ */
 export const IMPRINT_T = [18.9, 19.4] as const;
+export function kitAImprintAt(T: number): number {
+  return span(T, IMPRINT_FADE[0], IMPRINT_FADE[1]);
+}
+
+/**
+ * The slot the gate's counter prints (ERRATA 2026-12-04 22:20 "live slot, or the fallback when the
+ * stage runs on exampleData", read with 18:15 "an example price is never paired with a live
+ * slot"). The intro always boots on `exampleData(d)`, which keeps the LIVE slot beside the
+ * example's mark: the counter printed the live slot's '527' beside the EXAMPLE · ENTRY MARK
+ * board while the HUD chip ticked on past it (kitB6 verifier, `/?dev=1`). On the example's data it
+ * prints the example's own slot (`INTRO_SHOT.slot`, …901); on a live payload, the live slot.
+ */
+export function counterSlot(d: Pick<IntroData, 'slot' | 'solMark' | 'at'>): number {
+  return isExampleData(d) ? INTRO_SHOT.slot : d.slot;
+}
+
+/**
+ * ERRATA 2026-12-04 22:20 (spent props at the close): the post-exit candles 32–39, the finish
+ * tapes, their poles and the fallen ribbon fold flat over the CLOSING half of feed cut 7c
+ * (T 45.0–46.2; `cutWindow` shuts over its first 0.45, T 45.0 → 45.54, and opens from 0.55,
+ * 45.66), and are flat — not drawn — from T 45.6, inside the shut window. The same schedule as
+ * the gate and board at 4c (T 27.0–27.6 inside 27.0–28.2). K7 then frames the spike and the
+ * slips against the chart's first 32 candles only.
+ */
+export const SPENT_T = [45.0, 45.6] as const;
 
 /** §2.5's phone: out of the waistcoat pocket mid-move (31.4 → 35.34), in the palm from 32.8. */
 export const PHONE_IN_HAND_T = 32.8;
@@ -247,9 +285,20 @@ export function createRoadWorld(opts: RoadWorldOpts = {}): RoadWorld {
   const desk = add(createDeskKit(mats));
   const gate = add(createGate(mats));
   const stamp = add(createStamp(mats));
+  // ERRATA 2026-12-04 22:20 (K2 imprint): the stamp's own ON RECORD imprint, aimed from the
+  // mode's stamp key so it stands upright, full size, in that key's frame (kit/stamp.ts). Through
+  // the K2 hold it is re-aimed from the drawing camera (`aimImprint`); from IMPRINT_FREEZE_T, 2b's
+  // end, from the rig's eye there. `apply(0)` below puts the camera back.
+  rig.setTime(IMPRINT_FREEZE_T, mode);
+  const imprintEye: readonly [number, number, number] = [camera.position.x, camera.position.y, camera.position.z];
+  const imprint = add(createImprint(mats, {
+    eye: imprintEye,
+    ...IMPRINT_AIM[mode === 'mobile' ? 'mobile' : 'desktop'],
+  }));
+  let imprintAniso = false;
   const board = add(createBoard(mats));
   const plumb = add(createPlumb(mats));
-  add(createFinishTapes(mats));
+  const finish = add(createFinishTapes(mats));
   const horizon = add(createHorizon(mats, null, 1), bgScene);
   add(createOldRoads(mats, 1));
   // kitA4 / ERRATA 04:37: the tape's outline rides in the printer's one line draw.
@@ -299,7 +348,7 @@ export function createRoadWorld(opts: RoadWorldOpts = {}): RoadWorld {
   // ---- built in build() ----------------------------------------------------------------------
   let blocks: PrintBlocksKit | null = null;
   let spike: KitBSpikeProp | null = null;
-  let candles: { root: THREE.Object3D } | null = null;
+  let candles: KitBCandlesProp | null = null;
   let tl: ReturnType<typeof buildWorldTimeline> | null = null;
   let built = false;
 
@@ -387,13 +436,16 @@ export function createRoadWorld(opts: RoadWorldOpts = {}): RoadWorld {
     board.root.visible = flat.board && fade.board > 0 && !(r.cleared && r.board <= 0);
     plumb.root.visible = r.board > 0;
     stamp.root.visible = r.gate > 0;
+    // The imprint is drawn for K2 and dissolves out in 3a (`imprintAt`); it never outlives the stamp.
+    imprint.root.visible = r.gate > 0;
     phone.visible = T >= PHONE_IN_HAND_T;
     // An unpopped candle collapses under the ground and draws nothing, but its four instanced
     // meshes, outlines and drops are frustumCulled false: 6 calls for no pixel before T 28.4.
     if (candles) candles.root.visible = T >= POP_T0;
     debug.visible = {
       gate: gate.root.visible, board: board.root.visible, plumb: plumb.root.visible,
-      stamp: stamp.root.visible, phone: phone.visible, candles: candles?.root.visible ?? false,
+      stamp: stamp.root.visible && stamp.state().fade > 0, imprint: imprint.root.visible && imprint.mesh.visible,
+      phone: phone.visible, candles: candles?.root.visible ?? false,
     };
     debug.flatFade = { gate: gate.fade, board: board.fade };
   }
@@ -405,11 +457,30 @@ export function createRoadWorld(opts: RoadWorldOpts = {}): RoadWorld {
     }
   }
 
+  /**
+   * The imprint's eye (kit/stamp.ts `IMPRINT_FREEZE_T`). Through the K2 hold, the camera it is
+   * drawn with, parallax and all, so it stands upright at every V and under any pointer. From
+   * 2b's end, the rig's eye there plus whatever §3.3's parallax has added since `apply` placed the
+   * camera (`baseEye`): scrolling then leaves the mark where it was printed — it shears as 3a
+   * leaves K2, and dissolves — while the pointer's orbit still does not lean it.
+   */
+  const baseEye = new THREE.Vector3();
+  const aimNow: [number, number, number] = [0, 0, 0];
+  function aimImprint(): void {
+    if (!imprint.mesh.visible) return;
+    const held = lastT <= IMPRINT_FREEZE_T;
+    aimNow[0] = (held ? baseEye.x : imprintEye[0]) + camera.position.x - baseEye.x;
+    aimNow[1] = (held ? baseEye.y : imprintEye[1]) + camera.position.y - baseEye.y;
+    aimNow[2] = (held ? baseEye.z : imprintEye[2]) + camera.position.z - baseEye.z;
+    imprint.reaim(aimNow);
+  }
+
   function apply(T: number): void {
     lastT = T;
     debug.T = T;
     rig.setTime(T, mode);
     applyDolly();
+    baseEye.copy(camera.position);
     groundMat.setFar(camera.far);
     debug.fade = groundFade(camera.far);
     placeSun(T);
@@ -418,13 +489,21 @@ export function createRoadWorld(opts: RoadWorldOpts = {}): RoadWorld {
     if (blocks) blocks.uPrintFront.value = pf;
     debug.printFront = pf;
     if (tl) tl.time(Math.min(T, tl.duration()));
-    // The imprint has TWO writers on one field over one span in `cam`'s chapters.ts:
-    // `setImprint(1 − k)` (a threshold, 1 → 0) and `setReveal('imprint', k)`, both into
-    // `reveals.imprint`. Forward the later-added reveal wins; backward (and after the priming
-    // rewind) the threshold wins, so the imprint read 1 at every T < 18.9 — printed under the
-    // stamp before it slammed — and inverted while scrubbing back through the slam. Re-asserted
-    // here, pure in T. REQUESTS [cam] drop the setImprint ramp, [kitA] give it its own field.
-    blocks?.setReveal('imprint', span(T, IMPRINT_T[0], IMPRINT_T[1]));
+    // kitA's flat stamp cell dissolves in as the K2 anamorphic mark dissolves out (`kitAImprintAt`).
+    // Re-asserted after `tl.time`, pure in T, over `cam`'s chapters.ts slam ramp into the same field.
+    blocks?.setReveal('imprint', kitAImprintAt(T));
+    // ERRATA 2026-12-04 22:20, K3 stamp: option A — the stamp rides the board's rise (the hinge k
+    // the timeline just applied) to the beam's cap — then fallback B, a dissolve once it has
+    // parked above the standing board. Re-asserted here, pure in T.
+    stamp.setRetract(retractFromBoard(T, board.state().raise));
+    stamp.setFade(stampFadeAt(T));
+    // The counter stands down while the board rises (kit/gate.ts `counterFadeAt`).
+    gate.setCounterFade(counterFadeAt(T));
+    imprint.setReveal(imprintAt(T));
+    aimImprint();
+    const spent = span(T, SPENT_T[0], SPENT_T[1]);
+    candles?.setSpent(spent);
+    finish.setSpent(spent);
     applyVisibility(T);
     applyPad(T);
     horizon.setTime(T);
@@ -466,7 +545,11 @@ export function createRoadWorld(opts: RoadWorldOpts = {}): RoadWorld {
       // The board's 5 × 7 table has no comma: the slot goes in ungrouped (kitb, ERRATA). On the
       // example call's data its second row is `EXAMPLE · ENTRY MARK` (ERRATA 2026-12-04 18:15).
       board.setData(ctx.data);
-      gate.setCounter(ctx.data.slot, 1);
+      // ERRATA 2026-12-04 22:20: the counter prints the slot's last three digits in paper dots —
+      // the live slot, or the example call's own (…901) on exampleData, beside a board that says
+      // EXAMPLE, never PHOENIX (18:15). `exampleData` keeps the live slot: `counterSlot` swaps it.
+      gate.setSlot(counterSlot(ctx.data));
+      gate.setCounter(counterSlot(ctx.data), 1);
       // The phone's source row says EXAMPLE under the example's mark (ERRATA 2026-12-04 18:15).
       desk.setStory(ctx.story.tp, ctx.story.sl, ctx.data.solMark, isExampleData(ctx.data));
 
@@ -496,12 +579,19 @@ export function createRoadWorld(opts: RoadWorldOpts = {}): RoadWorld {
       if (!shot) for (const f of figures) f.update(dt);
       if (rig.update(norm, parallax ? pointer : null)) {
         applyDolly();
+        aimImprint();
         moved = true;
       }
       return moved;
     },
 
     render(r: THREE.WebGLRenderer) {
+      // ERRATA 2026-12-04 22:20: the imprint's texture takes the renderer's max anisotropy. Only
+      // the renderer knows it; set before the imprint's first draw (it is hidden until T 19.5).
+      if (!imprintAniso) {
+        imprint.setAnisotropy(r.capabilities.getMaxAnisotropy());
+        imprintAniso = true;
+      }
       const near = camera.near;
       const far = camera.far;
       camera.near = BG_NEAR;
@@ -535,6 +625,9 @@ export function createRoadWorld(opts: RoadWorldOpts = {}): RoadWorld {
 
     setData(d: IntroData) {
       pushData(parts, d);
+      // `pushData` reaches the print blocks and the board; the counter's digits follow the slot —
+      // the example's own while the board says EXAMPLE (`counterSlot`).
+      gate.setSlot(counterSlot(d));
     },
 
     setIntroDolly(p: number) {

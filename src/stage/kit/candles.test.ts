@@ -16,12 +16,12 @@ import { describe, expect, it } from 'vitest';
 import { INSTANCE_INK_ATTRIBUTE } from '../materials/InkPaperMaterial';
 import { OUTLINE_HEX } from '../materials/EdgeLines';
 import { INKPAPER_FRAG, INKPAPER_VERT } from '../materials/inkpaper.glsl';
-import { CANDLE_COUNT, storyFrom } from '../story';
+import { CANDLE_COUNT, FIRST_TOUCH, storyFrom } from '../story';
 import type { Mats } from '../types';
 import {
   GREEN, INK_LINES_DEFINE, INK_LINES_PATCHABLE, INK_LINE_NEEDLES, INSTANCE_LINE_ATTRIBUTE,
-  LAW_SHADE_SENTINEL, PARK_Y, PER_CANDLE, POP_DUR, POP_STAGGER, POP_T0, RED, STAND_IN,
-  createCandles, patchInkLineShaders,
+  LAW_SHADE_SENTINEL, PARK_Y, PER_CANDLE, POP_DUR, POP_STAGGER, POP_T0, RED, SPENT_DROPS, STAND_IN,
+  createCandles, patchInkLineShaders, setLineFlag,
 } from './candles';
 
 const count = (src: string, needle: string) => src.split(needle).length - 1;
@@ -154,6 +154,80 @@ describe('createCandles: one instanced draw (ERRATA 2026-12-04 04:37)', () => {
     // The edges never take the mix: they stay outline ink.
     mesh.getColorAt(2, got);
     expect(got.getHex()).toBe(new THREE.Color(OUTLINE_HEX).getHex());
+    c.dispose();
+  });
+});
+
+describe('spent props: the post-exit candles fold behind 7c (ERRATA 2026-12-04 22:20)', () => {
+  const lastPop = POP_T0 + POP_STAGGER * (CANDLE_COUNT - 1) + POP_DUR;
+
+  it('folds candles 32-39 into their lows and out of the draw; 0-31 stand; 0 restores', () => {
+    const c = createCandles(NO_MATS, story);
+    const mesh = meshesOf(c.root)[0];
+    c.setPopped(lastPop + 1);
+    expect(c.state().popped).toBe(CANDLE_COUNT);
+    // half-way: every post-exit candle is half grown, every candle before it is whole
+    c.setSpent(0.5);
+    for (const r of c.rows()) expect(r.pop, `candle ${r.i}`).toBeCloseTo(r.i > FIRST_TOUCH ? 0.5 : 1, 6);
+    expect(c.state().popped).toBe(CANDLE_COUNT);
+    // spent: the tail is out of `count`, so it is not in the draw at all
+    c.setSpent(1);
+    expect(c.state()).toMatchObject({ spent: 1, popped: FIRST_TOUCH + 1, draws: 1 });
+    expect(mesh.count).toBe((FIRST_TOUCH + 1) * PER_CANDLE);
+    expect(mesh.count).toBe(480);
+    for (const r of c.rows()) expect(r.pop, `candle ${r.i}`).toBe(r.i > FIRST_TOUCH ? 0 : 1);
+    // Positive control: the same candles, not spent, are all in the draw.
+    c.setSpent(0);
+    expect(c.state().popped).toBe(CANDLE_COUNT);
+    expect(mesh.count).toBe(CANDLE_COUNT * PER_CANDLE);
+    c.dispose();
+  });
+
+  it('every drop line draws back up into its low on the same fold; the candles 0-31 stand (SPENT_DROPS)', () => {
+    expect(SPENT_DROPS).toBe(true);
+    const c = createCandles(NO_MATS, story);
+    const mesh = meshesOf(c.root)[0];
+    const I_DROP = PER_CANDLE - 1;
+    const M = () => mesh.instanceMatrix.array as Float32Array;
+    /** The drop line's run in metres (its matrix's y column) and its top (the origin). */
+    const drop = (n: number) => {
+      const o = (n * PER_CANDLE + I_DROP) * 16;
+      return { len: Math.hypot(M()[o + 4], M()[o + 5], M()[o + 6]), top: M()[o + 13] };
+    };
+    const body = (n: number) => M()[(n * PER_CANDLE) * 16 + 5];      // the body's y scale
+    c.setPopped(lastPop + 1);
+    const rows = c.rows();
+    // Positive control, not spent: each drop runs from the candle's low to the tape (y 0.02).
+    c.setSpent(0);
+    for (const r of rows) expect(drop(r.i).len, `candle ${r.i}`).toBeCloseTo(r.lowY - 0.02, 4);
+    // half-way: half the run (the fold's smoothstep is 0.5 at 0.5), still hanging from the low
+    c.setSpent(0.5);
+    for (const r of rows.filter((q) => q.i <= FIRST_TOUCH)) {
+      expect(drop(r.i).len, `candle ${r.i}`).toBeCloseTo((r.lowY - 0.02) * 0.5, 4);
+      expect(drop(r.i).top).toBeCloseTo(r.lowY, 6);
+    }
+    // spent: zero-length (the line path throws it out of the clip volume); the bodies of 0-31 stand
+    c.setSpent(1);
+    for (const r of rows.filter((q) => q.i <= FIRST_TOUCH)) {
+      expect(drop(r.i).len, `candle ${r.i}`).toBe(0);
+      expect(body(r.i), `candle ${r.i}`).toBeCloseTo(r.bodyHi - r.bodyLo, 6);
+    }
+    c.dispose();
+  });
+
+  it('the line flag carries a width scale, never under the material\'s own width', () => {
+    const c = createCandles(NO_MATS, story);
+    const mesh = meshesOf(c.root)[0];
+    const flag = () => mesh.geometry.getAttribute(INSTANCE_LINE_ATTRIBUTE) as THREE.InstancedBufferAttribute;
+    setLineFlag(mesh, 3, true, false, 1.5);
+    expect([flag().getX(3), flag().getY(3)]).toEqual([1.5, 0]);
+    setLineFlag(mesh, 3, true, true, 0.4);
+    expect([flag().getX(3), flag().getY(3)]).toEqual([1, 1]);
+    setLineFlag(mesh, 3, false, true, 2);
+    expect([flag().getX(3), flag().getY(3)]).toEqual([0, 0]);
+    // and the vertex stage scales the width by it
+    const p = patchInkLineShaders(INKPAPER_VERT, INKPAPER_FRAG)!;
+    expect(count(p.vert, 'float kbW = uKbLineWidth * max( instanceLine.x, 1.0 );')).toBe(1);
     c.dispose();
   });
 });

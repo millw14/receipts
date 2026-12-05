@@ -49,7 +49,7 @@ import { OUTLINE_HEX, THRESHOLD_PROP_DEG, WIDTH, outlineMaterial } from '../mate
 import type { LineMaterial } from '../materials/lines/LineMaterial';
 import { LineSegments2 } from '../materials/lines/LineSegments2';
 import { LineSegmentsGeometry } from '../materials/lines/LineSegmentsGeometry';
-import { PRINT_INK, canvasFont, ensureCanvasFonts } from '../textures/canvasText';
+import { PRINT_INK, ensureCanvasFonts } from '../textures/canvasText';
 import type { CreateGate, GateProp, Mats } from '../types';
 
 /** DESIGN §1.3: legs 0.7 × 15.0 × 0.7 at x ±6.9; beam 14.8 × 0.9 × 0.9 at y 15.0–15.9. */
@@ -66,6 +66,174 @@ export const CARD_T = 0.04;
 export const COUNTER_W = 2.4;
 export const COUNTER_H = 1.4;
 export const COUNTER_Y = 6.7;
+/**
+ * THE COUNTER PRINTS IN PAPER DOTS (ERRATA 2026-12-04 22:20, "slot counter at K2/K3: prints its
+ * digits in paper dots … never a blank violet box"). The plate's face is a `printInk` display
+ * window, the board's own face, and the digits are the board's 5 × 7 dot table in paper. The
+ * dots are composited AFTER the shade law (`patchCounterDots`): at K2 the plate's +Z face is
+ * turned from the sun and the law shades it to world violet, which is what swallowed the old
+ * `printInk` digits; a display's dots read on either side of the terminator, the board's do too.
+ */
+export const COUNTER_WINDOW_W = 2.2;
+export const COUNTER_WINDOW_H = 1.2;
+/** The counter's canvas: the window at 120 px/m, so a dot is round. */
+export const COUNTER_PX_PER_M = 120;
+/** The paper the dots print in: the tape's lit paper (§1.8 `tape.lit`). */
+export const COUNTER_DOT_HEX = '#F3F0E8';
+/**
+ * The 5 × 7 dot digits — the board's table (board.ts spreads these into its `FONT`), here so the
+ * gate can print them without importing the board (which imports this file).
+ */
+export const DOT_DIGITS: Readonly<Record<string, readonly string[]>> = {
+  '0': ['.###.', '#...#', '#..##', '#.#.#', '##..#', '#...#', '.###.'],
+  '1': ['..#..', '.##..', '..#..', '..#..', '..#..', '..#..', '.###.'],
+  '2': ['.###.', '#...#', '....#', '...#.', '..#..', '.#...', '#####'],
+  '3': ['####.', '....#', '....#', '.###.', '....#', '....#', '####.'],
+  '4': ['#...#', '#...#', '#...#', '#####', '....#', '....#', '....#'],
+  '5': ['#####', '#....', '#....', '####.', '....#', '....#', '####.'],
+  '6': ['..##.', '.#...', '#....', '####.', '#...#', '#...#', '.###.'],
+  '7': ['#####', '....#', '...#.', '..#..', '.#...', '.#...', '.#...'],
+  '8': ['.###.', '#...#', '#...#', '.###.', '#...#', '#...#', '.###.'],
+  '9': ['.###.', '#...#', '#...#', '.####', '....#', '...#.', '.##..'],
+  '-': ['.....', '.....', '.....', '.###.', '.....', '.....', '.....'],
+};
+/** The three digits the counter prints for `slot`: its last three, or §5.8's absent dashes. */
+export function counterDigits(slot: number): string {
+  if (!Number.isFinite(slot) || slot <= 0) return '---';
+  return String(Math.floor(slot)).padStart(3, '0').slice(-3);
+}
+/**
+ * How far the flip carries the digits, in dot rows: 9 clears the 7-row glyph out of the window
+ * (its top row starts 2.4 rows down), so mid-flip the window is briefly empty, as a turning flap is.
+ */
+export const COUNTER_FLIP_ROWS = 9;
+/**
+ * The flip's offset in dot rows at progress k (`drawFlap`): 0 at both ends, +9 (out of the
+ * bottom) just before 0.5, −9 (above the window) just after it.
+ */
+export function counterSlideRows(k: number): number {
+  const v = THREE.MathUtils.clamp(Number.isFinite(k) ? k : 1, 0, 1);
+  const rows = v < 0.5 ? Math.round(v * 2 * COUNTER_FLIP_ROWS) : -Math.round((1 - v) * 2 * COUNTER_FLIP_ROWS);
+  return rows === 0 ? 0 : rows;      // never −0
+}
+/** The one line of the InkPaper fragment the counter's dots are composited in front of. */
+export const COUNTER_DOT_NEEDLE = 'gl_FragColor = vec4(max(color, 0.0), 1.0);';
+/** The decal's coverage, composited as paper after the law; `null` if the needle moved. */
+export function patchCounterDots(frag: string): string | null {
+  const i = frag.indexOf(COUNTER_DOT_NEEDLE);
+  if (i < 0 || frag.indexOf(COUNTER_DOT_NEEDLE, i + 1) >= 0) return null;
+  return frag
+    .replace('void main() {', 'uniform vec3 uCounterDot;\nvoid main() {')
+    .replace(COUNTER_DOT_NEEDLE, `color = mix(color, uCounterDot, inkCov);\n  ${COUNTER_DOT_NEEDLE}`);
+}
+/**
+ * THE COUNTER IS DROPPED WHILE THE BOARD RISES (kitB6 verifier visual note, K3; ERRATA 22:20 "or
+ * is dropped; never a blank violet box"). At K3 the board stands in front of the left leg and
+ * covers all but the counter's first digit, which then read as part of the board's own line in
+ * the board's own dot face ('9SOL-PERP'). So over the board's rise (T 21.0–22.2) the WHOLE
+ * counter goes — plate, display window, dots and the plate's cut lines — on one ordered dither
+ * (`setCounterFade`), and from 3a on the left leg is bare, its score running through where the
+ * plate was. The window and its dots are never separated: whatever of the window is still drawn
+ * carries its digits at full strength. (kitB6 polish r1 faded only the dots and turned the window
+ * to plate paper; the plate stayed, and in the gate's shade it read as a blank violet box at
+ * 1440 V 7.33–7.47 and 390 V 6.65–6.75, then a blank paper plaque through the K3 hold.)
+ */
+export function counterFadeAt(T: number): number {
+  const p = THREE.MathUtils.clamp((T - 21.0) / (22.2 - 21.0), 0, 1);
+  return 1 - p * p * (3 - 2 * p);
+}
+/**
+ * The counter plate in the standing gate's own frame (the solid mesh's object space), for the
+ * dissolve. A fragment is the plate's if it lies in the plate's x/y extent (plus `margin`) and is
+ * one of the plate's faces, told apart from the left leg's by its FACE NORMAL: the plate's front
+ * and window (+z, in front of the leg's face at z = LEG_W/2), its top and bottom (±y: the leg has
+ * none at this height), its two ends (±x, beyond the leg's half-width) and its back where it
+ * overhangs the leg (−z, beyond the half-width). The leg's front, sides and back are never inside.
+ *
+ * WHY THE NORMAL AND THE MARGIN. The stage draws with MSAA (Stage.ts `antialias`), and an edge
+ * pixel's varyings are evaluated at the pixel centre, which can lie OUTSIDE its triangle: at a
+ * grazing plate edge the extrapolated position left a tight box by centimetres and those pixels
+ * survived the dissolve as 1 px ticks at the plate's corners (measured at 1440 V 7.4, `gate.solid`).
+ * A face's normal is constant over the face, so it does not extrapolate; the box only has to hold
+ * the plate with room to spare, and nothing else of the gate is within `margin` of it.
+ */
+export const PLATE_BOX = {
+  cx: -LEG_X, cy: COUNTER_Y,
+  hx: COUNTER_W / 2, hy: COUNTER_H / 2,
+  margin: 0.15,
+  /** In front of the leg's face by 2 mm: the +z faces that are the plate's. */
+  zFront: LEG_W / 2 + 0.002,
+  /** Beyond the leg's half-width: the ±x and −z faces that are the plate's (its ends are at hx). */
+  legHalf: LEG_W / 2 + 0.05,
+} as const;
+/** `PLATE_TEST_GLSL`'s test in JS (`n` the face's object-space normal), for the read-outs and tests. */
+export function inPlateBox(x: number, y: number, z: number, n: readonly [number, number, number]): boolean {
+  const B = PLATE_BOX;
+  const dx = Math.abs(x - B.cx);
+  if (dx > B.hx + B.margin || Math.abs(y - B.cy) > B.hy + B.margin) return false;
+  if (n[2] > 0.5) return z > B.zFront;
+  if (Math.abs(n[1]) > 0.5) return true;
+  return dx > B.legHalf;
+}
+/** The shadow pass's test, position only (a shadow map has no MSAA, so nothing extrapolates). */
+export function inPlateDepth(x: number, y: number, z: number): boolean {
+  const B = PLATE_BOX;
+  const dx = Math.abs(x - B.cx);
+  if (dx > B.hx + B.margin || Math.abs(y - B.cy) > B.hy + B.margin) return false;
+  return z > B.zFront || dx > B.legHalf;
+}
+const f3 = (v: number): string => v.toFixed(4);
+const PLATE_XY_GLSL = `vec2 kbD = abs(p.xy - vec2(${f3(PLATE_BOX.cx)}, ${f3(PLATE_BOX.cy)}));
+  if (kbD.x > ${f3(PLATE_BOX.hx + PLATE_BOX.margin)} || kbD.y > ${f3(PLATE_BOX.hy + PLATE_BOX.margin)}) return false;`;
+/** GLSL: is the object-space point `p`, on a face of normal `n`, the counter plate's? */
+export const PLATE_TEST_GLSL = `bool kbInPlate(vec3 p, vec3 n) {
+  ${PLATE_XY_GLSL}
+  if (n.z > 0.5) return p.z > ${f3(PLATE_BOX.zFront)};
+  if (abs(n.y) > 0.5) return true;
+  return kbD.x > ${f3(PLATE_BOX.legHalf)};
+}`;
+/** GLSL: the shadow pass's position-only test (`inPlateDepth`). */
+export const PLATE_DEPTH_GLSL = `bool kbInPlate(vec3 p) {
+  ${PLATE_XY_GLSL}
+  return p.z > ${f3(PLATE_BOX.zFront)} || kbD.x > ${f3(PLATE_BOX.legHalf)};
+}`;
+/** The ordered threshold InkPaper's `uDither` uses (inkpaper.glsl `bayer4`), for the depth pass. */
+const BAYER_GLSL = `float kbPlateBayer2(vec2 p) { return 2.0 * p.x + 3.0 * p.y - 4.0 * p.x * p.y; }
+float kbPlateBayer4(vec2 frag) {
+  vec2 q = floor(mod(frag, 4.0));
+  return (4.0 * kbPlateBayer2(mod(q, 2.0)) + kbPlateBayer2(floor(q * 0.5)) + 0.5) / 16.0;
+}`;
+/**
+ * The solid gate's fragment, made to drop the counter plate's fragments on the same ordered
+ * threshold as `uDither` (InkPaper's `bayer4`) as `uPlateFade` falls 1 → 0; at 0 none is drawn.
+ * Reads InkPaper's object-space `vObject` and `vNObject`. `null` if `main` or a varying moved.
+ */
+export function patchPlateDissolve(frag: string): string | null {
+  const main = 'void main() {';
+  if (frag.split(main).length !== 2 || !frag.includes('varying vec3 vObject;') || !frag.includes('varying vec3 vNObject;')
+    || !frag.includes('float bayer4(vec2 frag)')) return null;
+  return frag.replace(main, `uniform float uPlateFade;
+${PLATE_TEST_GLSL}
+${main}
+  if (uPlateFade < 0.999 && kbInPlate(vObject, vNObject) && bayer4(gl_FragCoord.xy) > uPlateFade) discard;`);
+}
+/** The same drop in the shadow pass (`MeshDepthMaterial`), so the plate's shadow goes with it. */
+export function patchPlateDepth(shader: { vertexShader: string; fragmentShader: string }): boolean {
+  const main = 'void main() {';
+  const begin = '#include <begin_vertex>';
+  if (shader.vertexShader.split(main).length !== 2 || shader.vertexShader.split(begin).length !== 2) return false;
+  if (shader.fragmentShader.split(main).length !== 2) return false;
+  shader.vertexShader = shader.vertexShader
+    .replace(main, `varying vec3 vKbObject;\n${main}`)
+    .replace(begin, `${begin}\n  vKbObject = transformed;`);
+  shader.fragmentShader = shader.fragmentShader.replace(main, `uniform float uPlateFade;
+varying vec3 vKbObject;
+${BAYER_GLSL}
+${PLATE_DEPTH_GLSL}
+${main}
+  if (uPlateFade < 0.999 && kbInPlate(vKbObject) && kbPlateBayer4(gl_FragCoord.xy) > uPlateFade) discard;`);
+  return true;
+}
 /** The glue tab each leg stands on: 0.5 m out onto the road, tapering from the leg's 0.7 to 0.42. */
 export const TAB_D = 0.5;
 export const TAB_TIP = 0.42;
@@ -101,6 +269,15 @@ export const SCORE_DASH: readonly [number, number] = [0.2, 0.14];
 
 type V3 = readonly [number, number, number];
 const NO_FACE: V3 = [0, 0, 0];
+
+/**
+ * A segment's dissolve group (`PaperLines.groupNow`, the line shader's `uGroupFade`): `none`
+ * ignores the fade, `out` dissolves out as it falls 1 → 0, `in` dissolves in on the same ordered
+ * threshold (the score a counter plate covered, which shows once the plate has gone).
+ */
+export const LINE_GROUP = { none: 0, out: 1, in: 2 } as const;
+/** The per-segment attribute that carries it. */
+export const LINE_GROUP_ATTRIBUTE = 'instanceGroup';
 
 let paperLineMat: LineMaterial | null = null;
 /**
@@ -140,15 +317,31 @@ void main() {`)
   // `fadingPaperLineMaterial()`, which is this program with a private uniform.
   const main = 'void main() {';
   if (m.fragmentShader.split(main).length !== 2) throw new Error('kitB.paperLines: the line fragment shader no longer has one main()');
+  if (m.vertexShader.split(main).length !== 2) throw new Error('kitB.paperLines: the line vertex shader no longer has one main()');
   m.uniforms.uFade = { value: 1 };
+  // THE DISSOLVE GROUPS (`LINE_GROUP`): a segment in group 1 dissolves OUT as `uGroupFade` falls
+  // 1 → 0, one in group 2 dissolves IN on the same threshold; group 0 ignores it. Per segment, so
+  // part of a prop's ONE line draw can go (the gate's counter plate) without a second draw.
+  m.uniforms.uGroupFade = { value: 1 };
+  (m.defaultAttributeValues as Record<string, number[]>)[LINE_GROUP_ATTRIBUTE] = [0];
+  m.vertexShader = m.vertexShader.replace(main, `attribute float ${LINE_GROUP_ATTRIBUTE};
+varying float vKbGroup;
+void main() {
+  vKbGroup = ${LINE_GROUP_ATTRIBUTE};`);
   m.fragmentShader = m.fragmentShader.replace(main, `uniform float uFade;
+uniform float uGroupFade;
+varying float vKbGroup;
 float kbBayer2(vec2 p) { return 2.0 * p.x + 3.0 * p.y - 4.0 * p.x * p.y; }
 float kbBayer4(vec2 frag) {
   vec2 q = floor(mod(frag, 4.0));
   return (4.0 * kbBayer2(mod(q, 2.0)) + kbBayer2(floor(q * 0.5)) + 0.5) / 16.0;
 }
 void main() {
-  if (uFade < 0.999 && kbBayer4(gl_FragCoord.xy) > uFade) discard;`);
+  if (uFade < 0.999 && kbBayer4(gl_FragCoord.xy) > uFade) discard;
+  if (vKbGroup > 0.5) {
+    float kbKeep = vKbGroup < 1.5 ? uGroupFade : 1.0 - uGroupFade;
+    if (kbKeep < 0.999 && kbBayer4(gl_FragCoord.xy) > kbKeep) discard;
+  }`);
   m.name = 'kitB.paperLines';
   m.needsUpdate = true;
   paperLineMat = m;
@@ -179,6 +372,10 @@ export class PaperLines {
   readonly col: number[] = [];
   /** Per segment: the scored face's normal, or zero for a cut. */
   readonly faceN: number[] = [];
+  /** Per segment: its dissolve group (`LINE_GROUP`). */
+  readonly group: number[] = [];
+  /** The group every segment added from now on joins. */
+  groupNow: number = LINE_GROUP.none;
   private readonly ink = new THREE.Color(OUTLINE_HEX);
   private readonly score = new THREE.Color(SCORE_HEX);
 
@@ -189,6 +386,7 @@ export class PaperLines {
     this.col.push(c.r, c.g, c.b, c.r, c.g, c.b);
     const f = kind === 'ink' ? NO_FACE : face;
     this.faceN.push(f[0], f[1], f[2]);
+    this.group.push(this.groupNow);
     return this;
   }
 
@@ -244,6 +442,7 @@ export class PaperLines {
     const geo = new LineSegmentsGeometry().setPositions(this.pos);
     geo.setColors(this.col);
     geo.setAttribute('instanceFaceN', new THREE.InstancedBufferAttribute(new Float32Array(this.faceN), 3));
+    geo.setAttribute(LINE_GROUP_ATTRIBUTE, new THREE.InstancedBufferAttribute(new Float32Array(this.group), 1));
     const lines = new LineSegments2(geo, material);
     lines.name = name;
     lines.renderOrder = 1;
@@ -349,6 +548,18 @@ export interface KitBGateProp extends GateProp {
    */
   setFade(k: number): void;
   readonly fade: number;
+  /** The digits the counter holds (the slot's last three, `---` when absent); no flip. */
+  setSlot(slot: number): void;
+  /**
+   * The counter's presence (`counterFadeAt`): 1 printed, 0 not drawn at all — plate, window, dots
+   * and the plate's cut lines dissolve together on one ordered threshold; no flip.
+   */
+  setCounterFade(k: number): void;
+  /** What the counter prints, for the acceptance read-out. */
+  counter(): {
+    digits: string; k: number; dotsPatched: boolean | null; platePatched: boolean | null;
+    depthPatched: boolean | null; fade: number; drawn: boolean;
+  };
   /** What `setRaise` last applied, for the acceptance read-out. */
   state(): {
     raise: number; flat: boolean; solidVisible: boolean; cardVisible: boolean; castsShadow: boolean; hingeDeg: number;
@@ -374,11 +585,14 @@ export const createGate = ((m: Mats): KitBGateProp => {
 
   // ---- P1: the split-flap slot counter's canvas ----------------------------------------
   const flap = document.createElement('canvas');
-  flap.width = 256;
-  flap.height = 128;
+  flap.width = Math.round(COUNTER_WINDOW_W * COUNTER_PX_PER_M);
+  flap.height = Math.round(COUNTER_WINDOW_H * COUNTER_PX_PER_M);
   const flapTex = new THREE.CanvasTexture(flap);
   flapTex.name = 'gate.counter';
   flapTex.colorSpace = THREE.SRGBColorSpace;
+  flapTex.generateMipmaps = true;
+  flapTex.minFilter = THREE.LinearMipmapLinearFilter;
+  flapTex.anisotropy = 8;
   const flapFront = { value: 1 };
   /** A texel in the canvas corner that `drawFlap` never inks: every non-plate face reads it. */
   const BLANK_UV: [number, number] = [2.5 / flap.width, 1 - 2.5 / flap.height];
@@ -393,16 +607,45 @@ export const createGate = ((m: Mats): KitBGateProp => {
     decal: { map: flapTex, printFront: flapFront, s0: -1, s1: 0 },
   });
   solidMat.vertexColors = true;
+  // `m.make` clones the decal map into its uniforms: sample OUR texture so every redraw (the
+  // fonts, the data, the flip) reaches the GPU (printBlocks.ts `liveDecal`, inlined: board.ts
+  // imports this file, and printBlocks is kitA's).
+  {
+    const u = solidMat.uniforms.uDecalMap as { value: THREE.Texture | null } | undefined;
+    if (u && u.value !== flapTex) { const copy = u.value; u.value = flapTex; if (copy && copy !== flapTex) copy.dispose(); }
+  }
+  solidMat.uniforms.uCounterDot = { value: new THREE.Color(COUNTER_DOT_HEX) };
+  // The counter's dissolve (`setCounterFade`): one uniform, read by the colour pass and the shadow pass.
+  const plateFade = { value: 1 };
+  solidMat.uniforms.uPlateFade = plateFade;
+  let dotsPatched: boolean | null = null;
+  let platePatched: boolean | null = null;
+  solidMat.onBeforeCompile = (shader) => {
+    const next = patchCounterDots(shader.fragmentShader);
+    dotsPatched = next !== null;
+    if (next !== null) shader.fragmentShader = next;
+    const plate = patchPlateDissolve(shader.fragmentShader);
+    platePatched = plate !== null;
+    if (plate !== null) shader.fragmentShader = plate;
+  };
+  solidMat.customProgramCacheKey = () => 'rcpt-gate-counter-dots+plate';
+  // The shadow pass: three's own depth material plus the same drop, so the plate's shadow goes with
+  // it (without it a plate-shaped shadow would outlive the plate). Same depth packing as three's.
+  const solidDepth = new THREE.MeshDepthMaterial();
+  solidDepth.name = 'gate.solid.depth';
+  let depthPatched: boolean | null = null;
+  solidDepth.onBeforeCompile = (shader) => {
+    shader.uniforms.uPlateFade = plateFade;
+    depthPatched = patchPlateDepth(shader);
+  };
+  solidDepth.customProgramCacheKey = () => 'rcpt-gate-plate-depth';
 
   const legGeo = new THREE.BoxGeometry(LEG_W, LEG_H, LEG_W);
   const beamGeo = new THREE.BoxGeometry(BEAM_W, BEAM_H, BEAM_D);
   const plateGeo = new THREE.BoxGeometry(COUNTER_W, COUNTER_H, 0.08);
-  // Only the plate's +Z face (BoxGeometry group 4, vertices 16..19) keeps its uv; the others
-  // are pointed at the blank texel so the digits print on the face and nowhere else.
-  {
-    const u = plateGeo.attributes.uv;
-    for (let i = 0; i < u.count; i += 1) if (i < 16 || i > 19) u.setXY(i, BLANK_UV[0], BLANK_UV[1]);
-  }
+  // The display window on the plate's +Z face: `printInk`, the only part that keeps its uv, so
+  // the dots print in it and nowhere else.
+  const windowGeo = new THREE.PlaneGeometry(COUNTER_WINDOW_W, COUNTER_WINDOW_H);
   const tabGeo = tabGeometry(LEG_W, TAB_TIP, TAB_D, TAB_T);
   const plateAt: [number, number, number] = [-LEG_X, COUNTER_Y, LEG_W / 2 + 0.04];
   const solidGeo = mergeParts([
@@ -411,11 +654,13 @@ export const createGate = ((m: Mats): KitBGateProp => {
     { geo: beamGeo, at: at(0, LEG_H + BEAM_H / 2, 0), color: SOLID_LIT },
     { geo: tabGeo, at: at(-LEG_X, 0, LEG_W / 2), color: SOLID_LIT },
     { geo: tabGeo, at: at(LEG_X, 0, LEG_W / 2), color: SOLID_LIT },
-    { geo: plateGeo, at: at(...plateAt), color: CARD_LIT, keepUv: true },
+    { geo: plateGeo, at: at(...plateAt), color: CARD_LIT },
+    { geo: windowGeo, at: at(plateAt[0], plateAt[1], plateAt[2] + 0.04 + 0.004), color: PRINT_INK, keepUv: true },
   ], BLANK_UV);
   const solid = new THREE.Mesh(solidGeo, solidMat);
   solid.name = 'gate.solid';
   solid.receiveShadow = true;
+  solid.customDepthMaterial = solidDepth;
   hinge.add(solid);
 
   // Its lines: the cut edges of legs, beam and plate in ink; the tabs; the scores.
@@ -423,21 +668,29 @@ export const createGate = ((m: Mats): KitBGateProp => {
   SL.edges(legGeo, at(-LEG_X, LEG_H / 2, 0));
   SL.edges(legGeo, at(LEG_X, LEG_H / 2, 0));
   SL.edges(beamGeo, at(0, LEG_H + BEAM_H / 2, 0));
+  // The plate's cut edges dissolve out with it (`setCounterFade`).
+  SL.groupNow = LINE_GROUP.out;
   SL.edges(plateGeo, at(...plateAt));
+  SL.groupNow = LINE_GROUP.none;
   for (const x of [-LEG_X, LEG_X]) tabLines(SL, x, LEG_W / 2, 1, LEG_W, TAB_TIP, TAB_D, TAB_T);
   {
     // A score down the middle of each leg's front and back face, stopping a dash short of the
-    // beam and of the foot, and broken around the counter plate on the left leg.
+    // beam and of the foot. On the left leg's front the dashes the counter plate covers (and a
+    // dash's clearance above and below it) dissolve IN as the plate dissolves out, so the bare
+    // leg from 3a on carries one unbroken score.
     const zf = LEG_W / 2;
     const plate0 = COUNTER_Y - COUNTER_H / 2 - 0.12;
     const plate1 = COUNTER_Y + COUNTER_H / 2 + 0.12;
     for (const x of [-LEG_X, LEG_X]) {
       for (const z of [zf, -zf]) {
+        const first = SL.count;
+        SL.dash([x, 0.3, z], [x, LEG_H - 0.3, z], [0, 0, Math.sign(z)]);
         if (x < 0 && z > 0) {
-          SL.dash([x, 0.3, z], [x, plate0, z], [0, 0, Math.sign(z)]);
-          SL.dash([x, plate1, z], [x, LEG_H - 0.3, z], [0, 0, Math.sign(z)]);
-        } else {
-          SL.dash([x, 0.3, z], [x, LEG_H - 0.3, z], [0, 0, Math.sign(z)]);
+          for (let s = first; s < SL.count; s += 1) {
+            const y0 = Math.min(SL.pos[s * 6 + 1], SL.pos[s * 6 + 4]);
+            const y1 = Math.max(SL.pos[s * 6 + 1], SL.pos[s * 6 + 4]);
+            if (y1 > plate0 && y0 < plate1) SL.group[s] = LINE_GROUP.in;
+          }
         }
       }
     }
@@ -445,7 +698,9 @@ export const createGate = ((m: Mats): KitBGateProp => {
     const yb = LEG_H + BEAM_H / 2;
     for (const z of [BEAM_D / 2, -BEAM_D / 2]) SL.dash([-LEG_X + 0.6, yb, z], [LEG_X - 0.6, yb, z], [0, 0, Math.sign(z)]);
   }
-  const solidLines = SL.build('gate.outline.solid');
+  // Its own `uGroupFade` (the paper-line program, a private uniform): the plate's dissolve groups.
+  const solidLineMat = fadingPaperLineMaterial();
+  const solidLines = SL.build('gate.outline.solid', solidLineMat);
   hinge.add(solidLines);
 
   // ---- the flat card: ONE mesh, its own lines ------------------------------------------
@@ -483,26 +738,48 @@ export const createGate = ((m: Mats): KitBGateProp => {
   const cardLines = CL.build('gate.outline.card', cardLineMat);
   hinge.add(cardLines);
 
-  let counterDigits = '000';
+  let digits = '---';
   let counterK = 1;
+  let counterFade = 1;
 
+  /**
+   * Three 5 × 7 digits in paper dots, centred in the window. THE FLIP RESTS AT BOTH ENDS: k 0 and
+   * k 1 are the digits in place, and between them the flap turns — the digits drop out of the
+   * bottom by k 0.5 and the next ones drop in from the top, a dot row at a time (the window clips
+   * them). It used to land only at k 1, so `cam`'s T 24.6 re-flip, primed to its k 0 by the
+   * timeline's rewind, held the window BLANK through K2 (T < 24.6): the blank violet box of
+   * ERRATA 2026-12-04 22:20.
+   */
   function drawFlap(): void {
     const ctx = flap.getContext('2d');
     if (!ctx) return;
-    ctx.clearRect(0, 0, flap.width, flap.height);
-    ctx.fillStyle = PRINT_INK;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.font = canvasFont('mono', 600, 48);
-    // The flap's travel: the digits slide in from above and land as `k` reaches 1.
-    const slide = (1 - THREE.MathUtils.clamp(counterK, 0, 1)) * (flap.height * 0.5);
-    ctx.fillText(counterDigits, flap.width / 2, flap.height / 2 - slide);
-    ctx.strokeStyle = PRINT_INK;
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(8, flap.height / 2);
-    ctx.lineTo(flap.width - 8, flap.height / 2);
-    ctx.stroke();
+    const W = flap.width;
+    const H = flap.height;
+    ctx.clearRect(0, 0, W, H);
+    const n = digits.length;
+    const units = n * 6 - 1;                         // 5 columns + 1 space per glyph
+    const pitch = Math.min((W * 0.86) / units, (H * 0.8) / 7);
+    const r = pitch * 0.42;
+    const x0 = (W - units * pitch) / 2 + pitch / 2;
+    const y0 = (H - 7 * pitch) / 2 + pitch / 2;
+    const slide = counterSlideRows(counterK) * pitch;
+    // Always at full strength: the counter leaves as a whole (`setCounterFade`), never as a window
+    // without its digits.
+    ctx.fillStyle = '#ffffff';
+    for (let g = 0; g < n; g += 1) {
+      const rows = DOT_DIGITS[digits[g]];
+      if (!rows) continue;
+      for (let ry = 0; ry < 7; ry += 1) {
+        for (let cx = 0; cx < 5; cx += 1) {
+          if (rows[ry][cx] !== '#') continue;
+          const y = y0 + ry * pitch + slide;
+          if (y < -r || y > H + r) continue;
+          ctx.beginPath();
+          ctx.arc(x0 + (g * 6 + cx) * pitch, y, r, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    }
     flapTex.needsUpdate = true;
   }
   drawFlap();
@@ -550,13 +827,37 @@ export const createGate = ((m: Mats): KitBGateProp => {
       cardLineMat.uniforms.uFade.value = fade;
     },
     get fade() { return fade; },
+    /**
+     * `slot > 0` sets the digits and flips them in by k. **`slot ≤ 0` keeps the digits and only
+     * flips**: `cam`'s chapters.ts re-flips the counter at T 24.6–24.9 with `setCounter(0, k)`
+     * ("the gate's counter follows the board's digits"), which used to print `000` at K3. The
+     * digits come from the data (`setSlot`); §5.8's absent slot prints dashes.
+     */
     setCounter(slot: number, k: number) {
-      const next = String(Math.max(0, Math.floor(slot))).padStart(3, '0').slice(-3);
-      counterK = k;
-      if (next !== counterDigits || k < 1) {
-        counterDigits = next;
-        drawFlap();
-      }
+      const next = slot > 0 ? counterDigits(slot) : digits;
+      const kk = Number.isFinite(k) ? k : 1;
+      if (next === digits && kk === counterK) return;
+      digits = next;
+      counterK = kk;
+      drawFlap();
+    },
+    setSlot(slot: number) {
+      const next = counterDigits(slot);
+      if (next === digits) return;
+      digits = next;
+      drawFlap();
+    },
+    setCounterFade(k: number) {
+      const next = THREE.MathUtils.clamp(Number.isFinite(k) ? k : 1, 0, 1);
+      if (next === counterFade) return;
+      counterFade = next;
+      // ONE threshold for all of it: the plate and window (colour and shadow pass), the dots on the
+      // window, the plate's cut lines out and the leg's covered score in.
+      plateFade.value = next;
+      solidLineMat.uniforms.uGroupFade.value = next;
+    },
+    counter() {
+      return { digits, k: counterK, dotsPatched, platePatched, depthPatched, fade: counterFade, drawn: counterFade > 0 };
     },
     state() {
       return {
@@ -571,9 +872,11 @@ export const createGate = ((m: Mats): KitBGateProp => {
       };
     },
     dispose() {
-      for (const g of [legGeo, beamGeo, plateGeo, tabGeo, solidGeo, cardLegGeo, cardBeamGeo, cardGeo]) g.dispose();
+      for (const g of [legGeo, beamGeo, plateGeo, windowGeo, tabGeo, solidGeo, cardLegGeo, cardBeamGeo, cardGeo]) g.dispose();
       solidLines.geometry.dispose();
       cardLines.geometry.dispose();
+      solidLineMat.dispose();
+      solidDepth.dispose();
       cardMat.dispose();
       cardLineMat.dispose();
       flapTex.dispose();

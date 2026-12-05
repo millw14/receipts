@@ -2,16 +2,21 @@
  * src/stage/worlds/RoadWorld.test.ts — the glue RoadWorld owns, measured in node. Owner `road`.
  */
 import * as THREE from 'three';
-import { describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { KEYS } from '@/stage/camera/keys';
 import { AUDITOR } from '@/stage/figure';
 import { createMats } from '@/stage/materials/InkPaperMaterial';
 import { printFrontAt } from '@/stage/kit/tape';
+import { CUT_CLOSE_P, CUT_OPEN_P, createLadder } from '@/stage/timeline/ladder';
 import { ANCHOR_ALIASES } from '@/stage/types';
 import {
-  AUDITOR_PHONE_LIT, BOARD_DRAW_T, FADE, FLAT_FADE_T, GATE_DRAW_T, IMPRINT_T, buildAuditorPhone, drawnFlat, flatFade,
-  groundFade, raises,
+  AUDITOR_PHONE_LIT, BOARD_DRAW_T, FADE, FLAT_FADE_T, GATE_DRAW_T, IMPRINT_T, SPENT_T,
+  buildAuditorPhone, counterSlot, drawnFlat, flatFade, groundFade, kitAImprintAt, raises,
 } from './RoadWorld';
+import { IMPRINT_FADE, IMPRINT_REVEAL, imprintAt } from '@/stage/kit/stamp';
+import { counterDigits } from '@/stage/kit/gate';
+import { INTRO_SHOT, type IntroData } from '@/stage/types';
+import { storyFrom } from '@/stage/story';
 
 /** CIE L* of an sRGB hex. */
 function lStar(hex: string): number {
@@ -119,6 +124,33 @@ describe('visibility rules', () => {
   it('the imprint ramps over the slam, contact at 18.9', () => {
     expect(IMPRINT_T).toEqual([18.9, 19.4]);
   });
+
+  it('the tape\'s stamp mark cross-dissolves: the K2 anamorphic mark out, kitA\'s flat frame in, over one span', () => {
+    // K2 shows only the anamorphic mark; no frame before the dissolve shows kitA's
+    for (const T of [18.9, 19.4, IMPRINT_REVEAL[1], 20.25, 20.7, IMPRINT_FADE[0]]) expect(kitAImprintAt(T)).toBe(0);
+    // every later key reads kitA's: the K3 hold, the K6 crane (V 13.4) and aerial (V 14.7), K7
+    for (const T of [IMPRINT_FADE[1], 24.0, 40.2, 44.1, 51.0]) {
+      expect(kitAImprintAt(T)).toBe(1);
+      expect(imprintAt(T)).toBe(0);
+    }
+    // across the dissolve the two sum to one print: never two whole marks, never none
+    for (let T = IMPRINT_FADE[0]; T <= IMPRINT_FADE[1]; T += 0.02) expect(kitAImprintAt(T) + imprintAt(T)).toBeCloseTo(1, 9);
+  });
+
+  it('the spent props fold while 7c closes and are gone before it opens, on both artboards', () => {
+    for (const mode of ['desktop', 'mobile'] as const) {
+      const c = createLadder(mode).chapters.find((ch) => ch.id === '7c')!;
+      const len = c.t1 - c.t0;
+      // the fold starts with the cut, not before: K6's hold never sees a candle sink
+      expect(SPENT_T[0], mode).toBe(c.t0);
+      // flat (out of the draw) inside the shut window, before it opens on K7
+      expect(SPENT_T[1], mode).toBeGreaterThanOrEqual(c.t0 + CUT_CLOSE_P * len);
+      expect(SPENT_T[1], mode).toBeLessThan(c.t0 + CUT_OPEN_P * len);
+    }
+    // Positive control: a fold that ran the whole cut would still be standing as the window opens.
+    const c = createLadder('desktop').chapters.find((ch) => ch.id === '7c')!;
+    expect(c.t1).toBeGreaterThan(c.t0 + CUT_OPEN_P * (c.t1 - c.t0));
+  });
 });
 
 describe('print front', () => {
@@ -134,5 +166,99 @@ describe('anchor aliases', () => {
     expect(Object.keys(ANCHOR_ALIASES).sort()).toEqual(
       ['audHead', 'c31top', 'callerHead', 'pad', 'phone', 'printerSlot', 'spikeTop'],
     );
+  });
+});
+
+describe('the counter\'s slot (ERRATA 22:20 with 18:15: an example price is never paired with a live slot)', () => {
+  // `exampleData(d)` (intro/fx/introCopy.ts) keeps the LIVE slot and swaps in the example's mark and clock
+  const exampleShaped = (slot: number): IntroData => ({ ...INTRO_SHOT, slot, source: 'live' });
+  it('on the example\'s data the counter prints the example\'s own slot, whatever the live slot is', () => {
+    expect(counterDigits(counterSlot(exampleShaped(477_548_527)))).toBe('901');
+    expect(counterDigits(counterSlot(exampleShaped(477_559_344)))).toBe('901');
+    expect(counterDigits(counterSlot(INTRO_SHOT))).toBe('901');
+  });
+  it('on a live payload it prints the live slot', () => {
+    const live: IntroData = { ...INTRO_SHOT, slot: 477_548_527, solMark: 61.2, at: '2026-12-05T00:00:00.000Z', source: 'live' };
+    expect(counterDigits(counterSlot(live))).toBe('527');
+  });
+  it('positive control: the slot setData used to pass straight through printed the live digits beside EXAMPLE', () => {
+    expect(counterDigits(exampleShaped(477_548_527).slot)).toBe('527');
+  });
+});
+
+describe('the built world, in node on a recording canvas', () => {
+  const g = globalThis as Record<string, unknown>;
+  let keepDoc: unknown;
+  let keepGCS: unknown;
+  beforeAll(() => {
+    keepDoc = g.document;
+    keepGCS = g.getComputedStyle;
+    const ctx = new Proxy({} as Record<string, unknown>, {
+      get(t, k) {
+        if (k in t) return t[k as string];
+        if (k === 'measureText') return (s: string) => ({ width: 10 * String(s).length, actualBoundingBoxAscent: 7, actualBoundingBoxDescent: 2 });
+        if (k === 'getImageData') return (_x: number, _y: number, w: number, h: number) => ({ data: new Uint8ClampedArray(Math.max(1, w * h) * 4) });
+        if (k === 'createLinearGradient' || k === 'createRadialGradient' || k === 'createPattern') return () => ({ addColorStop() {} });
+        return () => undefined;
+      },
+      set(t, k, v) { t[k as string] = v; return true; },
+    });
+    g.document = {
+      createElement: () => ({ width: 0, height: 0, getContext: () => ctx, style: {} }),
+      documentElement: {},
+      fonts: { load: async () => [], ready: Promise.resolve(), check: () => true },
+    };
+    g.getComputedStyle = () => ({ getPropertyValue: () => '' });
+  });
+  afterAll(() => {
+    g.document = keepDoc;
+    g.getComputedStyle = keepGCS;
+  });
+
+  type Gate = { counter(): { digits: string; fade: number } };
+  type Stamp = { state(): { retract: number; fade: number; dieBottomY: number; draws: number } };
+  async function built(data: IntroData) {
+    const { createRoadWorld } = await import('./RoadWorld');
+    const w = createRoadWorld({ shot: true });
+    const registry = { add: () => undefined } as unknown as Parameters<typeof w.build>[0]['registry'];
+    await w.build({ registry, story: storyFrom(data.solMark, Date.parse(data.at)), data, tier: 'high', mode: 'desktop', seed: 1 });
+    return w;
+  }
+
+  it('on exampleData the counter keeps the example\'s …901 through build and setData, whatever the live slot', async () => {
+    // the intro's `exampleData(d)`: the example's mark and clock, the LIVE slot
+    const data: IntroData = { ...INTRO_SHOT, slot: 477_548_527, source: 'live' };
+    const w = await built(data);
+    const gate = w.parts.gate as Gate;
+    expect(gate.counter().digits).toBe('901');
+    w.setData!({ ...data, slot: 477_548_558 });
+    expect(gate.counter().digits).toBe('901');
+    // a live payload (its own mark and read time) prints the live slot
+    w.setData!({ ...data, slot: 477_548_600, solMark: 61.2, at: '2026-12-05T00:00:00.000Z' });
+    expect(gate.counter().digits).toBe('600');
+    w.dispose();
+  });
+
+  it('K3: the stamp has ridden the board to its park and dissolved; the counter has stood down', async () => {
+    const w = await built(INTRO_SHOT);
+    const stamp = w.parts.stamp as Stamp;
+    const gate = w.parts.gate as Gate;
+    w.setTime(20.25);                                     // K2
+    expect(stamp.state()).toMatchObject({ retract: 0, fade: 1, draws: 2 });
+    expect(gate.counter().fade).toBe(1);
+    w.setTime(21.42);                                     // the board has stood: the stamp is parked
+    expect(stamp.state().retract).toBeGreaterThan(0.999);
+    expect(stamp.state().fade).toBe(1);
+    for (const T of [24.0, 25.2, 26.4, 26.9]) {           // the K3 hold
+      w.setTime(T);
+      expect(stamp.state()).toMatchObject({ retract: 1, fade: 0, draws: 0 });
+      expect(stamp.state().dieBottomY).toBeCloseTo(8.9, 9);
+      expect(gate.counter().fade).toBe(0);
+      expect(w.debug.visible.stamp).toBe(false);
+    }
+    // scrubbed back to K2 it is all there again (pure in T)
+    w.setTime(20.25);
+    expect(stamp.state()).toMatchObject({ retract: 0, fade: 1, draws: 2 });
+    w.dispose();
   });
 });
