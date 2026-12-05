@@ -33,6 +33,16 @@ const nextConfig: NextConfig = {
   /* config options here */
   cacheComponents: true,
   partialPrefetching: true,
+  /*
+   * PGlite loads its wasm and data files with `new URL("./pglite.data", import.meta.url)`. Bundled
+   * into a page (the /c/[id] page's own store lookup), Turbopack rewrites that URL to a relative
+   * one with no protocol, and PGlite's `fs.readFile` rejects it ("Received an instance of URL"):
+   * a page that was the first to open the local database could not open it (measured: 4 of 4
+   * cold /c/<missing> loads under next start and next dev). Route handlers were unaffected. Left
+   * to Node's own require, the package finds its files in node_modules. Postgres (DATABASE_URL)
+   * never loads PGlite.
+   */
+  serverExternalPackages: ["@electric-sql/pglite"],
   devIndicators: false,
   turbopack: {
     /*

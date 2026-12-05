@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
+import { zCallId } from "@/lib/server/http";
+import { getCall } from "@/lib/server/store";
 
 /**
  * Host split: the apex serves the intro, `app.*` serves the product
@@ -21,7 +23,55 @@ import type { NextRequest } from "next/server";
  * is that the bare domain IS the app. `NEXT_PUBLIC_INTRO_URL` is what sends the
  * nav's `#how` and `#proof` links back to the apex from here (§8.2).
  */
-export function proxy(request: NextRequest) {
+const RECEIPT = /^\/c\/([^/]+)\/?$/;
+const RENDERING_MISSING = "x-receipts-missing";
+
+/** Whether /c/<raw> has no receipt: a malformed id, or a well-formed one with no call. */
+async function receiptMissing(raw: string): Promise<boolean> {
+  let id: string;
+  try {
+    id = decodeURIComponent(raw);
+  } catch {
+    return true;
+  }
+  const parsed = zCallId.safeParse(id);
+  if (!parsed.success) return true;
+  try {
+    return (await getCall(parsed.data)) === null;
+  } catch {
+    return false; // the store is down: let the page say so (and retry), not 404
+  }
+}
+
+export async function proxy(request: NextRequest) {
+  // /c/<id> with no receipt answers 404 (ERRATA 2026-12-04 19:45). The page already draws the
+  // torn NO SUCH RECEIPT sheet with "No such receipt" metadata and noindex for an id the server
+  // finds missing, but with Cache Components the prerendered shell has committed a 200 before the
+  // page runs (docs: 01-app/02-guides/streaming.md, "Status codes": "To return a request-time 404,
+  // use Proxy"). So the proxy asks the store first and serves the page's own render with 404.
+  // Document requests only: a client navigation's RSC fetch draws the same sheet and has no status
+  // to fix, and a 404 there would turn the soft navigation into a full reload. Proxy never sees
+  // the RSC headers (Next strips them before it runs), so the browser's own Sec-Fetch-Dest tells
+  // them apart; a client that sends none (curl, a link unfurler) is treated as a document.
+  const receipt = RECEIPT.exec(request.nextUrl.pathname);
+  if (receipt) {
+    if (
+      request.method !== "GET" ||
+      request.headers.has(RENDERING_MISSING) ||
+      (request.headers.get("sec-fetch-dest") ?? "document") !== "document" ||
+      !(await receiptMissing(receipt[1]))
+    )
+      return NextResponse.next();
+    const headers = new Headers(request.headers);
+    headers.set(RENDERING_MISSING, "1");
+    const page = await fetch(request.nextUrl, { headers, redirect: "manual", cache: "no-store" });
+    const out = new Headers(page.headers);
+    out.delete("content-encoding");
+    out.delete("content-length");
+    out.set("cache-control", "private, no-store");
+    return new NextResponse(page.body, { status: 404, headers: out });
+  }
+
   if (request.nextUrl.pathname !== "/") return NextResponse.next();
 
   // `x-forwarded-host` first: behind a CDN or load balancer `host` is the
@@ -43,6 +93,10 @@ export const config = {
    *
    * The matcher must be a statically analysable constant, so it is written out
    * here rather than composed from parts.
+   *
+   * The second entry brings back `/c/<id>` with a dot in it (`/c/bad.id`), which the extension
+   * branch excludes: a malformed receipt id must still answer 404. It is one segment only, so
+   * `/c/<id>/opengraph-image-…` never reaches the proxy.
    */
-  matcher: ["/((?!api|_next|favicon\\.ico|.*\\..*).*)"],
+  matcher: ["/((?!api|_next|favicon\\.ico|.*\\..*).*)", "/c/:id"],
 };
