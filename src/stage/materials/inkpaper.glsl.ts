@@ -251,6 +251,40 @@ export const STIPPLE_OVERHEAD_START = 22;
 export const STIPPLE_OVERHEAD_END = 36;
 
 /**
+ * Stipple: the FACING FADE (ERRATA 2026-12-05 10:40, "K5 printer finish": "the printer body's
+ * terminator does not stair-step" at dpr 2), as |N·V| of a STANDING receiver. It is the overhead
+ * fade's reason applied to the face itself: a shadow on a face the lens sees square-on is a
+ * cut-paper shape lying on paper, exactly as the ground is from the crane, and the dots read as
+ * noise. The DOTS' weight is scaled by 1 − smoothstep(START, END, |N·V|) (still binary, thinning
+ * out, gone past END), and in their place the cut keeps the inked lip they gave it, drawn as the
+ * hardened shadow DILATED by LIP × the ring's radius (THE LIP, in the shader): a straight cut
+ * stays straight and keeps its ramp. Level receivers (|N.y| over STIPPLE_FACE_LEVEL_LO … HI) are
+ * left to the overhead fade, so the ground is unchanged in every frame.
+ *
+ * WHAT ART7 SAW. The "front terminator" at K5 (1440 × 900, V 11.8) is no N·L terminator: the front
+ * face is flat (one N·L across it); the violet strip is the TAPE's cast shadow (it goes with
+ * castShadow off on tape.mesh and stays with it off on the body), and the stippled edge is this
+ * fringe. Its lip was per-pixel noise, not dots: the ring is turned by spray × 2π, and the ring's
+ * eight taps repeat every 45°, so one Worley cell turns it through about four periods and every
+ * device pixel re-draws which taps fall in shadow. A slower turn (π/4, π/8) gives the lip back its
+ * cell-scale shape but shows the spray tile's period (~30 device px) as evenly spaced teeth along a
+ * straight edge (scr/out/mat8, t/edge.mjs): the same stair-step, regular.
+ *
+ * Measured at 1440 × 900, dpr 2, V 11.8, on the K5 edge (device px x 2260–2340, rows 300–640
+ * and 900–1040): row-to-row step of the ink edge 1.65 → 0.33 px, detached specks 33.0 → 0.2 per
+ * 100 rows, fringe width p95 7 → 2 px (stipple-off control: 0.24, 0.2, 2). Over the 20 desktop
+ * stops and 4 mobile stops at dpr 2 only four frames move: K5 10620 (0.082 % of pixels), K3 7740
+ * (0.022 %: the board bracket's shadow foot and the side strip's cut), K2 5760 (15 px, the stamp
+ * neck), K3 6660 (35 px, the far trestle); every other stop is 0.000 %, mobile included (the
+ * Mobile tier has no stipple).
+ */
+export const STIPPLE_FACE_START = 0.88;
+export const STIPPLE_FACE_END = 0.94;
+export const STIPPLE_FACE_LEVEL_LO = 0.8;
+export const STIPPLE_FACE_LEVEL_HI = 0.95;
+export const STIPPLE_FACE_LIP = 0.15;
+
+/**
  * Shadow: the DEPTH BIAS, in shadow-map TEXELS along the light (ERRATA 21:24 (e)), replacing
  * DESIGN §1.6's −0.0004 for every lookup this material makes. A bias in depth-range units is
  * a length that grows with the shadow camera's near–far span: the lab's 0.5–220 m made it
@@ -1383,6 +1417,12 @@ void main() {
     //
     // (History: this threshold shipped as >= 0.02 in 1b with a wrong quarter-byte argument and
     // was RESTORED to 0.001 by the orchestrator, ERRATA 2026-12-03. It stays §1.7's number.)
+    //
+    // THE FACING FADE (STIPPLE_FACE_*): on a STANDING receiver seen square-on the spray's dots
+    // fade out and only the cut's lip is left (THE LIP, below).
+    float ndvS = abs(dot(N, normalize(cameraPosition - vWorld)));
+    float facingK = smoothstep(${STIPPLE_FACE_START.toFixed(4)}, ${STIPPLE_FACE_END.toFixed(4)}, ndvS)
+                  * (1.0 - smoothstep(${STIPPLE_FACE_LEVEL_LO.toFixed(4)}, ${STIPPLE_FACE_LEVEL_HI.toFixed(4)}, abs(N.y)));
     if (edgeBand >= 0.001 && receiveShadow && uShadowOn > 0.5 && c0 > 0.0005) {
       // OBJECT space, per DESIGN §1.7, with the object-space normal picking the triplanar plane;
       // the tile is the lens-aware octave pair of STIPPLE_CELL_CSS.
@@ -1410,7 +1450,6 @@ void main() {
       float w = clamp((1.0 - cos(PI * frac) - ONE_TAP) / (1.0 - ONE_TAP), 0.0, 1.0) * (1.0 - overheadK);
 
       // THE GRAZING FADE (STIPPLE_GRAZE_START/END): toward spray 1, i.e. toward no dots.
-      float ndvS = abs(dot(N, normalize(cameraPosition - vWorld)));
       float gz = smoothstep(${(1 / STIPPLE_GRAZE_END).toFixed(6)}, ${(1 / STIPPLE_GRAZE_START).toFixed(6)}, ndvS);
       float sprayG = 1.0 - gz * (1.0 - spray);
 
@@ -1428,10 +1467,25 @@ void main() {
       float slope = fp * ${(WORLEY_CELLS / Math.SQRT2).toFixed(6)} * ((1.0 - tt) + 0.5 * tt)
         * inversesqrt((1.0 - tt) * (1.0 - tt) + tt * tt);
       float aa = clamp(0.5 * slope * gz, 0.002, 0.5);
+      // The dots take the weight through the facing fade (STIPPLE_FACE_*), as through the
+      // overhead fade: still binary, thinning out, gone at END.
+      w *= 1.0 - facingK;
       float theta = mix(${STIPPLE_SPRAY_LO.toFixed(4)}, 1.0, pow(w, ${STIPPLE_FALLOFF.toFixed(1)}));
       float ink = (1.0 - smoothstep(theta - aa, theta + aa, sprayG)) * step(0.0001, w);
 
       shadow = c0 * (1.0 - ink);
+
+      // THE LIP (STIPPLE_FACE_LIP): where the dots fade, the cut keeps the inked lip they gave it,
+      // drawn instead as the hardened shadow DILATED by STIPPLE_FACE_LIP × r (four taps in the
+      // receiver's plane, the same lookups as the ring's). It follows the cut's own shape and
+      // keeps its ramp, so a straight cut stays straight, and a lit sliver thinner than the lip
+      // (K2's stamp neck under its cap) stays ink as the dots left it.
+      if (facingK > 0.0001) {
+        float rl = r * ${STIPPLE_FACE_LIP.toFixed(4)};
+        float lip = min(min(shadowAtWorld(sp + t * rl, c0), shadowAtWorld(sp - t * rl, c0)),
+                        min(shadowAtWorld(sp + b * rl, c0), shadowAtWorld(sp - b * rl, c0)));
+        shadow = min(shadow, lip);
+      }
     }
   }
 #endif
