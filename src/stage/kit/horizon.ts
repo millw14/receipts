@@ -1211,12 +1211,17 @@ export function mergeRingAndSpur(ring: THREE.BufferGeometry, spur: THREE.BufferG
  *
  * THE HACHURES. A map's hill-shading in the world's pen: short ticks down the fall line in ROWS
  * (contours: row k's heads stand at one fraction of the fall line, `rows.step` apart, jittered),
- * leaning "/" (`slant`) and tapering to `rows.tail` — an engraver's hachure, not rain. Ticks stand
+ * tapering to `rows.tail` and leaning WITH THE SLOPE — the pen's slight "/" (`slant`) plus a lean
+ * that follows the crest (`fan`): "/" up each hump's left flank, "\" down its right, so the ticks
+ * fan over the humps and converge into the dips — an engraver's hachure, not rain. Ticks stand
  * ~`pitch` metres apart on the first row and wider on each row down (`rows.spread`); a close takes
- * more rows the higher its crest stands (`rows.base` + steepness × `rows.count`, ragged), and each
- * row keeps fewer ticks in the dips (`rows.keep`), so the ink gathers under the humps (2.3× the
- * ticks per degree of the deepest dip) and thins out in the valleys, as a steeper slope takes more
- * ink; the lengths run 0.55 – 1× `rows.len`. Seeded: the same hill on every load.
+ * more rows the higher its crest stands (`rows.base` + steepness × `rows.count`, ragged, at least
+ * `rows.min`), spread from under the crest to the foot (`hachureRows`), so EVERY close is hatched
+ * down to the foot (r8 verifier: the dips stopped 61 – 137 px over the rail, flat slope paper up
+ * to ~150 × 110 px at 1440); the middle rows keep fewer ticks in the dips (`rows.keep`), so the
+ * ink gathers under the humps (1.8× the ticks per degree of the deepest dip, 4× in the middle
+ * rows) and thins out in the valleys, as a steeper slope takes more ink; the lengths run
+ * 0.55 – 1× `rows.len` (the foot row's 0.85 – 1×, to the foot). Seeded: the same hill on every load.
  *
  * WHO CARRIES IT. Of this lane's props only the old roads' root is in the main scene (horizon's
  * root is the background scene), so `createOldRoads` adds `createFoothill`'s mesh to its root.
@@ -1260,19 +1265,30 @@ export const FOOTHILL = {
   inkRun: 2,
   /** Hachures: ticks ~`pitch` metres apart along the first row (jittered 0.85 – 1.15×), × (1 + spread × k) on row k. */
   pitch: 0.8,
-  /** Degrees of azimuth (screen-left) a tick would drift over the whole fall line: the "/" lean. */
-  slant: 0.5,
+  /**
+   * The lean: degrees of azimuth a tick would drift over the whole fall line. `slant` (× 0.6 – 1.4,
+   * screen-left: "/") is the pen's hand; `fan` more per metre-per-degree the crest climbs toward
+   * screen-right at the tick's close (`fanMax` at most either way), so the ticks fan with the slope:
+   * "/" up a hump's left flank, "\" down its right flank, converging into each dip.
+   */
+  slant: 0.3,
+  fan: 0.45,
+  fanMax: 1.0,
   /** Ticks stand this far off the slope, along its normal, metres. */
   lift: 0.12,
   /**
    * The rows (THE HACHURES): `count` rows `step` apart down the fall line (fractions, crest 0 → foot
-   * 1); ticks `len` long (× 0.55 – 1), heads jittered ± `jitter` / 2; `w` the head width, metres, on
-   * the first row → the last, each tick tapering to `tail` of it; a close takes `steep × count +
-   * base` rows (± `ragged` / 2); row k keeps `keep[k] × (0.55 + 0.45 × steep)` of its ticks.
+   * 1); ticks `len` long (× 0.55 – 1; the foot row's × `footLen` – 1, so it runs down to the foot),
+   * heads jittered ± `jitter` / 2; `w` the head width, metres, on the first row → the last, each
+   * tick tapering to `tail` of it; a close takes `steep × count + base` rows (± `ragged` / 2, at
+   * least `min`), SPREAD down the whole fall line: always the first (under the crest's ink) and the
+   * last (at the foot), the rest evenly between (`hachureRows`); the two end rows keep `keep[k]` of
+   * their ticks (the foot row all of them: it is what reads the slope down to the rail), a middle
+   * row `keep[k] × (0.55 + 0.45 × steep)`, so a dip is hatched sparsely, never left bare.
    */
   rows: {
     count: 6, step: 0.16, len: 0.13, jitter: 0.02, w: [0.24, 0.14], tail: 0.45, base: 0.9, ragged: 1.2, spread: 0.3,
-    keep: [0.97, 0.94, 0.9, 0.85, 0.8, 0.75],
+    keep: [0.97, 0.94, 0.9, 0.85, 0.8, 1], min: 3, footLen: 0.85,
   },
   seed: 0x4b344849,
   /** It draws only for a camera within this many metres of K4's eye (K4'S ALONE). */
@@ -1334,6 +1350,19 @@ export function foothillCrest(): { az: number[]; y: number[] } {
     y.push(pchip(H.crest, deg) * e);
   }
   return { az, y };
+}
+
+/**
+ * The rows (0 … `count` − 1, crest → foot) a close that takes `n` of them hatches: spread down the
+ * whole fall line, round(i × (count − 1) / (n − 1)) for i = 0 … n − 1, so the first and the last
+ * are always among them and a dip (few rows) thins its middle rather than stopping short of the foot.
+ */
+export function hachureRows(n: number, count: number = FOOTHILL.rows.count): number[] {
+  const k = Math.max(1, Math.min(count, Math.round(n)));
+  if (k === 1) return [0];
+  const out: number[] = [];
+  for (let i = 0; i < k; i += 1) out.push(Math.round((i * (count - 1)) / (k - 1)));
+  return out;
 }
 
 /** The point at plain coordinate `x` on the close (ray from the centre) at azimuth `a`, at height `y`. */
@@ -1427,25 +1456,37 @@ export function foothillGeometry(base: THREE.Color): THREE.BufferGeometry {
     }
     strokes += 1;
   };
+  // The crest's climb toward +az (screen-right in K4), metres per degree, over one close either side.
+  const stepA = (H.step * Math.PI) / 180;
+  const climb = (a: number): number => {
+    const lo = crestAt(Math.max(az[0], a - stepA)) ?? 0; const hi = crestAt(Math.min(az[m - 1], a + stepA)) ?? 0;
+    return (hi - lo) / (2 * H.step);
+  };
   // THE ROWS. Row k hangs at t = tMin + k × step (a contour of the slope: every point of it the same
   // share of the way down, so a row follows the crest's shape and flattens toward the foot). Along a
   // row the ticks stand ~`pitch` metres apart (jittered); a close takes as many rows as its crest is
-  // high (`steep`, with a seeded ragged edge), so a hump is hatched to its foot and a dip only under
-  // its crest; each row keeps a falling share of its ticks (`keep`), heavier at the crest.
+  // high (`steep`, with a seeded ragged edge, at least `min`) spread down the whole fall line
+  // (`hachureRows`), so a hump is hatched densely and a dip sparsely, both from the crest to the
+  // foot; each row keeps a falling share of its ticks (`keep`), heavier at the crest, the middle
+  // rows fewer in the dips. Each tick leans with the slope (`slant` + `fan` × the crest's climb).
   for (let k = 0; k < R.count; k += 1) {
     const head = tMin + k * R.step;
     const w = lerp(R.w, k / Math.max(1, R.count - 1));
     const pitch = H.pitch * (1 + R.spread * k);
+    const end = k === 0 || k === R.count - 1;
     for (let a = az[0] + pitch / reach(H.crestX, az[0]); a < az[m - 1]; a += (pitch / reach(H.crestX, a)) * (0.85 + 0.3 * rnd())) {
       const r0 = rnd(); const r1 = rnd(); const r2 = rnd(); const r3 = rnd();
       const hc = crestAt(a);
       if (hc === null || hc < 1) continue;
       const s = steep(hc);
-      if (k >= s * R.count + R.base + (r0 - 0.5) * R.ragged) continue;
-      if (r1 > R.keep[k] * (0.55 + 0.45 * s)) continue;
+      const n = Math.max(R.min, Math.ceil(s * R.count + R.base + (r0 - 0.5) * R.ragged));
+      if (!hachureRows(n, R.count).includes(k)) continue;
+      if (r1 > R.keep[k] * (end ? 1 : 0.55 + 0.45 * s)) continue;
       const ta = head + (r2 - 0.5) * R.jitter;
-      const tb = Math.min(0.985, ta + R.len * (0.55 + 0.45 * r3));
-      tick(a, ta, tb, w, ((H.slant * Math.PI) / 180) * (0.6 + 0.8 * rnd()));
+      const lo = k === R.count - 1 ? R.footLen : 0.55;
+      const tb = Math.min(0.985, ta + R.len * (lo + (1 - lo) * r3));
+      const fan = Math.max(-H.fanMax, Math.min(H.fanMax, H.fan * climb(a)));
+      tick(a, ta, tb, w, ((H.slant * (0.6 + 0.8 * rnd()) + fan) * Math.PI) / 180);
     }
   }
   const g = new THREE.BufferGeometry();

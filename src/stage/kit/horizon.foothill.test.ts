@@ -18,7 +18,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import {
-  FOOTHILL, RIDGE_SEED, SPUR, SPUR_EYE, createFoothill, foothillColors, foothillCrest, foothillDrawsFor, foothillGeometry,
+  FOOTHILL, RIDGE_SEED, SPUR, SPUR_EYE, createFoothill, foothillColors, foothillCrest, foothillDrawsFor, foothillGeometry, hachureRows,
   foothillPoint, normaliseRidge, pchip, spurBands, spurColor, spurEdge,
 } from './horizon';
 import { SKY } from '../materials/SkyDome';
@@ -269,7 +269,23 @@ describe('horizon: the K4 foothill (ERRATA 2026-12-05 10:40)', () => {
     expect([...found].sort()).toEqual(['hatch', 'ink', 'paper', 'shade']);
   });
 
-  it('hatches its slope in rows: "/" ticks on the slope, heads on contour rows, varied, gathered under the humps and down to the foot', () => {
+  it('spreads a close\'s rows down the whole fall line: the first and the last always, the rest evenly between', () => {
+    const c = FOOTHILL.rows.count;
+    expect(hachureRows(1, c)).toEqual([0]);
+    expect(hachureRows(3, 6)).toEqual([0, 3, 5]);
+    expect(hachureRows(4, 6)).toEqual([0, 2, 3, 5]);
+    expect(hachureRows(6, 6)).toEqual([0, 1, 2, 3, 4, 5]);
+    for (let n = 2; n <= c; n += 1) {
+      const r = hachureRows(n, c);
+      expect(r.length).toBe(n);
+      expect(new Set(r).size).toBe(n);
+      expect(r[0]).toBe(0);
+      expect(r[n - 1]).toBe(c - 1);
+    }
+    expect(FOOTHILL.rows.min).toBeGreaterThanOrEqual(3);
+  });
+
+  it('hatches its slope in rows: ticks on the slope, heads on contour rows, fanning with the slope, varied, gathered under the humps and down to the foot', () => {
     expect(pos.count).toBe(slopeVerts + strokes * 10);
     const R = FOOTHILL.rows;
     const tOf = (i: number) => (FOOTHILL.crestX - pos.getX(i)) / run;          // 0 crest → 1 foot
@@ -278,9 +294,14 @@ describe('horizon: the K4 foothill (ERRATA 2026-12-05 10:40)', () => {
       const f = (deg - FOOTHILL.az0) / FOOTHILL.step; const j = Math.min(m - 2, Math.max(0, Math.floor(f)));
       return crest.y[j] + (f - j) * (crest.y[j + 1] - crest.y[j]);
     };
+    const climb = (deg: number) => {
+      const s = FOOTHILL.step;
+      return (crestAt(Math.min(FOOTHILL.az1, deg + s)) - crestAt(Math.max(FOOTHILL.az0, deg - s))) / (2 * s);
+    };
     const tMin = (FOOTHILL.inkRun + 0.6) / run;
     const heads: number[] = []; const lens: number[] = []; let deepest = 0;
     const perDeg = new Map<number, number>(); const inkDeg = new Map<number, number>();
+    const ticks: Array<{ az: number; tHead: number; tTail: number; row: number; lean: number }> = [];
     for (let k = 0; k < strokes; k += 1) {
       const v0 = slopeVerts + k * 10;
       const tHead = (tOf(v0) + tOf(v0 + 1)) / 2; const tTail = (tOf(v0 + 8) + tOf(v0 + 9)) / 2;
@@ -293,15 +314,56 @@ describe('horizon: the K4 foothill (ERRATA 2026-12-05 10:40)', () => {
         expect(t).toBeGreaterThanOrEqual(tMin - R.jitter);
       }
       expect(tTail).toBeGreaterThan(tHead);
-      // "/": the tail stands at a smaller azimuth (screen-left in K4) than the head.
-      expect(azOf(v0 + 8) + azOf(v0 + 9)).toBeLessThan(azOf(v0) + azOf(v0 + 1));
+      // It leans with the slope: degrees of azimuth over the whole fall line (+ = "/", the tail at a
+      // smaller azimuth, screen-left in K4) = the pen's slant × 0.6 – 1.4 + fan × the crest's climb.
+      const azHead = (azOf(v0) + azOf(v0 + 1)) / 2; const azTail = (azOf(v0 + 8) + azOf(v0 + 9)) / 2;
+      const lean = (azHead - azTail) / (tTail - tHead);
+      const fan = Math.max(-FOOTHILL.fanMax, Math.min(FOOTHILL.fanMax, FOOTHILL.fan * climb(azHead)));
+      expect(lean).toBeGreaterThan(0.6 * FOOTHILL.slant + fan - 0.03);
+      expect(lean).toBeLessThan(1.4 * FOOTHILL.slant + fan + 0.03);
       // A tapered tick: the head pair wider than the tail pair.
       const w = (i: number) => new THREE.Vector3().fromBufferAttribute(pos, i).distanceTo(new THREE.Vector3().fromBufferAttribute(pos, i + 1));
       expect(w(v0 + 8)).toBeLessThan(w(v0));
       const bin = Math.floor(azOf(v0));
       perDeg.set(bin, (perDeg.get(bin) ?? 0) + 1);
       inkDeg.set(bin, (inkDeg.get(bin) ?? 0) + (tTail - tHead));
+      ticks.push({ az: azHead, tHead, tTail, row: Math.round((tHead - tMin) / R.step), lean });
     }
+    // ... fanning: "/" up a hump's left flank, "\" down its right flank, converging into each dip
+    // (the dips at 6.25° and 13.4°: "\" on the half-degree before, "/" on the half-degree after) ...
+    const meanLean = (set: typeof ticks, a: number, b: number) => {
+      const l = set.filter((t) => t.az >= a && t.az < b).map((t) => t.lean);
+      return l.reduce((s, v) => s + v, 0) / l.length;
+    };
+    for (const dip of [6.25, 13.4]) {
+      expect(meanLean(ticks, dip - 0.75, dip - 0.1)).toBeLessThan(-0.2);
+      expect(meanLean(ticks, dip + 0.1, dip + 0.75)).toBeGreaterThan(0.5);
+    }
+    expect(ticks.filter((t) => t.lean < 0).length / ticks.length).toBeGreaterThan(0.15);
+    // POSITIVE CONTROL: the same ticks with the fan taken out (the r8 pen: one "/" for every tick)
+    // lean "/" into each dip from the left too, and the check fails there.
+    const unfanned = ticks.map((t) => ({ ...t, lean: t.lean - Math.max(-FOOTHILL.fanMax, Math.min(FOOTHILL.fanMax, FOOTHILL.fan * climb(t.az))) }));
+    for (const dip of [6.25, 13.4]) expect(meanLean(unfanned, dip - 0.75, dip - 0.1)).toBeGreaterThan(0);
+    expect(unfanned.every((t) => t.lean > 0)).toBe(true);
+    // ... and every half-degree of the hole (2° – 18°) hatched from under the crest to the foot, the
+    // dips included: >= 3 rows, the deepest tick past 0.9 of the fall line (r8 verifier: the dips at
+    // 1440 stopped 61 – 113 px over the rail, rows only under their crests) ...
+    const reachIn = (set: typeof ticks, a: number) => {
+      const bin = set.filter((t) => t.az >= a && t.az < a + 0.5);
+      return { rows: new Set(bin.map((t) => t.row)).size, deepest: Math.max(0, ...bin.map((t) => t.tTail)) };
+    };
+    let worst = 1; let fewest: number = R.count;
+    for (let a = 2; a < 18; a += 0.5) {
+      const r = reachIn(ticks, a);
+      worst = Math.min(worst, r.deepest); fewest = Math.min(fewest, r.rows);
+      expect(r.rows).toBeGreaterThanOrEqual(3);
+      expect(r.deepest).toBeGreaterThan(0.9);
+    }
+    console.log(`per half-degree of the hole: deepest tick >= ${worst.toFixed(3)} of the fall line, >= ${fewest} rows`);
+    // POSITIVE CONTROL: the same check on the hill without its foot row under the dip at 13.4°
+    // (what the r8 rows drew: a dip hatched only under its crest) fails there.
+    const bare = ticks.filter((t) => !(t.row === R.count - 1 && t.az >= 13 && t.az < 14));
+    expect(reachIn(bare, 13).deepest).toBeLessThan(0.9);
     // Every head sits on one of the rows (± jitter / 2): contour rows, not a scatter ...
     for (const t of heads) {
       const k = Math.round((t - tMin) / R.step);
@@ -313,12 +375,16 @@ describe('horizon: the K4 foothill (ERRATA 2026-12-05 10:40)', () => {
     expect(sorted[sorted.length - 1] / sorted[0]).toBeGreaterThan(1.5);
     // ... reaching the foot under the humps ...
     expect(deepest).toBeGreaterThan(0.9);
-    // ... and gathered under the humps: per degree, the hump at 9.6° carries > 2× the ticks and the ink of the dip at 13.4°.
+    // ... and gathered under the humps: per degree, the hump at 9.6° carries > 1.5× the ticks and
+    // the ink of the dip at 13.4°, and between the two end rows (which every close keeps, so the dip
+    // reads down to its foot) > 3× the ticks: the dip's middle is hatched sparsely.
     const humpDeg = 9; const dipDeg = 13;
     expect(crestAt(humpDeg + 0.5)).toBeGreaterThan(crestAt(dipDeg + 0.5) + 3);
-    console.log(`ticks per degree: hump ${perDeg.get(humpDeg)} dip ${perDeg.get(dipDeg)}; fall line inked: hump ${inkDeg.get(humpDeg)?.toFixed(2)} dip ${inkDeg.get(dipDeg)?.toFixed(2)}`);
-    expect(perDeg.get(humpDeg) ?? 0).toBeGreaterThan(2 * (perDeg.get(dipDeg) ?? 0));
-    expect(inkDeg.get(humpDeg) ?? 0).toBeGreaterThan(2 * (inkDeg.get(dipDeg) ?? 0));
+    const middle = (deg: number) => ticks.filter((t) => Math.floor(t.az) === deg && t.row > 0 && t.row < R.count - 1).length;
+    console.log(`ticks per degree: hump ${perDeg.get(humpDeg)} dip ${perDeg.get(dipDeg)} (middle rows ${middle(humpDeg)} / ${middle(dipDeg)}); fall line inked: hump ${inkDeg.get(humpDeg)?.toFixed(2)} dip ${inkDeg.get(dipDeg)?.toFixed(2)}`);
+    expect(perDeg.get(humpDeg) ?? 0).toBeGreaterThan(1.5 * (perDeg.get(dipDeg) ?? 0));
+    expect(inkDeg.get(humpDeg) ?? 0).toBeGreaterThan(1.5 * (inkDeg.get(dipDeg) ?? 0));
+    expect(middle(humpDeg)).toBeGreaterThan(3 * middle(dipDeg));
   });
 
   it('sits in K4\'s band at 1440, 1920, 1366 and 1280: under the spur by >= 20 px, its foot under the rail (<= 8 px of plain at every parallax corner), parked, at every parallax extreme and through the 4b hold (POSITIVE CONTROL: the first cut)', () => {
