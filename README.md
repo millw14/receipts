@@ -70,19 +70,27 @@ The ledger is optional:
 ## Architecture
 
 ```
-src/app/                         pages: home, /new, /c/[id] (receipt), /u/[wallet] (scorecard), /leaderboard
+src/app/(intro)/                 the home page: the scroll-driven intro
+src/app/(app)/                   the product: /app (feed), /new, /c/[id] (receipt), /u/[wallet] (scorecard), /leaderboard
 src/app/api/                     JSON API (below)
 src/app/**/opengraph-image.tsx   share cards, rendered with next/og
+src/app/(dev)/                   design and scene workbenches; 404 unless NEXT_PUBLIC_DEV_PAGES=1
+src/proxy.ts                     host split (app.* serves /app at /) and the 404 status for missing receipts
+src/intro/                       the intro's DOM layer: copy, cards, hand-off into the app
+src/stage/                       the intro's three.js scene: worlds, camera, materials, figures, quality tiers
 src/lib/types.ts                 the API contract both sides import
 src/lib/server/                  server only: Phoenix, Solana RPC, memo format, scoring, settlement, Flight, store
 src/lib/client/                  browser API client, wallet signing and relay
 src/lib/ledger.ts                TypeScript client for the ledger program
-src/components/                  UI
+src/components/                  product UI
+public/intro/stills/             the intro's still frames, for reduced motion and low-end devices
 programs/receipts-ledger/        the Lean 4 program, its proofs, LiteSVM tests and deploy scripts
-scripts/                         key generation, Flight registration, mainnet simulation, demo seed
+scripts/                         key generation, Flight registration, mainnet simulation, demo seed,
+                                 intro stills, bundle-boundary check
 ```
 
 - **Framework:** Next.js 16 (App Router, Cache Components), React 19, Tailwind CSS 4.
+- **Intro:** three.js, GSAP and Lenis, loaded on the home page only. `scripts/check-boundary.mjs` fails the build if any of them reaches a product route's bundle. With reduced motion, or on a low-end device, the intro shows still frames instead of the live scene.
 - **Data:** Postgres when `DATABASE_URL` is set, otherwise embedded [PGlite](https://pglite.dev) in `.data/pglite`. Migrations run on first connection.
 - **Solana:** `@solana/kit` on the server and the wallet adapter in the browser. Signed transactions go through `/api/send`. It relays only Receipts transactions (an `RCPT1` memo, Phoenix or Flight) and rebroadcasts them until they confirm.
 - **Phoenix:**
@@ -134,27 +142,35 @@ pnpm dev
 
 Every variable is optional, and [.env.example](.env.example) documents each one. With none set, the app uses Solana's public mainnet RPC, Phoenix's public API and a local PGlite database. The public RPC rate-limits hard, so set `SOLANA_RPC_URL` to a dedicated endpoint for anything beyond a quick look.
 
-**Demo data.** To see the scoreboard before any real calls exist, seed 12 demo calls. They are scored against real Phoenix price history. Stop the dev server first, because PGlite allows only one process at a time:
+**Demo data.** To see the scoreboard before any real calls exist, seed 16 demo calls; 3 of them stay open for a week, so the copy ticket has something to show. Each entry is the close of the real Phoenix one-minute mark bar at its stamp minute, and outcomes are scored against real Phoenix price history. Stop the dev server first, because PGlite allows only one process at a time:
 
 ```bash
 pnpm tsx scripts/seed-demo.ts
 ```
 
 Then open any page with `?demo=1`.
-- Demo rows are flagged in the database, hidden unless you ask for them, and overprinted DEMO wherever they appear.
-- `--clear` removes them.
-- The script refuses to run against `DATABASE_URL`.
+- Demo rows are flagged in the database, hidden unless you ask for them, and overprinted DEMO wherever they appear. Their wallets and signatures are fake.
+- `--clear` removes them. `--refresh` reseeds and restarts the open calls' week. `--check` exits 1 when fewer than 2 open calls will last the next 24 hours.
+- With `DATABASE_URL` set, the script refuses to run unless you also pass `--allow-database-url`.
 
-**Checks.** Type-check the project:
+**Checks.** Type-check, run the unit tests and lint:
 
 ```bash
 pnpm exec tsc --noEmit
 ```
 
-Run the unit tests:
-
 ```bash
 pnpm exec vitest run
+```
+
+```bash
+pnpm lint
+```
+
+Build, then check that the intro's libraries stayed out of the product's bundles:
+
+```bash
+pnpm build && node scripts/check-boundary.mjs
 ```
 
 **Mainnet dry runs.** `scripts/simulate.ts` builds exactly what the API would return for a call, a copy or a builder registration, then simulates it on mainnet. It never signs or sends anything. For example:
@@ -175,6 +191,8 @@ sh programs/receipts-ledger/scripts/build.sh
 2. **App.** Deploy the Next.js app to any Node host. Then set:
    - `SOLANA_RPC_URL` to a dedicated mainnet RPC;
    - `NEXT_PUBLIC_SITE_URL` to the public origin, which share links and cards use.
+
+   The same deployment serves two hosts. The apex shows the intro at `/`. A host that begins `app.` shows the product at `/` (a rewrite to `/app`). On the `app.` host, set `NEXT_PUBLIC_INTRO_URL` to the apex origin so the nav's intro links go back there. Each document request for `/c/<id>` reads the store once, so a receipt that doesn't exist answers 404.
 3. **Settlement.** Calls settle when they are read. To keep scores current when nobody is browsing, have a cron call `GET /api/settle` once a minute.
 4. **Platform builder (optional).** Copies of callers who aren't builders route through the platform's Flight builder. Generate its key:
    ```bash
@@ -190,6 +208,13 @@ sh programs/receipts-ledger/scripts/build.sh
    ```
    Then set `PHOENIX_BUILDER_AUTHORITY` to the builder's public key. The key file stays in `.keys/`, which is gitignored and never read by the app.
 5. **Ledger (optional).** Deploy the program by following [its deploy steps](programs/receipts-ledger/README.md#deploy), then set `NEXT_PUBLIC_RECEIPTS_PROGRAM_ID`.
+6. **Demo rows (optional).** To show demo calls on a Postgres deploy, seed with the flag, and run the check before each start so a host whose open demo calls have expired refuses to start:
+   ```bash
+   pnpm tsx scripts/seed-demo.ts --refresh --allow-database-url
+   ```
+   ```bash
+   pnpm tsx scripts/seed-demo.ts --check --allow-database-url && pnpm start
+   ```
 
 ## What you trust, and what you don't
 
@@ -211,8 +236,9 @@ Known limits:
 
 ## Status
 
-As of 2 December 2026:
-- **Done:** the app runs locally against live Phoenix and Solana mainnet data, with 53 unit tests. That covers calls, scoring, scorecards, the leaderboard, share cards, copying, builder registration and verification.
+As of 5 December 2026:
+- **Done:** the app runs locally against live Phoenix and Solana mainnet data, with 1,023 unit tests in 58 files. They cover calls, scoring, scorecards, the leaderboard, share cards, copying, builder registration, verification and the intro.
+- **Done:** the intro: a scroll-driven three.js scene with still frames for reduced motion.
 - **Done:** the Lean ledger, with 25 theorems, LiteSVM tests and an end-to-end run on a local validator.
 - **Not yet:**
   - No real call has been posted from a live wallet, so the copy and builder flows haven't run end to end with real funds.
