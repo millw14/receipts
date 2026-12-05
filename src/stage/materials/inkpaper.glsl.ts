@@ -337,8 +337,8 @@ export const GRAIN_AMP = 0.765;
  * fine structure — band-pass 3–12 device px at dpr 2 — reads 60–140 % of the DOM card's paper at
  * the same scale and tone, while lit faces keep §1.7's ±20 % and printerFace (a SHADE patch, see
  * GRAIN_AMP's note) keeps 0.8–1.2 — and ERRATA 2026-12-03 20:34 still holds every blob to
- * 1–1.5 CSS px. THE THREE DO NOT MEET (mat5 polish, sent for a ruling); this is the point that
- * holds the two older rows and comes nearest the band.
+ * 1–1.5 CSS px. THE THREE DO NOT MEET (mat5 polish, sent for a ruling); the history below is
+ * mat5's, and THE RULING at the end of this note (22:20, option (b)) is what ships.
  *
  * THE METRIC. mat5v's annulus (an ideal 2D band-pass, periods 3–12 device px, 64 px Hann tiles,
  * median of the clean tiles; validated on synthetic sinusoids) on 1440 × 900 dpr 2. The DOM
@@ -379,12 +379,54 @@ export const GRAIN_AMP = 0.765;
  *
  * Lit faces keep shadeK 0 and are bit for bit the old grain: tapeFace 3.499 and callerFigure
  * 7.606 at 1440 d2 in every row above.
+ *
+ * THE RULING (ERRATA 2026-12-04 22:20, "Fibre in shade", option (b); mat6). printerFace's floor
+ * drops to 0.6; on the four shade patches (K0 printer, 2a, 3a board, 3a post) the band reads
+ * ≤ 140 % of the DOM paper at the same tone by BOTH of mat5's metrics (A: the annulus above; B:
+ * mat5v r2's difference of Gaussians with half-power at 3 / 12 px); 20:34's blob and cloud
+ * limits stand. Two changes, the octave shift and the DPR gate untouched:
+ *
+ *   1. SHADE_GRAIN_GAIN 0.84 → 0.62, the gain mat5 named for option (b).
+ *   2. THE DOM's TONE LAW (SHADE_GRAIN_TONE_L). The world grain is multiplicative, so its σ_L* in
+ *      shade grows as L* + 16 (Y times the slope of L* in Y is (L* + 16) / 3); §5.7's DOM grain
+ *      is a signed alpha layer whose σ is flat in tone (A 0.349 at L* 23.4, 0.364 at 29.1, 0.342
+ *      at 30.4, 0.342 at 47.2). That is why, at one gain, the 3a board and post (L* 29) read 1.15–1.18× the K0
+ *      printer (L* 22.2) against the DOM — exactly (29 + 16) / (22.2 + 16). A facing shade face
+ *      lighter than SHADE_GRAIN_TONE_L now scales its gain by (L_ref + 16) / (L* + 16), L* being
+ *      its own colour before the grain, so its fibre is flat in tone the way the page's is. It
+ *      only ever LOWERS the gain (min 1): a darker face keeps the multiplicative fibre, which is
+ *      already finer than the DOM's there, so no near-black surface gains mottle.
+ *      L_ref 22 is the K0 printer face (the first frame judges see, measured L* 22.2): the four
+ *      ruled faces and the lab's printerFace move together through the gain, and only the
+ *      lighter shade (3a, the desk, cards, the tape on its facing faces) loses its tone excess.
+ *
+ * MEASURED (mat6, /?shot=1 1440 × 900 dpr 2 on base c293fb9's camera; DOM on /leaderboard under
+ * #r-grain, A 0.349 / 0.364 and B 0.261 / 0.263 at L* 23.4 / 29.1, A 0.354 / B 0.263 at 29.1 on
+ * the post's 32 px tiles; 0.000 with #r-grain hidden), A then B as % of the DOM at the tone:
+ *   shipped 18:10 point (0.84, no tone law)   K0 161 / 157 · 2a 166 / 164 · 3a board 177 / 183 · 3a post 188 / 185
+ *   tone law alone (0.84, L_ref 22.2)         K0 161 / 157 · 2a 166 / 164 · 3a board 152 / 157 · 3a post 161 / 159
+ *   SHIPPED (0.62, L_ref 22)                  K0 119 / 116 · 2a 123 / 121 · 3a board 114 / 117 · 3a post 120 / 119
+ *   printerFace (1440 d2 / 1920 d1.42 / 1440 d1 / 1920 d1) 0.848 / 0.855 / 0.841 / 0.848 → 0.627 / 0.632 / 0.620 / 0.625;
+ *   tapeFace 3.499 / 3.492 / 3.197 / 3.167 and callerFigure 7.606 / 7.49 / 7.421 / 7.507 unchanged.
+ *   Blob (ACF half-width, device px at dpr 2): K0 printer 1.15 → 1.13, 3a board 1.16 → 1.12.
+ *   The printer face over V 0–3.6 (every L* 19–25.5 tile at scroll 0 … 3240) reads A 0.413–0.475,
+ *   118–136 % (B 135 % at its worst, 1710): the gain is the most the hero printer allows under 140 %
+ *   with printerFace still ≥ 0.62 at every artboard.
+ * Rects: K0 printer [1030,1100,1170,1460] @0; 2a = the printer's shaded front panel
+ * [952,770,1110,1080] @5000 (under cam5's 2a the printer's side is lit); 3a board
+ * [1240,380,1780,560] @6660; 3a post = its front face between outline and score line, de-skewed
+ * (x 654.2 − 0.0185·(y − 730), 32 px wide, y 730–1330) @6660. B on the post is the same DoG with
+ * reflect padding inside the strip: dog.mjs on a 32 px face reads its outline and score line
+ * (1.49 with the grain, and a raw rect reads 0.14–0.16 with every uGrainK forced to 0, where
+ * the strip reads 0.000).
  */
 export const SHADE_GRAIN_OCTAVES = -0.5;
-export const SHADE_GRAIN_GAIN = 0.84;
+export const SHADE_GRAIN_GAIN = 0.62;
 export const SHADE_GRAIN_GAIN_FLAT = 0.3;
 export const SHADE_GRAIN_DPR_LO = 1.2;
 export const SHADE_GRAIN_DPR_HI = 1.6;
+/** The DOM's tone law's reference L* (see THE RULING above): shade faces lighter than this lose their tone excess. */
+export const SHADE_GRAIN_TONE_L = 22;
 
 /**
  * Grain: DESIGN §5.7's world scale, verbatim — `s = 2^floor(log2(viewDepth)) × 0.012 m`, the
@@ -1420,7 +1462,7 @@ void main() {
 
     float dpr = uCssHeight > 1.0 ? uResolution.y / uCssHeight : ${GRAIN_REF_DPR.toFixed(4)};
 
-    // SHADE FIBRE (SHADE_GRAIN_*, ERRATA 2026-12-04 18:10). shadeK is 1 where the law has put
+    // SHADE FIBRE (SHADE_GRAIN_*, ERRATA 2026-12-04 18:10 and 22:20). shadeK is 1 where the law has put
     // the paper in shade; paper that reads as paper — lit, unlit flats, the backlit glow, the
     // cut edge's lifted paper — keeps shadeK 0 and is the old grain bit for bit. A prop face
     // that FACES the lens reads its shade grain SHADE_GRAIN_OCTAVES FINER (a negative shift) at
@@ -1434,7 +1476,13 @@ void main() {
 #endif
     float dprK = smoothstep(${SHADE_GRAIN_DPR_LO.toFixed(4)}, ${SHADE_GRAIN_DPR_HI.toFixed(4)}, dpr);
     float shadeShift = ${SHADE_GRAIN_OCTAVES.toFixed(4)} * shadeK * faceK * dprK;
-    float shadeGain = mix(1.0, mix(${SHADE_GRAIN_GAIN_FLAT.toFixed(4)}, ${SHADE_GRAIN_GAIN.toFixed(4)}, faceK), shadeK);
+    // THE DOM's TONE LAW (SHADE_GRAIN_TONE_L, ERRATA 2026-12-04 22:20): the facing shade gain is
+    // scaled by (L_ref + 16) / (L* + 16) of this fragment's own colour before the grain, so a
+    // shade face lighter than L_ref reads the page's tone-flat fibre; never above 1.
+    float toneY = dot(color, vec3(0.2126, 0.7152, 0.0722));
+    float toneL = toneY > 0.008856 ? 116.0 * pow(toneY, 1.0 / 3.0) - 16.0 : 903.2963 * toneY;
+    float toneK = min(1.0, ${(SHADE_GRAIN_TONE_L + 16).toFixed(4)} / (max(toneL, 0.0) + 16.0));
+    float shadeGain = mix(1.0, mix(${SHADE_GRAIN_GAIN_FLAT.toFixed(4)}, ${SHADE_GRAIN_GAIN.toFixed(4)} * toneK, faceK), shadeK);
     float o = log2(max(vGrainDepth, 0.05)) + shadeShift;
     float lo = floor(o);
     float t = o - lo;

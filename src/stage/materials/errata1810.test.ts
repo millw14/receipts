@@ -166,7 +166,9 @@ describe('item 1: shade fibre', () => {
     // shadeK 0 => shadeShift 0.0 and shadeGain mix(1.0, x, 0.0) = 1.0 exactly.
     expect(INKPAPER_FRAG).toContain('float shadeK = 1.0 - clamp(max(max(f, uUnlit), max(uGlow * back * (1.0 - inkCov), cutK)), 0.0, 1.0);');
     expect(INKPAPER_FRAG).toContain(`float shadeShift = ${SHADE_GRAIN_OCTAVES.toFixed(4)} * shadeK * faceK * dprK;`);
-    expect(INKPAPER_FRAG).toContain(`float shadeGain = mix(1.0, mix(${SHADE_GRAIN_GAIN_FLAT.toFixed(4)}, ${SHADE_GRAIN_GAIN.toFixed(4)}, faceK), shadeK);`);
+    // ERRATA 22:20 (mat6) scales the FACING gain by the tone law's toneK; the shape mix(1.0, x, shadeK)
+    // is what keeps lit paper exact (errata2220.test.ts pins the tone law itself).
+    expect(INKPAPER_FRAG).toContain(`float shadeGain = mix(1.0, mix(${SHADE_GRAIN_GAIN_FLAT.toFixed(4)}, ${SHADE_GRAIN_GAIN.toFixed(4)} * toneK, faceK), shadeK);`);
   });
 
   it('tells the footprint model the shade blob\'s size', () => {
@@ -180,7 +182,7 @@ describe('item 1: shade fibre', () => {
     expect(SHADE_GRAIN_OCTAVES).toBe(-0.5);
     expect(SHADE_GRAIN_OCTAVES).toBeLessThanOrEqual(0);
     expect(SHADE_GRAIN_OCTAVES).toBeGreaterThan(-1);
-    expect(SHADE_GRAIN_GAIN).toBe(0.84);
+    expect(SHADE_GRAIN_GAIN).toBe(0.62);                     // ERRATA 2026-12-04 22:20, option (b) (was mat5's 0.84)
     expect(SHADE_GRAIN_GAIN_FLAT).toBe(0.3);
     const block = INKPAPER_FRAG.slice(INKPAPER_FRAG.indexOf('float shadeK = '), INKPAPER_FRAG.indexOf('float shadeShift = '));
     expect(block).toMatch(/#ifdef GROUND\s+float faceK = 0\.0;\s+#else\s+float faceK = graze;\s+#endif/);
