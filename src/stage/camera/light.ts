@@ -16,9 +16,9 @@
  * −102.39 / 28.80, and every row converges on §1.6's end (−137 / 37 at T 34). Before T 2.4 and
  * after T 34.0 the light is FIXED, which the table's first two and last three rows state.
  *
- * THE AZIMUTH ALONE leaves that parameter between T 19.2 and T 27.57 (AZ_PIN, ERRATA 03:43 c,
- * re-timed by 2026-12-04 22:20): it puts the sun in the board's plane while the board is visibly
- * rising and the camera moves (T 21.25), walks the +Z faces' terminator slowly once the board
+ * THE AZIMUTH ALONE leaves that parameter between T 17.7 and T 27.57 (AZ_PIN, ERRATA 03:43 c,
+ * re-timed by 2026-12-04 22:20 and 2026-12-05 05:15): it puts the sun in the board's plane while the board is visibly
+ * rising and the camera moves (T 21.36), walks the +Z faces' terminator slowly once the board
  * stands (T 22.0 – 23.3, on the 3a move's frames), is held from T 24.0 across the rest of K3's
  * hold and the close of feed cut 4c, and rejoins the drift on the frame the cut replaces the
  * camera. The elevation never leaves it.
@@ -102,15 +102,21 @@ export const ELEV_1 = 37.0;
  * stands, on the 3a move's frames, slowly enough that a 72 px notch carries at most a third of
  * the change in L*:
  *
- *   - `lead … plane.T` (T 19.2 – 21.25): the clock runs ahead of T from K2's stop (T 19.2, the
- *     drift's own light until the camera has landed on K2) and reaches `AZ_PLANE_DRIFT_T` at
- *     `plane.T` = 21.25 — the camera moving (3a's move runs T 21.15 – 23.40 on desktop,
- *     21.11 – 23.45 on mobile) and the board 27° short of upright (its hinge 0.47 rad). It
- *     leaves the drift's 4.4°/T at 8.5°/T at most, so 3a's still hold-in (T 20.7 – 21.15) turns
- *     3.5° (03:43 c: 4.1°, polish r1: 10.9° at up to 36.4°/T).
- *   - `plane.T … settle.T … walk[0]` (T 21.25 – 22.0): on to the terminator's near edge, through
- *     the shaping knot `settle` (az −91.6° at T 21.45): 10.7°/T at most (the clock's fastest), all
- *     on moving frames. The board is upright 0.57 T before the walk starts.
+ *   - `lead … hold.T` (T 17.7 – 21.15, cam7, ERRATA 2026-12-05 05:15 "Sun across K2's held frames":
+ *     "the azimuth rate over 2b (T 17.7 – 20.7) stays ≤ 6 deg/T, the run-up moved onto 3a's moving
+ *     frames, within kitA's 14.2 deg/T bound"): the clock leaves the drift at 2b's first frame (T
+ *     17.7, the earliest kitA's horizon.test.ts allows: the identity is pinned there) and runs K2's
+ *     whole hold and 3a's still hold-in at 5.96°/T at most (the drift's own 4.3°/T; polish r2 ran
+ *     8.49°/T at T 20.64), arriving at az −87.4° with slope 1.3 as the camera leaves K2 (T 21.15).
+ *     2b turns 16.9° (polish r2 17.8°), the hold-in 2.6° (3.5°).
+ *   - `hold.T … plane.T` (T 21.15 – 21.36): the rest of the run-up, on 3a's moving frames, reaching
+ *     `AZ_PLANE_DRIFT_T` at `plane.T` = 21.36 — the camera moving (3a's move runs T 21.15 – 23.40 on
+ *     desktop, 21.11 – 23.45 on mobile) and the board 8° short of upright (its hinge 0.14 rad, still
+ *     rising: upright at 21.43). That is as late as the plane can fall in the visible rise; with the
+ *     lead pinned at 17.7 an earlier plane pushes 2b over 6°/T (21.25 needs 15°/T on the move).
+ *   - `plane.T … settle.T … walk[0]` (T 21.36 – 22.0): on to the terminator's near edge, through
+ *     the shaping knot `settle` (az −92° at T 21.56): 13.65°/T at most (the clock's fastest, at T
+ *     21.30, under kitA's 14.2), all on moving frames. The board is upright 0.57 T before the walk.
  *   - `walk` (T 22.0 – 23.3): THE WALK. The +Z mix is driven straight, not the azimuth: `walkMix`
  *     eases in and out quadratically over `ease` of the span and is linear between, so the L*
  *     rises at 1 / (1 − ease) of its mean rate at most — a smoothstep walked at a constant azimuth
@@ -141,14 +147,16 @@ export const ELEV_1 = 37.0;
  *
  * Every span between the knots is a smooth trapezoid in the clock's rate (`ramp` of the span to
  * ease in, a constant cruise, `ramp` to ease out; smoothstep ramps), so the clock is C2 at the
- * knots, C1 at the walk's two joints, and turns no faster than the span needs: 10.7°/T at most
- * (kitA's horizon.test.ts bounds it at 14.2°/T; 03:43 c peaked at 14.04°/T, polish r1 at 36.4°/T).
+ * knots, C1 at the walk's two joints, and turns no faster than the span needs: 13.65°/T at most
+ * (kitA's horizon.test.ts bounds it at 14.2°/T; polish r2 10.7°/T with 8.5°/T on K2's held frames,
+ * 03:43 c 14.04°/T, polish r1 36.4°/T).
  *
  * `dwell` is the walk padded by `pad` on each side, the slow window kitA's test reads: the
  * terminator's crossing (`walk`, mix 0 → 1) lies strictly inside it, and `band` is the clock at
  * its ends.
  *
- * Previous: polish r2's first cut plane 21.5 (the board already upright), walk [22.28, 23.33]
+ * Previous: polish r2 (cam6, df2167e) lead 19.2, plane 21.25 / 1.6, settle 21.45 / −91.6° / 2.4,
+ * the same walk (2b at up to 8.49°/T); polish r2's first cut plane 21.5 (the board already upright), walk [22.28, 23.33]
  * (30.9 % in one notch on the rendered posts);
  * polish r1 lead 20.0, plane 21.02 / 6.0, walk [21.26, 22.34] in the rise, t0 23.45 (the plane on
  * still frames, 36.4°/T); the first 22:20 cut lead 20.7, plane 21.7 / 1.8, dwell
@@ -156,11 +164,13 @@ export const ELEV_1 = 37.0;
  * [24.25, 24.8], t0 24.0.
  */
 const PIN = {
-  lead: 19.2,
+  lead: 17.7,
+  /** The end of K2's held frames (3a's move leaves at T 21.15): azimuth `az` at path time `T`, slope `slope`. */
+  hold: { T: 21.15, az: -87.4, slope: 1.3 },
   /** The clock reads `AZ_PLANE_DRIFT_T` (azimuth −90°: the sun in the ±Z faces' plane) at path time `T`, with slope `slope`. */
-  plane: { T: 21.25, slope: 1.6 },
+  plane: { T: 21.36, slope: 3.0 },
   /** A shaping knot past the plane: azimuth `az` at path time `T`, slope `slope`. */
-  settle: { T: 21.45, az: -91.6, slope: 2.4 },
+  settle: { T: 21.56, az: -92.0, slope: 2.6 },
   /** The walk of the +Z terminator, path time: the mix 0 at `walk[0]`, 1 at `walk[1]`. */
   walk: [22.0, 23.3],
   /** The walk's quadratic ease-in and ease-out, as a fraction of `walk`. */
@@ -285,15 +295,17 @@ function walkClock(T: number): number {
 
 /** The clock's knots and spans (see the notes above `PIN`). */
 const CLOCK = (() => {
-  const { lead, plane, settle, walk, ramp, t0, at } = PIN;
+  const { lead, hold, plane, settle, walk, ramp, t0, at } = PIN;
   const h = 1e-5;
   const b0 = walkClock(walk[0]);
   const b1 = walkClock(walk[1]);
   const m0 = (walkClock(walk[0] + h) - b0) / h;
   const m1 = (b1 - walkClock(walk[1] - h)) / h;
+  const cHold = driftTimeOfAz(hold.az);
   const cSettle = driftTimeOfAz(settle.az);
   return {
-    toPlane: span(lead, plane.T, lead, AZ_PLANE_DRIFT_T, 1, plane.slope, ramp),
+    toHold: span(lead, hold.T, lead, cHold, 1, hold.slope, ramp),
+    toPlane: span(hold.T, plane.T, cHold, AZ_PLANE_DRIFT_T, hold.slope, plane.slope, ramp),
     toSettle: span(plane.T, settle.T, AZ_PLANE_DRIFT_T, cSettle, plane.slope, settle.slope, ramp),
     toWalk: span(settle.T, walk[0], cSettle, b0, settle.slope, m0, ramp),
     toAt: span(walk[1], t0, b1, at, m1, 0, ramp),
@@ -302,16 +314,17 @@ const CLOCK = (() => {
 
 /**
  * The drift time the AZIMUTH reads at path time `T` (AZ_PIN): `T` itself up to `lead` and from
- * `cut`; ahead of `T` across K2's hold-out and 3a on five spans — `lead → plane.T` (through
- * `AZ_PLANE_DRIFT_T`), `plane.T → settle.T`, `settle.T → walk[0]` (to the walk's start at its
+ * `cut`; ahead of `T` across K2's hold and 3a on six spans — `lead → hold.T` (K2's held frames,
+ * at most 6°/T), `hold.T → plane.T` (through `AZ_PLANE_DRIFT_T`), `plane.T → settle.T`, `settle.T → walk[0]` (to the walk's start at its
  * slope), the walk (`walkClock`), `walk[1] → t0` (to `at`, slope 0); `at` from `t0` until `cut`.
  * Monotone, and continuous everywhere but `cut`, where it steps from `at` up to `cut` with the
  * camera.
  */
 function clockAt(T: number): number {
-  const { lead, plane, settle, walk, t0, at, cut } = PIN;
+  const { lead, hold, plane, settle, walk, t0, at, cut } = PIN;
   if (T <= lead || T >= cut) return T;
   if (T >= t0) return at;
+  if (T < hold.T) return CLOCK.toHold.at(T);
   if (T < plane.T) return CLOCK.toPlane.at(T);
   if (T < settle.T) return CLOCK.toSettle.at(T);
   if (T < walk[0]) return CLOCK.toWalk.at(T);

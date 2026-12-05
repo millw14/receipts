@@ -512,8 +512,9 @@ export function aspectAdaptation(
  *            content moves the opposite way. `shiftY = −dfy × holeH / h`, the hole fraction
  *            converted to the frame. (A unit full frame `(1, 1, …)` would also set the camera's
  *            aspect to 1 — three.js's `setViewOffset` writes it — and is wrong.)
- * Mobile keys, portrait viewports and non-cell holes get the identity: §3.1's mobile branch is
- * "the same keys; hFOV follows aspect".
+ * Portrait viewports and non-cell holes get the identity: §3.1's mobile branch is "the same keys;
+ * hFOV follows aspect". Mobile keys on a LANDSCAPE viewport (the mobile artboard on a tablet held
+ * sideways) get `mobileLandscapeLens`.
  */
 export function aspectLens(
   id: KeyId,
@@ -523,11 +524,36 @@ export function aspectLens(
   perKey: Partial<Record<KeyId, number>> = KEY_DFY_16_9,
   holeK: Partial<Record<HoleName, number>> = HOLE_K_16_9,
 ): { zoom: number; shiftY: number } {
-  if (!(w > 0 && h > 0) || h > w || id[0] !== 'K') return { zoom: 1, shiftY: 0 };
+  if (!(w > 0 && h > 0) || h > w) return { zoom: 1, shiftY: 0 };
+  if (id[0] !== 'K') return mobileLandscapeLens(id, w, h);
   const hole = holeFracY(KEYS[id].hole, w, h);
   if (!hole || hole.height <= 0) return { zoom: 1, shiftY: 0 };
   const a = aspectAdaptation(h / w, id, end, perKey, holeK);
   return { zoom: 1 / a.k, shiftY: -a.dfy * hole.height };
+}
+
+/**
+ * THE LANDSCAPE TABLET (cam7, ERRATA 2026-12-05 05:15: "at 1024x768 (mobile artboard, hole aspect
+ * ≈ 2.85) M3 keeps the board's top dot row and M7 keeps the spike's top slip and pin inside the
+ * hole"). Landscape fixes the HORIZONTAL field (`setFocalLength`), so a 1024 × 768 frame sees 37 %
+ * less height than the 390 × 844 portrait the M keys were solved on, and the mobile hole starts 64
+ * px down: M3's board face topped out 60 px above the hole and M7's top slip 38 px above it. The
+ * fix is a LENS, like §3.1's desktop adaptation (no pos, no rotation: the §3.0 audit and the
+ * eye-line floor cannot see it): `zoom` (camera.zoom, < 1 widens) and `shiftY` (frame heights,
+ * < 0 moves content down), at full strength from w / h ≥ 4 / 3 and eased to the identity at a
+ * square (smoothstep), so 768 × 1024 and every phone are untouched. Moves lerp it with the key's
+ * other lens terms (`lensOnLadder`); the cuts 4c and 7c switch it behind the shut window.
+ */
+export const MOBILE_LANDSCAPE_LENS: Partial<Record<KeyId, { zoom: number; shiftY: number }>> = {
+  M3: { zoom: 0.8, shiftY: 0 },
+  M7: { zoom: 0.8, shiftY: 0 },
+};
+export function mobileLandscapeLens(id: KeyId, w: number, h: number): { zoom: number; shiftY: number } {
+  const L = MOBILE_LANDSCAPE_LENS[id];
+  if (!L || !(w > h)) return { zoom: 1, shiftY: 0 };
+  const x = Math.min(Math.max((w / h - 1) / (4 / 3 - 1), 0), 1);
+  const k = x * x * (3 - 2 * x);
+  return { zoom: 1 + (L.zoom - 1) * k, shiftY: L.shiftY * k };
 }
 
 /** DESIGN §3.4's measured shadow texel sizes at 2048², in centimetres. */

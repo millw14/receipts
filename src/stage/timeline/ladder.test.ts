@@ -8,8 +8,9 @@ import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import {
   aspectLens, DESKTOP_KEY_IDS, EYE_LINE_MIN_Y, FILM_GAUGE, hFovDeg, holeFracY, HUMAN_KEYS, KEY_DFY_16_9, KEYS,
-  MOBILE_KEY_IDS, TEXEL_2048_CM, texelCm,
+  MOBILE_KEY_IDS, MOBILE_LANDSCAPE_LENS, mobileLandscapeLens, TEXEL_2048_CM, texelCm,
 } from '../camera/keys';
+import { GATE_Z, LEG_W, LEG_X } from '../kit/gate';
 import {
   auditLadder, cameraAt, CAP_DEG_PER_V, CAP_DOUBLINGS_PER_V, chapterAt, createLadder, cubicBezier, cutJump,
   CUT_CHAPTERS, EXPECTED_EXCLUDED_WINDOWS, gateTanHalfV, HORIZON_GATE_HW, lookAtAt, movePlan, quatSlerp,
@@ -17,7 +18,7 @@ import {
 } from './ladder';
 import {
   auditComposite, auditWaypoints, BAND_EASE, BAND_LIFT_1A, bandLift1a, composedPoseAt, createCameraRig, lensOnLadder, LOOK_WAYPOINTS,
-  lookWaypointAt, NAV_LIFT_2A, navLift2aDfy,
+  lookWaypointAt, NAV_LIFT_2A, navLift2aDfy, PATH_WAYPOINTS, pathWaypointAt,
 } from '../camera/rig';
 import type { CameraKey, ChapterId, Ladder, Mode } from '../types';
 import { EASE } from '@/design/tokens';
@@ -1048,5 +1049,112 @@ describe('BAND_LIFT_1A — ERRATA 2026-12-04 22:20, M0 -> M1 under the MobileBan
         }
       }
     } finally { if (before === undefined) delete g.window; else g.window = before; }
+  });
+});
+
+describe('PATH_WAYPOINTS — ERRATA 2026-12-05 05:15 (1), the M1 -> M2 gate pass (cam7)', () => {
+  /** Where the drawn eye crosses the gate's plane (z GATE_Z) on mobile 2a, interpolated. */
+  function crossing(l: Ladder): { V: number; x: number; y: number } | null {
+    const ch = l.chapters.find((c) => c.id === '2a')!;
+    let prev: [number, [number, number, number]] | null = null;
+    for (let V = ch.v0; V <= ch.v1 + 1e-9; V += 0.0005) {
+      const p = composedPoseAt(l, V).pos;
+      if (prev && (prev[1][2] - GATE_Z) * (p[2] - GATE_Z) <= 0) {
+        const a = (GATE_Z - prev[1][2]) / (p[2] - prev[1][2]);
+        return { V: prev[0] + a * 0.0005, x: prev[1][0] + a * (p[0] - prev[1][0]), y: prev[1][1] + a * (p[1] - prev[1][1]) };
+      }
+      prev = [V, p];
+    }
+    return null;
+  }
+
+  it('is mobile 2a only, and zero at both ends of the move (no pop, the M1 and M2 keys untouched)', () => {
+    expect(Object.keys(PATH_WAYPOINTS)).toEqual(['mobile']);
+    expect(Object.keys(PATH_WAYPOINTS.mobile ?? {})).toEqual(['2a']);
+    for (const t of [-1, 0, 1, 2]) expect(pathWaypointAt('mobile', '2a', t)).toEqual([0, 0, 0, 0]);
+    expect(pathWaypointAt('desktop', '2a', 0.5)).toEqual([0, 0, 0, 0]);
+    expect(pathWaypointAt('mobile', '3a', 0.5)).toEqual([0, 0, 0, 0]);
+    const l = createLadder('mobile');
+    const ch = l.chapters.find((c) => c.id === '2a')!;
+    for (const V of [ch.v0, ch.v1]) {
+      const a = composedPoseAt(l, V); const k = KEYS[V === ch.v0 ? 'M1' : 'M2'];
+      for (let i = 0; i < 3; i += 1) expect(a.pos[i]).toBeCloseTo(k.pos[i], 9);
+    }
+  });
+
+  it('crosses the gate on the centreline, between the legs (x -0.02 at V 4.413); the ladder alone grazed the left leg at x -7.72', () => {
+    const l = createLadder('mobile');
+    const c = crossing(l)!;
+    expect(c.V).toBeGreaterThan(4.2);
+    expect(c.V).toBeLessThan(4.8);
+    expect(Math.abs(c.x)).toBeLessThan(0.1);
+    expect(LEG_X - LEG_W / 2 - Math.abs(c.x)).toBeGreaterThan(6.4);   // 6.5 m of air to either leg's inner face
+    // POSITIVE CONTROL: the ladder's own eye passes 0.47 m outside the left leg's outer face (x −7.25):
+    // neither between the legs nor 3 m outside them.
+    const K = PATH_WAYPOINTS.mobile!['2a']!;
+    delete PATH_WAYPOINTS.mobile!['2a'];
+    try {
+      const b = crossing(l)!;
+      expect(b.x).toBeCloseTo(-7.72, 2);
+      const outside = -(LEG_X + LEG_W / 2) - b.x;
+      expect(outside).toBeGreaterThan(0);
+      expect(outside).toBeLessThan(3);
+    } finally { PATH_WAYPOINTS.mobile!['2a'] = K; }
+  });
+
+  it('keeps the drawn pose inside both caps: 2a turns at up to ~72.6 deg/V (20.3 without the truck), under the ladder\'s own 3a peak', () => {
+    const l = createLadder('mobile');
+    const ch = l.chapters.find((c) => c.id === '2a')!;
+    const turn = () => {
+      let deg = 0;
+      for (let V = ch.v0; V + 0.05 <= ch.v1 + 1e-9; V += 0.005) {
+        deg = Math.max(deg, toDeg(tq(composedPoseAt(l, V).q).angleTo(tq(composedPoseAt(l, V + 0.05).q))) / 0.05);
+      }
+      return deg;
+    };
+    const deg = turn();
+    expect(deg).toBeGreaterThan(70);
+    expect(deg).toBeLessThanOrEqual(CAP_DEG_PER_V);
+    // The whole drawn ladder keeps its peaks (3a's turn, and 3.9684 doublings/V), under both caps.
+    const a = auditComposite(l);
+    expect(a.maxDegPerV).toBeCloseTo(73.6643, 3);
+    expect(a.maxDoublingsPerV).toBeCloseTo(3.9684, 3);
+    expect(a.maxDoublingsPerV).toBeLessThanOrEqual(CAP_DOUBLINGS_PER_V);
+    // POSITIVE CONTROL: the turn is the truck's — without it 2a turns at a quarter of that.
+    const K = PATH_WAYPOINTS.mobile!['2a']!;
+    delete PATH_WAYPOINTS.mobile!['2a'];
+    try { expect(turn()).toBeLessThan(25); } finally { PATH_WAYPOINTS.mobile!['2a'] = K; }
+  });
+});
+
+describe('mobileLandscapeLens — ERRATA 2026-12-05 05:15 (3), the mobile artboard on a landscape tablet (cam7)', () => {
+  it('is M3 and M7 only, 0.8 from w / h >= 4 / 3, eased to the identity at a square; every portrait viewport is untouched', () => {
+    expect(Object.keys(MOBILE_LANDSCAPE_LENS).sort()).toEqual(['M3', 'M7']);
+    for (const id of MOBILE_KEY_IDS) {
+      for (const [w, h] of [[390, 844], [360, 640], [768, 1024], [800, 800]] as const) expect(aspectLens(id, w, h)).toEqual({ zoom: 1, shiftY: 0 });
+      const L = aspectLens(id, 1024, 768);
+      expect(L).toEqual(id === 'M3' || id === 'M7' ? { zoom: 0.8, shiftY: 0 } : { zoom: 1, shiftY: 0 });
+    }
+    let prev = 1;
+    for (let a = 1; a <= 1.6; a += 0.01) {
+      const z = mobileLandscapeLens('M7', Math.round(800 * a), 800).zoom;
+      expect(z).toBeLessThanOrEqual(prev + 1e-12);
+      prev = z;
+    }
+    expect(mobileLandscapeLens('M3', 1180, 820).zoom).toBe(0.8);
+    // The desktop keys' 16:9 lens is unchanged by it.
+    expect(aspectLens('K3', 1440, 900)).toEqual(aspectLens('K3', 1440, 900, undefined, KEY_DFY_16_9));
+  });
+
+  it('is lerped onto the M2 -> M3 move and switched behind the 7c shut window, held on both holds', () => {
+    const l = createLadder('mobile');
+    const at = (V: number) => lensOnLadder(l, V, 1024, 768).zoom;
+    expect(at(l.vOf('3a'))).toBeCloseTo(1, 9);
+    const mid = at((l.vOf('3a') + l.vOf('3b')) / 2);
+    expect(mid).toBeGreaterThan(0.8);
+    expect(mid).toBeLessThan(1);
+    expect(at(7.7)).toBeCloseTo(0.8, 9);
+    expect(at(15.05)).toBeCloseTo(0.8, 9);
+    expect(lensOnLadder(l, 7.7, 768, 1024).zoom).toBe(1);
   });
 });

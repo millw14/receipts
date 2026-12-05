@@ -204,6 +204,69 @@ export function lookWaypointAt(mode: Mode, chapter: ChapterId, t: number): [numb
   return out;
 }
 
+/**
+ * THE GATE PASS (ERRATA 2026-12-05 05:15 (1), MAJOR: "the eye passes outside the left leg by ≥ 3 m
+ * or between the legs on the centreline; the leg's projected width ≤ 25 % of the hole at every
+ * 0.05 V across V 4.2–4.8 at 390 × 844, 360 × 640 and 768 × 1024").
+ *
+ * Mobile's M1 → M2 pull-back runs the eye from x −10.4 (M1) to x −4 (M2) and through the gate's
+ * plane (z 26) at V 4.43 at x −7.71: 0.46 m outside the left leg's outer face (LEG_X 6.9 ± 0.35).
+ * The leg sweeps past the lens at under a metre and fills up to 57 % of the hole at V 4.50 (art6's
+ * violet slab, 0.541 of the hole). Passing OUTSIDE by 3 m (x ≤ −10.25 at z 26) is the wrong side:
+ * M2 stands between the legs (x −4), so from out there the left leg and its 901 plate must slide
+ * across the printer's face before M2 lands. So the pass is on the centreline: the eye is TRUCKED
+ * — a world offset of its position, zero at both ends of the move with zero slope — to x ≈ 0 where
+ * it crosses z 26. The lookAt follows the offset by (1 − aim): aim 0 is a pure truck (the ladder's
+ * view direction), aim 1 keeps the ladder's own lookAt; the knots blend 0.15 → 0.40, so the frame
+ * swings only part-way back toward the printer and the legs stay outside a portrait frame (hFOV ≈
+ * 33°, ±6.9 m to either side) until the eye is ~23 m behind them, where a 0.7 m leg is a sliver.
+ *
+ * `d` is the distance to that lookAt from the trucked eye, so `auditComposite` grades the
+ * doublings and the turn the truck really adds, at the same caps (§3.0). The curve is the same
+ * C1 Hermite as `lookWaypointAt`'s (Catmull-Rom tangents, implicit zero ends).
+ */
+export interface PathWaypoint { readonly knots: ReadonlyArray<readonly [number, number, number, number, number]> }
+export const PATH_WAYPOINTS: Partial<Record<Mode, Partial<Record<ChapterId, PathWaypoint>>>> = {
+  mobile: {
+    // [t, dx, dy, dz, aim]: x ≈ 0 where the eye crosses z 26 (V 4.41, y 3.12: 2.4 m under the
+    // stamp's foot), back to the ladder's own eye by M2 ($SCR/out/cam7/lab/m2refine.mjs).
+    '2a': { knots: [[0.241, 0.631, 0.646, 0.189, 0.148], [0.505, 8.243, 0.838, 0.571, 0.278], [0.66, 4.825, 1.017, -1.286, 0.383], [0.852, 1.929, 0.444, 0, 0.401]] },
+  },
+};
+
+/** The C1 Hermite through `knots` ([t, ...channels]) with implicit zero ends of zero slope. */
+function hermiteKnots(knots: ReadonlyArray<ReadonlyArray<number>>, t: number, channels: number): number[] {
+  const out = new Array<number>(channels).fill(0);
+  const x = clamp01(t);
+  if (knots.length === 0 || x <= 0 || x >= 1) return out;
+  const zero = new Array<number>(channels).fill(0);
+  const K: ReadonlyArray<ReadonlyArray<number>> = [[0, ...zero], ...knots, [1, ...zero]];
+  let i = 0;
+  while (i < K.length - 2 && x > K[i + 1][0]) i += 1;
+  const h = K[i + 1][0] - K[i][0];
+  const u = (x - K[i][0]) / h;
+  const u2 = u * u, u3 = u2 * u;
+  for (let c = 1; c <= channels; c += 1) {
+    const m0 = i === 0 ? 0 : (K[i + 1][c] - K[i - 1][c]) / (K[i + 1][0] - K[i - 1][0]);
+    const m1 = i + 2 >= K.length ? 0 : (K[i + 2][c] - K[i][c]) / (K[i + 2][0] - K[i][0]);
+    out[c - 1] = (2 * u3 - 3 * u2 + 1) * K[i][c] + (u3 - 2 * u2 + u) * h * m0
+      + (-2 * u3 + 3 * u2) * K[i + 1][c] + (u3 - u2) * h * m1;
+  }
+  return out;
+}
+
+/**
+ * The path waypoint on `chapter` at remapped progress `t` (zeros off its moves): the eye's world
+ * offset [dx, dy, dz] and `aim`, the share of that offset the lookAt does NOT follow (0: a pure
+ * truck, the view direction the ladder's; 1: the camera keeps aiming at the ladder's lookAt).
+ */
+export function pathWaypointAt(mode: Mode, chapter: ChapterId, t: number): [number, number, number, number] {
+  const W = PATH_WAYPOINTS[mode]?.[chapter];
+  if (!W) return [0, 0, 0, 0];
+  const [dx, dy, dz, aim] = hermiteKnots(W.knots, t, 4);
+  return [dx, dy, dz, aim];
+}
+
 const _m = new THREE.Matrix4();
 const _eye = new THREE.Vector3();
 const _aim = new THREE.Vector3();
@@ -261,8 +324,9 @@ export function auditWaypoints(
  * The pose the rig draws at `V` before parallax and the lens: the ladder's pose, then the
  * refinement in force (a hold's own, or the outgoing hold's eased out on a move: dolly about the
  * ladder's look point, pan about world up, tilt about the camera's right), then the move's look
- * waypoint — LOOK-ONLY, a rotation in place, so the waypoint never moves the camera. `place()`
- * draws exactly this, and `auditComposite` grades it.
+ * waypoint — LOOK-ONLY, a rotation in place, so the waypoint never moves the camera — then the
+ * move's PATH waypoint (`PATH_WAYPOINTS`, mobile 2a's gate pass only), which trucks the eye and
+ * re-aims it. `place()` draws exactly this, and `auditComposite` grades it.
  */
 export function composedPoseAt(ladder: LadderArg, V: number): { pos: [number, number, number]; q: [number, number, number, number]; d: number; f: number } {
   const pose = cameraAt(ladder, V);
@@ -294,6 +358,16 @@ export function composedPoseAt(ladder: LadderArg, V: number): { pos: [number, nu
       const pitch = Math.asin(Math.min(Math.max(aim.y, -1), 1)) + THREE.MathUtils.degToRad(pitchDeg);
       aim.set(Math.sin(heading) * Math.cos(pitch), Math.sin(pitch), Math.cos(heading) * Math.cos(pitch)).add(pos);
       q.setFromRotationMatrix(new THREE.Matrix4().lookAt(pos, aim, UP_Y));
+    }
+    // The move's path waypoint (the gate pass): truck the eye; the lookAt follows by 1 − aim.
+    const [dx, dy, dz, aim] = pathWaypointAt(s.mode, s.chapter, remapMove(s.p, ch.v1 - ch.v0));
+    if (dx !== 0 || dy !== 0 || dz !== 0) {
+      const target = new THREE.Vector3(0, 0, -1).applyQuaternion(q).multiplyScalar(d).add(pos);
+      const follow = 1 - aim;
+      pos.x += dx; pos.y += dy; pos.z += dz;
+      target.x += follow * dx; target.y += follow * dy; target.z += follow * dz;
+      d = pos.distanceTo(target);
+      q.setFromRotationMatrix(new THREE.Matrix4().lookAt(pos, target, UP_Y));
     }
   }
   return { pos: [pos.x, pos.y, pos.z], q: [q.x, q.y, q.z, q.w], d, f: pose.f };

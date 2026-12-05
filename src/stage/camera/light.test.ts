@@ -149,6 +149,31 @@ function clock2220a(T: number): number {
   return hermite((T - dwell[1]) / L, band[1], at, slow * L, 0);
 }
 /** POSITIVE CONTROL: polish r1 (74c883e): the plane at T 21.02 on still frames, the walk in the rise. */
+/**
+ * Polish r2's clock (cam6, shipped on df2167e), for the 05:15 control: lead 19.2, plane 21.25 at
+ * slope 1.6, settle −91.6° at 21.45 / 2.4, then the same walk and ease-out as today's (identical
+ * from walk[0] on). Spans are light.ts's smooth trapezoids.
+ */
+function clockR2(T: number): number {
+  const lead = 19.2, plane = { T: 21.25, slope: 1.6 }, settle = { T: 21.45, az: -91.6, slope: 2.4 }, ramp = 0.3;
+  const w0 = AZ_PIN.walk[0];
+  if (T <= lead) return T;
+  if (T >= w0) return azimuthClock(T);
+  const trap = (T0: number, T1: number, c0: number, c1: number, v0: number, v1: number, x: number) => {
+    const len = T1 - T0, r = ramp * len;
+    const cruise = (c1 - c0 - (r * v0) / 2 - (r * v1) / 2) / (len - r);
+    const up = c0 + (r * (v0 + cruise)) / 2, down = up + (len - 2 * r) * cruise;
+    const ease = (u: number, a: number, b: number) => r * (a * u + (b - a) * (u * u * u - (u * u * u * u) / 2));
+    if (x < T0 + r) return c0 + ease((x - T0) / r, v0, cruise);
+    if (x < T1 - r) return up + (x - T0 - r) * cruise;
+    return down + ease((x - (T1 - r)) / r, cruise, v1);
+  };
+  const cS = driftTimeOfAz(settle.az);
+  const b0 = azimuthClock(w0), m0 = (azimuthClock(w0 + 1e-5) - b0) / 1e-5;
+  if (T < plane.T) return trap(lead, plane.T, lead, AZ_PLANE_DRIFT_T, 1, plane.slope, T);
+  if (T < settle.T) return trap(plane.T, settle.T, AZ_PLANE_DRIFT_T, cS, plane.slope, settle.slope, T);
+  return trap(settle.T, w0, cS, b0, settle.slope, m0, T);
+}
 function clockR1(T: number): number {
   const lead = 20.0, plane = { T: 21.02, slope: 6.0 }, walk = [21.26, 22.34], ease = 0.12, t0 = 23.45, at = 25.6, cut = AZ_PIN.cut;
   if (T <= lead || T >= cut) return T;
@@ -206,11 +231,12 @@ describe('AZ_PIN — ERRATA 2026-12-04 22:20, colour pop (polish r2)', () => {
     const x = planeCrossings(azimuthClock, 0, 51);
     expect(x.length).toBe(1);
     expect(x[0]).toBeCloseTo(AZ_PIN.plane.T, 3);
-    expect(x[0]).toBeCloseTo(21.25, 3);
+    expect(x[0]).toBeCloseTo(21.36, 3);
     expect(azimuthClock(AZ_PIN.plane.T)).toBeCloseTo(AZ_PLANE_DRIFT_T, 12);
     expect(sunAt(AZ_PIN.plane.T).azDeg).toBeCloseTo(-90, 9);
     expect(midRise(x[0])).toBe(true);
-    expect(hingeAt(x[0]) / DEG).toBeCloseTo(27.0, 0);
+    // cam7 (ERRATA 2026-12-05 05:15, the run-up off K2's held frames): 8° short of upright, still rising.
+    expect(hingeAt(x[0]) / DEG).toBeCloseTo(8.0, 0);
     for (const mode of ['desktop', 'mobile'] as const) {
       const [a, b] = move3a(mode);
       expect(x[0]).toBeGreaterThan(a + 0.05);
@@ -244,7 +270,7 @@ describe('AZ_PIN — ERRATA 2026-12-04 22:20, colour pop (polish r2)', () => {
     const zero = firstAt(f, 0, BOARD_RISE[0], 23);
     expect(zero).toBeGreaterThan(AZ_PIN.plane.T);
     expect(hingeAt(zero)).toBeGreaterThan(0);
-    expect(zero).toBeCloseTo(21.4025, 3);
+    expect(zero).toBeCloseTo(21.4135, 3);
   });
 
   it('the gate and the standing board go violet → lit paper on the 3a move\'s frames, a third of the way per notch at most', () => {
@@ -355,9 +381,11 @@ describe('AZ_PIN — ERRATA 2026-12-04 22:20, colour pop (polish r2)', () => {
     const h = 1e-6;
     const left = (T: number) => (azimuthClock(T) - azimuthClock(T - h)) / h;
     const right = (T: number) => (azimuthClock(T + h) - azimuthClock(T)) / h;
-    const knots = [AZ_PIN.lead, AZ_PIN.plane.T, AZ_PIN.settle.T, AZ_PIN.walk[0], AZ_PIN.walk[1], AZ_PIN.t0, AZ_PIN.dwell[0], AZ_PIN.dwell[1]];
+    const knots = [AZ_PIN.lead, AZ_PIN.hold.T, AZ_PIN.plane.T, AZ_PIN.settle.T, AZ_PIN.walk[0], AZ_PIN.walk[1], AZ_PIN.t0, AZ_PIN.dwell[0], AZ_PIN.dwell[1]];
     for (const T of knots) expect(Math.abs(left(T) - right(T))).toBeLessThan(2e-3);
     expect(right(AZ_PIN.lead)).toBeCloseTo(1, 3);
+    expect(right(AZ_PIN.hold.T)).toBeCloseTo(AZ_PIN.hold.slope, 3);
+    expect(sunAt(AZ_PIN.hold.T).azDeg).toBeCloseTo(AZ_PIN.hold.az, 6);
     expect(right(AZ_PIN.plane.T)).toBeCloseTo(AZ_PIN.plane.slope, 3);
     expect(right(AZ_PIN.settle.T)).toBeCloseTo(AZ_PIN.settle.slope, 3);
     expect(sunAt(AZ_PIN.settle.T).azDeg).toBeCloseTo(AZ_PIN.settle.az, 6);
@@ -368,7 +396,7 @@ describe('AZ_PIN — ERRATA 2026-12-04 22:20, colour pop (polish r2)', () => {
     expect(AZ_PIN.dwell[1]).toBeCloseTo(AZ_PIN.walk[1] + AZ_PIN.pad, 12);
   });
 
-  it('turns at most 10.7°/T (kitA\'s bound 14.2), fastest on moving frames; on the still frames around 3a no faster than 03:43 c', () => {
+  it('turns at most 13.7°/T (kitA\'s bound 14.2), fastest on moving frames; on the still frames around 3a no faster than 03:43 c', () => {
     const [d0, d1] = move3a('desktop');
     let peak = 0;
     let at = 0;
@@ -377,20 +405,40 @@ describe('AZ_PIN — ERRATA 2026-12-04 22:20, colour pop (polish r2)', () => {
       if (r > peak && Math.abs(T - AZ_PIN.cut) > 0.01) { peak = r; at = T; }
     }
     expect(peak).toBeLessThan(14.2);
-    expect(peak).toBeCloseTo(10.69, 1);
+    expect(peak).toBeCloseTo(13.65, 1);
     expect(at).toBeGreaterThan(d0);
     expect(at).toBeLessThan(d1);
-    // K2's creep and 3a's still hold-in (T 19.2 – 21.15), and K3's first frames (23.40 – 24.0): 8.5°/T at
-    // most, where 03:43 c reached 12.8°/T at 21.15 and polish r1 36.4°/T.
-    const held = Math.max(peakRate(azimuthClock, 19.2, d0), peakRate(azimuthClock, d1, AZ_PIN.cut - 0.01));
+    // K2's held frames (T 17.7 – 21.15: 2b and 3a's still hold-in) and K3's first frames (23.40 – 24.0):
+    // 8.5°/T at most (K3's ease-out, unchanged), where 03:43 c reached 12.8°/T at 21.15 and polish r1 36.4°/T.
+    const held = Math.max(peakRate(azimuthClock, 17.7, d0), peakRate(azimuthClock, d1, AZ_PIN.cut - 0.01));
     expect(held).toBeLessThan(peakRate(clock0343, 19.2, d0));
     expect(held).toBeCloseTo(8.51, 1);
     expect(peakRate(clockR1, 19.2, d0)).toBeGreaterThan(30);
-    // 3a's still hold-in (T 20.7 – 21.15) turns less than 03:43 c's 4.1° (polish r1: 10.9°).
+    // 3a's still hold-in (T 20.7 – 21.15) turns less than 03:43 c's 4.1° (polish r1: 10.9°; polish r2: 3.5°).
     const turn = (clock: (T: number) => number, a: number, b: number) => driftAz(clock(a)) - driftAz(clock(b));
     expect(turn(azimuthClock, 20.7, d0)).toBeLessThan(turn(clock0343, 20.7, d0));
-    expect(turn(azimuthClock, 20.7, d0)).toBeCloseTo(3.52, 1);
+    expect(turn(azimuthClock, 20.7, d0)).toBeCloseTo(2.58, 1);
     // ...and nothing turns across K3's hold once the sun has eased out (T 24.0 to the cut).
     for (let T = AZ_PIN.t0; T < AZ_PIN.cut - 0.005; T += 0.005) expect(sunAt(T + 0.005).azDeg).toBe(sunAt(T).azDeg);
+  });
+
+  it('ERRATA 2026-12-05 05:15: across K2\'s held frames (2b, T 17.7 – 20.7) the azimuth turns at most 6°/T; the run-up is on 3a\'s move', () => {
+    const [d0, d1] = move3a('desktop');
+    const [m0] = move3a('mobile');
+    const r2b = peakRate(azimuthClock, 17.7, 20.7);
+    expect(r2b).toBeLessThanOrEqual(6);
+    expect(r2b).toBeCloseTo(5.96, 1);
+    // 3a's still hold-in (T 20.7 – 21.15) too, and the clock leaves the drift no earlier than 2b's start.
+    expect(peakRate(azimuthClock, 20.7, Math.min(d0, m0))).toBeLessThanOrEqual(6);
+    expect(AZ_PIN.lead).toBeGreaterThanOrEqual(17.7);
+    // The run-up past the hold — hold.T to the plane — and its peak rate fall on the camera's move.
+    expect(AZ_PIN.hold.T).toBeCloseTo(d0, 3);
+    expect(peakRate(azimuthClock, AZ_PIN.hold.T, d1)).toBeLessThan(14.2);
+    // POSITIVE CONTROL: polish r2's clock (lead 19.2, plane 21.25 / 1.6, settle 21.45 / −91.6° / 2.4,
+    // the same walk) ran 8.49°/T over 2b; the instrument fails it.
+    const r2 = peakRate(clockR2, 17.7, 20.7);
+    expect(r2).toBeGreaterThan(6);
+    expect(r2).toBeCloseTo(8.49, 1);
+    expect(planeCrossings(clockR2, 0, 51)[0]).toBeCloseTo(21.25, 3);
   });
 });
