@@ -16,11 +16,12 @@
  * −102.39 / 28.80, and every row converges on §1.6's end (−137 / 37 at T 34). Before T 2.4 and
  * after T 34.0 the light is FIXED, which the table's first two and last three rows state.
  *
- * THE AZIMUTH ALONE leaves that parameter between T 20.7 and T 27.57 (AZ_PIN, ERRATA 03:43 c,
- * re-timed by 2026-12-04 22:20): it puts the sun in the board's plane while the board rises
- * (T 21.7), walks the +Z faces' terminator slowly as the board LOCKS (T 24.2 – 24.6), is held from
- * T 25.6 across the rest of K3's hold and the close of feed cut 4c, and rejoins the drift on the
- * frame the cut replaces the camera. The elevation never leaves it.
+ * THE AZIMUTH ALONE leaves that parameter between T 19.2 and T 27.57 (AZ_PIN, ERRATA 03:43 c,
+ * re-timed by 2026-12-04 22:20): it puts the sun in the board's plane while the board is visibly
+ * rising and the camera moves (T 21.25), walks the +Z faces' terminator slowly once the board
+ * stands (T 22.0 – 23.3, on the 3a move's frames), is held from T 24.0 across the rest of K3's
+ * hold and the close of feed cut 4c, and rejoins the drift on the frame the cut replaces the
+ * camera. The elevation never leaves it.
  */
 import * as THREE from 'three';
 import { CUT_SETKEY_P, cubicBezier } from '../timeline/ladder';
@@ -77,67 +78,98 @@ export const ELEV_1 = 37.0;
  * RE-TIMED (cam6, ERRATA 2026-12-04 22:20 "Colour pop": "the sun's crossing of the board's plane
  * happens while the board moves (T 21.0 – 22.2) or as it locks (T 24.2 – 24.6), never across a
  * held frame; one wheel notch never flips the gate and board from violet shade to lit paper").
- * Two events, both functions of the azimuth alone at these elevations:
+ * Two events, both functions of the azimuth at these elevations:
  *   (1) THE PLANE. At az −90° the sun has no z component (`sunDirection`), so it lies in the plane
- *       of every ±Z face — the board, the gate, the printer's face, the hanging TRADE CALL decal —
- *       and those faces swap their own shadow for form shade IN ONE FRAME. The drift reaches it
- *       at drift time `AZ_PLANE_DRIFT_T` = 22.787.
+ *       of every ±Z face — the standing board, the gate, the printer's face, the hanging TRADE CALL
+ *       panel. inkpaper.glsl's law is binary there: `back = 1 − step(0, N·L)` takes every +Z face
+ *       from 0.62 × its shade to its shade, and the backlit glow (`uGlow * back`) goes out, IN ONE
+ *       FRAME (rendered at 1440 × 900 on this clock, T 21.24 → 21.26: the TRADE CALL panel's paper
+ *       L* 89.3 → 37.9 and the gate's legs +5.6 / +6.0, the camera moving 0.30 m a frame and the
+ *       board 25° short of upright; the board's own face and posts step +5 – 6 L* at T 21.40 →
+ *       21.42, as its hinge closes its last 3°). The drift reaches it at drift time
+ *       `AZ_PLANE_DRIFT_T` = 22.787. Nothing here can soften a step the shader draws; the clock
+ *       can only choose the frame, and puts it where the board and the camera both move.
  *   (2) THE TERMINATOR. The +Z faces' mix, smoothstep(TERMINATOR, + TERMINATOR_WIDTH) of N·L
  *       (inkpaper.glsl: .105 – .125), takes the gate and the board from violet shade to lit paper.
  *       It is only 1.27° of azimuth wide: walked at the drift's own rate it flips in 0.3 T.
+ * The board's rise: `chapters.ts` drives `setRaise(overshoot(u, 0.12))` over T 21.0 – 22.2, and
+ * kit/board.ts CLAMPS the raise to [0, 1], so the panel swings up and stops — upright from T 21.43
+ * (rendered hinge 0.0122 rad at 21.42, 0 at 21.44) and still until the lock at T 24.2. While it
+ * rises its face leans back, N·L = −sin θ · sin(el) + cos θ · N·L(+Z) under the +Z faces', so it
+ * flips (from back to shade, and later to lit) only behind them; once upright it is a +Z face.
  *
- * BOTH NOW HAPPEN IN THE BOARD'S RISE (polish r1). The first 22:20 cut put (1) mid-rise and walked
- * (2) as the board LOCKED (T 24.2 – 24.6), but that window is 0.4 T, 120 px at 1440 × 900, so a
- * 72 px notch still carried 56 – 58 % of the flip as rendered (K3's still at 1440 × 900: gate leg
- * 10 / 50 / 90 % at T 24.112 / 24.270 / 24.501, its 10 % on the held board). The rise is 1.2 T, and
- * the camera leaves K2 for K3 inside it (it moves T 21.15 – 23.45), so (1) and (2) both fall on
- * moving frames. Rendered the same way now: gate leg 21.022 / 21.702 / 22.149, worst notch 23.5 %;
- * board posts 21.317 / 21.743 / 22.169 (29.4 %) and 21.284 / 21.736 / 22.180 (27.9 %); every
- * sample still to ±0.5 L* from T 22.36 to 25.7 (light.test.ts grades the model: 25.3 %, ≤ 1/3).
+ * SO (polish r2): (1) falls in the visible rise, on the 3a move; (2) is walked once the board
+ * stands, on the 3a move's frames, slowly enough that a 72 px notch carries at most a third of
+ * the change in L*:
  *
- * The plane must come first (the +Z faces are in form shade between az −90° and the terminator,
- * 6° on), and the walk needs ~1.1 T to keep a notch under a third of the flip, so the run between
- * them is short: 36.4°/T at T 21.10, the clock's fastest. At 1440 × 900 3a's window is still
- * shut there (no stage pixel to T 21.08: the plane at T 21.02 is drawn by none) and opens by T
- * 21.24; at 390 × 844 the window is open (358 × 445) and the board has just started up.
- *
- *   - `lead … plane.T`: the clock runs ahead of T from the last 0.7 T of K2's hold (K2's stop, T
- *     19.2, is untouched; 15.1°/T at most by T 20.7) so the sun reaches the board's plane at
- *     `plane.T`, as the board starts to rise (T 21.0) — a C1 Hermite, slope 1 at `lead`,
- *     `plane.slope` at the plane.
- *   - `plane.T … dwell[0]`: on to the terminator's near edge, `band[0]` (N·L = TERMINATOR at the
- *     elevation of `dwell[0]`), while the camera starts its move.
- *   - `dwell`: THE WALK. The +Z mix is driven straight, not the azimuth: `walkMix` eases in and out
- *     quadratically over `ease` of the span and is linear between, so the mix rises at 1 / (1 −
- *     ease) of its mean rate at most — a smoothstep walked at a constant azimuth rate peaks at 1.5 ×
- *     — and the clock is solved back from it (N·L → azimuth → drift time) at T's own elevation.
- *     The quadratic ends keep the clock C1 at both joints (an exactly linear mix needs an
- *     infinitely fast azimuth at the band's edges). 10 / 50 / 90 % fall inside the rise.
- *   - `dwell[1] … t0`: on to `at` (§1.6's T 25.6 row, 4.5° past the band: the +Z faces keep
- *     N·L ≥ 0.18), arriving with slope 0 as the camera reaches K3 (T 23.45, both ladders). The
- *     azimuth is HELD from there across all of K3's hold and the close of feed cut 4c (the first
- *     22:20 cut still turned it 4.2° over T 24.72 – 25.6, on the held frame).
+ *   - `lead … plane.T` (T 19.2 – 21.25): the clock runs ahead of T from K2's stop (T 19.2, the
+ *     drift's own light until the camera has landed on K2) and reaches `AZ_PLANE_DRIFT_T` at
+ *     `plane.T` = 21.25 — the camera moving (3a's move runs T 21.15 – 23.40 on desktop,
+ *     21.11 – 23.45 on mobile) and the board 27° short of upright (its hinge 0.47 rad). It
+ *     leaves the drift's 4.4°/T at 8.5°/T at most, so 3a's still hold-in (T 20.7 – 21.15) turns
+ *     3.5° (03:43 c: 4.1°, polish r1: 10.9° at up to 36.4°/T).
+ *   - `plane.T … settle.T … walk[0]` (T 21.25 – 22.0): on to the terminator's near edge, through
+ *     the shaping knot `settle` (az −91.6° at T 21.45): 10.7°/T at most (the clock's fastest), all
+ *     on moving frames. The board is upright 0.57 T before the walk starts.
+ *   - `walk` (T 22.0 – 23.3): THE WALK. The +Z mix is driven straight, not the azimuth: `walkMix`
+ *     eases in and out quadratically over `ease` of the span and is linear between, so the L*
+ *     rises at 1 / (1 − ease) of its mean rate at most — a smoothstep walked at a constant azimuth
+ *     rate peaks at 1.5 × — and the clock is solved back from it (N·L → azimuth → drift time) at
+ *     T's own elevation. The quadratic ends keep the clock C1 at both joints (an exactly linear
+ *     mix needs an infinitely fast azimuth at the band's edges). The gate and the standing board
+ *     flip together: 10 / 50 / 90 % at T 22.18 / 22.65 / 23.12, a 72 px notch at most 20.5 % of it
+ *     (WALK_L), and at most 24.7 % for any shade / lit pair the frames show on the +Z faces (gate
+ *     leg 38.5 → 80, posts 37.5 → 74 and 39.5 → 70.5, the TRADE CALL paper 29 → 94.8).
+ *   - `walk[1] … t0` (T 23.3 – 24.0): on to `at` (§1.6's T 25.6 row, 4.5° past the band: the +Z
+ *     faces keep N·L ≥ 0.18), arriving with slope 0 at T 24.0, 03:43 c's own t0: the camera lands on
+ *     K3 at 23.40 and the sun eases out 3.8° over the next 0.6 T (03:43 c: 3.6°). The azimuth is
+ *     HELD from there across the rest of K3's hold, the lock at T 24.2 – 24.6 and the close of
+ *     feed cut 4c.
  *   - `cut`. Feed cut 4c replaces the camera at `CUT_SETKEY_P` of T 27.0 – 28.2, on a frame whose
  *     hole is under 2 px (DESIGN §3.5), and the azimuth rejoins the drift ON THAT FRAME: a step of
  *     8.7°, drawn by no pixel. kitC4's first release eased back over T 27.0 – 28.2, but the window
  *     is shut only for T 27.54 – 27.66, so 37 % of that 11.5° catch-up swung K3's shadows as its
  *     window closed and 49 % swung K4's as its window opened, at up to 13.3°/T. Now K3 keeps one
- *     azimuth from T 23.45 for as long as it is on screen and K4 opens on the drift.
+ *     azimuth for as long as it is on screen once the sun has eased out, and K4 opens on the drift.
  *   - Outside `lead … cut` nothing moves: `azimuthClock(T) = T`. The elevation is never pinned.
  *
- * Previous (22:20 first cut): lead 20.7, plane 21.7 / 1.8, dwell [24.0, 24.72], band [24.31,
- * 24.65] walked at a constant drift rate, t0 25.6. Before that (03:43 c): no plane knot, dwell
- * [22.2, 23.5], band [24.25, 24.8], t0 24.0.
+ * WHY THE WALK IS NOT INSIDE T 21.0 – 22.2. With the plane on a moving frame (0.05 T into the
+ * move, ≥ 21.20) and the azimuth under kitA's 14.2°/T, the sun needs ≥ 0.48 T from the plane to
+ * the walk's 10 % point (6.8° of azimuth), so 10 → 90 % would have ≤ 0.52 T before 22.2 — 36.8 %
+ * of the flip in one notch even walked L*-linearly (light.test.ts, solve.mjs). The walk therefore runs after the rise, on the camera's
+ * move: never across a held frame.
+ *
+ * Every span between the knots is a smooth trapezoid in the clock's rate (`ramp` of the span to
+ * ease in, a constant cruise, `ramp` to ease out; smoothstep ramps), so the clock is C2 at the
+ * knots, C1 at the walk's two joints, and turns no faster than the span needs: 10.7°/T at most
+ * (kitA's horizon.test.ts bounds it at 14.2°/T; 03:43 c peaked at 14.04°/T, polish r1 at 36.4°/T).
+ *
+ * `dwell` is the walk padded by `pad` on each side, the slow window kitA's test reads: the
+ * terminator's crossing (`walk`, mix 0 → 1) lies strictly inside it, and `band` is the clock at
+ * its ends.
+ *
+ * Previous: polish r2's first cut plane 21.5 (the board already upright), walk [22.28, 23.33]
+ * (30.9 % in one notch on the rendered posts);
+ * polish r1 lead 20.0, plane 21.02 / 6.0, walk [21.26, 22.34] in the rise, t0 23.45 (the plane on
+ * still frames, 36.4°/T); the first 22:20 cut lead 20.7, plane 21.7 / 1.8, dwell
+ * [24.0, 24.72] as the board locked, t0 25.6; 03:43 c no plane knot, dwell [22.2, 23.5], band
+ * [24.25, 24.8], t0 24.0.
  */
 const PIN = {
-  lead: 20.0,
-  /** The clock reads `AZ_PLANE_DRIFT_T` (azimuth −90°: the sun in the board's plane) at path time `T`, with slope `slope`. */
-  plane: { T: 21.02, slope: 6.0 },
-  /** The walk of the +Z terminator, path time: the mix 0 at `dwell[0]`, 1 at `dwell[1]`. */
-  dwell: [21.26, 22.34],
-  /** The walk's quadratic ease-in and ease-out, as a fraction of `dwell`. */
-  ease: 0.12,
-  t0: 23.45,
+  lead: 19.2,
+  /** The clock reads `AZ_PLANE_DRIFT_T` (azimuth −90°: the sun in the ±Z faces' plane) at path time `T`, with slope `slope`. */
+  plane: { T: 21.25, slope: 1.6 },
+  /** A shaping knot past the plane: azimuth `az` at path time `T`, slope `slope`. */
+  settle: { T: 21.45, az: -91.6, slope: 2.4 },
+  /** The walk of the +Z terminator, path time: the mix 0 at `walk[0]`, 1 at `walk[1]`. */
+  walk: [22.0, 23.3],
+  /** The walk's quadratic ease-in and ease-out, as a fraction of `walk`. */
+  ease: 0.1,
+  /** `dwell` is `walk` widened by this on each side (path time). */
+  pad: 0.01,
+  /** Each span's two smoothstep ramps, as a fraction of the span. */
+  ramp: 0.3,
+  t0: 24.0,
   at: 25.6,
   /** Feed cut 4c's setKey frame: `Chapter 4c`'s t0 + CUT_SETKEY_P × (t1 − t0) = 27.57, on both artboards. */
   cut: 27.0 + CUT_SETKEY_P * (28.2 - 27.0),
@@ -171,11 +203,32 @@ export const AZ_PLANE_DRIFT_T: number = (() => {
   return (lo + hi) / 2;
 })();
 
-/** Cubic Hermite from (0, p0) to (1, p1) with end slopes m0, m1 (per unit s). */
-function hermite(s: number, p0: number, p1: number, m0: number, m1: number): number {
-  const s2 = s * s;
-  const s3 = s2 * s;
-  return (2 * s3 - 3 * s2 + 1) * p0 + (s3 - 2 * s2 + s) * m0 + (-2 * s3 + 3 * s2) * p1 + (s3 - s2) * m1;
+/**
+ * One span of the clock: from (`T0`, `c0`) leaving at slope `v0` to (`T1`, `c1`) arriving at slope
+ * `v1`, its rate a SMOOTH TRAPEZOID — a smoothstep ramp from `v0` to the cruise rate over `ramp` of
+ * the span, the cruise, and a smoothstep ramp to `v1` over the last `ramp` (the integral of a
+ * smoothstep from 0 to x is x³ − x⁴ / 2). The cruise is solved so the span lands on `c1`, which
+ * makes the clock C1 at both knots (C2: the ramps leave with zero curvature) at the least peak
+ * rate a smooth profile allows. A Hermite between the same knots overshoots its mean rate by a
+ * third (03:43 c's 14.04°/T; polish r1's 36.4°/T).
+ */
+function span(T0: number, T1: number, c0: number, c1: number, v0: number, v1: number, ramp: number) {
+  const len = T1 - T0;
+  const r = ramp * len;
+  const cruise = (c1 - c0 - (r * v0) / 2 - (r * v1) / 2) / (len - r);
+  const up = c0 + (r * (v0 + cruise)) / 2;
+  const down = up + (len - 2 * r) * cruise;
+  const ease = (x: number, a: number, b: number) => r * (a * x + (b - a) * (x * x * x - (x * x * x * x) / 2));
+  return {
+    cruise,
+    at(T: number): number {
+      if (T <= T0) return c0;
+      if (T < T0 + r) return c0 + ease((T - T0) / r, v0, cruise);
+      if (T < T1 - r) return up + (T - T0 - r) * cruise;
+      if (T < T1) return down + ease((T - (T1 - r)) / r, cruise, v1);
+      return c1;
+    },
+  };
 }
 
 const DEG = Math.PI / 180;
@@ -195,7 +248,7 @@ export function driftTimeOfAz(azDeg: number): number {
   return DRIFT_T0 + (DRIFT_T1 - DRIFT_T0) * axis(x1, x2, (lo + hi) / 2);
 }
 
-/** The walk's progress at fraction `s` of `dwell`: quadratic ease in / out over `ease`, linear between (peak rate 1 / (1 − ease)). */
+/** The walk's progress at fraction `s` of `walk`: quadratic ease in / out over `ease`, linear between (peak rate 1 / (1 − ease)). */
 export function walkProgress(s: number, ease: number = PIN.ease): number {
   const u = Math.min(Math.max(s, 0), 1);
   const k = 1 / (1 - ease);
@@ -213,63 +266,72 @@ export function walkProgress(s: number, ease: number = PIN.ease): number {
 export const WALK_L: readonly [number, number] = [28.8, 84.8];
 const yOfL = (L: number) => ((L + 16) / 116) ** 3;
 
-/** The +Z faces' mix the walk asks for at fraction `s` of `dwell`: the one whose L* is `walkProgress` of the way from shade to lit. */
+/** The +Z faces' mix the walk asks for at fraction `s` of `walk`: the one whose L* is `walkProgress` of the way from shade to lit. */
 export function walkMix(s: number, ease: number = PIN.ease): number {
   const [l0, l1] = WALK_L;
   const y0 = yOfL(l0);
   return (yOfL(l0 + (l1 - l0) * walkProgress(s, ease)) - y0) / (yOfL(l1) - y0);
 }
 
-/** The walk's drift time at path time `T` in `dwell`: mix -> N·L (the smoothstep inverted) -> azimuth at T's elevation -> drift time. */
+/** The walk's drift time at path time `T` in `walk`: mix -> N·L (the smoothstep inverted) -> azimuth at T's elevation -> drift time. */
 function walkClock(T: number): number {
-  const [d0, d1] = PIN.dwell;
-  const m = walkMix((T - d0) / (d1 - d0));
+  const [w0, w1] = PIN.walk;
+  const m = walkMix((T - w0) / (w1 - w0));
   const u = 0.5 - Math.sin(Math.asin(1 - 2 * m) / 3);
   const nl = TERMINATOR + u * TERMINATOR_WIDTH;
   const az = -Math.acos(Math.min(Math.max(-nl / Math.cos(elevAt(T) * DEG), -1), 1)) / DEG;
   return driftTimeOfAz(az);
 }
 
-/** The walk's ends, in drift time, and the clock's slope there (one-sided, the joints are C1). */
-const WALK = (() => {
-  const [d0, d1] = PIN.dwell;
+/** The clock's knots and spans (see the notes above `PIN`). */
+const CLOCK = (() => {
+  const { lead, plane, settle, walk, ramp, t0, at } = PIN;
   const h = 1e-5;
+  const b0 = walkClock(walk[0]);
+  const b1 = walkClock(walk[1]);
+  const m0 = (walkClock(walk[0] + h) - b0) / h;
+  const m1 = (b1 - walkClock(walk[1] - h)) / h;
+  const cSettle = driftTimeOfAz(settle.az);
   return {
-    b0: walkClock(d0), b1: walkClock(d1),
-    m0: (walkClock(d0 + h) - walkClock(d0)) / h,
-    m1: (walkClock(d1) - walkClock(d1 - h)) / h,
+    toPlane: span(lead, plane.T, lead, AZ_PLANE_DRIFT_T, 1, plane.slope, ramp),
+    toSettle: span(plane.T, settle.T, AZ_PLANE_DRIFT_T, cSettle, plane.slope, settle.slope, ramp),
+    toWalk: span(settle.T, walk[0], cSettle, b0, settle.slope, m0, ramp),
+    toAt: span(walk[1], t0, b1, at, m1, 0, ramp),
   };
 })();
-/**
- * THE PIN (see the notes above `PIN`), with `band`: the drift times of the walk's two ends, N·L =
- * TERMINATOR at `dwell[0]`'s elevation and TERMINATOR + TERMINATOR_WIDTH at `dwell[1]`'s
- * (24.290 / 24.594), so `azimuthClock(dwell[i]) === band[i]`.
- */
-export const AZ_PIN = { ...PIN, band: [WALK.b0, WALK.b1] as readonly [number, number] } as const;
 
 /**
  * The drift time the AZIMUTH reads at path time `T` (AZ_PIN): `T` itself up to `lead` and from
- * `cut`; ahead of `T` across K2's hold-out and 3a on four C1 spans — Hermite `lead → plane.T`
- * (slope 1, then `plane.slope`, through `AZ_PLANE_DRIFT_T`), Hermite `plane.T → dwell[0]` (to the
- * walk's start at its slope), the walk (`walkClock`), Hermite `dwell[1] → t0` (to `at`, slope 0);
- * `at` from `t0` until `cut`. Monotone, and continuous everywhere but `cut`, where it steps from
- * `at` up to `cut` with the camera.
+ * `cut`; ahead of `T` across K2's hold-out and 3a on five spans — `lead → plane.T` (through
+ * `AZ_PLANE_DRIFT_T`), `plane.T → settle.T`, `settle.T → walk[0]` (to the walk's start at its
+ * slope), the walk (`walkClock`), `walk[1] → t0` (to `at`, slope 0); `at` from `t0` until `cut`.
+ * Monotone, and continuous everywhere but `cut`, where it steps from `at` up to `cut` with the
+ * camera.
  */
-export function azimuthClock(T: number): number {
-  const { lead, plane, dwell, t0, at, cut } = AZ_PIN;
+function clockAt(T: number): number {
+  const { lead, plane, settle, walk, t0, at, cut } = PIN;
   if (T <= lead || T >= cut) return T;
   if (T >= t0) return at;
-  if (T < plane.T) {
-    const L = plane.T - lead;
-    return hermite((T - lead) / L, lead, AZ_PLANE_DRIFT_T, L, plane.slope * L);
-  }
-  if (T < dwell[0]) {
-    const L = dwell[0] - plane.T;
-    return hermite((T - plane.T) / L, AZ_PLANE_DRIFT_T, WALK.b0, plane.slope * L, WALK.m0 * L);
-  }
-  if (T <= dwell[1]) return walkClock(T);
-  const L = t0 - dwell[1];
-  return hermite((T - dwell[1]) / L, WALK.b1, at, WALK.m1 * L, 0);
+  if (T < plane.T) return CLOCK.toPlane.at(T);
+  if (T < settle.T) return CLOCK.toSettle.at(T);
+  if (T < walk[0]) return CLOCK.toWalk.at(T);
+  if (T <= walk[1]) return walkClock(T);
+  return CLOCK.toAt.at(T);
+}
+
+/**
+ * THE PIN (see the notes above `PIN`), with `dwell` — `walk` widened by `pad`, the slow window the
+ * terminator's crossing lies strictly inside — and `band`, the clock at the dwell's two ends, so
+ * `azimuthClock(dwell[i]) === band[i]`.
+ */
+export const AZ_PIN = (() => {
+  const dwell = [PIN.walk[0] - PIN.pad, PIN.walk[1] + PIN.pad] as const;
+  return { ...PIN, dwell, band: [clockAt(dwell[0]), clockAt(dwell[1])] as readonly [number, number] } as const;
+})();
+
+/** See `clockAt`. */
+export function azimuthClock(T: number): number {
+  return clockAt(T);
 }
 
 /** The sun's azimuth and elevation in degrees at path time `T` (DESIGN §1.6, AZ_PIN). */
