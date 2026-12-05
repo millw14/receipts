@@ -8,7 +8,8 @@ import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import {
   aspectLens, DESKTOP_KEY_IDS, EYE_LINE_MIN_Y, FILM_GAUGE, hFovDeg, holeFracY, HUMAN_KEYS, KEY_DFY_16_9, KEYS,
-  MOBILE_KEY_IDS, MOBILE_LANDSCAPE_ASPECT_MAX, MOBILE_LANDSCAPE_LENS, mobileLandscapeLens, TEXEL_2048_CM, texelCm,
+  MOBILE_HOLE_TOP_PX, MOBILE_KEY_IDS, MOBILE_LANDSCAPE_ASPECT_MAX, MOBILE_LANDSCAPE_LENS, MOBILE_PORTRAIT_HOLD_MAX, MOBILE_PORTRAIT_LENS,
+  mobileLandscapeLens, mobilePortraitLens, TEXEL_2048_CM, texelCm,
 } from '../camera/keys';
 import { GATE_Z, LEG_W, LEG_X } from '../kit/gate';
 import {
@@ -802,7 +803,10 @@ describe('the drawn pose — refinements carried across the boundary, waypoints 
   it('the drawn pose stays inside both caps on both artboards', () => {
     const d = auditComposite(createLadder('desktop'));
     const m = auditComposite(createLadder('mobile'));
-    expect(d.maxDoublingsPerV).toBeCloseTo(3.5998, 3);
+    // cam8 polish r2: the 2a crane (PATH_WAYPOINTS.desktop, 18:10 with 10:40) peaks at 3.7954
+    // doublings/V at V 5.110, over 1a's 3.5998 at V 1.850 (r1's arc: 3.38); under the 4.0 cap.
+    expect(d.maxDoublingsPerV).toBeCloseTo(3.7954, 3);
+    expect(d.atDoublings).toBeCloseTo(5.11, 2);
     // cam4 polish 2 (verifier: 2a looked at nothing over V 4.82–4.95): the 2a waypoint is a smaller,
     // later turn (66.80 deg/V at V 5.205), so the drawn pose peaks on the crane, the ladder's own
     // 81.4939 at V 13.155. It was 82.1411 at V 5.340 on the polish-1 knots.
@@ -822,10 +826,16 @@ describe('the drawn pose — refinements carried across the boundary, waypoints 
     expect(auditWaypoints(createLadder('mobile')).maxDegPerV).toBe(0);
   });
 
-  it('ERRATA 04:38 (a) re-ruled 18:10: move 2a carries NO waypoint — the drawn pose is the ladder\'s, to the last bit', () => {
+  it('ERRATA 04:38 (a) re-ruled 18:10: move 2a carries NO LOOK waypoint — with 10:40\'s path truck set aside, the drawn pose is the ladder\'s, to the last bit', () => {
     // "delete the '2a' entry from LOOK_WAYPOINTS. Gate in frame, standing, by V 5.05–5.10; the whole
     // headline reads at V 5.0." The gate and headline rows are graded on the kit in the solver
-    // (tools/solve.mjs §2a); here: nothing is left that turns the camera off cameraAt in 2a.
+    // (tools/solve.mjs §2a); here: nothing but PATH_WAYPOINTS.desktop['2a'] (ERRATA 2026-12-05 10:40,
+    // cam8: the leg-wipe arc, graded in the PATH_WAYPOINTS describe) turns the camera off cameraAt in 2a.
+    const arc = PATH_WAYPOINTS.desktop!['2a']!;
+    delete PATH_WAYPOINTS.desktop!['2a'];
+    try { lookOnly2a(); } finally { PATH_WAYPOINTS.desktop!['2a'] = arc; }
+  });
+  function lookOnly2a(): void {
     const l = createLadder('desktop');
     const ch = l.chapters.find((c) => c.id === '2a')!;
     expect(LOOK_WAYPOINTS.desktop?.['2a']).toBeUndefined();
@@ -853,7 +863,7 @@ describe('the drawn pose — refinements carried across the boundary, waypoints 
       expect(t).toBeLessThan(16.5);
     } finally { delete LOOK_WAYPOINTS.desktop!['2a']; }
     expect(LOOK_WAYPOINTS.desktop?.['2a']).toBeUndefined();
-  });
+  }
 
   it('ERRATA 04:38 (a) re-ruled 18:10, 16:9: NAV_LIFT_2A is a lens lift confined to 2a\'s nav span, peaking at V 5.0', () => {
     // "the whole headline reads at V 5.0" on 1920 × 1080 and 1366 × 768 (the glyph rows are graded
@@ -1078,11 +1088,14 @@ describe('PATH_WAYPOINTS — ERRATA 2026-12-05 05:15 (1), the M1 -> M2 gate pass
     return null;
   }
 
-  it('is mobile 2a only, and zero at both ends of the move (no pop, the M1 and M2 keys untouched)', () => {
-    expect(Object.keys(PATH_WAYPOINTS)).toEqual(['mobile']);
+  it('is 2a only (mobile, and desktop since cam8), and zero at both ends of the move (no pop, the M1 and M2 keys untouched)', () => {
+    expect(Object.keys(PATH_WAYPOINTS)).toEqual(['mobile', 'desktop']);
     expect(Object.keys(PATH_WAYPOINTS.mobile ?? {})).toEqual(['2a']);
+    expect(Object.keys(PATH_WAYPOINTS.desktop ?? {})).toEqual(['2a']);
     for (const t of [-1, 0, 1, 2]) expect(pathWaypointAt('mobile', '2a', t)).toEqual([0, 0, 0, 0]);
-    expect(pathWaypointAt('desktop', '2a', 0.5)).toEqual([0, 0, 0, 0]);
+    for (const t of [-1, 0, 1, 2]) expect(pathWaypointAt('desktop', '2a', t)).toEqual([0, 0, 0, 0]);
+    expect(pathWaypointAt('reduced', '2a', 0.5)).toEqual([0, 0, 0, 0]);
+    expect(pathWaypointAt('desktop', '3a', 0.5)).toEqual([0, 0, 0, 0]);
     expect(pathWaypointAt('mobile', '3a', 0.5)).toEqual([0, 0, 0, 0]);
     const l = createLadder('mobile');
     const ch = l.chapters.find((c) => c.id === '2a')!;
@@ -1135,6 +1148,92 @@ describe('PATH_WAYPOINTS — ERRATA 2026-12-05 05:15 (1), the M1 -> M2 gate pass
     delete PATH_WAYPOINTS.mobile!['2a'];
     try { expect(turn()).toBeLessThan(25); } finally { PATH_WAYPOINTS.mobile!['2a'] = K; }
   });
+
+  it('cam8, ERRATA 2026-12-05 10:40 "Desktop gate rise": desktop 2a cranes west of the printer, so a leg is only ever in frame from over 29 m out, inside both caps', () => {
+    // The page grades the 10:40 row (no leg wider than 5 % of the hole on any 0.02 V frame at 1440 /
+    // 1920 / 1366: 4.6 / 4.5 / 4.5 %, tools/solve.mjs); here the geometry it rests on. A leg is in
+    // the 1440 frame when any of its 15 m stands inside the horizontal field; its distance then
+    // (30.0 m; the eye out to x −32.88).
+    const l = createLadder('desktop');
+    const ch = l.chapters.find((c) => c.id === '2a')!;
+    const W = 1440, H = 900;
+    const sweep = () => {
+      let nearest = Infinity, xmin = 0, deg = 0, dbl = 0;
+      for (let V = ch.v0; V <= ch.v1 + 1e-9; V += 0.02) {
+        const p = composedPoseAt(l, V);
+        const cam = new THREE.PerspectiveCamera(50, W / H, 0.1, 1000);
+        cam.filmGauge = FILM_GAUGE; cam.setFocalLength(p.f); cam.zoom = lensOnLadder(l, V, W, H).zoom;
+        cam.position.set(p.pos[0], p.pos[1], p.pos[2]); cam.quaternion.set(p.q[0], p.q[1], p.q[2], p.q[3]);
+        cam.updateProjectionMatrix(); cam.updateMatrixWorld(true);
+        xmin = Math.min(xmin, p.pos[0]);
+        for (const sx of [-1, 1]) {
+          let inFrame = false;
+          for (let y = 0; y <= 15; y += 0.5) for (const dx of [-LEG_W / 2, LEG_W / 2]) {
+            const q = new THREE.Vector3(sx * LEG_X + dx, y, GATE_Z).project(cam);
+            if (q.z < 1 && Math.abs(q.x) <= 1 && Math.abs(q.y) <= 1) inFrame = true;
+          }
+          if (inFrame) nearest = Math.min(nearest, Math.hypot(p.pos[0] - sx * LEG_X, p.pos[2] - GATE_Z));
+        }
+      }
+      for (let V = ch.v0; V + 0.05 <= ch.v1 + 1e-9; V += 0.005) {
+        const a = composedPoseAt(l, V), b = composedPoseAt(l, V + 0.05);
+        deg = Math.max(deg, toDeg(tq(a.q).angleTo(tq(b.q))) / 0.05);
+        dbl = Math.max(dbl, Math.abs(Math.log2(b.d / a.d)) / 0.05);
+      }
+      return { nearest, xmin, deg, dbl };
+    };
+    const r = sweep();
+    expect(r.nearest).toBeGreaterThan(29);
+    expect(r.xmin).toBeLessThan(-32.5);
+    expect(r.deg).toBeLessThanOrEqual(CAP_DEG_PER_V);
+    expect(r.dbl).toBeLessThanOrEqual(CAP_DOUBLINGS_PER_V);
+    // Both ends are the keys' own (no pop at K1 or K2).
+    for (const V of [ch.v0, ch.v1]) {
+      const a = composedPoseAt(l, V); const k = KEYS[V === ch.v0 ? 'K1' : 'K2'];
+      for (let i = 0; i < 3; i += 1) expect(a.pos[i]).toBeCloseTo(k.pos[i], 9);
+    }
+    // POSITIVE CONTROL: the ladder's own pull-back (cf5b992) has the left leg in frame from under
+    // 10 m — the 15.4 % wipe at V 5.08 the page measured.
+    const K = PATH_WAYPOINTS.desktop!['2a']!;
+    delete PATH_WAYPOINTS.desktop!['2a'];
+    try { const b = sweep(); expect(b.nearest).toBeLessThan(10); expect(b.xmin).toBeGreaterThan(-16); } finally { PATH_WAYPOINTS.desktop!['2a'] = K; }
+  });
+
+  it('cam8 polish r2, ERRATA 18:10 with 10:40: a gate leg stands inside the 1440 nav hole at V 5.05 and V 5.10 (r1\'s arc let it in only at V 5.27)', () => {
+    // 18:10: "the gate is in frame, standing, by V 5.05 – 5.10". The hinge stands (raise >= 1) from
+    // V 4.77; tools/solve.mjs grades the shipped raise in first-hit rays (4.5 / 4.0 % of the 1440
+    // frame). Here: the share of the nav hole's width (the page's: x 48, 1344 px wide at 1440, its
+    // top and height from `holeFracY`) that a standing leg's box spans at those V.
+    const l = createLadder('desktop');
+    const W = 1440, H = 900, xIn = 1344 / 1440;
+    const hy = holeFracY('nav', W, H)!;
+    const yTop = 1 - 2 * hy.top, yBot = 1 - 2 * (hy.top + hy.height);
+    const legIn = (V: number): number => {
+      const p = composedPoseAt(l, V);
+      const cam = new THREE.PerspectiveCamera(50, W / H, 0.1, 1000);
+      cam.filmGauge = FILM_GAUGE; cam.setFocalLength(p.f); cam.zoom = lensOnLadder(l, V, W, H).zoom;
+      cam.position.set(p.pos[0], p.pos[1], p.pos[2]); cam.quaternion.set(p.q[0], p.q[1], p.q[2], p.q[3]);
+      cam.updateProjectionMatrix(); cam.updateMatrixWorld(true);
+      let best = 0;
+      for (const sx of [-1, 1]) {
+        const xs: number[] = [];
+        for (let y = 0; y <= 15; y += 0.25) for (const dx of [-LEG_W / 2, LEG_W / 2]) for (const dz of [-LEG_W / 2, LEG_W / 2]) {
+          const q = new THREE.Vector3(sx * LEG_X + dx, y, GATE_Z + dz).project(cam);
+          if (q.z < 1 && q.y <= yTop && q.y >= yBot) xs.push(q.x);
+        }
+        if (xs.length === 0) continue;
+        const a = Math.max(Math.min(...xs), -xIn), b = Math.min(Math.max(...xs), xIn);
+        if (b > a) best = Math.max(best, (b - a) / (2 * xIn));
+      }
+      return best;
+    };
+    expect(legIn(5.05)).toBeGreaterThan(0.02);
+    expect(legIn(5.1)).toBeGreaterThan(0.02);
+    // POSITIVE CONTROL: r1's arc (66bc0ae) has no leg in the hole at either V.
+    const K = PATH_WAYPOINTS.desktop!['2a']!;
+    PATH_WAYPOINTS.desktop!['2a'] = { knots: [[0.3, -4.778, 1.162, 0.648, 0.175], [0.432, -7.629, -1.305, 3.155, 0.181], [0.637, -15.95, 1.622, -0.588, 0.265], [0.839, -7.115, 1.55, 3.964, 0.332]] };
+    try { expect(legIn(5.05)).toBe(0); expect(legIn(5.1)).toBe(0); } finally { PATH_WAYPOINTS.desktop!['2a'] = K; }
+  });
 });
 
 describe('mobileLandscapeLens — ERRATA 2026-12-05 05:15 (3), the mobile artboard on a landscape tablet (cam7)', () => {
@@ -1144,7 +1243,8 @@ describe('mobileLandscapeLens — ERRATA 2026-12-05 05:15 (3), the mobile artboa
       M2: { zoom: 0.75, shiftY: -0.04 }, M3: { zoom: 0.72, shiftY: 0 }, M5: { zoom: 0.86, shiftY: 0 }, M6: { zoom: 0.86, shiftY: 0 }, M7: { zoom: 0.8, shiftY: 0 },
     };
     for (const id of MOBILE_KEY_IDS) {
-      for (const [w, h] of [[390, 844], [360, 640], [768, 1024], [800, 800]] as const) expect(aspectLens(id, w, h)).toEqual({ zoom: 1, shiftY: 0 });
+      // cam8 (10:40 (0)): M6 alone has a portrait-tablet lens (`mobilePortraitLens`, graded below).
+      for (const [w, h] of [[390, 844], [360, 640], [768, 1024], [800, 800]] as const) if (id !== 'M6' || w === 390 || w === 800) expect(aspectLens(id, w, h)).toEqual({ zoom: 1, shiftY: 0 });
       const L = aspectLens(id, 1024, 768);
       expect(L).toEqual(AT43[id] ?? { zoom: 1, shiftY: 0 });
     }
@@ -1161,7 +1261,8 @@ describe('mobileLandscapeLens — ERRATA 2026-12-05 05:15 (3), the mobile artboa
   it('holds 4 : 3\'s VERTICAL field from 4 / 3 to MOBILE_LANDSCAPE_ASPECT_MAX (cam7 polish r1: 1133 × 744, 1180 × 820, 1194 × 834; r2: 1200 × 700), constant past it', () => {
     expect(MOBILE_LANDSCAPE_ASPECT_MAX).toBe(1.8);
     // zoom × (w / h) is the vertical field's measure when the horizontal field is fixed.
-    for (const id of ['M2', 'M3', 'M5', 'M6', 'M7'] as const) {
+    // M5 is held to 4 : 3's HORIZONTAL field instead (cam8, `minZoom`; graded in the next describe).
+    for (const id of ['M2', 'M3', 'M6', 'M7'] as const) {
       const at43 = MOBILE_LANDSCAPE_LENS[id]!.zoom * (4 / 3);
       for (const [w, h] of [[1024, 768], [1133, 744], [1180, 820], [1194, 834], [1239, 800], [1200, 700], [1236, 688]] as const) {
         expect(mobileLandscapeLens(id, w, h).zoom * (w / h)).toBeCloseTo(at43, 12);
@@ -1196,6 +1297,79 @@ describe('mobileLandscapeLens — ERRATA 2026-12-05 05:15 (3), the mobile artboa
     expect(mobileLandscapeLens('M3', 1024, 768, MOBILE_LANDSCAPE_ASPECT_MAX, {})).toEqual({ zoom: 1, shiftY: 0 });
     // The desktop keys' 16:9 lens is unchanged by it.
     expect(aspectLens('K3', 1440, 900)).toEqual(aspectLens('K3', 1440, 900, undefined, KEY_DFY_16_9));
+  });
+
+  it('cam8, ERRATA 2026-12-05 10:40 (2): M5 holds 4 : 3\'s HORIZONTAL field past 4 : 3 (`minZoom`), pinned at the hole\'s top — the finish-tape pole at (4.4, 0, 33.5) stays out of the hole\'s left 3 %', () => {
+    expect(MOBILE_LANDSCAPE_LENS.M5).toEqual({ zoom: 0.86, shiftY: 0, minZoom: 0.86 });
+    expect(MOBILE_HOLE_TOP_PX).toBe(64);
+    // At 4 : 3 and under it the cap is idle: 1024 × 768 keeps polish r2's 0.86 / 0.
+    expect(mobileLandscapeLens('M5', 1024, 768)).toEqual({ zoom: 0.86, shiftY: 0 });
+    for (const [w, h] of [[1133, 744], [1180, 820], [1194, 834], [1200, 700], [1239, 688]] as const) {
+      const L = mobileLandscapeLens('M5', w, h);
+      const zv = 0.86 * (4 / 3) / Math.min(w / h, MOBILE_LANDSCAPE_ASPECT_MAX);
+      expect(L.zoom).toBe(0.86);
+      // The pin: a point on the hole's top row (rTop frame heights from the centre) lands where the
+      // vertical hold put it: rTop × (zoom / zv) − shiftY = rTop.
+      const rTop = 64 / h - 0.5;
+      expect(rTop * (L.zoom / zv) - L.shiftY).toBeCloseTo(rTop, 12);
+      expect(L.shiftY).toBeLessThan(0); // content moves down: what the field loses comes off the bottom
+    }
+    expect(mobileLandscapeLens('M5', 1200, 700).shiftY).toBeCloseTo(-0.1167, 4);
+    // POSITIVE CONTROL: without `minZoom` (polish r2's M5) the vertical hold widens the field to
+    // 0.753 / 0.669 at 1133 × 744 / 1200 × 700, which put the pole 0 – 4.6 % / 0 – 10.1 % of the hole
+    // inside its left edge on the page (cam8 lab poleev.js; 0.86: −2.6 % / −2.5 %, outside).
+    const r2 = { ...MOBILE_LANDSCAPE_LENS, M5: { zoom: 0.86, shiftY: 0 } };
+    expect(mobileLandscapeLens('M5', 1133, 744, MOBILE_LANDSCAPE_ASPECT_MAX, r2).zoom).toBeCloseTo(0.7530, 4);
+    expect(mobileLandscapeLens('M5', 1200, 700, MOBILE_LANDSCAPE_ASPECT_MAX, r2).zoom).toBeCloseTo(0.6689, 4);
+  });
+
+  it('cam8, ERRATA 2026-12-05 10:40 (0): M6 on a portrait tablet holds the horizontal field of w / h 0.55 (the printer >= .25 of the hole at 768 × 1024), phones untouched, eased to the identity at a square', () => {
+    expect(MOBILE_PORTRAIT_LENS).toEqual({ M6: { aspect: 0.55, pinY: 0.22 } });
+    expect(MOBILE_PORTRAIT_HOLD_MAX).toBe(0.75);
+    // Phones (w / h <= 0.55) are untouched; 360 × 640 (0.5625) takes 2.3 %.
+    for (const [w, h] of [[390, 844], [412, 915], [375, 812]] as const) expect(aspectLens('M6', w, h)).toEqual({ zoom: 1, shiftY: 0 });
+    expect(aspectLens('M6', 360, 640).zoom).toBeCloseTo(0.5625 / 0.55, 12);
+    // Every portrait tablet the mobile artboard serves (0.70 – 0.75) holds the same field: zoom = (w / h) / 0.55.
+    for (const [w, h] of [[768, 1024], [810, 1080], [820, 1180], [834, 1194]] as const) {
+      const z = (w / h) / 0.55;
+      expect(aspectLens('M6', w, h).zoom).toBeCloseTo(z, 12);
+      // cam8 polish: the zoom is taken about frame row 0.22 (C6's printer top), content moved down.
+      expect(aspectLens('M6', w, h).shiftY).toBeCloseTo((0.22 - 0.5) * (z - 1), 12);
+    }
+    expect(aspectLens('M6', 768, 1024).zoom).toBeCloseTo(1.3636, 4);
+    // Past 3 : 4 it eases (smoothstep) to the identity at a square, where the landscape lens is the
+    // identity too: no jump when a window is resized across the square.
+    expect(aspectLens('M6', 799, 800).zoom).toBeCloseTo(1, 4);
+    expect(aspectLens('M6', 800, 799).zoom).toBeCloseTo(1, 4);
+    let prev = Infinity;
+    for (let a = 0.75; a <= 0.999; a += 0.01) { const z = mobilePortraitLens('M6', Math.round(1000 * a), 1000).zoom; expect(z).toBeLessThanOrEqual(prev + 1e-12); prev = z; }
+    // Only M6; desktop keys on portrait keep the identity.
+    for (const id of MOBILE_KEY_IDS) if (id !== 'M6') expect(aspectLens(id, 768, 1024)).toEqual({ zoom: 1, shiftY: 0 });
+    expect(aspectLens('K3', 768, 1024)).toEqual({ zoom: 1, shiftY: 0 });
+    // POSITIVE CONTROL: with an empty table the portrait tablet is the identity — the frame the
+    // page measured the printer at .189 of 768 × 1024's hole in (cam8 in situ, V 13.75 / 13.85 / 14.0).
+    expect(mobilePortraitLens('M6', 768, 1024, {})).toEqual({ zoom: 1, shiftY: 0 });
+    // THE PIN (cam8 polish; r8 cam8v: "the printer sits .068 of the hole from its top edge, its cast
+    // shadow cut by the hole's top edge"): a frame row r maps to 0.5 + zoom × (r − 0.5) − shiftY, so
+    // row 0.22 stays put and every row under it moves down; without the pin (the control) the printer
+    // top climbs to 0.5 + 1.364 × (0.22 − 0.5) = 0.118 of the frame. Measured on the page at V 13.85:
+    // the printer top .068 of the hole unpinned (cam8v), .195 pinned (cam8p), 390 × 844's .187.
+    const pinned = aspectLens('M6', 768, 1024), unpinned = mobilePortraitLens('M6', 768, 1024, { M6: { aspect: 0.55 } });
+    const row = (L: { zoom: number; shiftY: number }, r: number) => 0.5 + L.zoom * (r - 0.5) - L.shiftY;
+    expect(row(pinned, 0.22)).toBeCloseTo(0.22, 12);
+    expect(row(pinned, 0.8)).toBeGreaterThan(row(unpinned, 0.8));
+    expect(row(unpinned, 0.22)).toBeCloseTo(0.118, 3);
+    expect(unpinned.shiftY).toBe(0);
+    // Phones keep the identity; 360 × 640's 2.3 % zoom moves its pinned row by nothing.
+    expect(aspectLens('M6', 390, 844)).toEqual({ zoom: 1, shiftY: 0 });
+    expect(row(aspectLens('M6', 360, 640), 0.22)).toBeCloseTo(0.22, 12);
+    // The crane (6) lerps M5's identity onto it at 768 × 1024, and the 7c cut switches it off.
+    const l = createLadder('mobile');
+    expect(lensOnLadder(l, 13.85, 768, 1024).zoom).toBeCloseTo(768 / 1024 / 0.55, 9);
+    const mid = lensOnLadder(l, (l.vOf('6') + l.vOf('6h')) / 2, 768, 1024).zoom;
+    expect(mid).toBeGreaterThan(1);
+    expect(mid).toBeLessThan(768 / 1024 / 0.55);
+    expect(lensOnLadder(l, 15.05, 768, 1024).zoom).toBe(1);
   });
 
   it('is lerped onto the M1 -> M2 and M2 -> M3 moves, held on the crane, and switched behind the 7c shut window, held on every hold', () => {

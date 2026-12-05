@@ -224,6 +224,29 @@ export function lookWaypointAt(mode: Mode, chapter: ChapterId, t: number): [numb
  * `d` is the distance to that lookAt from the trucked eye, so `auditComposite` grades the
  * doublings and the turn the truck really adds, at the same caps (§3.0). The curve is the same
  * C1 Hermite as `lookWaypointAt`'s (Catmull-Rom tangents, implicit zero ends).
+ *
+ * THE DESKTOP GATE RISE (cam8, ERRATA 2026-12-05 10:40: "the rise happening above / beside the 2a
+ * frame is accepted (the gate reads as standing when it enters); no gate leg may wipe more than
+ * 5 % of the hole on any 0.02 V frame of the 2a move at 1440, 1920 and 1366"). The ladder's K1 → K2
+ * pull-back crosses the gate's plane 5 m outside the left leg, and the leg wiped across the
+ * printer's face from the right edge: 15.4 / 15.4 / 15.5 % of the hole at V 5.08 (the widest row
+ * the leg covers inside the page's hole; 17 / 14 / 14 frames over 5 %). A 0.7 m leg is ≤ 5 % of
+ * the nav hole only past ~26 m, so the eye swings WEST of the printer and UP — a crane out to
+ * x −32.9, y 8.3 at V 5.06 – 5.1, the printer turning its RCPT1 side and its roll to the lens — and
+ * comes back down to K2's eye by V 5.7: the legs are behind the frame's right edge while the gate
+ * rises (T 13.6 – 15.4; the hinge stands, raise >= 1, from V 4.77), and the left leg and its 901
+ * plate enter the hole at V 5.01 – 5.03, standing, 30 m out: worst 4.6 / 4.5 / 4.5 % (page, every
+ * 0.02 V of V 4.2 – 5.9; 0 of 86 frames over 5 %). So 18:10's "the gate is in frame, standing, by
+ * V 5.05 – 5.10" holds TOO (first-hit rays: 4.5 / 4.0 % of the 1440 frame at V 5.05 / 5.10, 4.1 /
+ * 4.3 % at 1920), with the whole headline in the nav hole at V 5.0 (RECEIPTS 275.8 px clear, 1440).
+ * cam8 polish r2: r1's arc (x −29.3 at V 5.3, knots [0.3, −4.778, 1.162, 0.648, 0.175] …) let the
+ * leg in only at V 5.27 / 5.26 / 5.26, and the r8 verifier put 18:10 against 10:40 to the
+ * orchestrator; a (1+1)-ES with restarts ($SCR/out/cam8p2/lab/o4.mjs, o5.mjs) that held every leg
+ * <= 4.6 %, both caps, the eye-to-headline doublings and the whole headline, and charged entry after
+ * V 5.04, found these knots. Old road 1 (kitA, x −33 … −18.8, z 11 … 55.5) holds <= 1.1 % of the
+ * 1440 hole (cam8p/lab/c2a.mjs census; r1: 2.8 %). The 2a caps on the drawn pose (0.05 V
+ * windows): 58.9 deg/V and 3.80 doublings/V (knot-free: 25.2 / 3.39); the eye's peak speed 67 m/V
+ * (r1: 95). The look waypoint 18:10 deleted stays deleted.
  */
 export interface PathWaypoint { readonly knots: ReadonlyArray<readonly [number, number, number, number, number]> }
 export const PATH_WAYPOINTS: Partial<Record<Mode, Partial<Record<ChapterId, PathWaypoint>>>> = {
@@ -231,6 +254,13 @@ export const PATH_WAYPOINTS: Partial<Record<Mode, Partial<Record<ChapterId, Path
     // [t, dx, dy, dz, aim]: x ≈ 0 where the eye crosses z 26 (V 4.41, y 3.12: 2.4 m under the
     // stamp's foot), back to the ladder's own eye by M2 ($SCR/out/cam7/lab/m2refine.mjs).
     '2a': { knots: [[0.241, 0.631, 0.646, 0.189, 0.148], [0.505, 8.243, 0.838, 0.571, 0.278], [0.66, 4.825, 1.017, -1.286, 0.383], [0.852, 1.929, 0.444, 0, 0.401]] },
+  },
+  desktop: {
+    // [t, dx, dy, dz, aim] (cam8, ERRATA 2026-12-05 10:40 "Desktop gate rise"; polish r2, 18:10 too):
+    // a crane west of the printer and up — the eye out to x −32.9, y 8.3 at V 5.06 – 5.1, 25 m
+    // outside the left leg — so the legs enter the frame STANDING, from its right edge, 30 m away,
+    // by V 5.03. See THE DESKTOP GATE RISE above.
+    '2a': { knots: [[0.154, -9.215, 1.982, 2.196, 0.021], [0.41, -18.478, 4.782, 12.288, 0.096], [0.573, -18.547, 5.086, 15.058, 0.201], [0.777, -3.041, 0.09, 2.943, 0.632]] },
   },
 };
 
@@ -325,7 +355,7 @@ export function auditWaypoints(
  * refinement in force (a hold's own, or the outgoing hold's eased out on a move: dolly about the
  * ladder's look point, pan about world up, tilt about the camera's right), then the move's look
  * waypoint — LOOK-ONLY, a rotation in place, so the waypoint never moves the camera — then the
- * move's PATH waypoint (`PATH_WAYPOINTS`, mobile 2a's gate pass only), which trucks the eye and
+ * move's PATH waypoint (`PATH_WAYPOINTS`: 2a's gate pass, mobile and desktop), which trucks the eye and
  * re-aims it. `place()` draws exactly this, and `auditComposite` grades it.
  */
 export function composedPoseAt(ladder: LadderArg, V: number): { pos: [number, number, number]; q: [number, number, number, number]; d: number; f: number } {
