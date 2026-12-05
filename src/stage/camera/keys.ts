@@ -53,6 +53,14 @@ export const KEYS: Keys = {
   // (the candles do not cast); M7's is the spike's own shaded flank. Lab and log:
   // $SCR/out/cam5/lab/shadowfit2.mjs + shadowbox.mjs, $SCR/out/cam5/shadowbox.log. mat5 owns
   // the filtering and the map resolution.
+  // cam6, 2026-12-04, ERRATA 22:20 "Shadow lumps": "fit the M1 and K1 shadow boxes to about half
+  // today's texel where the visible shadowed set allows; TIER_SHADOW_RES.mobile stays 2048". M1
+  // [[-10, 0, -13], [2, 8, 10]] -> [[-9, 0, -12.5], [-6, 8, 10]]: the light-space fit 23.946 ->
+  // 16.703 m, the texel 1.169 -> 0.816 cm at 2048 (70 % of it, not half: the visible shadowed
+  // set's own light-space footprint is 16.19 m, a 0.79 cm floor). The M1 ink mask XOR against an
+  // 8192 control at the M1 hold (ink = L* < 55): 0.913 % -> 0.589 %. K1 keeps its box: a tighter fit
+  // drops shadows seen through the nav hole during 2a ($SCR/out/cam6/lab/shadowfit3.mjs, sfit.mjs,
+  // xor.mjs).
   // K0 RE-SOLVED 2026-12-03 under DESIGN §3.1:704's bounded exception (orchestrator ruling
   // 16:05). `f` 75 and `pos.y` 2.70 are unchanged; `pos` and `look` move. Against the HERO
   // hole at 1440×900 the printed key missed `base L/R` fy by 0.0339 — 1.69 × DESIGN's ±0.02 —
@@ -200,7 +208,16 @@ export const KEYS: Keys = {
   // 21:16 is per HOLE, and K4 wants its own); pitch is −7.76° against 21:17's "about −10°"
   // (the 25–30 px road and DESIGN's span fix it). Previous (cam3): pos (−200.7194, 42.2246,
   // 80.4297), look (−5.9259, 10.9156, 43.3651).
-  K4: { id: 'K4', pos: [-180.579, 37.2135, 22.4827], look: [0, 12.4682, 42.3719], f: 85, hole: 'textL', far: 420, shadowBox: [[-1, 0, 28.5], [23, 16, 93]] },
+  // cam6, 2026-12-04, ERRATA 22:20 (4): "K4: no empty upper third (tilt up 3–4° or bring the
+  // ridge up; no hard sky step at fy .26)". cam6's first cut tilted K4 up 4.00° about its look
+  // (pos (−181.8549, 24.4805, 22.3422)): the ridges stood in the upper third, but the eye fell to
+  // 24.48 m against 21:17's "about 40 ± 5" and the road at z 55 to 19.8 px against 01:16 (b)'s
+  // 25 – 30. POLISH r1 (the verifier's option b): back on cam4's station, so 21:17 and 01:16 (b)
+  // hold again, with far 520 kept (at 420 the far plane cut the ground at hole fy .26). The upper
+  // third is the RIDGE's to fill (kitA6, horizon.ts: the silhouette raised above the hole's old
+  // horizon to fy <= .30 at 1440 / 1920 / 1366, its skirt in groundFar, no seam at fy .39) —
+  // FILED in solve.mjs until it lands. Previous (cam6 r0): pos (−181.8549, 24.4805, 22.3422).
+  K4: { id: 'K4', pos: [-180.579, 37.2135, 22.4827], look: [0, 12.4682, 42.3719], f: 85, hole: 'textL', far: 520, shadowBox: [[-1, 0, 28.5], [23, 16, 93]] },
   // K5 RE-SOLVED by `cam3` under ERRATA 21:18 (the printer cropped decisively; the figure and
   // the phone are the subject). Head (.26, .42) exactly at 1440×900 and 1920×1080; figure 463 px
   // tall at 1440×900; apex out of the hole by >= 8 % of its height; RECEIPTS out of frame;
@@ -244,7 +261,17 @@ export const KEYS: Keys = {
   // 25 decals face at >= .35 (cam2's station had 0; it was edge-on at |n·v| <= .19). Anchors:
   // base .9497, pin top .0803 (worst 0.0103) at 1440×900; worst 0.0155 at 1920×1080.
   // Previous: pos (−60.8458, 8.40, 92.00), look (−0.1701, 8.4566, 87.4536).
-  K7: { id: 'K7', pos: [11.6231, 27.4011, 146.0507], look: [-6.4096, 6.2430, 86.1096], f: 70, hole: 'textL', far: 260, shadowBox: [[-2, 0, 14], [10.5, 15.5, 93.5]] },
+  // cam6, 2026-12-04, ERRATA 22:20 (3): "K7 unlocked: dolly back or lower the aim so the spike
+  // base and the slip pile clear the hole bottom by >= 24 px at 1440x900, 1920x1080 and
+  // 1366x768". Dollied back 66.07 -> 71.69 m from the look, the look lowered .36 m, and the
+  // 16:9 dfy −0.0305 -> −0.0400. Lowest projected point of every spike / slip mesh (the art
+  // pass's metric, geometry bounding boxes through matrixWorld) clears the hole bottom by 49.5 /
+  // 43.9 / 31.0 px (1440 / 1920 / 1366; 1280 44.0), the page agreeing to 0.1 px; it was −31.1 px
+  // at 1920 (the art pass's 26–31 px cut). spike.base fy .8892 / .9019 against §3.1's .95 (filed
+  // as moved by the ruling); pin top .0958 / .0614. The 24/25 slip grading and the spike as the
+  // closing image hold. Previous (cam3): pos (11.6231, 27.4011, 146.0507), look (−6.4096, 6.2430,
+  // 86.1096).
+  K7: { id: 'K7', pos: [13.1559, 29.1995, 151.1457], look: [-6.3747, 5.8877, 86.2256], f: 70, hole: 'textL', far: 260, shadowBox: [[-2, 0, 14], [10.5, 15.5, 93.5]] },
 
   // ---- Mobile: DESIGN §3.1's "Mobile keys" table (390 × 844) ----
   // DESIGN tabulates no `far` or shadow AABB for the mobile keys, because each M-key frames
@@ -285,13 +312,22 @@ export const KEYS: Keys = {
   // and .0610 without the face (Δyaw −0.59°, Δpitch +0.73°) against the shipped .0813; M4
   // .6218 (Δyaw +19.00°, Δpitch +3.63°, c39 and c31top thrown out at fx 1.31 / 1.22). With
   // kitB4's fanned slips M7 now faces 23 of 25 at |n·v| >= .35 (12th .4818): 01:16 (i) passes.
+  // cam6, 2026-12-04, ERRATA 22:20 (2): "M6: the printer and the start of the tape fill the upper
+  // 60 % of the hole" (the caption takes the lower 40 %). Look-only, (−1.7921, 2.0155, 83.1467) ->
+  // (0, 2.0155, 68.3923): in the page's hole (top 64 px to the viewport's bottom; the band is down
+  // through 6h) the printer spans fy .111 → .200 and the tape's printed end sits at .514 at 390×844
+  // (.087 → .179, .501 at 360×640), the span centred on the upper 60 % (.3127 / .2943 against .30);
+  // the old look sat inside it too but jammed the printer 38 / 13 px under the hole's top (centre
+  // .2546 / .2346). §3.1's M6 rows (printer back .07, tape end .80, in the band hole) now read
+  // .1220 — no look meets both (minimax .0476, $SCR/out/cam6/lab/m6scan.mjs): FILED. The audit's
+  // move 6 goes 3.95 / 42.4 -> 3.94 / 41.0 (ladder.test.ts).
   M0: { id: 'M0', pos: [0, 3.7, 66], look: [0.4337, 16.2823, 0.5155], f: 40, hole: 'mobileHero', far: 420, shadowBox: [[-10, 0, -20], [13, 14.5, 44]] },
-  M1: { id: 'M1', pos: [-10.42, 1.38, 11.52], look: [-8.6544, 0.4319, 8.9442], f: 30, hole: 'mobile',     far: 160, shadowBox: [[-10, 0, -13], [2, 8, 10]] },
+  M1: { id: 'M1', pos: [-10.42, 1.38, 11.52], look: [-8.6544, 0.4319, 8.9442], f: 30, hole: 'mobile',     far: 160, shadowBox: [[-9, 0, -12.5], [-6, 8, 10]] },
   M2: { id: 'M2', pos: [-4, 9, 56],           look: [0.2513, -1.6648, 26.5998], f: 24, hole: 'mobile',  far: 300, shadowBox: [[-9.5, 0, -19.5], [28.5, 16.5, 41.5]] },
   M3: { id: 'M3', pos: [10.52, 2.52, 36.42], look: [-1.1589, 0.1749, 27.7738], f: 22, hole: 'mobile', far: 240, shadowBox: [[-9.5, 0, 8.5], [7, 13, 34]] },
   M4: { id: 'M4', pos: [-10, 9.5, 30.5], look: [3.7662, 0.1111, 69.8841], f: 24, hole: 'mobile', far: 420, shadowBox: [[-1.5, 0, 78], [17, 15.5, 93]] },
   M5: { id: 'M5', pos: [6.42, 1.54, 35.12], look: [5.1479, 0.7297, 30.1701], f: 30, hole: 'mobile',  far: 260, shadowBox: [[-9.5, 0, -1.5], [7, 10.5, 31.5]] },
-  M6: { id: 'M6', pos: [0, 250, 33], look: [-1.7921, 2.0155, 83.1467], f: 30, up: [0, 0, -1], hole: 'mobile',  far: 620, shadowBox: [[-9, 0, -31.5], [19.5, 15.5, 93]] },
+  M6: { id: 'M6', pos: [0, 250, 33], look: [0, 2.0155, 68.3923], f: 30, up: [0, 0, -1], hole: 'mobile',  far: 620, shadowBox: [[-9, 0, -31.5], [19.5, 15.5, 93]] },
   M7: { id: 'M7', pos: [4.80, 6.60, 108], look: [0.012, 5.2755, 92.04], f: 34, hole: 'mobile', far: 260, shadowBox: [[-0.5, 0, 91], [1, 13, 93]] },
 };
 
@@ -425,9 +461,11 @@ export const HOLE_K_16_9: Partial<Record<HoleName, number>> = { hero: 1.155, tex
  * the HUD tape clears the board panel) and K5 −0.0260 (head fy .4395 from 16° of azimuth).
  * cam5, integration round (ERRATA 18:10): K3 stays −0.0371 — from cam5's station it reads the
  * Auditor's head at fy .7150 at 1920×1080 against .7100 at 1440×900.
+ * cam6 (ERRATA 22:20 (3), K7 unlocked): K7 −0.0305 -> −0.0400 with the dollied-back station, so
+ * the slip pile clears the hole bottom by 43.9 px at 1920×1080 and 31.0 px at 1366×768 (>= 24).
  */
 export const KEY_DFY_16_9: Partial<Record<KeyId, number>> = {
-  K0: 0.0115, K1: -0.0242, K2: -0.0320, K3: -0.0371, K4: -0.0243, K5: -0.0260, K6: -0.0303, K7: -0.0305,
+  K0: 0.0115, K1: -0.0242, K2: -0.0320, K3: -0.0371, K4: -0.0243, K5: -0.0260, K6: -0.0303, K7: -0.0400,
 };
 
 export interface AspectAdaptation {
