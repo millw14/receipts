@@ -60,36 +60,44 @@ export const BACKFACE_DROP = 0.38;
 /**
  * `back`'s BLEND (ERRATA 2026-12-05 05:15, "+Z panel pop at 3a"): `back = 1 − smoothstep(LO, HI,
  * N·L)`, in place of §1.7's binary `1 − step(0, N·L)`, and the backlit glow's gate follows it
- * (luminance-even: see the glow composite). The sun's azimuth crosses the ±Z plane at T 21.25, and
- * with the binary step every +Z face changed in one frame there: on df2167e at 1440 the tape's
- * RECEIPTS / TRADE CALL panel dropped 56.45 L* (glow → shade) between V 7.08 and 7.10, the gate
- * legs 6.46, the printer face 6.38, the board 6.33 at 7.12 → 7.14; at 390 the panel 56.88 at
- * V 6.30 → 6.35.
+ * (see the glow composite). The sun's azimuth crosses the ±Z plane at T 21.25, and with the
+ * binary step every +Z face changed in one frame there: on df2167e at 1440 dpr 2 the tape's
+ * RECEIPTS / TRADE CALL panel dropped 56.58 L* (glow → shade) between V 7.08 and 7.10, the gate
+ * legs 6.46, the printer face 6.38, the board 6.39 at 7.12 → 7.14; at 390 dpr 2 the panel 56.88
+ * at V 6.30 → 6.35 (mat7 p1 z/base-*.json, per-point median |ΔL*| between consecutive frames,
+ * faces sampled in page with occluders hidden: t/zface.js, mat7v/walkc.mjs, t/zwin.mjs).
  *
- * ±0.10, NOT THE RULED ±0.06. The accept is "no +Z face moves more than 4 L* per 0.02 V across
- * V 7.0–7.2 at 1440". Measured (per-point median |ΔL*| of each face between consecutive frames,
- * faces sampled in page with occluders hidden; mat7 t/walkz.mjs + t/zwin.mjs):
- *   ±0.06, linear glow gate          panel 7.33, board 4.25           — fails
- *   ±0.06, luminance-even glow gate  panel 5.24, board 4.25           — fails
- *   ±0.10, luminance-even, gated     panel 3.72, board 2.74, gate 0.50, printer 0.42 (dpr 2) — passes
- * The panel's ~57 L* has to be spent over enough frames, and a +Z face's N·L walks 0.0067–0.0101
- * per 0.02 V step here (light.ts sunDirectionAt, T 20.4–21.9), so the band is what buys them:
- * ±0.10 is crossed in T 20.46–21.90 (1.44 T). Its start sits in the last 0.24 T of 2b's still
- * hold, where the panel reads 98.3 → 93.8 L* from V 6.82 to 6.90 (the hold's last frame, T 20.7).
+ * [−0.01, 0.10], NOT THE RULED ±0.06: THE BLEND STARTS ON 3a's MOVE. ERRATA 2026-12-04 22:20
+ * 'Colour pop' rules the sun's crossing "never across a held frame", and 05:15's 'Sun across K2's
+ * held frames' keeps "the +Z crossing inside the 3a move" (T 21.15 – 23.40 desktop, 21.11 – 23.45
+ * mobile). A +Z face's N·L is −0.0112 at T 21.15 and −0.0158 at 21.11 on this clock, so any band
+ * that opens below about −0.011 dims the panel while the camera stands: the ruled ±0.06 opens at
+ * T 20.76 and mat7's first cut, ±0.10, at T 20.46, which took the panel 91.7 → 74.1 L* across the
+ * still hold-in (V 6.92 – 7.04 at 1440 dpr 1, camera pose identical; the verifier's REGRESSION). At
+ * −0.01 every held frame keeps back exactly 1 (errata0515.test.ts walks light.ts to prove it), and
+ * the blend runs T 21.16 – 21.90, all of it on the move, ending before the terminator (0.105, the
+ * +Z walk from T 22.0). Measured, per-point median |ΔL*| per frame:
+ *   1440 dpr 2, held V 6.90 – 7.04   every +Z face 0.00 (base 0.00)
+ *   1440 dpr 2, V 7.0 – 7.2          panel 7.74, board 1.11, gate 1.00, printer 0.90
+ *   390 dpr 2, held V 6.15 – 6.25    every +Z face 0.00
+ *   390 dpr 2, V 6.2 – 6.5           panel 16.81, board 2.90, gate 1.97, printer 1.97
  *
- * AT 390 THE ACCEPT (≤ 4 L* per 0.05 V across V 6.2–6.5) IS OUT OF REACH OF ANY BAND that ends
- * before the terminator (N·L 0.105): a mobile step is 0.1375 T, so 57 L* at ≤ 4 per step needs
- * 14.25 steps = 1.96 T, and this clock gives the band 1.44 T. Measured: panel 8.10, board 2.37,
- * gate 0.98 (base 56.88 / 6.34 / 6.48). A slower crossing is the clock's (light.ts) to give.
+ * THE PANEL'S 4 L* PER FRAME IS NOT MET, AND NO BAND OR CLOCK INSIDE THE RULED CHOREOGRAPHY CAN
+ * MEET IT: the panel spends ~57 L* (glow 98 → shade 41) and must do it between the first moving
+ * frame (T 21.15; 21.11 on mobile) and the start of the +Z walk 05:15 accepted (T 22.0): 14.2
+ * frames of 0.06 T at 1440, 6.5 steps of 0.1375 T at 390. At ≤ 4 L* a frame it needs 14.25 with a
+ * perfectly even walk, 21.4 with a smoothstep's 1.5× peak. The ±0.10 cut met 1440 (3.71 at dpr 1)
+ * only by spending 17.6 of the 57 L* on held frames, and r0 measured it failing 390 (8.10). Logged for the
+ * orchestrator: a ruling on which of the two to keep, or a later +Z walk.
  */
-export const BACK_BLEND_LO = -0.10;
+export const BACK_BLEND_LO = -0.01;
 export const BACK_BLEND_HI = 0.10;
 
 /**
  * `back`'s FLATNESS GATE: the band above applies where fwidth(N·L) per device px is under LO, the
  * binary step where it is over HI. The ruling's smoothstep applied per fragment also blends IN
  * SPACE, so every curved sheet that turns through N·L = 0 (the tape's curl, the printer's slot)
- * lost its cut edge for a 0.2-wide soft airbrush band: base vs ungated at 1440 dpr 1, 0.541 %
+ * lost its cut edge for a band-wide soft airbrush (±0.10 at the time): base vs ungated at 1440 dpr 1, 0.541 %
  * of the frame at K1 3240 (max 59.9 L*), 0.445 % at 4500, 0.275 % at 5760. A flat face has one
  * N·L (fwidth 0 to float rounding), so the gate keeps the blend in time only; with it the same
  * stops read 0.004 % (a DOM caret) / 0.000 % / 0.057 % (1 px seams, ≤ 2.8 L*). The thresholds
@@ -97,6 +105,17 @@ export const BACK_BLEND_HI = 0.10;
  */
 export const BACK_FLAT_LO = 5e-5;
 export const BACK_FLAT_HI = 2e-4;
+
+/**
+ * The backlit glow's HUE PATH between shade and glow (verifier note, mat7 polish r1): in OKLab, the
+ * lightness walks by `back` and the chroma plane by `back ^ GLOW_HUE_POW`. The panel's shade is the
+ * world violet (OKLCh C 0.074, h 289 at L* 41 on the TRADE CALL panel at 1440) and the glow a warm
+ * cream (C 0.007, h ~95): nearly complementary, so a straight mix — linear light or OKLab alike —
+ * crosses a neutral grey (C 0.022 at L* 64 measured on the panel at V 7.20). Squaring the chroma's
+ * weight keeps 3/4 of the violet at the walk's middle and hands over to the cream in its bright
+ * last quarter. Ends exact: back 0 and 1 never take the branch.
+ */
+export const GLOW_HUE_POW = 2.0;
 
 /**
  * Cast shadows are CUT-PAPER HARD (ERRATA 2026-12-03 21:24 (a)): the PCF result s becomes
@@ -1192,6 +1211,31 @@ vec3 shadowOffset(vec3 n, vec3 l) {
 }
 #endif
 
+// OKLab (Ottosson 2020) from and to LINEAR sRGB: the glow's hue path (GLOW_HUE_*). Only the
+// backlit glow's partial frames call these, inside a branch no other fragment takes.
+vec3 linToOklab(vec3 c) {
+  vec3 lms = vec3(
+    dot(c, vec3(0.4122214708, 0.5363325363, 0.0514459929)),
+    dot(c, vec3(0.2119034982, 0.6806995451, 0.1073969566)),
+    dot(c, vec3(0.0883024619, 0.2817188376, 0.6299787005)));
+  lms = pow(max(lms, vec3(0.0)), vec3(1.0 / 3.0));
+  return vec3(
+    dot(lms, vec3(0.2104542553, 0.7936177850, -0.0040720468)),
+    dot(lms, vec3(1.9779984951, -2.4285922050, 0.4505937099)),
+    dot(lms, vec3(0.0259040371, 0.7827717662, -0.8086757660)));
+}
+vec3 oklabToLin(vec3 lab) {
+  vec3 lms = vec3(
+    lab.x + 0.3963377774 * lab.y + 0.2158037573 * lab.z,
+    lab.x - 0.1055613458 * lab.y - 0.0638541728 * lab.z,
+    lab.x - 0.0894841775 * lab.y - 1.2914855480 * lab.z);
+  lms = lms * lms * lms;
+  return vec3(
+    dot(lms, vec3(4.0767416621, -3.3077115913, 0.2309699292)),
+    dot(lms, vec3(-1.2684380046, 2.6097574011, -0.3413193965)),
+    dot(lms, vec3(-0.0041960863, -0.7034186147, 1.7076147010)));
+}
+
 void main() {
   // --- ordered dither, DESIGN §1.7's dither (1 opaque, 0.35 post-exit candles). A discard
   // rather than a blend, so the material stays OPAQUE and does not become a second program.
@@ -1488,20 +1532,31 @@ void main() {
   // every §1.8 glow swatch is bit-identical to the previous build. Only texels the decal
   // actually inks can change, and they change from the glow to the ink.
   //
-  // THE GATE IS LUMINANCE-EVEN (BACK_BLEND_*, ERRATA 2026-12-05 05:15): between the two ends of
-  // back's smoothstep the paper's weight toward the glow is solved so that its L* walks by
-  // back itself — cube roots of the two luminances mixed by back, cubed, mapped back onto
-  // the linear mix. A plain linear mix spends most of the glow's ~57 L* in the frames nearest
-  // the shade, where L* is steepest in Y. At back 0 and 1 the weight is exactly back, so every
-  // backlit frame (K0's hero header: back exactly 1) is bit-identical to the binary gate.
+  // THE PARTIAL FRAMES ARE LIGHTNESS-EVEN AND LEAN VIOLET (BACK_BLEND_*, GLOW_HUE_POW, ERRATA
+  // 2026-12-05 05:15): between the two ends of back's smoothstep the paper walks from its shade to
+  // the glow in OKLab, lightness by back — so its L* walks by back itself, within 0.1 L* (a plain
+  // linear-light mix spends most of the glow's ~57 L* in the frames nearest the shade, where L* is
+  // steepest in Y) — and the chroma plane by back^GLOW_HUE_POW, so the sheet keeps the shade's
+  // violet as it darkens instead of crossing a neutral grey between the cream and the ink (two
+  // near-complementary hues mixed straight pass through grey: mat7 r0's verifier, 'the paper went
+  // grey'). At back 0 and 1 the branch is skipped and the weight is exactly back, so every backlit
+  // frame (K0's hero header: back exactly 1) and every sun-side face is the binary gate's, bit for
+  // bit. glowBack is then the glow's share of the face's luminance, which the shade fibre reads.
   float glowBack = back;
   if (uGlow > 0.0 && back > 0.0 && back < 1.0) {
+    vec3 labFace = linToOklab(color);
+    vec3 labGlow = linToOklab(uGlowColor);
+    vec3 glowTo = max(oklabToLin(vec3(
+      mix(labFace.x, labGlow.x, back),
+      mix(labFace.yz, labGlow.yz, pow(back, ${GLOW_HUE_POW.toFixed(4)})))), vec3(0.0));
     float yFace = dot(color, vec3(0.2126, 0.7152, 0.0722));
     float yGlow = dot(uGlowColor, vec3(0.2126, 0.7152, 0.0722));
-    float cr = mix(pow(yFace, 1.0 / 3.0), pow(yGlow, 1.0 / 3.0), back);
-    glowBack = abs(yGlow - yFace) > 1e-5 ? clamp((cr * cr * cr - yFace) / (yGlow - yFace), 0.0, 1.0) : back;
+    float yTo   = dot(glowTo, vec3(0.2126, 0.7152, 0.0722));
+    glowBack = abs(yGlow - yFace) > 1e-5 ? clamp((yTo - yFace) / (yGlow - yFace), 0.0, 1.0) : back;
+    color = mix(color, glowTo, uGlow * (1.0 - inkCov));
+  } else {
+    color = mix(color, uGlowColor, uGlow * glowBack * (1.0 - inkCov));
   }
-  color = mix(color, uGlowColor, uGlow * glowBack * (1.0 - inkCov));
 
   // Horizon objects and sky-facing flats: flat two-tone, no law at all.
   color = mix(color, lit_lin, uUnlit);
