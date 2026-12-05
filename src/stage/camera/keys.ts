@@ -539,7 +539,8 @@ export function aspectLens(
   perKey: Partial<Record<KeyId, number>> = KEY_DFY_16_9,
   holeK: Partial<Record<HoleName, number>> = HOLE_K_16_9,
 ): { zoom: number; shiftY: number } {
-  if (!(w > 0 && h > 0) || h > w) return { zoom: 1, shiftY: 0 };
+  if (!(w > 0 && h > 0)) return { zoom: 1, shiftY: 0 };
+  if (h > w) return id[0] === 'K' ? { zoom: 1, shiftY: 0 } : mobilePortraitLens(id, w, h);
   if (id[0] !== 'K') return mobileLandscapeLens(id, w, h);
   const hole = holeFracY(KEYS[id].hole, w, h);
   if (!hole || hole.height <= 0) return { zoom: 1, shiftY: 0 };
@@ -579,11 +580,23 @@ export function aspectLens(
  *   M5  zoom 0.86: the slot 34–43 px under the hole top (was −11 to −58 px);
  *   M6  zoom 0.86: the printer's back 36–47 px under it (was −8 to −55 px), the tape's end
  *       232–272 px over the hole's bottom.
+ *
+ * M5'S HORIZONTAL FIELD (cam8, ERRATA 2026-12-05 10:40 "no gate or board post inside the M5 hole's
+ * left 3 %"): the post cam7 saw there is the finish-tape pole at (4.4, 0, 33.5) (kit/finishTapes.ts;
+ * the gate and the board are not drawn at M5, T 35.4), 2.6 m from M5's eye. The vertical hold
+ * widens the horizontal field as 1 / zoom, and past 4 : 3 it brought the pole in: 0 – 4.6 % of the
+ * hole at 1133 × 744, 0 – 10.1 % at 1200 × 700. `minZoom` caps the field at 4 : 3's (M5 keeps 0.86
+ * on every landscape tablet); what that costs the VERTICAL field is taken off the hole's bottom, not
+ * its top: `shiftY` pins the content at the mobile hole's top edge (`MOBILE_HOLE_TOP_PX`), so the
+ * printer's slot keeps its 4 : 3 inset and the Auditor's head moves down the frame.
  */
-export const MOBILE_LANDSCAPE_LENS: Partial<Record<KeyId, { zoom: number; shiftY: number }>> = {
+export interface MobileLandscapeLens { zoom: number; shiftY: number; minZoom?: number }
+/** The page's mobile hole top in CSS px (the 48 px header + 16): what `minZoom`'s pin holds. */
+export const MOBILE_HOLE_TOP_PX = 64;
+export const MOBILE_LANDSCAPE_LENS: Partial<Record<KeyId, MobileLandscapeLens>> = {
   M2: { zoom: 0.75, shiftY: -0.04 },
   M3: { zoom: 0.72, shiftY: 0 },
-  M5: { zoom: 0.86, shiftY: 0 },
+  M5: { zoom: 0.86, shiftY: 0, minZoom: 0.86 },
   M6: { zoom: 0.86, shiftY: 0 },
   M7: { zoom: 0.8, shiftY: 0 },
 };
@@ -607,7 +620,7 @@ export function mobileLandscapeLens(
   w: number,
   h: number,
   aspectMax: number = MOBILE_LANDSCAPE_ASPECT_MAX,
-  table: Partial<Record<KeyId, { zoom: number; shiftY: number }>> = MOBILE_LANDSCAPE_LENS,
+  table: Partial<Record<KeyId, MobileLandscapeLens>> = MOBILE_LANDSCAPE_LENS,
 ): { zoom: number; shiftY: number } {
   const L = table[id];
   if (!L || !(w > h)) return { zoom: 1, shiftY: 0 };
@@ -615,7 +628,47 @@ export function mobileLandscapeLens(
   const x = Math.min(Math.max((a - 1) / (4 / 3 - 1), 0), 1);
   const k = x * x * (3 - 2 * x);
   const vertical = a > 4 / 3 ? 4 / 3 / Math.min(a, aspectMax) : 1;
-  return { zoom: (1 + (L.zoom - 1) * k) * vertical, shiftY: L.shiftY * k };
+  const zv = (1 + (L.zoom - 1) * k) * vertical;
+  if (L.minZoom === undefined || zv >= L.minZoom) return { zoom: zv, shiftY: L.shiftY * k };
+  // The horizontal cap: zoom held at `minZoom`, the hole's top row pinned (content moves down by
+  // rTop × (1 − z / zv) frame heights; `shiftY` < 0 moves content down).
+  const rTop = MOBILE_HOLE_TOP_PX / h - 0.5;
+  return { zoom: L.minZoom, shiftY: L.shiftY * k - rTop * (1 - L.minZoom / zv) };
+}
+
+/**
+ * THE PORTRAIT TABLET (cam8, ERRATA 2026-12-05 10:40 (0): "M6 at 390, 360 and 768 … printer >= .25
+ * of the hole width"). Portrait fixes the VERTICAL field (`setFocalLength`), so C6's printer is the
+ * same .1345 of the FRAME HEIGHT on every portrait board, and its share of the hole's width falls
+ * as the frame widens: .317 at 390 × 844, .256 at 360 × 640, but .189 of 768 × 1024's 729 px hole.
+ * For the keys listed here the lens holds the HORIZONTAL field of `aspect` (w / h) from there up:
+ * zoom = (w / h) / aspect, so the printer keeps its phone share on every portrait tablet (768 × 1024,
+ * 810 × 1080, 820 × 1180, 834 × 1194 are 0.70 – 0.75), and is eased back to the identity between 3 : 4
+ * and a square (smoothstep), where `mobileLandscapeLens` takes over from its own identity: no jump
+ * when a window is resized across the square. Phones (w / h <= `aspect`) are untouched.
+ *   M6  aspect 0.55: a hair under 360 × 640's 0.5625, since 768's hole keeps 19 px margins to the
+ *       phone's 12 — the printer .258 of the hole at 768 × 1024 (zoom 1.364), the phone's .256.
+ * Moves lerp it like the other lens terms (`lensOnLadder`): the crane (6) zooms 1 → 1.364 at 768;
+ * the 7c cut switches it behind the shut window.
+ */
+export const MOBILE_PORTRAIT_LENS: Partial<Record<KeyId, { aspect: number }>> = {
+  M6: { aspect: 0.55 },
+};
+/** The portrait aspect from which `mobilePortraitLens` eases back to the identity (3 : 4). */
+export const MOBILE_PORTRAIT_HOLD_MAX = 0.75;
+export function mobilePortraitLens(
+  id: KeyId,
+  w: number,
+  h: number,
+  table: Partial<Record<KeyId, { aspect: number }>> = MOBILE_PORTRAIT_LENS,
+): { zoom: number; shiftY: number } {
+  const L = table[id];
+  if (!L || !(h > w) || !(w > 0)) return { zoom: 1, shiftY: 0 };
+  const a = w / h;
+  const hold = Math.max(1, Math.min(a, MOBILE_PORTRAIT_HOLD_MAX) / L.aspect);
+  const x = Math.min(Math.max((1 - a) / (1 - MOBILE_PORTRAIT_HOLD_MAX), 0), 1);
+  const k = x * x * (3 - 2 * x);
+  return { zoom: 1 + (hold - 1) * k, shiftY: 0 };
 }
 
 /** DESIGN §3.4's measured shadow texel sizes at 2048², in centimetres. */
