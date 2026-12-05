@@ -72,7 +72,10 @@
  * GUARDS. A capture is rejected and retried once (with twice the wait) if it is blank (every
  * channel's σ < 4), if the stage canvas is not the one canvas on the page (the intro's frame gate
  * can tear WebGL down for the stills path — never capture the stills themselves), or if the probe
- * disagrees with the plan.
+ * disagrees with the plan. Before any capture, every plan is checked, and the run exits 1 if a
+ * key's payoff T precedes a reveal it must show (PAYOFF `after`, read from chapters.ts: K3 after
+ * ENTRY_T1, K4 after RESULT_T1). r10 shipped K4 from a tree whose RESULT_T0 was still 32.7, so the
+ * still's tape had no TARGET HIT while the DOM RESULT row beside it read TARGET HIT +8.00%.
  */
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
@@ -99,8 +102,8 @@ const PAYOFF = {
   0: { hold: 'H', T: 0, why: 'the hero as the page opens: the hold has no event, print front held at 6 m' },
   1: { hold: '1b', T: 12.05, why: 'the call written: all three pad lines done (write ends 12.03), pen still down, before the pen-rest lift at 12.1' },
   2: { hold: '2b', T: 20.5, why: 'after the slam: ON RECORD at full (19.7), stamp lifted clear (20.4), before the imprint fade (20.7)' },
-  3: { hold: '3b', T: 26.6, why: 'LOCKED: digits locked (24.9), plumb hung (25.6), ENTRY printed (26.2), before the fold (27.0)' },
-  4: { hold: '4b', T: 32.2, why: 'target hit: candle 31 snapped the target (31.3-31.9), all 40 candles up (31.98), before the cut (32.4); the tape\'s own TARGET HIT prints from chapters.ts RESULT_T0 (32.7 today, 31.3 once ERRATA 2026-12-05 10:40 "4b road tape" lands: re-run K4 and M4 then)' },
+  3: { hold: '3b', T: 26.6, after: ['ENTRY_T1'], why: 'LOCKED: digits locked (24.9), plumb hung (25.6), ENTRY printed (26.2), before the fold (27.0)' },
+  4: { hold: '4b', T: 32.2, after: ['RESULT_T1'], why: 'target hit: candle 31 snapped the target (31.3-31.9), all 40 candles up (31.98), before the cut (32.4); the tape\'s own TARGET HIT prints over the snap, RESULT_T0 = CANDLE_31_T → RESULT_T1 = + SNAP_DUR (ERRATA 2026-12-05 10:40 "4b road tape"), so the DOM RESULT row beside the still and the stamp in it agree' },
   5: { hold: '5b', T: 36.2, why: 'copied: the tap done (35.96), the Auditor settled over the phone (36.2), before he looks up (36.3)' },
   6: { hold: '6h', T: 43.3, why: 'the aerial: every road and outcome ink on; the hold has no event (T 44.9 differs in 5 px, the mug)' },
   7: { hold: '7b', T: 46.3, why: 'the spike: every slip on the pin; the hold has no event (T 50.5 is byte-identical)' },
@@ -169,6 +172,24 @@ function readLadder() {
 }
 const LADDER = readLadder();
 
+/**
+ * The numeric `export const NAME = <expr>;` lines of `chapters.ts`, evaluated in order: an expr of
+ * numbers, + − × ÷, parentheses and names already read (RESULT_T1 = CANDLE_31_T + SNAP_DUR). A
+ * line naming anything else (STAGGER.candle, Math.ceil, …) is skipped.
+ */
+function readChapters() {
+  const src = readFileSync(path.join(ROOT, 'src/stage/timeline/chapters.ts'), 'utf8');
+  const vals = {};
+  for (const m of src.matchAll(/^export const (\w+) = ([^;\n]+);/gm)) {
+    const expr = m[2].replace(/\b[A-Z_][A-Z0-9_]*\b/g, (n) => (n in vals ? `(${vals[n]})` : '#'));
+    if (!/^[\d.\s+\-*/()]+$/.test(expr)) continue;
+    const v = Function(`"use strict"; return (${expr});`)();
+    if (Number.isFinite(v)) vals[m[1]] = v;
+  }
+  return vals;
+}
+const CHAPTERS = readChapters();
+
 /** URL, viewport and scroll for one still. */
 function plan(key, density) {
   const mobileKey = key.startsWith('M');
@@ -177,6 +198,14 @@ function plan(key, density) {
   const row = LADDER[mobileKey ? 'mobile' : 'desktop'][pay.hold];
   if (!row) fail(`ladder.ts has no '${pay.hold}' row`);
   if (!(T >= row.t0 && T <= row.t1)) fail(`${key}: T ${T} is outside ${pay.hold} (T ${row.t0}–${row.t1})`);
+  // The payoff must follow the reveal it shows (K4: the tape's TARGET HIT, RESULT_T1). A tree whose
+  // chapters.ts runs that reveal after the hold fails here instead of shipping a still whose tape
+  // contradicts the DOM row beside it. `--at` is exploration and is not held to it.
+  for (const name of key in atOverride ? [] : pay.after ?? []) {
+    const t = CHAPTERS[name];
+    if (!Number.isFinite(t)) fail(`chapters.ts: cannot read ${name}`);
+    if (T < t - 1e-9) fail(`${key}: payoff T ${T} precedes chapters.ts ${name} ${Number(t.toFixed(4))}: the beat's payoff is not on screen yet`);
+  }
   const V = row.v0 + ((T - row.t0) / (row.t1 - row.t0)) * (row.v1 - row.v0);
   const q = new URLSearchParams({ shot: '1', tier: 'high' });
   if (mobileKey) q.set('mobile', '1');
@@ -297,6 +326,9 @@ function mismatch(key, p, probe) {
   if (probe.tier !== 'high') return `tier ${probe.tier}`;
   return null;
 }
+
+// Every plan is checked before the first capture: a bad key fails in a second, not 14 minutes in.
+for (const key of keys) for (const density of densities) plan(key, density);
 
 mkdirSync(outDir, { recursive: true });
 mkdirSync(tmpDir, { recursive: true });
