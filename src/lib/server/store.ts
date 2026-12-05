@@ -212,13 +212,22 @@ export function decodeCursor(cursor: string): { ms: number; id: string } | null 
   }
 }
 
+/**
+ * Which rows a read sees: `false` live only (the default), `true` live and demo together,
+ * `"only"` the seeded demo rows alone (the example segment that follows a thin live tape).
+ */
+export type DemoRows = boolean | "only";
+
+const demoWhere = (demo: DemoRows | undefined): string | null =>
+  demo === "only" ? "c.demo" : demo ? null : "NOT c.demo";
+
 export interface ListCallsQuery {
   caller?: string;
   market?: string;
   status?: "open" | "settled";
   limit: number;
   cursor?: string | null;
-  demo?: boolean;
+  demo?: DemoRows;
 }
 
 /** Newest first, keyset-paginated on (created_at, id). */
@@ -230,7 +239,8 @@ export async function listCalls(q: ListCallsQuery): Promise<{ rows: CallRow[]; n
     params.push(v);
     return `$${params.length}`;
   };
-  if (!q.demo) where.push("NOT c.demo");
+  const dw = demoWhere(q.demo);
+  if (dw) where.push(dw);
   if (q.caller) where.push(`c.caller = ${p(q.caller)}`);
   if (q.market) where.push(`upper(c.market) = upper(${p(q.market)})`);
   if (q.status === "open") where.push("c.status IN ('open','pending')");
@@ -256,10 +266,18 @@ export async function callsByCaller(wallet: string, demo = false): Promise<CallR
 }
 
 /** All calls (leaderboard aggregation). Fine at hackathon scale; capped. */
-export async function allCalls(demo = false, max = 20_000): Promise<CallRow[]> {
+export async function allCalls(demo: DemoRows = false, max = 20_000): Promise<CallRow[]> {
   const db = await getDb();
-  const rows = await db.query(`${CALL_SELECT} ${demo ? "" : "WHERE NOT c.demo"} ORDER BY c.created_at DESC LIMIT ${max}`);
+  const dw = demoWhere(demo);
+  const rows = await db.query(`${CALL_SELECT} ${dw ? `WHERE ${dw}` : ""} ORDER BY c.created_at DESC LIMIT ${max}`);
   return rows.map(mapCall);
+}
+
+/** How many calls the LIVE tape holds (every status; demo rows never count). */
+export async function countLiveCalls(): Promise<number> {
+  const db = await getDb();
+  const rows = await db.query(`SELECT COUNT(*) AS n FROM calls WHERE NOT demo`);
+  return num(rows[0]?.n) ?? 0;
 }
 
 /** Open calls not checked in the last `minAgeMs` (oldest check first). Real calls only. */

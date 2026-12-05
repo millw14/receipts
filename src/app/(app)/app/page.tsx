@@ -24,7 +24,7 @@ export default function Home() {
       <h1 className="sr-only">Receipts: the tape</h1>
       <div className="grid grid-cols-1 gap-x-10 gap-y-14 xl:grid-cols-[minmax(0,1fr)_336px]">
         <Tape title="Today’s tape." />
-        <aside className="hidden xl:flex xl:flex-col xl:gap-10 xl:pt-1" aria-label="Marks, top callers and a new call">
+        <aside className="r-app-rail hidden xl:flex xl:flex-col xl:gap-10 xl:pt-1" aria-label="Marks, top callers and a new call">
           <Ticker variant="rail" />
           <section aria-labelledby="rail-board">
             <div className="mb-3 flex items-baseline justify-between gap-3 border-b border-r-ink pb-2.5">

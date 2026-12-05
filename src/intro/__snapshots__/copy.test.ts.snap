@@ -355,7 +355,12 @@ exports[`copy.ts — DESIGN §4 verbatim > pins the whole object 1`] = `
     "leaderboard": {
       "aside": "every call counts. losers too.",
       "cta": "Full leaderboard",
+      "demo": "DEMO",
       "empty": "No settled calls yet. Be the first.",
+      "example": {
+        "line": "Seeded rows, overprinted DEMO. Not real calls.",
+        "word": "EXAMPLE",
+      },
     },
     "proofs": {
       "example": "post_append_only .... a call can be added, never edited or removed",

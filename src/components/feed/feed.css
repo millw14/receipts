@@ -351,9 +351,9 @@
   position: relative;
   transition: background-color 0.2s var(--r-ease-pen);
 }
-.fl-row:nth-child(6n + 4),
-.fl-row:nth-child(6n + 5),
-.fl-row:nth-child(6n + 6) {
+.fl-row:nth-child(6n + 4 of .fl-row),
+.fl-row:nth-child(6n + 5 of .fl-row),
+.fl-row:nth-child(6n + 6 of .fl-row) {
   background-color: color-mix(in srgb, var(--r-paper-lo) 60%, transparent);
 }
 .fl-row:hover {
@@ -460,9 +460,9 @@
       inset 1px 0 0 var(--r-hair-2),
       -10px 0 12px -10px rgb(34 29 43 / 0.28);
   }
-  .fl-row:nth-child(6n + 4) .fl-pnl,
-  .fl-row:nth-child(6n + 5) .fl-pnl,
-  .fl-row:nth-child(6n + 6) .fl-pnl {
+  .fl-row:nth-child(6n + 4 of .fl-row) .fl-pnl,
+  .fl-row:nth-child(6n + 5 of .fl-row) .fl-pnl,
+  .fl-row:nth-child(6n + 6 of .fl-row) .fl-pnl {
     background-color: color-mix(in srgb, var(--r-paper-lo) 60%, var(--r-paper-hi));
   }
   .fl-row:hover .fl-pnl {
@@ -543,4 +543,25 @@
     right top,
     left top;
   background-repeat: no-repeat;
+}
+
+/* ── The example rule (ERRATA 2026-12-04 22:20) ────────────────────────────
+   While the live tape is thin, the seeded demo receipts follow every live one
+   under `ui/ExampleRule`: a full-width item in the receipts grid (its row gap
+   above and below), and a full-width row in the ledger, with no band. */
+.feed-grid > .feed-exr {
+  grid-column: 1 / -1;
+}
+.fl-table .fl-exr > td {
+  height: auto;
+  padding: 22px 12px 12px;
+  white-space: normal;
+  background-image: none;
+}
+/* The ledger scrolls sideways below 860 px, and the rule must still read whole: it is held to the
+   tape's visible width (the `feed` container) and pinned to the left of the scroll as it moves. */
+.fl-table .fl-exr .r-exr {
+  position: sticky;
+  left: 12px;
+  width: calc(100cqw - 24px);
 }

@@ -52,6 +52,7 @@
 import { useEffect, useRef, useSyncExternalStore } from 'react';
 import { INTRO_FALLBACK, INTRO_SHOT } from '@/stage/types';
 import type { IntroData, LeaderRow } from '@/stage/types';
+import { demoParam } from '@/lib/client/demo';
 
 export type IntroPhase = 'loading' | 'live' | 'cache' | 'fallback' | 'error';
 
@@ -86,6 +87,17 @@ export function markOf(feed: IntroFeed): MarkRead {
 }
 
 export const INTRO_URL = '/api/intro';
+
+/**
+ * The poll carries the tab's demo choice (src/lib/client/demo.ts), as every app read does: `demo=1`
+ * (demo mode: seeded callers ranked in with the live ones), `demo=0` (live only), or nothing — then
+ * /api/intro fills a thin board with the seeded callers AFTER the live ones, flagged for the
+ * LEADERBOARD ply's example rule (ERRATA 2026-12-04 22:20). Read per poll, never at import.
+ */
+export function introUrl(base: string = INTRO_URL): string {
+  const d = typeof window === 'undefined' ? null : demoParam();
+  return d ? `${base}${base.includes('?') ? '&' : '?'}demo=${d}` : base;
+}
 export const POLL_MS = 5000;
 export const SLOW_ADOPT_MS = 30_000;
 export const FETCH_TIMEOUT_MS = 4000;
@@ -248,7 +260,7 @@ async function pollOnce(): Promise<void> {
   const kill = setTimeout(() => ac.abort(), FETCH_TIMEOUT_MS);
   let res: IntroData | null = null;
   try {
-    res = parseIntro(await (opts.fetcher ?? defaultFetcher)(opts.url ?? INTRO_URL, ac.signal));
+    res = parseIntro(await (opts.fetcher ?? defaultFetcher)(introUrl(opts.url ?? INTRO_URL), ac.signal));
   } catch {
     res = null;
   } finally {

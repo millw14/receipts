@@ -62,9 +62,28 @@ export function background(fn: () => Promise<unknown>) {
   }
 }
 
-/** Demo rows are hidden unless ?demo=1 or SHOW_DEMO=1. */
+/**
+ * How a read treats the seeded demo rows (ERRATA 2026-12-04 22:20, "never an empty first impression").
+ *
+ *   on    ?demo=1 or SHOW_DEMO=1: demo rows mixed in by time with the live ones, as before.
+ *   off   ?demo=0: live rows only; an empty tape is an empty tape.
+ *   fill  no flag: the live rows, then — only while the live tape holds fewer than FILL_BELOW
+ *         calls (views.ts) — the demo rows after every live one, under a rule saying they are
+ *         example data. A demo row never ranks, sorts or counts with a live one.
+ *
+ * SHOW_DEMO=1 wins over ?demo=0, as it always has: it is the deploy's own switch.
+ */
+export type DemoMode = "on" | "off" | "fill";
+
+export function demoMode(q: Record<string, string>): DemoMode {
+  if (q.demo === "1" || q.demo === "true" || process.env.SHOW_DEMO === "1") return "on";
+  if (q.demo === "0" || q.demo === "false") return "off";
+  return "fill";
+}
+
+/** Demo rows mixed in with the live ones: ?demo=1 or SHOW_DEMO=1 (see `demoMode`). */
 export function wantsDemo(q: Record<string, string>): boolean {
-  return q.demo === "1" || q.demo === "true" || process.env.SHOW_DEMO === "1";
+  return demoMode(q) === "on";
 }
 
 function zodMessage(err: z.ZodError): string {

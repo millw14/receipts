@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { DemoPill } from "@/components/chrome/DemoPill";
 import { Footer } from "@/components/chrome/Footer";
 import { Grain } from "@/components/chrome/Grain";
+import { HandoffFade } from "@/components/chrome/HandoffFade";
 import { Nav } from "@/components/chrome/Nav";
 import { Providers } from "@/components/Providers";
 import { RING_MASK_VARS } from "@/components/ui/ringMask";
@@ -69,6 +70,8 @@ export default function AppLayout({ children }: { children: ReactNode }) {
     <div className={`${ui.variable} r-app font-sans flex flex-1 flex-col`} style={RING_MASK_VARS}>
       <Grain />
       <Providers>
+        {/* After the intro's hand-off: fades in what its sheet did not print (ERRATA 2026-12-05 01:10). */}
+        <HandoffFade />
         <Nav />
         <main className="flex-1">{children}</main>
         <Footer />
