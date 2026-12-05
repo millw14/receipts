@@ -1128,14 +1128,17 @@ describe('PATH_WAYPOINTS — ERRATA 2026-12-05 05:15 (1), the M1 -> M2 gate pass
 });
 
 describe('mobileLandscapeLens — ERRATA 2026-12-05 05:15 (3), the mobile artboard on a landscape tablet (cam7)', () => {
-  it('is M3 and M7 only (0.72 / 0.8 at 4 / 3), eased to the identity at a square; every portrait viewport is untouched', () => {
-    expect(Object.keys(MOBILE_LANDSCAPE_LENS).sort()).toEqual(['M3', 'M7']);
+  it('is M2, M3, M5, M6 and M7 (M3 0.72 / M7 0.8 at 4 / 3; polish r2 adds M2 0.75 −0.04, M5 0.86, M6 0.86), eased to the identity at a square; every portrait viewport is untouched', () => {
+    expect(Object.keys(MOBILE_LANDSCAPE_LENS).sort()).toEqual(['M2', 'M3', 'M5', 'M6', 'M7']);
+    const AT43: Record<string, { zoom: number; shiftY: number }> = {
+      M2: { zoom: 0.75, shiftY: -0.04 }, M3: { zoom: 0.72, shiftY: 0 }, M5: { zoom: 0.86, shiftY: 0 }, M6: { zoom: 0.86, shiftY: 0 }, M7: { zoom: 0.8, shiftY: 0 },
+    };
     for (const id of MOBILE_KEY_IDS) {
       for (const [w, h] of [[390, 844], [360, 640], [768, 1024], [800, 800]] as const) expect(aspectLens(id, w, h)).toEqual({ zoom: 1, shiftY: 0 });
       const L = aspectLens(id, 1024, 768);
-      expect(L).toEqual(id === 'M3' ? { zoom: 0.72, shiftY: 0 } : id === 'M7' ? { zoom: 0.8, shiftY: 0 } : { zoom: 1, shiftY: 0 });
+      expect(L).toEqual(AT43[id] ?? { zoom: 1, shiftY: 0 });
     }
-    for (const id of ['M3', 'M7'] as const) {
+    for (const id of ['M2', 'M3', 'M5', 'M6', 'M7'] as const) {
       let prev = 1;
       for (let a = 1; a <= 2.2; a += 0.01) {
         const z = mobileLandscapeLens(id, Math.round(800 * a), 800).zoom;
@@ -1145,35 +1148,70 @@ describe('mobileLandscapeLens — ERRATA 2026-12-05 05:15 (3), the mobile artboa
     }
   });
 
-  it('holds 4 : 3\'s VERTICAL field from 4 / 3 to MOBILE_LANDSCAPE_ASPECT_MAX (cam7 polish r1: 1133 × 744, 1180 × 820, 1194 × 834), constant past it', () => {
-    expect(MOBILE_LANDSCAPE_ASPECT_MAX).toBe(1.6);
+  it('holds 4 : 3\'s VERTICAL field from 4 / 3 to MOBILE_LANDSCAPE_ASPECT_MAX (cam7 polish r1: 1133 × 744, 1180 × 820, 1194 × 834; r2: 1200 × 700), constant past it', () => {
+    expect(MOBILE_LANDSCAPE_ASPECT_MAX).toBe(1.8);
     // zoom × (w / h) is the vertical field's measure when the horizontal field is fixed.
-    for (const id of ['M3', 'M7'] as const) {
+    for (const id of ['M2', 'M3', 'M5', 'M6', 'M7'] as const) {
       const at43 = MOBILE_LANDSCAPE_LENS[id]!.zoom * (4 / 3);
-      for (const [w, h] of [[1024, 768], [1133, 744], [1180, 820], [1194, 834], [1239, 800]] as const) {
+      for (const [w, h] of [[1024, 768], [1133, 744], [1180, 820], [1194, 834], [1239, 800], [1200, 700], [1236, 688]] as const) {
         expect(mobileLandscapeLens(id, w, h).zoom * (w / h)).toBeCloseTo(at43, 12);
       }
       // A landscape phone (2.16) is past the cap: the zoom stops at the cap's.
-      expect(mobileLandscapeLens(id, 844, 390).zoom).toBeCloseTo(at43 / 1.6, 12);
+      expect(mobileLandscapeLens(id, 844, 390).zoom).toBeCloseTo(at43 / 1.8, 12);
     }
     expect(mobileLandscapeLens('M3', 1180, 820).zoom).toBeCloseTo(0.6671, 4);
-    // POSITIVE CONTROL: 6d0e775's fixed 0.8 at every landscape aspect does NOT hold it (1180 × 820
-    // reads 1.151 against 4 : 3's 1.067 — the board's top 4.7 px over the hole, the verifier's row).
-    const fixed = (a: number) => 0.8 * a;
-    expect(Math.abs(fixed(1180 / 820) - fixed(4 / 3))).toBeGreaterThan(0.08);
+    expect(mobileLandscapeLens('M3', 1200, 700).zoom).toBeCloseTo(0.56, 12);
+    // POSITIVE CONTROL (polish r2, the r1 verifier's "1200 × 700 has no margin"): the shipped
+    // function at r1's cap of 1.6 does NOT hold the vertical field at 1200 × 700 (1.714) — every
+    // keyed M misses 4 : 3's by over 0.05 (M3: 0.6 × 1.714 = 1.029 against 0.960; the board's
+    // bezel 10.6 px under the hole top against 28.9 at 1.8, the solver's row).
+    for (const id of ['M2', 'M3', 'M5', 'M6', 'M7'] as const) {
+      const at43 = MOBILE_LANDSCAPE_LENS[id]!.zoom * (4 / 3);
+      expect(Math.abs(mobileLandscapeLens(id, 1200, 700, 1.6).zoom * (1200 / 700) - at43)).toBeGreaterThan(0.05);
+    }
+    expect(mobileLandscapeLens('M3', 1200, 700, 1.6).zoom).toBeCloseTo(0.6, 12);
+    // POSITIVE CONTROL (polish r2: the verifier's NIT, the r1 control never ran the shipped code):
+    // mobileLandscapeLens ITSELF with the vertical hold capped at 4 / 3 — 6d0e775's fixed zoom past
+    // 4 : 3 — fails the same zoom × aspect row: M3 at 1180 × 820 reads 0.72 × 1.439 = 1.036
+    // against 4 : 3's 0.960 (the board's top over the hole, the verifier's r0 row), and every
+    // keyed M at every tablet past 4 : 3 misses it by over 0.05.
+    for (const id of ['M2', 'M3', 'M5', 'M6', 'M7'] as const) {
+      const at43 = MOBILE_LANDSCAPE_LENS[id]!.zoom * (4 / 3);
+      for (const [w, h] of [[1133, 744], [1180, 820], [1194, 834]] as const) {
+        expect(Math.abs(mobileLandscapeLens(id, w, h, 4 / 3).zoom * (w / h) - at43)).toBeGreaterThan(0.05);
+      }
+    }
+    expect(mobileLandscapeLens('M3', 1180, 820, 4 / 3).zoom * (1180 / 820)).toBeCloseTo(1.0361, 4);
+    // ...and with an empty table it is the identity (df2167e), which the solver's control reads.
+    expect(mobileLandscapeLens('M3', 1024, 768, MOBILE_LANDSCAPE_ASPECT_MAX, {})).toEqual({ zoom: 1, shiftY: 0 });
     // The desktop keys' 16:9 lens is unchanged by it.
     expect(aspectLens('K3', 1440, 900)).toEqual(aspectLens('K3', 1440, 900, undefined, KEY_DFY_16_9));
   });
 
-  it('is lerped onto the M2 -> M3 move and switched behind the 7c shut window, held on both holds', () => {
+  it('is lerped onto the M1 -> M2 and M2 -> M3 moves, held on the crane, and switched behind the 7c shut window, held on every hold', () => {
     const l = createLadder('mobile');
     const at = (V: number) => lensOnLadder(l, V, 1024, 768).zoom;
-    expect(at(l.vOf('3a'))).toBeCloseTo(1, 9);
+    const sy = (V: number) => lensOnLadder(l, V, 1024, 768).shiftY;
+    // polish r2: M2 is keyed too, so 3a starts on M2's 0.75 / −0.04 and lands on M3's 0.72 / 0.
+    expect(at(l.vOf('3a'))).toBeCloseTo(0.75, 9);
+    expect(sy(l.vOf('3a'))).toBeCloseTo(-0.04, 9);
     const mid = at((l.vOf('3a') + l.vOf('3b')) / 2);
     expect(mid).toBeGreaterThan(0.72);
-    expect(mid).toBeLessThan(1);
+    expect(mid).toBeLessThan(0.75);
     expect(at(7.7)).toBeCloseTo(0.72, 9);
+    expect(sy(7.7)).toBeCloseTo(0, 9);
+    // 2a lerps M1's identity onto M2's lens; 2b holds it; the crane holds M5's = M6's 0.86.
+    expect(at(l.vOf('2a'))).toBeCloseTo(1, 9);
+    const mid2 = at((l.vOf('2a') + l.vOf('2b')) / 2);
+    expect(mid2).toBeGreaterThan(0.75);
+    expect(mid2).toBeLessThan(1);
+    expect(at(5.7)).toBeCloseTo(0.75, 9);
+    expect(sy(5.7)).toBeCloseTo(-0.04, 9);
+    expect(at(10.6)).toBeCloseTo(0.86, 9);
+    expect(at((l.vOf('6') + l.vOf('6h')) / 2)).toBeCloseTo(0.86, 9);
+    expect(at(13.85)).toBeCloseTo(0.86, 9);
     expect(at(15.05)).toBeCloseTo(0.8, 9);
     expect(lensOnLadder(l, 7.7, 768, 1024).zoom).toBe(1);
+    expect(lensOnLadder(l, 5.7, 768, 1024)).toEqual({ zoom: 1, shiftY: 0 });
   });
 });
