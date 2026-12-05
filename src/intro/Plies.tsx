@@ -283,6 +283,11 @@ function Leaderboard({ rows, copy }: { rows: LeaderRow[] | null; copy: PliesCopy
 .r-ply-sks{flex:none;width:32px;height:32px;background:var(--r-paper-lo);box-shadow:inset 0 0 0 1px var(--r-hair)}
 .r-ply-skm{flex:none;display:inline-block;width:var(--mini);height:var(--mini);box-sizing:border-box;border:1px solid var(--r-rule);border-radius:2px}
 @media (max-width:1239.98px){.r-ply-sk>.r-ply-c5{min-height:20px}}
+.r-ply-tb{display:grid;grid-template-columns:minmax(0,1fr)}
+.r-ply-tb>*{grid-area:1/1;min-width:0}
+.r-ply-rsv{visibility:hidden;pointer-events:none}
+.r-ply-rsvm{flex:none;display:inline-block;width:var(--mini);height:var(--mini)}
+@media (max-width:1239.98px){.r-ply-rsvr>.r-ply-c5{min-height:20px}}
 `}</style>
       <p className="r-ply-aside r-ply-aside-lb">{copy.aside}</p>
       {/* One live region for the board's whole life, mounted empty: it speaks once the reader is
@@ -297,6 +302,9 @@ function Leaderboard({ rows, copy }: { rows: LeaderRow[] | null; copy: PliesCopy
             <span role="columnheader" className="r-ply-c r-ply-c5" aria-label="last 10" />
           </div>
         ) : null}
+        <div className="r-ply-tb">
+        {view !== 'empty' ? <BoardReserve fill={fillRead} copy={copy} /> : null}
+        <div className="r-ply-tbin">
         {has ? rows.map((row, i) => (
           <Fragment key={row.wallet}>
             {i === exAt ? (
@@ -360,10 +368,51 @@ function Leaderboard({ rows, copy }: { rows: LeaderRow[] | null; copy: PliesCopy
             <span role="cell"><PaperLink href={copy.emptyHref}>{copy.empty}</PaperLink></span>
           </div>
         )}
+        </div>
+        </div>
       </div>
       <div className="r-ply-cta">
         <PaperButton variant="secondary" label={copy.cta} href={copy.ctaHref} />
       </div>
+    </div>
+  );
+}
+
+/**
+ * THE BOARD'S RESERVE (ERRATA 2026-12-05 15:40, "Which board the judges see"). The board prints
+ * at most five callers: the live ones, then on a default read the example rule and the seeded
+ * callers after them. So its block is never taller than the rule and five rows, and is that tall
+ * whenever a live caller and the examples share it (1 live + 4 examples, 3 + 2). The reserve is
+ * that block, set blank and hidden, in the same grid cell as the board's own rows: the cell is
+ * as tall as the taller of the two, so the skeleton, an all-example board (the seed's four), any
+ * live-and-example mix and five live rows (no rule) all leave the CTA where it stands. Its rows
+ * are the skeleton's own sheets (the heights the rows were matched to), without the slot bar.
+ * Outside a default read there is no rule: five rows. The empty line (the server's word that
+ * there is nothing to show) keeps no reserve.
+ */
+function BoardReserve({ fill, copy }: { fill: boolean; copy: PliesCopy['leaderboard'] }) {
+  return (
+    <div className="r-ply-rsv" aria-hidden="true">
+      {fill ? (
+        <div className="r-ply-exr">
+          <ExampleRule blank word={copy.example?.word} line={copy.example?.line} />
+        </div>
+      ) : null}
+      {Array.from({ length: SKELETON_ROWS }, (_, i) => (
+        <div key={i} className="r-ply-row r-ply-rsvr">
+          <span className="r-ply-c r-ply-c0"><span className="r-ply-skb" data-w="rank" /></span>
+          <span className="r-ply-c r-ply-c1">
+            <span className="r-ply-sks" />
+            <span className="r-ply-skb" data-w="addr" />
+          </span>
+          <span className="r-ply-c r-ply-c2"><span className="r-ply-skb" data-w="n" /></span>
+          <span className="r-ply-c r-ply-c3"><span className="r-ply-skb" data-w="pct" /></span>
+          <span className="r-ply-c r-ply-c4"><span className="r-ply-skb" data-w="avg" /></span>
+          <span className="r-ply-c r-ply-c5">
+            {Array.from({ length: 3 }, (_, j) => <span key={j} className="r-ply-rsvm" />)}
+          </span>
+        </div>
+      ))}
     </div>
   );
 }
@@ -602,8 +651,14 @@ const CSS = `
   position: absolute;
   top: 0;
   bottom: 0;
-  left: var(--left);
-  right: var(--right);
+  /* ERRATA 2026-12-05 15:40 (".EADERBOARD"): the box is the row's room plus 4 px of padding each
+     side. The label is fitted with an 8 px floor, so on a 121 px mobile stub it is 1-2 px wider
+     than the room and overflows it, centred; .r-gcut's mask paints nothing past the box's BORDER
+     edge (intro.css), and it cut the L's stem off at 360 and 390. The padding carries the overhang
+     inside the border box; the content box, the centring and --span are unchanged. */
+  left: calc(var(--left) - 4px);
+  right: calc(var(--right) - 4px);
+  padding-inline: 4px;
   display: flex;
   align-items: center;
   justify-content: center;

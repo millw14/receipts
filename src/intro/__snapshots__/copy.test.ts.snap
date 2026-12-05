@@ -265,6 +265,7 @@ exports[`copy.ts — DESIGN §4 verbatim > pins the whole object 1`] = `
     "strap": "PRICES FROM PHOENIX · SIGNED IN YOUR WALLET · SCORED FROM CHAIN",
     "subline": "Trade calls stamped on Solana at Phoenix's mark price. Scored by candles. Copied in one tap.",
     "title": "Receipts,",
+    "turn": "Turn your phone for the full story.",
   },
   "hud": {
     "crosshair": "T {hh:mm:ss} · P {price}",

@@ -61,8 +61,15 @@ export interface HeroProps {
   anchor?: string;
 }
 
-/** §4.3's route in artboard u. P3 is the static fallback when the anchor is not visible. */
-export const ARROW = { p0: [1520, 228], c1: [1360, 214], c2: [1150, 300], p3: [1032, 442] } as const;
+/**
+ * §4.3's route in artboard u. P3 is the static fallback when the anchor is not visible.
+ * C2 is (1120, 280), not §4.3's (1150, 300) (ERRATA 2026-12-05 10:40 "Hero arrow"): the subline's
+ * size has a 16 px floor, so below 1920 its first glyph's box rises toward the curve, and the
+ * authored C2 passed 7.0 px from "Trade" at 1366 and 8.3 px at 1440 (stroke edge to the glyph's
+ * em box). Pulled 30u out and 20u up, the bow clears it by 14 px or more at 1366, 1440 and 1920;
+ * x still falls monotonically from P0 to P3, so the arrow still never crosses the subline.
+ */
+export const ARROW = { p0: [1520, 228], c1: [1360, 214], c2: [1120, 280], p3: [1032, 442] } as const;
 /** P3 = anchor + (64u, 18u): the tape face's top-right corner from the printer slot. */
 export const ARROW_ANCHOR_OFFSET_U = [64, 18] as const;
 const HEAD_U = 15;

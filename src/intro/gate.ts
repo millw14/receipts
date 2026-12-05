@@ -24,6 +24,7 @@ export type GateReason =
   | 'reduced-motion'   // the OS setting
   | 'reduced-flag'     // ?reduced=1 (shotkit's --reduced also sets the media feature)
   | 'gate-flag'        // ?gate=low
+  | 'short-landscape'  // a phone held sideways (SHORT_LANDSCAPE_MQ below)
   | 'low-end'          // no WebGL2, or deviceMemory ≤ 2 (quality.ts lowEndGate)
   | 'frame-median';    // the runtime gate below fired
 
@@ -40,6 +41,23 @@ export interface GateVerdict {
 const WEBGL: GateVerdict = { path: 'webgl', mode: null, reason: null };
 
 /**
+ * A phone held sideways (ERRATA 2026-12-05 10:40, "Short landscape viewports"): at most 500 px tall
+ * and wide, landscape. The ruling's example is 844 × 390 (2.16 : 1) and it names 1.8 : 1; the
+ * test is 16 : 9 so the 16 : 9 phones held sideways (667 × 375 is 1.779 : 1, 640 × 360 1.778) are
+ * served the same way: none of them frames the live scene (at 844 × 390 the M3 board and the M7
+ * spike sat 57 and 66 px outside the hole, art pass r8). The height carries the split from the
+ * tablets, which keep the live scene: a landscape tablet is never 500 px tall (1366 × 768 has the
+ * same 1.779 aspect). A media query, so the stills' CSS and the gate read the same test, and a
+ * rotation is one `change` event (IntroRoot renews the visit on it).
+ */
+export const SHORT_LANDSCAPE_MQ = '(orientation: landscape) and (max-height: 500px) and (min-aspect-ratio: 16/9)';
+
+/** True on a short landscape viewport (SHORT_LANDSCAPE_MQ). */
+export function isShortLandscape(): boolean {
+  return typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia(SHORT_LANDSCAPE_MQ).matches;
+}
+
+/**
  * The static verdict. Reduced motion wins over the low-end gate because it changes MORE:
  * a reduced-motion reader also loses every time-based reveal (§9.2 "Content"), where a
  * low-end device keeps them and only loses the world.
@@ -50,6 +68,9 @@ export function readGate(search?: string): GateVerdict {
   if (prefersReducedMotion()) return { path: 'stills', mode: 'reduced', reason: 'reduced-motion' };
   if (f.reduced) return { path: 'stills', mode: 'reduced', reason: 'reduced-flag' };
   if (f.gateLow) return { path: 'stills', mode: 'low', reason: 'gate-flag' };
+  // A phone held sideways keeps its motion (the reader asked for none of it away): the stills'
+  // 'low' form, the reduced ladder with its time-based reveals, no canvas and no WebGL context.
+  if (isShortLandscape()) return { path: 'stills', mode: 'low', reason: 'short-landscape' };
   if (lowEndGate()) return { path: 'stills', mode: 'low', reason: 'low-end' };
   return WEBGL;
 }

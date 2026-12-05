@@ -28,6 +28,7 @@ import type { ChapterId } from '@/stage/types';
 import { AERIAL, B1, B2, B3, B4, B5, HERO, LOADER, SPIKE, fill, inlineRuns, plainText, type BeatCopy } from '@/intro/copy';
 import { ExampleTag } from '@/intro/ExampleTag';
 import { EXAMPLE_TAG, lineValue, quotesExample, type BeatValues } from '@/intro/fx/introCopy';
+import { SHORT_LANDSCAPE_MQ } from '@/intro/gate';
 
 // ---------------------------------------------------------------------------
 // shared
@@ -137,7 +138,17 @@ export function DocSection({ chapter, values, featuredId, onFocusChapter }: DocS
 // the stills path: the same document, visible, one layer per reduced chapter
 // ---------------------------------------------------------------------------
 
-function StillHero() {
+/**
+ * The hand's turn mark beside the short-landscape hint: a phone stood upright and the curl that
+ * turns it, two strokes in §6's hand (round caps, a visible overshoot), drawn in the Caller's ink.
+ */
+const TURN_MARK = [
+  'M8.3 5.4C8.1 9.8 8.3 14.3 8.1 18.7C10.4 18.8 12.6 18.6 14.9 18.8C15 14.3 14.8 9.9 15 5.3C12.8 5.2 10.5 5.4 8.1 5.5',
+  'M17.4 5.9C20.6 8.1 21.6 12.3 19.8 15.9',
+  'M17.3 13.9C18.2 14.6 19 15.3 19.9 16C20.4 15 21 14 21.5 13',
+] as const;
+
+function StillHero({ turn }: { turn?: string }) {
   const sub = /^(.+?[.!?])\s+(.+)$/.exec(HERO.subline);
   const cue = HERO.cue.replace(/\s*↓\s*$/, '');
   return (
@@ -156,6 +167,16 @@ function StillHero() {
               <p className="r-hero-sub">
                 {sub ? (<><span className="r-hero-sub-l">{sub[1]}</span>{' '}<span className="r-hero-sub-l">{sub[2]}</span></>) : HERO.subline}
               </p>
+              {/* ERRATA 2026-12-05 10:40: a phone held sideways is served the stills; the Caller
+                  notes in the margin, in his ink, that the story is whole the other way up. */}
+              {turn ? (
+                <p className="r-rd-turn" data-r-turn="">
+                  <svg className="r-rd-turn-ico" viewBox="0 0 24 24" aria-hidden="true">
+                    {TURN_MARK.map((d) => <path key={d} d={d} />)}
+                  </svg>
+                  <span>{turn}</span>
+                </p>
+              ) : null}
               <p className="r-hero-cue"><span>{cue}</span></p>
             </div>
           </div>
@@ -245,14 +266,16 @@ export interface StillLayerProps {
   live: ChapterId;
   /** A control in a hidden layer took focus (keyboard): scroll the reader to its chapter. */
   onFocusChapter: (ch: ChapterId) => void;
+  /** The hero's short-landscape hint (ERRATA 2026-12-05 10:40), when the gate sent a phone held sideways here. */
+  turn?: string;
 }
 
 /** The spacer content for one reduced chapter: its layer, or null for a chapter with no copy. */
-export function StillLayer({ chapter, values, featuredId, live, onFocusChapter }: StillLayerProps) {
+export function StillLayer({ chapter, values, featuredId, live, onFocusChapter, turn }: StillLayerProps) {
   const ref = useRef<HTMLDivElement | null>(null);
   const b = DOC_BEATS[chapter];
   let inner: ReactNode = null;
-  if (chapter === 'H') inner = <StillHero />;
+  if (chapter === 'H') inner = <StillHero turn={turn} />;
   else if (b) {
     inner = (
       <StillCard
@@ -354,6 +377,9 @@ export const DOC_CSS = `
 .r-rd-lines{margin:calc(20 * var(--r-u)) 0 0;padding:0;list-style:none;font-family:var(--r-ff-mono),ui-monospace,monospace;
   font-size:var(--r-fs-receipt);line-height:1.71;letter-spacing:.04em;font-variant-numeric:tabular-nums}
 .r-rd-row{display:flex;align-items:baseline;gap:.6em;white-space:nowrap}
+/* StillValue's comma form for a screen reader: pinned to the paper's corner, so its 1 px nowrap box
+   does not hang its glyphs past the row's end (and the viewport's, on a phone). */
+.r-rd-row .r-sr{left:0;top:0}
 /* ERRATA 04:30: the rows of a card that quotes the example call are captioned EXAMPLE + its date. */
 .r-rd-ex{margin:calc(20 * var(--r-u)) 0 0;line-height:1}
 .r-rd-ex + .r-rd-lines{margin-top:calc(4 * var(--r-u))}
@@ -376,5 +402,43 @@ export const DOC_CSS = `
   .r-rd-card{--pu:var(--r-um);left:16px !important;right:16px !important;width:auto;top:auto;bottom:16px}
   .r-rd-h2{font-size:var(--r-fs-beat-title)}
   .r-rd-aerial{left:16px;right:16px;width:auto;bottom:16px}
+}
+/* ---- a phone held sideways (ERRATA 2026-12-05 10:40, gate.ts SHORT_LANDSCAPE_MQ) ----------
+   The hero's paper band is the top 52 % (paperWindow MOBILE_HERO_TOP_SHORT): the headline and
+   line 2 on the left, the subline beside them, and on the band's last line the Caller's margin
+   note (the hint, his hand and ink, the eyebrows' voice) with the cue at the right, the window's
+   caption. The cards are MobileBand's landscape sheet: the eyebrow and title on the left, the
+   receipt lines and the CTA on the right; the body goes (the document keeps it for a reader). */
+.r-rd-turn{display:flex;align-items:center;gap:.3em;margin:0;font-family:var(--r-ff-hand),cursive;font-size:var(--r-fs-eyebrow);
+  line-height:1;color:var(--r-violet);white-space:nowrap;rotate:-2deg;transform-origin:0 60%}
+.r-rd-turn-ico{flex:none;width:1.1em;height:1.1em;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+@media ${SHORT_LANDSCAPE_MQ}{
+  .r-rd-hero .r-hero{--r-fs-hero-title:clamp(40px,12vh,52px);--r-fs-hero-italic:clamp(20px,6vh,26px);--r-fs-subline:15px}
+  .r-rd-hero .r-hero-ride{left:24px;right:24px;height:calc(52% - 48px);padding:14px 0 12px;display:grid;
+    grid-template-columns:auto minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto;grid-template-areas:"b s" "t c";column-gap:clamp(24px,5vw,48px);row-gap:6px}
+  .r-rd-hero .r-hero-side,.r-rd-hero .r-hero-side > div{display:contents}
+  .r-rd-hero .r-hero-block{grid-area:b}
+  .r-rd-hero .r-hero-l2{margin-top:.25em}
+  .r-rd-hero .r-hero-sub{grid-area:s;align-self:start;max-width:30em;padding-top:.35em;line-height:1.3}
+  /* No track of its own: the note runs on under the subline's column, which the cue keeps clear. */
+  .r-rd-turn{grid-area:t;align-self:end;width:0;overflow:visible}
+  .r-rd-hero .r-hero-cue{grid-area:c;justify-self:end;align-self:end;margin:0;padding:0}
+  .r-rd-card{bottom:12px}
+  .r-rd-slot{height:8px}
+  .r-rd-paper{margin-top:7px;padding:12px 20px 16px;display:grid;grid-template-columns:auto minmax(0,1fr);
+    grid-template-areas:"eb ln" "ti ln" "ti ct";grid-template-rows:auto auto 1fr;column-gap:clamp(24px,5vw,48px);align-items:start}
+  .r-rd-eyebrow{grid-area:eb}
+  .r-rd-h2{grid-area:ti;margin-top:8px}
+  .r-rd-body{display:none}
+  .r-rd-lines{grid-area:ln;margin-top:0}
+  .r-rd-paper:has(.r-rd-ex){grid-template-areas:"eb ex" "ti ln" "ti ct"}
+  .r-rd-ex{grid-area:ex;margin-top:0;align-self:end}
+  .r-rd-ex + .r-rd-lines{margin-top:4px}
+  .r-rd-cta{grid-area:ct;margin-top:10px}
+  .r-rd-aerial{bottom:12px}
+  /* Past the ladder the plies, the FAQ and the footer are documents on the mobile artboard in
+     --r-um, which a 375 px height bounds to 0.44 px: a 159 px column centred in 667. Sideways
+     they are set at the 390 artboard's own scale, its 358 px column. */
+  [data-r-stills-path] :is(.r-plies,.r-faq,.r-foot){--r-um:1px}
 }
 `;

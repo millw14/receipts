@@ -112,6 +112,13 @@ export interface MobileBandProps {
    */
   resultAt?: number;
   /**
+   * Optional, V on the mobile ladder: the picture's arrival (its approach chapter's end,
+   * bandSchedule `arriveV`). From that V the receipt line reads whole: a band that opens there
+   * prints it with the paper, and one still typing when the reader reaches it finishes on that
+   * frame (ERRATA 2026-12-05 10:40, "Tablet band type-on").
+   */
+  arriveAt?: number;
+  /**
    * Optional: from this chapter on the band's print is FROZEN in its final state — the paper may
    * still feed (a yield, a close), but no glyph re-burns, re-types or re-writes (art pass
    * 2026-12-04 22:20: "the mobile band freezes once 7b starts").
@@ -442,6 +449,7 @@ function useBandToggle(
   fit: boolean,
   resultAt?: number,
   freezeFrom?: ChapterId,
+  arriveAt?: number,
 ): void {
   const when = useRef(openAt);
   const yields = useRef(yieldAt);
@@ -459,6 +467,7 @@ function useBandToggle(
     let frozen = false;
     let snapped = false;
     let wasLate = false;
+    let arrived = false;
     // `openAt` is read through the ref each frame (a new closure per render must not re-run this).
     const cfg = { chapters, get openAt() { return when.current; } };
     const settleInert = () => el.toggleAttribute('inert', !isOpen || covered);
@@ -533,21 +542,28 @@ function useBandToggle(
           el.toggleAttribute('data-pend', pd);
         }
       }
+      // The picture has arrived: the receipt line reads whole from this frame. Written before
+      // `data-open` so a band opening on this frame takes both in one style change, and its line
+      // never starts the type-on (BAND_CSS `data-arrived`).
+      if (arriveAt !== undefined) {
+        const a = s.V >= arriveAt;
+        if (a !== arrived) { arrived = a; el.toggleAttribute('data-arrived', a); }
+      }
       const want = step.open;
       if (want === isOpen) return;
       if (want) open(); else close(inside && !!yields.current?.(s.chapter, s.p));
     });
     const unfit = fit ? watchFit(el) : () => {};
     return () => { off(); unfit(); ro?.disconnect(); io?.disconnect(); close(); };
-  }, [root, key, fit, resultAt, freezeFrom]);
+  }, [root, key, fit, resultAt, freezeFrom, arriveAt]);
 }
 
-export function MobileBand({ beat, trigger, openAt, yieldAt, resultAt, freezeFrom }: MobileBandProps) {
+export function MobileBand({ beat, trigger, openAt, yieldAt, resultAt, freezeFrom, arriveAt }: MobileBandProps) {
   const root = useRef<HTMLElement | null>(null);
   const reduced = useReducedMotion();
   const uid = useId().replace(/:/g, '');
   const key = typeof trigger === 'string' ? trigger : trigger.join(',');
-  useBandToggle(root, key, openAt, yieldAt, true, resultAt, freezeFrom);
+  useBandToggle(root, key, openAt, yieldAt, true, resultAt, freezeFrom, arriveAt);
 
   const eyebrow = beat.eyebrow.replace(CIRCLED, '');
   const [l1, l2] = beat.title;
@@ -1354,6 +1370,11 @@ const BAND_CSS = `
   clip-path: inset(-2px 0 -2px 0);
   transition: clip-path var(--mb-rcpt-dur) steps(var(--mb-rcpt-n), end) ${RCPT_AT_S}s;
 }
+/* The picture has arrived (MobileBand arriveAt): the line is printed with the paper, its caption
+   with it, and a type-on still running is finished on this frame (dropping the transition ends it
+   at its end value). ERRATA 2026-12-05 10:40. */
+.mb[data-open="1"][data-arrived] .mb-rcpt,
+.mb[data-open="1"][data-arrived] .mb-ex { transition: none; }
 .mb[data-open="1"] .r-hand.mb-hand .r-hand-wipe {
   clip-path: inset(-0.3em -0.3em -0.3em -0.3em);
   transition: clip-path var(--r-hand-dur) var(--r-ease-pen) var(--mb-hand-at);
