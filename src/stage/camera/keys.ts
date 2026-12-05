@@ -512,8 +512,9 @@ export function aspectAdaptation(
  *            content moves the opposite way. `shiftY = −dfy × holeH / h`, the hole fraction
  *            converted to the frame. (A unit full frame `(1, 1, …)` would also set the camera's
  *            aspect to 1 — three.js's `setViewOffset` writes it — and is wrong.)
- * Mobile keys, portrait viewports and non-cell holes get the identity: §3.1's mobile branch is
- * "the same keys; hFOV follows aspect".
+ * Portrait viewports and non-cell holes get the identity: §3.1's mobile branch is "the same keys;
+ * hFOV follows aspect". Mobile keys on a LANDSCAPE viewport (the mobile artboard on a tablet held
+ * sideways) get `mobileLandscapeLens`.
  */
 export function aspectLens(
   id: KeyId,
@@ -523,11 +524,83 @@ export function aspectLens(
   perKey: Partial<Record<KeyId, number>> = KEY_DFY_16_9,
   holeK: Partial<Record<HoleName, number>> = HOLE_K_16_9,
 ): { zoom: number; shiftY: number } {
-  if (!(w > 0 && h > 0) || h > w || id[0] !== 'K') return { zoom: 1, shiftY: 0 };
+  if (!(w > 0 && h > 0) || h > w) return { zoom: 1, shiftY: 0 };
+  if (id[0] !== 'K') return mobileLandscapeLens(id, w, h);
   const hole = holeFracY(KEYS[id].hole, w, h);
   if (!hole || hole.height <= 0) return { zoom: 1, shiftY: 0 };
   const a = aspectAdaptation(h / w, id, end, perKey, holeK);
   return { zoom: 1 / a.k, shiftY: -a.dfy * hole.height };
+}
+
+/**
+ * THE LANDSCAPE TABLET (cam7, ERRATA 2026-12-05 05:15: "at 1024x768 (mobile artboard, hole aspect
+ * ≈ 2.85) M3 keeps the board's top dot row and M7 keeps the spike's top slip and pin inside the
+ * hole"). Landscape fixes the HORIZONTAL field (`setFocalLength`), so a 1024 × 768 frame sees 37 %
+ * less height than the 390 × 844 portrait the M keys were solved on, and the mobile hole starts 64
+ * px down: M3's board face topped out 60 px above the hole and M7's top slip 38 px above it. The
+ * fix is a LENS, like §3.1's desktop adaptation (no pos, no rotation: the §3.0 audit and the
+ * eye-line floor cannot see it): `zoom` (camera.zoom, < 1 widens) and `shiftY` (frame heights,
+ * < 0 moves content down), at full strength from w / h ≥ 4 / 3 and eased to the identity at a
+ * square (smoothstep), so 768 × 1024 and every phone are untouched. Moves lerp it with the key's
+ * other lens terms (`lensOnLadder`); the cuts 4c and 7c switch it behind the shut window.
+ *
+ * WIDER THAN 4 : 3 (cam7 polish r1, the verifier's 1180 × 820 / 1194 × 834 / 1133 × 744 rows): the
+ * horizontal field stays fixed, so the vertical one shrinks as 1 / (w / h), and a fixed 0.8 let
+ * M3's board top climb out of the hole again (−4.7 / −1.9 / −28.7 px; the bezel −15.1 / −12.4 /
+ * −38.7). Past 4 : 3 the zoom is scaled by (4 / 3) / (w / h), which holds 4 : 3's VERTICAL field,
+ * up to `MOBILE_LANDSCAPE_ASPECT_MAX` (1.6 in polish r1, past every tablet the mobile artboard serves
+ * landscape: 1133 × 744 is 1.52; 1.8 since polish r2, for desktop windows under 1240 px); a
+ * landscape PHONE (844 × 390, 2.16) is past it and not served by this lens.
+ * M3's 4 : 3 zoom is 0.72 (was 0.8): its bezel sat 6.6 px under the hole top with the Auditor's
+ * feet 17.8 px over the hole's bottom, and the wider field gives both ends room.
+ *
+ * M2, M5 AND M6 (cam7 polish r2, the r1 verifier's NIT: the solver's M-key audit REPORTed M2's
+ * gate.beamR, M5's printer.slot and M6's printer.back leaving the hole at 1024 × 768, 1133 × 744,
+ * 1180 × 820 and 1194 × 834 — the gate's posts ran out of the hole's top with no beam, the slot
+ * was over it, and the aerial's printer was cut by it). Same lens, same vertical hold:
+ *   M2  zoom 0.75, shiftY −0.04 (content 4 % of the frame down: the band hole's bottom had the
+ *       room, 143 px under the Auditor's head at 1024): both beam ends 17–37 px under the hole top
+ *       at all four (was −109 to −166 px), as §3.1's M2 row sets them at 390 (fy .02 / .04);
+ *   M5  zoom 0.86: the slot 34–43 px under the hole top (was −11 to −58 px);
+ *   M6  zoom 0.86: the printer's back 36–47 px under it (was −8 to −55 px), the tape's end
+ *       232–272 px over the hole's bottom.
+ */
+export const MOBILE_LANDSCAPE_LENS: Partial<Record<KeyId, { zoom: number; shiftY: number }>> = {
+  M2: { zoom: 0.75, shiftY: -0.04 },
+  M3: { zoom: 0.72, shiftY: 0 },
+  M5: { zoom: 0.86, shiftY: 0 },
+  M6: { zoom: 0.86, shiftY: 0 },
+  M7: { zoom: 0.8, shiftY: 0 },
+};
+/**
+ * The widest landscape aspect whose vertical field `mobileLandscapeLens` holds (see above).
+ * 1.8 since cam7 polish r2 (was 1.6, every tablet): the mobile artboard also serves DESKTOP
+ * windows under 1240 px wide, and those run past 1.6 (the r1 verifier's 1200 × 700, 1.71: M3's
+ * board top 10.6 px under the hole top, M7's top slip 6.2 px, its pin 23.8 px; held to 1.8: 28.9 /
+ * 24.8 / 41.3 px, the Auditor's feet 51.4 px over the hole's bottom). 1239 × 688 is 1.8. A
+ * landscape PHONE (844 × 390, 2.16) is still past it and waits on a ruling (its own lens, or
+ * "rotate your phone").
+ */
+export const MOBILE_LANDSCAPE_ASPECT_MAX = 1.8;
+/**
+ * `aspectMax` and `table` default to the shipped MOBILE_LANDSCAPE_ASPECT_MAX and
+ * MOBILE_LANDSCAPE_LENS; they are parameters so a test can run THIS function as an earlier
+ * revision (6d0e775's fixed zoom is `aspectMax` 4 / 3: no vertical hold past 4 : 3).
+ */
+export function mobileLandscapeLens(
+  id: KeyId,
+  w: number,
+  h: number,
+  aspectMax: number = MOBILE_LANDSCAPE_ASPECT_MAX,
+  table: Partial<Record<KeyId, { zoom: number; shiftY: number }>> = MOBILE_LANDSCAPE_LENS,
+): { zoom: number; shiftY: number } {
+  const L = table[id];
+  if (!L || !(w > h)) return { zoom: 1, shiftY: 0 };
+  const a = w / h;
+  const x = Math.min(Math.max((a - 1) / (4 / 3 - 1), 0), 1);
+  const k = x * x * (3 - 2 * x);
+  const vertical = a > 4 / 3 ? 4 / 3 / Math.min(a, aspectMax) : 1;
+  return { zoom: (1 + (L.zoom - 1) * k) * vertical, shiftY: L.shiftY * k };
 }
 
 /** DESIGN §3.4's measured shadow texel sizes at 2048², in centimetres. */
