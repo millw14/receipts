@@ -718,7 +718,7 @@ export interface MarginaliaOwnProps {
   text: string;
   anchor: string;
   side: 'L' | 'R';
-  writeP: [number, number];
+  writeP: readonly [number, number];
   voice: 'caller' | 'auditor';
 }
 

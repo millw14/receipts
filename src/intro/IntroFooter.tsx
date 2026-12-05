@@ -150,7 +150,7 @@ export function IntroFooter({ copy, onOpenApp, href = '/app' }: IntroFooterProps
           tree so the board lands on top of it. */}
       <div className="r-foot-core" aria-hidden="true" />
       <div className="r-foot-board">
-        <div className="r-foot-col">
+        <div className="r-foot-col r-gcut">
           <h2 className="r-foot-title" aria-label={copy.title}>
             <span aria-hidden="true">
               {words}
@@ -167,7 +167,7 @@ export function IntroFooter({ copy, onOpenApp, href = '/app' }: IntroFooterProps
             />
           </div>
         </div>
-        <div className="r-foot-print">
+        <div className="r-foot-print r-gcut">
           {copy.smallPrint.map((line) => <p key={line}>{keepHyphens(bindSeparators(line))}</p>)}
         </div>
         <div className="r-foot-end" aria-hidden="true" data-label={end}>

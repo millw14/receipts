@@ -45,7 +45,8 @@ import { ComposerCard, COMPOSER_TIMING } from '@/intro/ComposerCard';
 import { CopyTicket } from '@/intro/CopyTicket';
 import { ScorerSlip, scorerCaption } from '@/intro/ScorerSlip';
 import { B1, B2, B3, B4, B5, COMPOSER, fill, type BeatCopy } from '@/intro/copy';
-import { EXAMPLE_TAG } from '@/intro/fx/introCopy';
+import { EXAMPLE_TAG, lineValue } from '@/intro/fx/introCopy';
+import { EXAMPLE_SOURCE, LIVE_SOURCE } from '@/stage/kit/example';
 import { useSearch } from '../../_lib/useLocation';
 
 /** §3.1's hole cells for one window state, in px. Mobile states use the mobile cell. */
@@ -151,7 +152,8 @@ class LadderWindow implements PaperWindowApi {
   onChange(): () => void { return () => {}; }
 }
 
-interface Q { dom: string; T: number | null; hud: boolean; mobile: boolean }
+/** `src=live`: print the cards as if on live values (B3's SOURCE reads `PHOENIX MARK`); default the example's. */
+interface Q { dom: string; T: number | null; hud: boolean; mobile: boolean; src: string }
 function readQuery(search: string): Q {
   const q = new URLSearchParams(search);
   const t = q.get('T');
@@ -160,6 +162,7 @@ function readQuery(search: string): Q {
     T: t === null || t === '' || Number.isNaN(Number(t)) ? null : Number(t),
     hud: q.get('hud') === '1',
     mobile: q.get('mobile') === '1',
+    src: q.get('src') === 'live' ? LIVE_SOURCE : EXAMPLE_SOURCE,
   };
 }
 
@@ -177,8 +180,8 @@ const SLOT = INTRO_SHOT.slot.toLocaleString('en-US');
 const TP = STORY.tp.toFixed(2);
 const SL = STORY.sl.toFixed(2);
 
-function props(b: BeatCopy, side: 'L' | 'R', chapterIn: BeatCardProps['chapterIn'], chapterHold: BeatCardProps['chapterHold']): Omit<BeatCardProps, 'children'> {
-  const v = { slot: SLOT, mark: MARK, t31: STORY.t31, h31: STORY.h31.toFixed(2) };
+function props(b: BeatCopy, side: 'L' | 'R', chapterIn: BeatCardProps['chapterIn'], chapterHold: BeatCardProps['chapterHold'], src: string = EXAMPLE_SOURCE): Omit<BeatCardProps, 'children'> {
+  const v = { slot: SLOT, mark: MARK, t31: STORY.t31, h31: STORY.h31.toFixed(2), src };
   return {
     n: b.n,
     side,
@@ -188,8 +191,8 @@ function props(b: BeatCopy, side: 'L' | 'R', chapterIn: BeatCardProps['chapterIn
     title: b.title.length === 2 ? [b.title[0], b.title[1]] : [b.title[0]],
     body: b.body,
     lines: [
-      { label: b.lines[0].label, value: fill(b.lines[0].value, v) },
-      { label: b.lines[1].label, value: fill(b.lines[1].value, v) },
+      { label: b.lines[0].label, value: lineValue(b.lines[0].value, v) },
+      { label: b.lines[1].label, value: lineValue(b.lines[1].value, v) },
     ],
     cta: { ...b.cta, featuredId: b.cta.fallback ? INTRO_SHOT.featuredId : undefined },
     marginalia: b.marginalia,
@@ -313,7 +316,7 @@ export default function DomBView() {
         </BeatCard>
       ) : null}
       {show('beat2') ? <BeatCard {...props(B2, 'L', '2a', '2b')} /> : null}
-      {show('beat3') ? <BeatCard {...props(B3, 'R', '3a', '3b')} /> : null}
+      {show('beat3') ? <BeatCard {...props(B3, 'R', '3a', '3b', q.src)} /> : null}
       {show('beat4') ? (
         <BeatCard {...props(B4, 'L', '4c', '4b')}>
           <ScorerSlip t31={STORY.t31} h31={STORY.h31.toFixed(2)} tp={TP} printP={0.79} stampP={0.86} caption={scorerCaption(MARK)} />

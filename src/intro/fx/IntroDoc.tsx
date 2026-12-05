@@ -27,7 +27,7 @@ import { LEDGER_LEAN_PATH } from '@/design/tokens';
 import type { ChapterId } from '@/stage/types';
 import { AERIAL, B1, B2, B3, B4, B5, HERO, LOADER, SPIKE, fill, inlineRuns, plainText, type BeatCopy } from '@/intro/copy';
 import { ExampleTag } from '@/intro/ExampleTag';
-import { EXAMPLE_TAG, quotesExample, type BeatValues } from '@/intro/fx/introCopy';
+import { EXAMPLE_TAG, lineValue, quotesExample, type BeatValues } from '@/intro/fx/introCopy';
 
 // ---------------------------------------------------------------------------
 // shared
@@ -98,7 +98,7 @@ export function DocSection({ chapter, values, featuredId, onFocusChapter }: DocS
         <p className="r-doc-sr">{b.body}</p>
         {quotesExample(b) ? <p className="r-doc-sr">{EXAMPLE_TAG}</p> : null}
         <ul className="r-doc-sr">
-          {b.lines.map((l) => <li key={l.label}>{`${l.label}: ${fill(l.value, values)}`}</li>)}
+          {b.lines.map((l) => <li key={l.label}>{`${l.label}: ${lineValue(l.value, values)}`}</li>)}
         </ul>
         <p className="r-doc-cta" data-rcpt-handoff={cta.handoff ? '' : undefined}>
           <Link href={cta.href} prefetch={false}>{cta.label}</Link>
@@ -241,7 +241,7 @@ export function StillLayer({ chapter, values, featuredId, live, onFocusChapter }
     inner = (
       <StillCard
         side={SIDE[chapter] ?? 'L'} eyebrow={b.eyebrow} title={b.title} titleId={`beat-${b.n}-title`} body={b.body}
-        lines={b.lines.map((l) => ({ label: l.label, value: fill(l.value, values) }))} cta={ctaOf(b, featuredId)}
+        lines={b.lines.map((l) => ({ label: l.label, value: lineValue(l.value, values) }))} cta={ctaOf(b, featuredId)}
         example={quotesExample(b) ? EXAMPLE_TAG : undefined}
       />
     );
@@ -273,7 +273,7 @@ export function StillLayer({ chapter, values, featuredId, live, onFocusChapter }
 export function stillsDocText(values: BeatValues): string[] {
   const out: string[] = [HERO.title, HERO.line2, HERO.subline];
   for (const b of [B1, B2, B3, B4, B5]) {
-    out.push(b.eyebrow, b.title.join(' '), b.body, ...(quotesExample(b) ? [EXAMPLE_TAG] : []), ...b.lines.map((l) => `${l.label} ${fill(l.value, values)}`));
+    out.push(b.eyebrow, b.title.join(' '), b.body, ...(quotesExample(b) ? [EXAMPLE_TAG] : []), ...b.lines.map((l) => `${l.label} ${lineValue(l.value, values)}`));
   }
   out.push(AERIAL.line1, AERIAL.line3, SPIKE.title.join(' '), plainText(SPIKE.body));
   return out;
@@ -304,8 +304,11 @@ export const DOC_CSS = `
   font-family:var(--r-ff-mono),ui-monospace,monospace;font-size:13px;letter-spacing:.08em;text-transform:uppercase;text-decoration:none;
   outline:2px solid var(--r-ink);outline-offset:2px;pointer-events:auto}
 /* Below 1240 the open band is the hole's bottom inset (--r-win-b) and prints the same CTA at its
-   own bottom-left: the focused pill rides 12 px above the band's edge instead of over its button. */
-@media (max-width:1239.98px){.r-doc-cta a:focus-visible{bottom:calc(var(--r-win-b, 0px) + 12px)}}
+   own bottom-left: the focused pill rides 12 px above the band's edge instead of over its button.
+   ERRATA 2026-12-05 01:10: above the HIGHER of the hole's bottom and the open band's full height
+   (--r-band-b, IntroExperience's mobile frame), so through the dive (1a), where a band feeds up
+   while the hole's edge has not followed it yet, the ring never lands on the band's type. */
+@media (max-width:1239.98px){.r-doc-cta a:focus-visible{bottom:calc(max(var(--r-win-b, 0px), var(--r-band-b, 0px)) + 12px)}}
 
 /* ---- the stills path (§9.2) ---- */
 .r-rd-layer{position:fixed;inset:0;z-index:12;pointer-events:none;opacity:0;transition:opacity .15s linear}

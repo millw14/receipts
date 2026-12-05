@@ -117,7 +117,7 @@ function Stub({ n, label, left, fit }: { n: number; label: string; left: string;
       {/* The punched hole is a true circle at any stub width (the 31 % clamp squeezes the
           SVG on mobile; a hole drawn inside it would turn into an ellipse). */}
       <span className="r-ply-stub-hole" aria-hidden="true" />
-      <span className="r-ply-stub-text">
+      <span className="r-ply-stub-text r-gcut">
         <span className="r-ply-stub-num" aria-hidden="true"><DotoNum value={n} size={20} burn={false} /></span>
         <span className="r-ply-stub-label" style={{ '--n': fit } as CSSProperties}>{label}</span>
       </span>
@@ -358,7 +358,7 @@ export function Plies({ leaderboard, copy, proofExplorer, sheetHost }: PliesProp
             <Stub n={i + 1} label={stubs[i]} left={lefts[i]} fit={fit} />
             <div className="r-ply-perf" aria-hidden="true" />
             <div className="r-ply-field">
-              <div className="r-ply-col">
+              <div className="r-ply-col r-gcut">
                 {i === 0 ? <Leaderboard rows={leaderboard} copy={copy.leaderboard} /> : null}
                 {i === 1 ? <Proofs copy={copy.proofs} explorer={proofExplorer} host={sheetHost} /> : null}
                 {i === 2 ? (

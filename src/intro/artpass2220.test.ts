@@ -1,0 +1,212 @@
+/**
+ * src/intro/artpass2220.test.ts — introO on the art pass of 2026-12-04 22:20 ("Intro DOM, for the
+ * round after introN") and ERRATA 2026-12-05 01:10 (the focus pill, the B5 band). What a pure
+ * function or a source read can pin; the renders and the sweeps carry the rest (the nav gutter,
+ * the band switches against the picture, the K7 column, the hand-off's rAF log).
+ */
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import type { ChapterId } from '@/stage/types';
+import { CANDLE_31_T } from '@/stage/timeline/chapters';
+import { CUT_OPEN_P, createLadder, vOfT } from '@/stage/timeline/ladder';
+import { EXAMPLE_SOURCE, LIVE_SOURCE } from '@/stage/kit/example';
+import {
+  AERIAL_WINDOW, B1_WINDOW, B2_WINDOW, B3_WINDOW, B4_RESULT_DESKTOP, B4_RESULT_MOBILE_V, B4_WINDOW, B5_WINDOW,
+  BAND_SWITCH_P, bandWindow, spikeBandOpen, spikeBandYield,
+} from './bandSchedule';
+import { MANIFESTO_SCREEN_P } from './ManifestoTape';
+import { EXAMPLE_MARK, exampleValues, lineValue } from './fx/introCopy';
+import { SPIKE_BEATS, SPIKE_IN } from './SpikeCard';
+import { HANDOFF_LABEL_CLEAR_S, HANDOFF_STAMP_S, HANDOFF_T } from './Handoff';
+
+const read = (...p: string[]): string => readFileSync(join(process.cwd(), 'src', ...p), 'utf8');
+const MOBILE = createLadder('mobile');
+const DESKTOP = createLadder('desktop');
+const chapter = (ld: ReturnType<typeof createLadder>, id: ChapterId) => {
+  const c = ld.chapters.find((x) => x.id === id);
+  if (!c) throw new Error(`no chapter ${id}`);
+  return c;
+};
+
+/** Every [open, close) V interval of a band, scanning the mobile ladder the way the band does:
+ *  open only inside its trigger chapters, and there only where its window says so. */
+function openSpans(trigger: ChapterId[], openAt: (ch: ChapterId, p: number) => boolean): Array<[number, number]> {
+  const spans: Array<[number, number]> = [];
+  let from: number | null = null;
+  for (let i = 0; i <= MOBILE.totalV * 1000; i += 1) {
+    const s = MOBILE.at(i / 1000);
+    const on = trigger.includes(s.chapter) && openAt(s.chapter, s.p);
+    if (on && from === null) from = s.V;
+    if (!on && from !== null) { spans.push([from, s.V]); from = null; }
+  }
+  if (from !== null) spans.push([from, MOBILE.totalV]);
+  return spans;
+}
+const at60 = (id: ChapterId) => { const c = chapter(MOBILE, id); return c.v0 + BAND_SWITCH_P * (c.v1 - c.v0); };
+
+describe('mobile bands never run ahead of the picture (art pass 22:20)', () => {
+  it('opens each beat band at 60 % of its approach chapter and holds it to the next one', () => {
+    const cases: Array<[ChapterId[], (ch: ChapterId, p: number) => boolean, ChapterId, ChapterId | null]> = [
+      [['1a', '1b', '2a'], B1_WINDOW, '1a', '2a'],
+      [['2a', '2b', '3a'], B2_WINDOW, '2a', '3a'],
+      [['3a', '3b', '4c'], B3_WINDOW, '3a', '4c'],
+      [['4c', '4b', '5c'], B4_WINDOW, '4c', '5c'],
+      [['5c', '5b'], B5_WINDOW, '5c', null],
+    ];
+    for (const [trigger, win, approach, next] of cases) {
+      const spans = openSpans(trigger, win);
+      expect(spans).toHaveLength(1);
+      expect(spans[0][0]).toBeCloseTo(at60(approach), 2);
+      expect(spans[0][1]).toBeCloseTo(next ? at60(next) : chapter(MOBILE, '6').v0, 2);
+    }
+  });
+  it('hands each band to the next at the same V: no blank lower band between beats', () => {
+    const b1 = openSpans(['1a', '1b', '2a'], B1_WINDOW)[0];
+    const b2 = openSpans(['2a', '2b', '3a'], B2_WINDOW)[0];
+    const b4 = openSpans(['4c', '4b', '5c'], B4_WINDOW)[0];
+    const b5 = openSpans(['5c', '5b'], B5_WINDOW)[0];
+    expect(b2[0]).toBeCloseTo(b1[1], 3);
+    expect(b5[0]).toBeCloseTo(b4[1], 3);
+  });
+  it('holds the aerial band from 6h to the spike band\'s switch at 7c p 0.6', () => {
+    const aerial = openSpans(['6h', '7c'], AERIAL_WINDOW);
+    const spike = openSpans(['7c', '7b'], spikeBandOpen);
+    expect(aerial).toHaveLength(1);
+    expect(aerial[0][0]).toBeCloseTo(chapter(MOBILE, '6h').v0, 3);
+    expect(aerial[0][1]).toBeCloseTo(at60('7c'), 2);
+    expect(spike[0][0]).toBeCloseTo(aerial[0][1], 3);
+  });
+  it('yields the spike band to the manifesto inside 7b and never brings it back (it froze at 7b)', () => {
+    const spike = openSpans(['7c', '7b'], spikeBandOpen);
+    expect(spike).toHaveLength(1);
+    const c = chapter(MOBILE, '7b');
+    expect(spike[0][1]).toBeCloseTo(c.v0 + MANIFESTO_SCREEN_P[0] * (c.v1 - c.v0), 2);
+    for (const p of [0.2, 0.5, 0.77, 0.8, 0.97, 1]) expect(spikeBandOpen('7b', p)).toBe(false);
+    expect(spikeBandYield('7b')).toBe(true);
+    expect(spikeBandYield('7c')).toBe(false);
+  });
+  it('reads the window rule the same way for any pair', () => {
+    const w = bandWindow('2a', '3a');
+    expect(w('2a', 0.59)).toBe(false);
+    expect(w('2a', 0.6)).toBe(true);
+    expect(w('2b', 0)).toBe(true);
+    expect(w('3a', 0.59)).toBe(true);
+    expect(w('3a', 0.6)).toBe(false);
+  });
+});
+
+describe('the result waits for candle 31 (art pass 22:20)', () => {
+  it('releases the mobile result band at T 31.3 on the mobile ladder', () => {
+    expect(B4_RESULT_MOBILE_V).toBeCloseTo(vOfT(MOBILE, CANDLE_31_T), 9);
+    expect(B4_RESULT_MOBILE_V).toBeCloseTo(9.3857, 3);
+    const c = chapter(MOBILE, '4b');
+    expect(B4_RESULT_MOBILE_V).toBeGreaterThan(c.v0);
+    expect(B4_RESULT_MOBILE_V).toBeLessThan(c.v1);
+  });
+  it('types the desktop RESULT from T 31.3 (V 10.4333), and the note after it', () => {
+    const c = chapter(DESKTOP, '4b');
+    const v0 = c.v0 + B4_RESULT_DESKTOP.typeP[0] * (c.v1 - c.v0);
+    expect(v0).toBeCloseTo(vOfT(DESKTOP, CANDLE_31_T), 9);
+    expect(v0).toBeCloseTo(10.4333, 3);
+    expect(B4_RESULT_DESKTOP.line).toBe(1);
+    expect(B4_RESULT_DESKTOP.writeP[0]).toBeGreaterThanOrEqual(B4_RESULT_DESKTOP.typeP[1]);
+    expect(B4_RESULT_DESKTOP.writeP[1]).toBeLessThan(1);
+  });
+  it('wires the held row on the desktop card and the held band on the phone', () => {
+    const ix = read('intro', 'IntroExperience.tsx');
+    expect(ix).toContain('result={B4_RESULT_DESKTOP}');
+    expect(ix).toContain('resultAt={B4_RESULT_MOBILE_V}');
+    expect(read('intro', 'BeatCard.tsx')).toContain("'.r-bc-row[data-held] .r-bc-val'");
+    expect(read('intro', 'MobileBand.tsx')).toContain(".mb[data-pend] .mb-rcpt[data-held] .mb-rcpt-v { clip-path: inset(-2px 100% -2px 0);");
+  });
+  it('types the composer over 1b on the desktop composer\'s own schedule, scrubbed', () => {
+    const band = read('intro', 'MobileBand.tsx');
+    expect(band).toContain('composerSchedule(COMPOSER_TIMING');
+    expect(read('intro', 'IntroExperience.tsx')).toContain('typeIn="1b"');
+  });
+});
+
+describe('beat 3 names its source honestly (ERRATA 18:15, art pass 22:20)', () => {
+  it('prints EXAMPLE MARK on the example and PHOENIX MARK on live values', () => {
+    expect(EXAMPLE_MARK).toBe('EXAMPLE MARK');
+    expect(lineValue('PHOENIX MARK', exampleValues(312447901, true))).toBe('EXAMPLE MARK');
+    expect(lineValue('PHOENIX MARK', exampleValues(312447901, false))).toBe('PHOENIX MARK');
+    expect(lineValue('PHOENIX MARK', { src: EXAMPLE_SOURCE })).toBe('EXAMPLE MARK');
+    expect(lineValue('PHOENIX MARK', { src: LIVE_SOURCE })).toBe('PHOENIX MARK');
+    // nothing else in a value is touched
+    expect(lineValue('{mark} · PHOENIX', { mark: '142.31', src: EXAMPLE_SOURCE })).toBe('142.31 · PHOENIX');
+  });
+  it('decides from the data the stage was booted with', () => {
+    const ix = read('intro', 'IntroExperience.tsx');
+    expect(ix).toContain('const onExample = isExampleData(stageData);');
+    expect(ix).toContain('exampleValues(slot, onExample)');
+  });
+});
+
+describe('the K7 column keeps the proof card through V 17.0 (art pass 22:20)', () => {
+  it('deals the sheet in on 7c\'s reopen and has it printed as 7c ends', () => {
+    expect(SPIKE_IN.gate0).toBe(CUT_OPEN_P);
+    expect(SPIKE_IN.in0).toBe(CUT_OPEN_P);
+    expect(SPIKE_IN.in1).toBeLessThan(1);
+    expect(SPIKE_IN.ink0).toBeGreaterThan(SPIKE_IN.in0);
+    expect(SPIKE_IN.ink1).toBe(1);
+    expect(SPIKE_BEATS.write0).toBeGreaterThan(0);
+  });
+  it('has no tear: nothing on the 7b track takes the sheet away', () => {
+    const src = read('intro', 'SpikeCard.tsx');
+    expect(src).toContain("useChapterTrack<HTMLDivElement>('7c', FULL_RANGE, buildIn)");
+    expect(src).toContain("useChapterTrack<HTMLDivElement>('7b', FULL_RANGE, buildHold)");
+    expect(src).not.toMatch(/yPercent: -118/);
+    expect(src).not.toContain('NOTE_ERASED');
+    expect(src).toContain('clip-path: inset(-100vh calc(100% - var(--r-win-l, 100%)) -100vh -100vw)');
+  });
+  it('is fed in after a jump that skips 7c (parked by chapter order, not only on leaving)', () => {
+    const src = read('intro', 'SpikeCard.tsx');
+    expect(src).not.toMatch(/useIntroTrack</);
+    expect(src).not.toMatch(/import \{[^}]*useIntroTrack/);
+    const m = read('intro', 'Marginalia.tsx');
+    expect(m).toMatch(/if \(d < 0\) tl\.progress\(0\);\s*else if \(d > 0\) tl\.progress\(1\);/);
+  });
+});
+
+describe('the hand-off (art pass 22:20)', () => {
+  it('clears the pressed CTA\'s label ~80 ms before the OPENING stamp lands', () => {
+    const land = HANDOFF_T.close + HANDOFF_STAMP_S;
+    expect(land).toBeCloseTo(0.3, 9);
+    expect(land - HANDOFF_LABEL_CLEAR_S).toBeCloseTo(0.08, 9);
+    const src = read('intro', 'Handoff.tsx');
+    expect(src).toContain("from.querySelectorAll<HTMLElement>('.btn-label')");
+    expect(src).toContain('duration: HANDOFF_STAMP_S, ease: easeOf(\'slam\') }, T.close);');
+  });
+  it('drops the flow with the window and never reverts a ply under its stub', () => {
+    const src = read('intro', 'Handoff.tsx');
+    expect(src).toContain("document.querySelector<HTMLElement>('[data-r-flow]')");
+    expect(src).toMatch(/clipPath: `inset\(\$\{Math\.max\(0, -flowTop\)\.toFixed\(1\)\}px 0px 0px 0px\)`/);
+    expect(read('intro', 'IntroExperience.tsx')).toContain('for (const t of ScrollTrigger.getAll()) t.kill(false);');
+  });
+});
+
+describe('the nav gutter never carries text (art pass 22:20)', () => {
+  it('declares the gutter line at the nav card\'s bottom + 4 px on both artboards', () => {
+    const css = read('intro', 'intro.css');
+    expect(css).toContain('--r-gutter-y: calc(24 * var(--r-u) + 64px + 4px);');
+    expect(css).toContain('--r-gutter-y: 52px;');
+  });
+  it('cuts the fixed card layers at it, and the scrolling flow as it crosses it', () => {
+    const css = read('intro', 'intro.css');
+    expect(css).toContain('animation-timeline: view(block var(--r-gutter-y) 0px);');
+    expect(css).toMatch(/@keyframes r-gcut \{\s*from \{ clip-path: inset\(-40px/);
+    expect(read('intro', 'IntroExperience.tsx')).toContain('.r-intro :is(.r-bc, .r-spike, .r-mf, .r-hero-over, .r-rd-layer) { clip-path: inset(var(--r-gutter-y) 0 0 0); }');
+    expect(read('intro', 'Plies.tsx')).toContain('r-ply-col r-gcut');
+    expect(read('intro', 'IntroFooter.tsx')).toContain('r-foot-col r-gcut');
+  });
+});
+
+describe('ERRATA 01:10 — the focus pill clears an open band during the dive', () => {
+  it('publishes the open band\'s height for the pill to read', () => {
+    const ix = read('intro', 'IntroExperience.tsx');
+    expect(ix).toContain("html.style.setProperty('--r-band-b', `${b}px`)");
+    expect(read('intro', 'MobileBand.tsx')).toContain('export function readOpenBandHeight(): number');
+  });
+});

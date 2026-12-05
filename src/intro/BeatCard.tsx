@@ -143,6 +143,16 @@ const CSS = `
 .r-bc-lead{flex:1;align-self:stretch;min-width:1em;
   background:radial-gradient(circle,var(--r-ink-3) calc(0.75 * var(--r-u) + .35px),transparent calc(0.75 * var(--r-u) + .6px)) 0 calc(100% - .45em)/calc(4 * var(--r-u) + 1px) 3px repeat-x;opacity:.75}
 .r-bc-val{text-align:right}
+/* A held row (BeatCardProps.result; B4's RESULT until candle 31's snap, art pass 2026-12-04 22:20):
+   ONE dot run from the label to the row's end, the leader's own dots and spot (75 % ink-3), and the
+   label's and the value's paper knocking it out — each reaching back over the row's 0.6em gap — so
+   while the value is clipped away the line is its label over an unbroken dotted field, and as the
+   value types its paper takes the dots glyph by glyph. */
+.r-bc-row[data-held]{background:radial-gradient(circle,color-mix(in srgb,var(--r-ink-3) 75%,transparent) calc(0.75 * var(--r-u) + .35px),transparent calc(0.75 * var(--r-u) + .6px)) 0 calc(100% - .45em)/calc(4 * var(--r-u) + 1px) 3px repeat-x}
+.r-bc-row[data-held] .r-bc-lead{background:none}
+.r-bc-row[data-held] > span:first-child,.r-bc-row[data-held] .r-bc-val{position:relative;background:var(--r-paper-hi)}
+.r-bc-row[data-held] > span:first-child{padding-right:.6em;margin-right:-.6em}
+.r-bc-row[data-held] .r-bc-val{padding-left:.6em;margin-left:-.6em}
 .r-bc-val .r-num,.r-bc-val .r-num-mono{font-size:inherit;font-family:inherit;line-height:inherit}
 .r-bc-cta{margin:calc(32 * var(--r-u)) 0 0;--r-k:max(var(--r-u), calc(40px / 48));pointer-events:auto}
 .r-bc-cta .btn{white-space:nowrap}
@@ -192,6 +202,13 @@ export interface BeatCardProps {
   marginalia?: { text: string; anchor: string };
   /** `EXAMPLE · 2026-12-02` when the receipt rows quote the example call (ERRATA 04:30). */
   example?: string;
+  /**
+   * A row whose VALUE waits for the picture (art pass 2026-12-04 22:20: B4's RESULT until candle
+   * 31's snap). Row `line` prints its label over an unbroken dotted field; its value types over
+   * `typeP` of the hold chapter and the Auditor's note writes over `writeP` (instead of 0.55–0.80).
+   * Desktop only: the mobile band holds its own result (MobileBand `resultAt`).
+   */
+  result?: { line: 0 | 1; typeP: readonly [number, number]; writeP: readonly [number, number] };
   children?: ReactNode;
 }
 
@@ -221,6 +238,9 @@ export function tearSwingPx(side: 'L' | 'R', width: number): number {
 export function tearThrowPx(wellTop: number, tearH: number, footOverhang: number, swing = 0): number {
   return Math.max(0, wellTop) + tearH + footOverhang + TEAR_SHADOW_PX + Math.max(0, swing) + TEAR_CLEAR_PX;
 }
+
+/** §4.4: the marginalia writes on at hold p 0.55–0.80. */
+const NOTE_P: readonly [number, number] = [0.55, 0.8];
 
 /** The in timeline's own clock, timeline-seconds; the Director maps the range onto it. */
 const IN_T = 2.4;
@@ -269,9 +289,9 @@ function Value({ v }: { v: string }) {
   return <span className="r-bc-val">{out}</span>;
 }
 
-function Row({ line }: { line: ReceiptLine }) {
+function Row({ line, held = false }: { line: ReceiptLine; held?: boolean }) {
   return (
-    <div className="r-bc-row" data-glyphs={line.label.length + line.value.length + 9}>
+    <div className="r-bc-row" data-glyphs={line.label.length + line.value.length + 9} data-held={held ? '' : undefined}>
       <span>{line.label}</span>
       <span className="r-bc-lead" aria-hidden="true" />
       <Value v={line.value} />
@@ -306,7 +326,7 @@ function recorder() {
 }
 
 export function BeatCard(props: BeatCardProps) {
-  const { n, side, chapterIn, chapterHold, eyebrow, title, body, lines, cta, marginalia, example, children } = props;
+  const { n, side, chapterIn, chapterHold, eyebrow, title, body, lines, cta, marginalia, example, result, children } = props;
   const rootRef = useRef<HTMLElement | null>(null);
   const out = nextChapter(chapterHold);
   const layoutKey = useLayoutKey();
@@ -458,6 +478,22 @@ export function BeatCard(props: BeatCardProps) {
     return tl;
   }, layoutKey);
 
+  // ---- a held value: types once the picture gets there (`result`) --------------------
+  // One stepped clip on the value, scrubbed over `typeP` of the hold: before it the row is its
+  // label over the dotted field (the value's paper is what knocks the dots out, so a clipped
+  // value leaves them whole), inside it the value types glyph by glyph, after it it stays.
+  const typeP = result?.typeP;
+  const linesRef = useChapterTrack<HTMLDivElement>(result ? chapterHold : null, typeP ?? null, (box) => {
+    const val = box.querySelector<HTMLElement>('.r-bc-row[data-held] .r-bc-val');
+    if (!val) return null;
+    const g = Math.max(4, [...(val.textContent ?? '')].length + 1);
+    const shut = 'inset(-20% 100% -20% 0%)';
+    gsap.set(val, { clipPath: shut });
+    const tl = gsap.timeline({ paused: true, defaults: { immediateRender: false } });
+    tl.fromTo(val, { clipPath: shut }, { clipPath: 'inset(-20% 0% -20% 0%)', duration: 1, ease: `steps(${g})` }, 0);
+    return tl;
+  }, layoutKey);
+
   // ---- out: tear off upward about the top-inner corner -------------------------------
   const tearRef = useChapterTrack<HTMLDivElement>(out, outRange, (tear) => {
     const clip = clipRef.current;
@@ -539,17 +575,17 @@ export function BeatCard(props: BeatCardProps) {
                       <span className="r-bc-ink">{words('i')}</span>
                       <span className="r-bc-dup" aria-hidden="true">{words('d')}</span>
                     </p>
-                    <div className="r-bc-lines">
+                    <div ref={linesRef} className="r-bc-lines">
                       {example ? <ExampleTag tag={example} className="r-bc-ex" /> : null}
-                      <Row line={lines[0]} />
-                      <Row line={lines[1]} />
+                      <Row line={lines[0]} held={result?.line === 0} />
+                      <Row line={lines[1]} held={result?.line === 1} />
                     </div>
                     <div className="r-bc-cta" data-rcpt-handoff={handoff ? '' : undefined}>
                       <PaperButton label={ctaLabel} variant="secondary" href={handoff ? '/app' : ctaHref} />
                     </div>
                     {marginalia ? (
                       <div className="r-bc-marg">
-                        <Marginalia text={marginalia.text} anchor={marginalia.anchor} side={side} writeP={[0.55, 0.8]} voice="auditor" />
+                        <Marginalia text={marginalia.text} anchor={marginalia.anchor} side={side} writeP={result?.writeP ?? NOTE_P} voice="auditor" />
                       </div>
                     ) : null}
                   </div>
