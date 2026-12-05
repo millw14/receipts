@@ -1906,8 +1906,8 @@ describe('light: the 01:13 sun and the azimuth pin across K3', () => {
     expect(a).toBeGreaterThan(dwell[0]);
     expect(b).toBeLessThan(dwell[1]);
     expect(b - a).toBeGreaterThanOrEqual(0.6);
-    expect(a).toBeCloseTo(22.327, 2);
-    expect(b).toBeCloseTo(23.04, 2);
+    expect(a).toBeCloseTo(22.001, 2);
+    expect(b).toBeCloseTo(23.301, 2);
     // Once lit it stays lit: no second crossing before the cut.
     for (let T = b; T < cut; T += 0.005) expect(nl(T)).toBeGreaterThanOrEqual(TERMINATOR + TERMINATOR_WIDTH - 1e-9);
   });

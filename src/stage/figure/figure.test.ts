@@ -1347,7 +1347,7 @@ describe('ERRATA 20:28 — the visor push is cut', () => {
 });
 
 describe('ERRATA 20:34 — the skin slot\'s grain', () => {
-  it('runs the skin at 0.8 × GRAIN.figure and every other figure slot at 1.0 ×', () => {
+  it('runs the skin at 0.8 × GRAIN.figure, the Caller\'s sweater at GRAIN.sweater and every other figure slot at 1.0 ×', () => {
     expect(SKIN_GRAIN_K).toBe(0.8);
     for (const spec of [CALLER, AUDITOR]) {
       const f = createFigure(spec, mats) as PaperFigure;
@@ -1365,7 +1365,9 @@ describe('ERRATA 20:34 — the skin slot\'s grain', () => {
         }
       });
       expect([...byInk.get(spec.palette.skin.toUpperCase())!]).toEqual([GRAIN.figure * 0.8]);
-      for (const [hex, set] of byInk) if (hex !== spec.palette.skin.toUpperCase()) expect([...set], hex).toEqual([GRAIN.figure]);
+      // ERRATA 2026-12-04 22:20: the Caller's sweater (top / top2, and the pen that wears `top`) reads GRAIN.sweater.
+      const sweater = spec.id === 'caller' ? spec.palette.top.toUpperCase() : null;
+      for (const [hex, set] of byInk) if (hex !== spec.palette.skin.toUpperCase()) expect([...set], hex).toEqual([hex === sweater ? GRAIN.sweater : GRAIN.figure]);
       f.dispose();
     }
   });
