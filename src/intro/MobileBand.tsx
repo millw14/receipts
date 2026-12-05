@@ -93,7 +93,8 @@ export interface MobileBandProps {
   /**
    * Optional: inside its chapters, the band is open only while this holds for the chapter and
    * its p. The spike's band yields the hole to the manifesto while the tape prints, hangs and
-   * drops, and closes before the plies feed in over it.
+   * drops, then feeds back in once, frozen, and holds until the plies feed in over it
+   * (bandSchedule `spikeBandOpen`, ERRATA 2026-12-05 09:15).
    */
   openAt?: (chapter: ChapterId, p: number) => boolean;
   /**
@@ -424,6 +425,11 @@ const glyphCount = (s: string) => [...s].length;
  * Open and close a band from the Director's frames: `data-open` on chapter enter (and, with
  * `openAt`, inside it), `inert` while closed. `fit`: the band joins the shared serrated edge
  * (`--mb-fit`, fitBands above).
+ *
+ * Also `inert` while the flow (the plies and the footer, the opaque layer above the bands) is on
+ * screen: it rises from the viewport's foot, so it covers a band's CTA first. The spike band now
+ * holds open to the ladder's end and past it under the flow (ERRATA 2026-12-05 09:15), and its
+ * "Read Ledger.lean" took a Tab stop at the footer (390 × 844, V 20.389) with its ring hidden.
  */
 function useBandToggle(
   root: { readonly current: HTMLElement | null },
@@ -445,12 +451,24 @@ function useBandToggle(
     const frozenAt = freezeFrom ? chapterIndex(freezeFrom) : Infinity;
     const snapAt = chapterIndex(BAND_FREEZE_FROM);
     let isOpen = false;
+    let covered = false;
     let pend: boolean | null = null;
     let frozen = false;
     let snapped = false;
+    const settleInert = () => el.toggleAttribute('inert', !isOpen || covered);
+    const flow = document.querySelector('[data-r-flow]');
+    const io = flow && typeof IntersectionObserver !== 'undefined'
+      ? new IntersectionObserver((es) => {
+        const e = es[es.length - 1];
+        if (!e || e.isIntersecting === covered) return;
+        covered = e.isIntersecting;
+        settleInert();
+      })
+      : null;
+    if (flow) io?.observe(flow);
     const open = () => {
       isOpen = true;
-      el.removeAttribute('inert');
+      settleInert();
       el.removeAttribute('data-yield');
       el.setAttribute('data-open', '1');
     };
@@ -460,7 +478,7 @@ function useBandToggle(
       isOpen = false;
       if (yieldTo) el.setAttribute('data-yield', '1'); else el.removeAttribute('data-yield');
       el.setAttribute('data-open', '0');
-      el.setAttribute('inert', '');
+      settleInert();
       el.removeAttribute('data-resolved');
     };
     // One edge per change of the wanted state, read from the frame the Director publishes: the
@@ -492,7 +510,7 @@ function useBandToggle(
       if (want) open(); else close(inside && !!yields.current?.(s.chapter, s.p));
     });
     const unfit = fit ? watchFit(el) : () => {};
-    return () => { off(); unfit(); close(); };
+    return () => { off(); unfit(); io?.disconnect(); close(); };
   }, [root, key, fit, resultAt, freezeFrom]);
 }
 

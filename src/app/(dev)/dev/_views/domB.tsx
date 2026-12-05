@@ -45,7 +45,7 @@ import { ComposerCard, COMPOSER_TIMING } from '@/intro/ComposerCard';
 import { CopyTicket } from '@/intro/CopyTicket';
 import { ScorerSlip, scorerCaption } from '@/intro/ScorerSlip';
 import { B1, B2, B3, B4, B5, COMPOSER, fill, type BeatCopy } from '@/intro/copy';
-import { EXAMPLE_TAG, lineValue } from '@/intro/fx/introCopy';
+import { EXAMPLE_TAG, lineValue, noteOf } from '@/intro/fx/introCopy';
 import { EXAMPLE_SOURCE, LIVE_SOURCE } from '@/stage/kit/example';
 import { useSearch } from '../../_lib/useLocation';
 
@@ -195,7 +195,8 @@ function props(b: BeatCopy, side: 'L' | 'R', chapterIn: BeatCardProps['chapterIn
       { label: b.lines[1].label, value: lineValue(b.lines[1].value, v) },
     ],
     cta: { ...b.cta, featuredId: b.cta.fallback ? INTRO_SHOT.featuredId : undefined },
-    marginalia: b.marginalia,
+    // ERRATA 2026-12-05 09:15: B3's note reads its example wording while SOURCE reads EXAMPLE MARK.
+    marginalia: noteOf(b, src === EXAMPLE_SOURCE),
   };
 }
 

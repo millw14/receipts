@@ -109,6 +109,11 @@ export interface WindowMetrics {
   mcell: number;
   /** The live `MobileBand` height, or null before one reports. */
   band: number | null;
+  /**
+   * The stills path's card (§9.2, no MobileBand there): the live card's top, as a bottom inset,
+   * or null. Under `band`, over the 40 % default (ERRATA 2026-12-05 09:15, `stillsBand.ts`).
+   */
+  rest?: number | null;
 }
 
 const clamp01 = (p: number) => (p <= 0 ? 0 : p >= 1 ? 1 : p);
@@ -144,7 +149,7 @@ export function insetsFor(s: WindowState, m: WindowMetrics): Insets {
     }
     case 'mobile': {
       const c = HOLE_CELLS.mobile;
-      const bottom = m.band ?? m.h * MOBILE_BAND_DEFAULT;
+      const bottom = m.band ?? m.rest ?? m.h * MOBILE_BAND_DEFAULT;
       return fit({ top: MOBILE_TOP_PX, right: c.right * m.mcell, bottom, left: c.left * m.mcell }, m);
     }
     case 'mobileHero': {
@@ -275,7 +280,7 @@ function makeProbe(width: string): HTMLDivElement {
 export class PaperWindowEngine implements PaperWindowApi {
   readonly reduced: boolean;
 
-  private m: WindowMetrics = { w: 0, h: 0, u: 0, cell: 0, mcell: 0, band: null };
+  private m: WindowMetrics = { w: 0, h: 0, u: 0, cell: 0, mcell: 0, band: null, rest: null };
 
   private cur: Insets = ZERO;
 
@@ -364,6 +369,7 @@ export class PaperWindowEngine implements PaperWindowApi {
       cell: cellProbe ? cellProbe.getBoundingClientRect().width : window.innerWidth / 120,
       mcell: mobileProbe ? mobileProbe.getBoundingClientRect().width : (16 * window.innerWidth) / 390,
       band: this.m.band,
+      rest: this.m.rest ?? null,
     };
   }
 
@@ -454,6 +460,16 @@ export class PaperWindowEngine implements PaperWindowApi {
   setBandHeight(px: number | null): void {
     if (this.m.band === px) return;
     this.m = { ...this.m, band: px };
+    if (!this.playing && (this.label === 'mobile' || this.spec.k === 'lerp')) this.applySpec(this.spec);
+  }
+
+  /**
+   * The stills path's resting card (`WindowMetrics.rest`): the mobile hole's foot follows the
+   * live card's top, as it follows the band in full motion (ERRATA 2026-12-05 09:15).
+   */
+  setRestBand(px: number | null): void {
+    if ((this.m.rest ?? null) === px) return;
+    this.m = { ...this.m, rest: px };
     if (!this.playing && (this.label === 'mobile' || this.spec.k === 'lerp')) this.applySpec(this.spec);
   }
 

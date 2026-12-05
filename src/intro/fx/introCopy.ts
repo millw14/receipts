@@ -163,6 +163,18 @@ export function quotesExample(b: BeatCopy): boolean {
 }
 
 /**
+ * ERRATA 2026-12-05 09:15: the Auditor's note as a card or band prints it. In the example state —
+ * the desktop card's SOURCE reads EXAMPLE MARK, or the mobile band's caption reads EXAMPLE — a
+ * beat with an example note reads that (B3: "says who? — Phoenix, on a live call."), so the
+ * example's price is never answered with Phoenix as its source; live values keep DESIGN's words
+ * ("says who? — oh. Phoenix."). Same anchor, so the note keeps its hand and its leader.
+ */
+export function noteOf(b: BeatCopy, onExample: boolean): { text: string; anchor: BeatCopy['marginalia']['anchor'] } {
+  const { text, anchor, example } = b.marginalia;
+  return { text: onExample && example ? example : text, anchor };
+}
+
+/**
  * The composer's last footer line: the example's own entry, target and result, in ERRATA 04:30's
  * words (`entry`, `target`) and the tape imprint's (01:11: TARGET 153.69 / ENTRY 142.31), not the
  * field's order-ticket shorthand `TP`. The slip's header carries the EXAMPLE tag and its date.
@@ -193,7 +205,8 @@ export function beatProps(
     // is passed through, not folded into `undefined` — folded, B2 linked to a literal
     // `/c/{featuredId}` (ERRATA 2026-12-04 14:55, measured on the desktop card).
     cta: { ...b.cta, featuredId: b.cta.fallback ? featuredId : undefined },
-    marginalia: b.marginalia,
+    // SOURCE reads EXAMPLE MARK exactly when `v.src` is the example's (`lineValue`).
+    marginalia: noteOf(b, v.src === EXAMPLE_SOURCE),
     example: quotesExample(b) ? EXAMPLE_TAG : undefined,
   };
 }

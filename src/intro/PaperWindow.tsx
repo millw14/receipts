@@ -19,6 +19,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { WindowState } from '@/stage/types';
 import { PaperWindowEngine } from './paperWindow';
+import { followStillCards } from './stillsBand';
 import './intro.css';
 
 export interface PaperWindowProps {
@@ -46,8 +47,15 @@ export function PaperWindow({ initial = 'closed', onReady, reduced }: PaperWindo
 
   useIsoLayoutEffect(() => {
     engine.attach(root.current, veil.current);
+    // The stills path (§9.2) has no MobileBand: there the mobile hole's foot follows the live
+    // card instead (stillsBand.ts, ERRATA 2026-12-05 09:15).
+    const stills = root.current?.closest<HTMLElement>('[data-r-stills-path]') ?? null;
+    const unfollow = stills ? followStillCards(engine, stills) : null;
     ready.current?.(engine);
-    return () => engine.detach();
+    return () => {
+      unfollow?.();
+      engine.detach();
+    };
   }, [engine]);
 
   return (

@@ -100,8 +100,22 @@
    (360 × 640). Root scroller only: every scripted scroll of the intro (Lenis, the nav jumps, the
    entry) is a px target and ignores it. On only while the nav card is mounted (NavCard's
    holdNavInset): /app after a hand-off keeps the intro's tree hidden, so a scope on the intro's
-   markup would follow the reader there. */
-html[data-r-nav] { scroll-padding-top: calc(var(--r-gutter-y) + 52px); }
+   markup would follow the reader there.
+   The foot (ERRATA 2026-12-05 09:15): 8 px, the 4 px ring + 4 px of air, so a FAQ question
+   focused at the viewport's foot shows its whole ring (its ring's bottom 2 px fell off the screen
+   at 1440 × 900 and 390 × 844). The story's focus stops are scripted px targets: unchanged. */
+html[data-r-nav] { scroll-padding-top: calc(var(--r-gutter-y) + 52px); scroll-padding-bottom: 8px; }
+
+/* The pressed PaperButton's hand-off state (ERRATA 2026-12-05 09:15): once the window starts to
+   close (html[data-r-ho], Handoff's 0.12 s), no hover tape. It used to hang under the sunk pill
+   beneath OPENING for 0.4 s on a phone (a tap leaves the hover stuck) and tear off over the stamp
+   on a desktop (the hand-off layer takes the pointer, the hover leaves, and the 0.35 s toss
+   plays). Gone on the frame, no toss. Scoped to the intro's tree: /app keeps its hovers. */
+html[data-r-ho] :is(.r-intro, .r-handoff) .btn-tape {
+  opacity: 0 !important;
+  visibility: hidden !important;
+  transition: none !important;
+}
 
 /* ========================================================================== *
  * PAPER WINDOW (§4.0)

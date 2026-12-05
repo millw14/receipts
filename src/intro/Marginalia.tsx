@@ -722,19 +722,38 @@ export interface MarginaliaOwnProps {
   voice: 'caller' | 'auditor';
 }
 
-/** Split the note into words, keeping DESIGN's `*em*` mark as a per-word flag. */
-function wordsOf(text: string): Array<{ s: string; em: boolean }> {
+/**
+ * Split the note into words, keeping DESIGN's `*em*` mark as a per-word flag. A free-standing
+ * dash opens the word after it ("— Phoenix,", a no-break space between), as an answer line opens
+ * in written dialogue: left to wrap on its own, B3's note at 1440 wrote the dash alone on a line
+ * between "says who?" and its answer, and bound to the word before it ("who? —") the first line
+ * ran 177 px in the 162 px column (ERRATA 2026-12-05 09:15, measured in the note's own face).
+ */
+export function wordsOf(text: string): Array<{ s: string; em: boolean }> {
   const out: Array<{ s: string; em: boolean }> = [];
+  let dash: { s: string; em: boolean } | null = null;
   for (const r of inlineRuns(text)) {
+    const em = r.t === 'em';
     const parts = r.s.split(/(\s+)/).filter((x) => x.length > 0);
     for (const p of parts) {
       if (/^\s+$/.test(p)) continue;
+      if (dash && dash.em !== em) { out.push(dash); dash = null; }
+      if (/^[\u2013\u2014]$/.test(p)) {
+        if (dash) out.push(dash);
+        dash = { s: p, em };
+        continue;
+      }
       // A word glued to the previous run (`*say*` then ` that.`) stays its own word.
-      out.push({ s: p, em: r.t === 'em' });
+      out.push({ s: dash ? `${dash.s}\u00a0${p}` : p, em });
+      dash = null;
     }
   }
+  if (dash) out.push(dash);
   return out;
 }
+
+/** A word the dash opens ("— oh."): the last-two keep does not bind it to its neighbour. */
+const dashLed = (s: string): boolean => /^[\u2013\u2014]\u00a0/.test(s);
 
 /** A word's seeded hand: a drifting baseline (≤ .05em), a word tilt and per-glyph jitter. */
 function shapeWords(words: Array<{ s: string; em: boolean }>, seed: string) {
@@ -907,7 +926,7 @@ export function Marginalia({ text, anchor, side, writeP, voice }: MarginaliaOwnP
         </svg>
         <span className="r-mg-ink" aria-hidden="true" style={{ filter: `url(#${fid}-g)` }}>
           {(() => {
-            const word = (w: (typeof shapes)[number], i: number) => (
+            const word = (w: (typeof shapes)[number], i: number, space = i < shapes.length - 1) => (
               <span key={i}>
                 <span
                   className="r-mg-w"
@@ -924,7 +943,7 @@ export function Marginalia({ text, anchor, side, writeP, voice }: MarginaliaOwnP
                     </span>
                   ))}
                 </span>
-                {i < shapes.length - 1 ? ' ' : null}
+                {space ? ' ' : null}
               </span>
             );
             const aim = (
@@ -933,17 +952,30 @@ export function Marginalia({ text, anchor, side, writeP, voice }: MarginaliaOwnP
               </svg>
             );
             // The last two words never part (no one-word orphan, e.g. "not you."), and the
-            // margin arrow rides with the word it follows (textL) or precedes (textR).
-            const k = Math.max(0, shapes.length - 2);
+            // margin arrow rides with the word it follows (textL) or precedes (textR). A dash-led
+            // pair ("— oh. Phoenix.", 165 px in the 162 px column at 1440) may part: the answer
+            // then takes a line of its own rather than run past the column.
+            const keepTwo = shapes.length >= 2 && !dashLed(shapes[shapes.length - 2].s);
+            const k = Math.max(0, shapes.length - (keepTwo ? 2 : 1));
             const head = shapes.slice(0, k).map((w, i) => word(w, i));
             const tail = shapes.slice(k).map((w, i) => word(w, k + i));
             if (side === 'R') {
-              const first = head.length ? head.slice(0, 1) : tail.slice(0, 1);
+              // The space after the arrow's first word sits OUTSIDE its no-wrap span: inside it, the
+              // line could not break after that word, and B3's example note ran "←says who? —"
+              // 12.7 px past its 162 px column at 1440 instead of wrapping (ERRATA 2026-12-05 09:15).
+              if (head.length) {
+                return (
+                  <>
+                    <span className="r-mg-keep">{aim}{word(shapes[0], 0, false)}</span>{' '}
+                    {head.slice(1)}
+                    <span className="r-mg-keep">{tail}</span>
+                  </>
+                );
+              }
               return (
                 <>
-                  <span className="r-mg-keep">{aim}{first}</span>
-                  {head.length ? head.slice(1) : null}
-                  {head.length ? <span className="r-mg-keep">{tail}</span> : <span className="r-mg-keep">{tail.slice(1)}</span>}
+                  <span className="r-mg-keep">{aim}{tail.slice(0, 1)}</span>
+                  <span className="r-mg-keep">{tail.slice(1)}</span>
                 </>
               );
             }

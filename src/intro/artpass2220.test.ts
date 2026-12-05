@@ -77,9 +77,9 @@ describe('mobile bands never run ahead of the picture (art pass 22:20)', () => {
     expect(aerial[0][1]).toBeCloseTo(at60('7c'), 2);
     expect(spike[0][0]).toBeCloseTo(aerial[0][1], 3);
   });
-  it('closes the spike band inside 7c: no band is open, or moves, once 7b starts (introO r6)', () => {
+  it('closes the spike band\'s pre-show inside 7c, before 7b starts (introO r6); its one return is after the manifesto (ERRATA 2026-12-05 09:15)', () => {
     const spike = openSpans(['7c', '7b'], spikeBandOpen);
-    expect(spike).toHaveLength(1);
+    expect(spike).toHaveLength(2);
     const c7 = chapter(MOBILE, '7c');
     const c = chapter(MOBILE, '7b');
     expect(spike[0][1]).toBeCloseTo(c7.v0 + SPIKE_YIELD_P * (c7.v1 - c7.v0), 2);
@@ -87,7 +87,11 @@ describe('mobile bands never run ahead of the picture (art pass 22:20)', () => {
     // the 0.4 s yield fits in what is left of 7c at the sweep rate the checker used (0.01 V / ~87 ms)
     expect(read('intro', 'MobileBand.tsx')).toContain('export const MOBILE_BAND_YIELD_S = 0.4;');
     expect((1 - SPIKE_YIELD_P) * (c7.v1 - c7.v0)).toBeGreaterThan((0.4 / 0.087) * 0.01);
-    for (const p of [0, 0.05, 0.1, 0.2, 0.5, 0.77, 0.8, 0.97, 1]) expect(spikeBandOpen('7b', p)).toBe(false);
+    // nothing opens in 7b while the manifesto prints, hangs or drops
+    for (const p of [0, 0.05, 0.1, 0.2, 0.5, 0.75, 0.765]) expect(spikeBandOpen('7b', p)).toBe(false);
+    for (const p of [0.77, 0.8, 0.97, 1]) expect(spikeBandOpen('7b', p)).toBe(true);
+    expect(spike[1][0]).toBeGreaterThan(c.v0 + 0.76 * (c.v1 - c.v0));
+    expect(spike[1][1]).toBeCloseTo(MOBILE.totalV, 3);
     expect(spikeBandYield('7c')).toBe(true);
     expect(spikeBandYield('7b')).toBe(false);
     expect(BAND_FREEZE_FROM).toBe('7b');
@@ -255,7 +259,8 @@ describe('introO r6 polish (checker round 1)', () => {
 describe('introO r7 polish (checker round 2): keyboard focus never lands in the gutter fade', () => {
   it('keeps the root scroller\'s focus inset at the gutter line + the 40 px fade + the ring + air, on the intro page only', () => {
     const css = read('intro', 'intro.css');
-    expect(css).toContain('html[data-r-nav] { scroll-padding-top: calc(var(--r-gutter-y) + 52px); }');
+    // ERRATA 2026-12-05 09:15 adds the foot's 8 px (errata0915.test.ts); the top inset is unchanged.
+    expect(css).toContain('html[data-r-nav] { scroll-padding-top: calc(var(--r-gutter-y) + 52px); scroll-padding-bottom: 8px; }');
     // the fade it clears is the 40 px one pinned above
     expect(css).toContain('mask-size: 100% 40px, 100% 200%;');
     expect(NAV_INSET_ATTR).toBe('data-r-nav');

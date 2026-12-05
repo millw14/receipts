@@ -17,7 +17,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react';
 import ScrollTrigger from 'gsap/ScrollTrigger';
 import { LEDGER_LEAN_PATH } from '@/design/tokens';
-import { isExampleData } from '@/stage/kit/example';
+import { EXAMPLE_SOURCE, isExampleData } from '@/stage/kit/example';
 import { createLadder } from '@/stage/timeline/ladder';
 import type { ChapterId, IntroData, LeaderRow, Mode } from '@/stage/types';
 import { BUS_PRIORITY, INTRO_SHOT } from '@/stage/types';
@@ -53,7 +53,7 @@ import { Handoff, delegateHandoff } from '@/intro/Handoff';
 import { useLadder, type LadderControls, type LadderWiring } from '@/intro/useLadder';
 import {
   BEATS, EXAMPLE_TAG, FEEDING, FOOTER_COPY, HERO, HUD, LOADER, MANIFESTO_LINES, NAV_CHAPTERS, NAV_COPY, PLIES_COPY, SPIKE_COPY,
-  beatProps, composerExampleLine, exampleData, exampleStory, exampleValues, scorerExampleCaption,
+  beatProps, composerExampleLine, exampleData, exampleStory, exampleValues, noteOf, scorerExampleCaption,
 } from '@/intro/fx/introCopy';
 import { CH_VAR, RVH_VAR, anchorPx, entryPx, loaderHoldsDoc } from '@/intro/fx/scroll';
 import { setCommitSink } from '@/intro/fx/commitSink';
@@ -119,17 +119,21 @@ html[data-r-ho] .r-intro .mb { transform: translate3d(0, calc(100% + 2px), 0) !i
 
 /**
  * One band's props: the desktop card's own (`beatProps`), with the Auditor's note as the plain
- * text `Hand` prints (copy.ts marks emphasis with `*`). ERRATA 2026-12-04 14:55.
+ * text `Hand` prints (copy.ts marks emphasis with `*`). ERRATA 2026-12-04 14:55. The band has no
+ * SOURCE row: its EXAMPLE caption carries the state, so a captioned band reads the note's example
+ * wording (`noteOf`, ERRATA 2026-12-05 09:15).
  */
 function bandProps(
   b: BeatCopy, side: 'L' | 'R', chIn: ChapterId, chHold: ChapterId, v: ReturnType<typeof exampleValues>,
   featuredId: string | null, example?: string, children?: ReactNode,
 ): BeatCardProps {
   const p = beatProps(b, side, chIn, chHold, v, featuredId);
+  const caption = p.example ?? example;
+  const note = noteOf(b, caption !== undefined || v.src === EXAMPLE_SOURCE);
   return {
     ...p,
-    marginalia: { text: plainText(b.marginalia.text), anchor: b.marginalia.anchor },
-    example: p.example ?? example,
+    marginalia: { text: plainText(note.text), anchor: note.anchor },
+    example: caption,
     children,
   };
 }
@@ -314,7 +318,8 @@ export function IntroExperience({ start, proofExplorer }: IntroExperienceProps) 
       const drop = document.querySelector<HTMLElement>('.r-mf-drop');
       // A torn tape keeps pushing only while the band is still feeding out (a fast scroll tears
       // before the 0.4 s yield ends: 2 V/s, measured): the falling paper carries the band off with
-      // it. Once the band feeds back in at p 0.77 the fall has left the frame and lets it go.
+      // it. Once the band feeds back in (SPIKE_RETURN_P, ERRATA 2026-12-05 09:15) the fall has left
+      // the frame and lets it go: its return is its one move in 7b, never a push.
       const torn = tape?.style.getPropertyValue('--torn').trim() === '1';
       if (!tape || !drop || getDirector().state.chapter !== '7b' || drop.style.visibility === 'hidden'
         || (torn && band.getAttribute('data-open') !== '0') || getComputedStyle(band).visibility === 'hidden') {
