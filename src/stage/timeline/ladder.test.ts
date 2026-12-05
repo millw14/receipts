@@ -8,7 +8,7 @@ import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import {
   aspectLens, DESKTOP_KEY_IDS, EYE_LINE_MIN_Y, FILM_GAUGE, hFovDeg, holeFracY, HUMAN_KEYS, KEY_DFY_16_9, KEYS,
-  MOBILE_KEY_IDS, MOBILE_LANDSCAPE_LENS, mobileLandscapeLens, TEXEL_2048_CM, texelCm,
+  MOBILE_KEY_IDS, MOBILE_LANDSCAPE_ASPECT_MAX, MOBILE_LANDSCAPE_LENS, mobileLandscapeLens, TEXEL_2048_CM, texelCm,
 } from '../camera/keys';
 import { GATE_Z, LEG_W, LEG_X } from '../kit/gate';
 import {
@@ -1128,20 +1128,39 @@ describe('PATH_WAYPOINTS — ERRATA 2026-12-05 05:15 (1), the M1 -> M2 gate pass
 });
 
 describe('mobileLandscapeLens — ERRATA 2026-12-05 05:15 (3), the mobile artboard on a landscape tablet (cam7)', () => {
-  it('is M3 and M7 only, 0.8 from w / h >= 4 / 3, eased to the identity at a square; every portrait viewport is untouched', () => {
+  it('is M3 and M7 only (0.72 / 0.8 at 4 / 3), eased to the identity at a square; every portrait viewport is untouched', () => {
     expect(Object.keys(MOBILE_LANDSCAPE_LENS).sort()).toEqual(['M3', 'M7']);
     for (const id of MOBILE_KEY_IDS) {
       for (const [w, h] of [[390, 844], [360, 640], [768, 1024], [800, 800]] as const) expect(aspectLens(id, w, h)).toEqual({ zoom: 1, shiftY: 0 });
       const L = aspectLens(id, 1024, 768);
-      expect(L).toEqual(id === 'M3' || id === 'M7' ? { zoom: 0.8, shiftY: 0 } : { zoom: 1, shiftY: 0 });
+      expect(L).toEqual(id === 'M3' ? { zoom: 0.72, shiftY: 0 } : id === 'M7' ? { zoom: 0.8, shiftY: 0 } : { zoom: 1, shiftY: 0 });
     }
-    let prev = 1;
-    for (let a = 1; a <= 1.6; a += 0.01) {
-      const z = mobileLandscapeLens('M7', Math.round(800 * a), 800).zoom;
-      expect(z).toBeLessThanOrEqual(prev + 1e-12);
-      prev = z;
+    for (const id of ['M3', 'M7'] as const) {
+      let prev = 1;
+      for (let a = 1; a <= 2.2; a += 0.01) {
+        const z = mobileLandscapeLens(id, Math.round(800 * a), 800).zoom;
+        expect(z).toBeLessThanOrEqual(prev + 1e-12);
+        prev = z;
+      }
     }
-    expect(mobileLandscapeLens('M3', 1180, 820).zoom).toBe(0.8);
+  });
+
+  it('holds 4 : 3\'s VERTICAL field from 4 / 3 to MOBILE_LANDSCAPE_ASPECT_MAX (cam7 polish r1: 1133 × 744, 1180 × 820, 1194 × 834), constant past it', () => {
+    expect(MOBILE_LANDSCAPE_ASPECT_MAX).toBe(1.6);
+    // zoom × (w / h) is the vertical field's measure when the horizontal field is fixed.
+    for (const id of ['M3', 'M7'] as const) {
+      const at43 = MOBILE_LANDSCAPE_LENS[id]!.zoom * (4 / 3);
+      for (const [w, h] of [[1024, 768], [1133, 744], [1180, 820], [1194, 834], [1239, 800]] as const) {
+        expect(mobileLandscapeLens(id, w, h).zoom * (w / h)).toBeCloseTo(at43, 12);
+      }
+      // A landscape phone (2.16) is past the cap: the zoom stops at the cap's.
+      expect(mobileLandscapeLens(id, 844, 390).zoom).toBeCloseTo(at43 / 1.6, 12);
+    }
+    expect(mobileLandscapeLens('M3', 1180, 820).zoom).toBeCloseTo(0.6671, 4);
+    // POSITIVE CONTROL: 6d0e775's fixed 0.8 at every landscape aspect does NOT hold it (1180 × 820
+    // reads 1.151 against 4 : 3's 1.067 — the board's top 4.7 px over the hole, the verifier's row).
+    const fixed = (a: number) => 0.8 * a;
+    expect(Math.abs(fixed(1180 / 820) - fixed(4 / 3))).toBeGreaterThan(0.08);
     // The desktop keys' 16:9 lens is unchanged by it.
     expect(aspectLens('K3', 1440, 900)).toEqual(aspectLens('K3', 1440, 900, undefined, KEY_DFY_16_9));
   });
@@ -1151,9 +1170,9 @@ describe('mobileLandscapeLens — ERRATA 2026-12-05 05:15 (3), the mobile artboa
     const at = (V: number) => lensOnLadder(l, V, 1024, 768).zoom;
     expect(at(l.vOf('3a'))).toBeCloseTo(1, 9);
     const mid = at((l.vOf('3a') + l.vOf('3b')) / 2);
-    expect(mid).toBeGreaterThan(0.8);
+    expect(mid).toBeGreaterThan(0.72);
     expect(mid).toBeLessThan(1);
-    expect(at(7.7)).toBeCloseTo(0.8, 9);
+    expect(at(7.7)).toBeCloseTo(0.72, 9);
     expect(at(15.05)).toBeCloseTo(0.8, 9);
     expect(lensOnLadder(l, 7.7, 768, 1024).zoom).toBe(1);
   });

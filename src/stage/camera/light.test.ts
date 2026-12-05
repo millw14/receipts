@@ -151,8 +151,9 @@ function clock2220a(T: number): number {
 /** POSITIVE CONTROL: polish r1 (74c883e): the plane at T 21.02 on still frames, the walk in the rise. */
 /**
  * Polish r2's clock (cam6, shipped on df2167e), for the 05:15 control: lead 19.2, plane 21.25 at
- * slope 1.6, settle −91.6° at 21.45 / 2.4, then the same walk and ease-out as today's (identical
- * from walk[0] on). Spans are light.ts's smooth trapezoids.
+ * slope 1.6, settle −91.6° at 21.45 / 2.4, then joined to today's walk and ease-out (df2167e walked
+ * T 22.0 – 23.3; the control's assertions — 2b's rate, the plane at 21.25 — fall at T <= 21.45, where the two agree). Spans are light.ts's
+ * smooth trapezoids.
  */
 function clockR2(T: number): number {
   const lead = 19.2, plane = { T: 21.25, slope: 1.6 }, settle = { T: 21.45, az: -91.6, slope: 2.4 }, ramp = 0.3;
@@ -231,12 +232,14 @@ describe('AZ_PIN — ERRATA 2026-12-04 22:20, colour pop (polish r2)', () => {
     const x = planeCrossings(azimuthClock, 0, 51);
     expect(x.length).toBe(1);
     expect(x[0]).toBeCloseTo(AZ_PIN.plane.T, 3);
-    expect(x[0]).toBeCloseTo(21.36, 3);
+    expect(x[0]).toBeCloseTo(21.375, 3);
     expect(azimuthClock(AZ_PIN.plane.T)).toBeCloseTo(AZ_PLANE_DRIFT_T, 12);
     expect(sunAt(AZ_PIN.plane.T).azDeg).toBeCloseTo(-90, 9);
     expect(midRise(x[0])).toBe(true);
-    // cam7 (ERRATA 2026-12-05 05:15, the run-up off K2's held frames): 8° short of upright, still rising.
-    expect(hingeAt(x[0]) / DEG).toBeCloseTo(8.0, 0);
+    // cam7 (ERRATA 2026-12-05 05:15, the run-up off K2's held frames): still rising. Polish r1 (cam7):
+    // the plane 0.015 T later (21.36 -> 21.375) and slower through it, so mat7's +Z band runs on more
+    // moving frames; the board is then 6.0° short of upright (was 8.0°), mid-rise (≥ 5 % of it).
+    expect(hingeAt(x[0]) / DEG).toBeCloseTo(6.0, 1);
     for (const mode of ['desktop', 'mobile'] as const) {
       const [a, b] = move3a(mode);
       expect(x[0]).toBeGreaterThan(a + 0.05);
@@ -270,7 +273,7 @@ describe('AZ_PIN — ERRATA 2026-12-04 22:20, colour pop (polish r2)', () => {
     const zero = firstAt(f, 0, BOARD_RISE[0], 23);
     expect(zero).toBeGreaterThan(AZ_PIN.plane.T);
     expect(hingeAt(zero)).toBeGreaterThan(0);
-    expect(zero).toBeCloseTo(21.4135, 3);
+    expect(zero).toBeCloseTo(21.417, 3);
   });
 
   it('the gate and the standing board go violet → lit paper on the 3a move\'s frames, a third of the way per notch at most', () => {
@@ -285,12 +288,14 @@ describe('AZ_PIN — ERRATA 2026-12-04 22:20, colour pop (polish r2)', () => {
         expect(t10, `${name} ${mode}`).toBeGreaterThan(a);
         expect(t90, `${name} ${mode}`).toBeLessThan(b);
       }
-      expect(t10, name).toBeCloseTo(22.182, 2);
-      expect(t50, name).toBeCloseTo(22.650, 2);
-      expect(t90, name).toBeCloseTo(23.118, 2);
+      // cam7 polish r1: the walk starts at T 22.25 (was 22.0; 10 / 50 / 90 % at 22.182 / 22.650 / 23.118),
+      // so mat7's +Z band (N·L −0.01 → 0.10) gets T 21.32 – 22.19 of the 3a move's frames before it.
+      expect(t10, name).toBeCloseTo(22.397, 2);
+      expect(t50, name).toBeCloseTo(22.775, 2);
+      expect(t90, name).toBeCloseTo(23.153, 2);
       const w = worstNotch(L, 20, 27.5);
       expect(w, name).toBeLessThanOrEqual(NOTCH_MAX);
-      expect(w, name).toBeCloseTo(0.205, 2);
+      expect(w, name).toBeCloseTo(0.254, 2);
     }
     // The bound holds for every shade / lit pair the rendered +Z faces show (1440 × 900, polish r2,
     // $SCR/out/cam6q flip2.mjs FEATS2=1), not only WALK_L's: the gate's leg, the board's posts at
@@ -300,8 +305,10 @@ describe('AZ_PIN — ERRATA 2026-12-04 22:20, colour pop (polish r2)', () => {
       const f = (T: number) => (lstar(yOf(a) + (yOf(b) - yOf(a)) * smooth(nlGate(azimuthClock)(T))) - a) / (b - a);
       shares.push(worstNotch(f, 20, 27.5));
     }
-    expect(Math.max(...shares)).toBeLessThanOrEqual(0.25);
-    expect(Math.max(...shares)).toBeCloseTo(0.247, 2);
+    // The walk's 1.05 T (was 1.3 T) raises the worst pair from 0.247 to 0.303 of its L* per notch,
+    // still under the third (NOTCH_MAX); that margin is what bought mat7's band its moving frames.
+    expect(Math.max(...shares)).toBeLessThanOrEqual(NOTCH_MAX);
+    expect(Math.max(...shares)).toBeCloseTo(0.303, 2);
     expect(smooth(nlGate(azimuthClock)(AZ_PIN.walk[0]))).toBeCloseTo(0, 9);
     expect(smooth(nlGate(azimuthClock)(AZ_PIN.walk[1]))).toBeCloseTo(1, 9);
     // The whole flip (mix 0 → 1) lands before the camera does.
@@ -405,14 +412,14 @@ describe('AZ_PIN — ERRATA 2026-12-04 22:20, colour pop (polish r2)', () => {
       if (r > peak && Math.abs(T - AZ_PIN.cut) > 0.01) { peak = r; at = T; }
     }
     expect(peak).toBeLessThan(14.2);
-    expect(peak).toBeCloseTo(13.65, 1);
+    expect(peak).toBeCloseTo(12.94, 1);
     expect(at).toBeGreaterThan(d0);
     expect(at).toBeLessThan(d1);
     // K2's held frames (T 17.7 – 21.15: 2b and 3a's still hold-in) and K3's first frames (23.40 – 24.0):
     // 8.5°/T at most (K3's ease-out, unchanged), where 03:43 c reached 12.8°/T at 21.15 and polish r1 36.4°/T.
     const held = Math.max(peakRate(azimuthClock, 17.7, d0), peakRate(azimuthClock, d1, AZ_PIN.cut - 0.01));
     expect(held).toBeLessThan(peakRate(clock0343, 19.2, d0));
-    expect(held).toBeCloseTo(8.51, 1);
+    expect(held).toBeCloseTo(8.42, 1);
     expect(peakRate(clockR1, 19.2, d0)).toBeGreaterThan(30);
     // 3a's still hold-in (T 20.7 – 21.15) turns less than 03:43 c's 4.1° (polish r1: 10.9°; polish r2: 3.5°).
     const turn = (clock: (T: number) => number, a: number, b: number) => driftAz(clock(a)) - driftAz(clock(b));

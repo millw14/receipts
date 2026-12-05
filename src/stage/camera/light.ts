@@ -18,8 +18,8 @@
  *
  * THE AZIMUTH ALONE leaves that parameter between T 17.7 and T 27.57 (AZ_PIN, ERRATA 03:43 c,
  * re-timed by 2026-12-04 22:20 and 2026-12-05 05:15): it puts the sun in the board's plane while the board is visibly
- * rising and the camera moves (T 21.36), walks the +Z faces' terminator slowly once the board
- * stands (T 22.0 – 23.3, on the 3a move's frames), is held from T 24.0 across the rest of K3's
+ * rising and the camera moves (T 21.375), walks the +Z faces' terminator slowly once the board
+ * stands (T 22.25 – 23.3, on the 3a move's frames), is held from T 24.0 across the rest of K3's
  * hold and the close of feed cut 4c, and rejoins the drift on the frame the cut replaces the
  * camera. The elevation never leaves it.
  */
@@ -109,23 +109,32 @@ export const ELEV_1 = 37.0;
  *     whole hold and 3a's still hold-in at 5.96°/T at most (the drift's own 4.3°/T; polish r2 ran
  *     8.49°/T at T 20.64), arriving at az −87.4° with slope 1.3 as the camera leaves K2 (T 21.15).
  *     2b turns 16.9° (polish r2 17.8°), the hold-in 2.6° (3.5°).
- *   - `hold.T … plane.T` (T 21.15 – 21.36): the rest of the run-up, on 3a's moving frames, reaching
- *     `AZ_PLANE_DRIFT_T` at `plane.T` = 21.36 — the camera moving (3a's move runs T 21.15 – 23.40 on
- *     desktop, 21.11 – 23.45 on mobile) and the board 8° short of upright (its hinge 0.14 rad, still
- *     rising: upright at 21.43). That is as late as the plane can fall in the visible rise; with the
- *     lead pinned at 17.7 an earlier plane pushes 2b over 6°/T (21.25 needs 15°/T on the move).
- *   - `plane.T … settle.T … walk[0]` (T 21.36 – 22.0): on to the terminator's near edge, through
- *     the shaping knot `settle` (az −92° at T 21.56): 13.65°/T at most (the clock's fastest, at T
- *     21.30, under kitA's 14.2), all on moving frames. The board is upright 0.57 T before the walk.
- *   - `walk` (T 22.0 – 23.3): THE WALK. The +Z mix is driven straight, not the azimuth: `walkMix`
+ *   - `hold.T … plane.T` (T 21.15 – 21.375): the rest of the run-up, on 3a's moving frames, reaching
+ *     `AZ_PLANE_DRIFT_T` at `plane.T` = 21.375 — the camera moving (3a's move runs T 21.15 – 23.40 on
+ *     desktop, 21.11 – 23.45 on mobile) and the board 6.0° short of upright (still rising, ≥ 5 % of
+ *     the rise left: upright at 21.43); with the lead pinned at 17.7 an earlier plane pushes 2b over
+ *     6°/T (21.25 needs 15°/T on the move).
+ *   - `plane.T … settle.T … walk[0]` (T 21.375 – 22.25): on to the terminator's near edge, through
+ *     the shaping knot `settle` (az −94° at T 21.9), 12.94°/T at most (the clock's fastest, at T
+ *     21.30, under kitA's 14.2), all on moving frames. THIS IS mat7's +Z BAND (inkpaper.glsl, ERRATA
+ *     2026-12-05 05:15 "+Z panel pop": `back` blends over N·L −0.01 → 0.10 on flat faces): it runs
+ *     T 21.32 – 22.17, 0.85 T of the 3a move (cam7 r0: 21.31 – 21.92, 0.61 T; df2167e 21.16 – 21.90),
+ *     and `settle` slows the clock through the band's middle, where its smoothstep is steepest: the
+ *     worst 0.02 V frame at 1440 carries 9.2 % of the band (cam7 r0 15.7 %, df2167e 13.7 %), the worst
+ *     0.05 V frame at 390 20.9 % (35.1 %, 31.1 %), over every frame phase (scr/tools/solve.mjs's
+ *     "cam7 × mat7" row). Polish r1 (cam7) moved the walk 0.25 T later to buy it (the verifier's
+ *     option). The board is upright 0.82 T before the walk.
+ *   - `walk` (T 22.25 – 23.3): THE WALK. The +Z mix is driven straight, not the azimuth: `walkMix`
  *     eases in and out quadratically over `ease` of the span and is linear between, so the L*
  *     rises at 1 / (1 − ease) of its mean rate at most — a smoothstep walked at a constant azimuth
  *     rate peaks at 1.5 × — and the clock is solved back from it (N·L → azimuth → drift time) at
  *     T's own elevation. The quadratic ends keep the clock C1 at both joints (an exactly linear
  *     mix needs an infinitely fast azimuth at the band's edges). The gate and the standing board
- *     flip together: 10 / 50 / 90 % at T 22.18 / 22.65 / 23.12, a 72 px notch at most 20.5 % of it
- *     (WALK_L), and at most 24.7 % for any shade / lit pair the frames show on the +Z faces (gate
- *     leg 38.5 → 80, posts 37.5 → 74 and 39.5 → 70.5, the TRADE CALL paper 29 → 94.8).
+ *     flip together: 10 / 50 / 90 % at T 22.40 / 22.78 / 23.15, a 72 px notch at most 25.4 % of it
+ *     (WALK_L), and at most 30.3 % for any shade / lit pair the frames show on the +Z faces (gate
+ *     leg 38.5 → 80, posts 37.5 → 74 and 39.5 → 70.5, the TRADE CALL paper 29 → 94.8) — under the
+ *     third per notch (the 1.3 T walk of cam6 / cam7 r0 read 20.5 % / 24.7 %; its 0.25 T went to
+ *     mat7's band above).
  *   - `walk[1] … t0` (T 23.3 – 24.0): on to `at` (§1.6's T 25.6 row, 4.5° past the band: the +Z
  *     faces keep N·L ≥ 0.18), arriving with slope 0 at T 24.0, 03:43 c's own t0: the camera lands on
  *     K3 at 23.40 and the sun eases out 3.8° over the next 0.6 T (03:43 c: 3.6°). The azimuth is
@@ -147,15 +156,16 @@ export const ELEV_1 = 37.0;
  *
  * Every span between the knots is a smooth trapezoid in the clock's rate (`ramp` of the span to
  * ease in, a constant cruise, `ramp` to ease out; smoothstep ramps), so the clock is C2 at the
- * knots, C1 at the walk's two joints, and turns no faster than the span needs: 13.65°/T at most
- * (kitA's horizon.test.ts bounds it at 14.2°/T; polish r2 10.7°/T with 8.5°/T on K2's held frames,
+ * knots, C1 at the walk's two joints, and turns no faster than the span needs: 12.94°/T at most
+ * (kitA's horizon.test.ts bounds it at 14.2°/T; cam7 r0 13.65°/T; polish r2 10.7°/T with 8.5°/T on K2's held frames,
  * 03:43 c 14.04°/T, polish r1 36.4°/T).
  *
  * `dwell` is the walk padded by `pad` on each side, the slow window kitA's test reads: the
  * terminator's crossing (`walk`, mix 0 → 1) lies strictly inside it, and `band` is the clock at
  * its ends.
  *
- * Previous: polish r2 (cam6, df2167e) lead 19.2, plane 21.25 / 1.6, settle 21.45 / −91.6° / 2.4,
+ * Previous: cam7 r0 (6d0e775) plane 21.36 / 3.0, settle 21.56 / −92° / 2.6, walk [22.0, 23.3] (mat7's
+ * band on 0.61 T of the move); polish r2 (cam6, df2167e) lead 19.2, plane 21.25 / 1.6, settle 21.45 / −91.6° / 2.4,
  * the same walk (2b at up to 8.49°/T); polish r2's first cut plane 21.5 (the board already upright), walk [22.28, 23.33]
  * (30.9 % in one notch on the rendered posts);
  * polish r1 lead 20.0, plane 21.02 / 6.0, walk [21.26, 22.34] in the rise, t0 23.45 (the plane on
@@ -168,11 +178,11 @@ const PIN = {
   /** The end of K2's held frames (3a's move leaves at T 21.15): azimuth `az` at path time `T`, slope `slope`. */
   hold: { T: 21.15, az: -87.4, slope: 1.3 },
   /** The clock reads `AZ_PLANE_DRIFT_T` (azimuth −90°: the sun in the ±Z faces' plane) at path time `T`, with slope `slope`. */
-  plane: { T: 21.36, slope: 3.0 },
+  plane: { T: 21.375, slope: 2.5 },
   /** A shaping knot past the plane: azimuth `az` at path time `T`, slope `slope`. */
-  settle: { T: 21.56, az: -92.0, slope: 2.6 },
+  settle: { T: 21.9, az: -94.0, slope: 1.5 },
   /** The walk of the +Z terminator, path time: the mix 0 at `walk[0]`, 1 at `walk[1]`. */
-  walk: [22.0, 23.3],
+  walk: [22.25, 23.3],
   /** The walk's quadratic ease-in and ease-out, as a fraction of `walk`. */
   ease: 0.1,
   /** `dwell` is `walk` widened by this on each side (path time). */

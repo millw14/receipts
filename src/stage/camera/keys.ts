@@ -543,17 +543,30 @@ export function aspectLens(
  * < 0 moves content down), at full strength from w / h ≥ 4 / 3 and eased to the identity at a
  * square (smoothstep), so 768 × 1024 and every phone are untouched. Moves lerp it with the key's
  * other lens terms (`lensOnLadder`); the cuts 4c and 7c switch it behind the shut window.
+ *
+ * WIDER THAN 4 : 3 (cam7 polish r1, the verifier's 1180 × 820 / 1194 × 834 / 1133 × 744 rows): the
+ * horizontal field stays fixed, so the vertical one shrinks as 1 / (w / h), and a fixed 0.8 let
+ * M3's board top climb out of the hole again (−4.7 / −1.9 / −28.7 px; the bezel −15.1 / −12.4 /
+ * −38.7). Past 4 : 3 the zoom is scaled by (4 / 3) / (w / h), which holds 4 : 3's VERTICAL field,
+ * up to `MOBILE_LANDSCAPE_ASPECT_MAX` (1.6, past every tablet the mobile artboard serves landscape:
+ * 1133 × 744 is 1.52); a landscape PHONE (844 × 390, 2.16) is past it and not served by this lens.
+ * M3's 4 : 3 zoom is 0.72 (was 0.8): its bezel sat 6.6 px under the hole top with the Auditor's
+ * feet 17.8 px over the hole's bottom, and the wider field gives both ends room.
  */
 export const MOBILE_LANDSCAPE_LENS: Partial<Record<KeyId, { zoom: number; shiftY: number }>> = {
-  M3: { zoom: 0.8, shiftY: 0 },
+  M3: { zoom: 0.72, shiftY: 0 },
   M7: { zoom: 0.8, shiftY: 0 },
 };
+/** The widest landscape aspect whose vertical field `mobileLandscapeLens` holds (see above). */
+export const MOBILE_LANDSCAPE_ASPECT_MAX = 1.6;
 export function mobileLandscapeLens(id: KeyId, w: number, h: number): { zoom: number; shiftY: number } {
   const L = MOBILE_LANDSCAPE_LENS[id];
   if (!L || !(w > h)) return { zoom: 1, shiftY: 0 };
-  const x = Math.min(Math.max((w / h - 1) / (4 / 3 - 1), 0), 1);
+  const a = w / h;
+  const x = Math.min(Math.max((a - 1) / (4 / 3 - 1), 0), 1);
   const k = x * x * (3 - 2 * x);
-  return { zoom: 1 + (L.zoom - 1) * k, shiftY: L.shiftY * k };
+  const vertical = a > 4 / 3 ? 4 / 3 / Math.min(a, MOBILE_LANDSCAPE_ASPECT_MAX) : 1;
+  return { zoom: (1 + (L.zoom - 1) * k) * vertical, shiftY: L.shiftY * k };
 }
 
 /** DESIGN §3.4's measured shadow texel sizes at 2048², in centimetres. */
