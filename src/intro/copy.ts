@@ -342,6 +342,11 @@ export const PLIES = {
     aside: 'every call counts. losers too.',
     empty: 'No settled calls yet. Be the first.',
     cta: 'Full leaderboard',
+    // ERRATA 2026-12-04 22:20: the rule over the seeded rows, and their tag. Not DESIGN §4 copy:
+    // the app's (components/ui/ExampleRule's EXAMPLE_RULE, DESIGN §8.0's demo line), so the ply
+    // and /app say it in the same words. copy.test.ts pins the two together.
+    example: { word: 'EXAMPLE', line: 'Seeded rows, overprinted DEMO. Not real calls.' },
+    demo: 'DEMO',
   },
   proofs: {
     title: '25 theorems. Zero `sorry`.',

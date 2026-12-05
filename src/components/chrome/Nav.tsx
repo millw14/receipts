@@ -106,7 +106,8 @@ const realPrice = (n: number) => Number.isFinite(n) && n > 0;
  * route's "unknown", which prints dashes.
  */
 async function fetchHud(): Promise<HudData> {
-  const r = await fetch("/api/intro", { cache: "no-store" });
+  // `hud=1`: the slot and the mark only; the route skips the board and the ridge (app8).
+  const r = await fetch("/api/intro?hud=1", { cache: "no-store" });
   if (!r.ok) throw new Error(`intro ${r.status}`);
   const j = (await r.json()) as IntroWire;
   const slot = j.slot > 0 ? j.slot : null;

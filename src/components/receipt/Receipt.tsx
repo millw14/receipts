@@ -49,6 +49,11 @@ function Row({ k, v, strong = false, className = "" }: { k: ReactNode; v: ReactN
   );
 }
 
+/** The line under a seeded demo row's barcode, where a live slip prints its signature (app8). */
+export const SEEDED_SIG_LINE = "NO SIGNATURE · SEEDED ROW";
+/** A seeded demo row's line under SCAN TO OPEN: the QR opens the page, there is nothing to verify. */
+export const SEEDED_SCAN_LINE = "Seeded demo data, not on chain.";
+
 function useOrigin() {
   const [o, setO] = useState(process.env.NEXT_PUBLIC_SITE_URL ?? "https://receipts.trade");
   useEffect(() => {
@@ -147,6 +152,10 @@ export function Receipt({
   const url = r.id ? `${origin.replace(/\/$/, "")}/c/${r.id}` : origin;
   // §7.12: the same receipt always stamps at the same angle.
   const angle = stampRotation(r.id ?? undefined);
+  // A seeded demo row is OPEN, never "live", and takes no highlighter: the pen marks a reader's
+  // emphasis on live activity, and nothing about a seeded row is live (app8, ERRATA 2026-12-04 22:20).
+  const hl = !r.demo && ret != null && ret > 0 ? "hl" : "";
+  const openWord = r.demo ? "Open" : "Live";
 
   if (variant === "compact") {
     const status = settled
@@ -193,9 +202,9 @@ export function Receipt({
         <div className="rc-rule" aria-hidden="true" />
         <div className="rc-c-ret">
           <div>
-            <span className="rc-label">{settled ? "Final" : "Live"} · unlevered</span>
+            <span className="rc-label">{settled ? "Final" : openWord} · unlevered</span>
             <span className="rc-big">
-              <span className={ret != null && ret > 0 ? "hl" : ""}>
+              <span className={hl}>
                 <PctNum x={ret} size={30} />
               </span>
             </span>
@@ -237,16 +246,28 @@ export function Receipt({
         {/* Two unbreakable halves: where the slip is narrow (the /c column at
             1024, a 360 phone) the line breaks after the dot, never before a
             one-word "SOLANA". */}
-        <div className="rc-sub">
-          <span className="rc-nowrap">Trade call ·</span> <span className="rc-nowrap">stamped on Solana</span>
-        </div>
+        {r.demo ? (
+          // A seeded demo row makes no chain claim anywhere on the slip (app8): the seed wrote it
+          // straight into this site's database, as /c's checks and /u's statement say. Two set
+          // lines, as /u's statement prints it: no slip width leaves a dot hanging at a line end.
+          <div className="rc-sub">
+            <span className="rc-nowrap">Trade call ·</span> <span className="rc-nowrap">seeded demo</span>
+            <br />
+            <span className="rc-nowrap">not on chain</span>
+          </div>
+        ) : (
+          <div className="rc-sub">
+            <span className="rc-nowrap">Trade call ·</span> <span className="rc-nowrap">stamped on Solana</span>
+          </div>
+        )}
         <div className="rc-sub">Priced by Phoenix perps</div>
       </header>
       <div className="rc-rule rc-rule--dbl" aria-hidden="true" />
 
       <Row k="Call no." v={r.id ?? "— — — —"} strong />
       <Row k="Date" v={draft ? "NOT YET STAMPED" : fmtUtc(r.createdAt)} />
-      <Row k="Slot" v={r.slot ? <IntNum n={r.slot} /> : "—"} />
+      {/* a seeded row's slot is the seed's own counter, not a Solana slot: the absent dash */}
+      <Row k="Slot" v={r.slot && !r.demo ? <IntNum n={r.slot} /> : "—"} />
       <Row k="Caller" v={shortAddr(r.caller, 5)} />
 
       <div className="rc-rule" aria-hidden="true" />
@@ -338,12 +359,12 @@ export function Receipt({
           )}
 
           <div className="rc-return">
-            <div className="rc-label">Return · unlevered · {settled ? "final" : "live"}</div>
+            <div className="rc-label">Return · unlevered · {settled ? "final" : openWord.toLowerCase()}</div>
             <span className="rc-big">
               {pending ? (
                 <DotoNum value={null} absentWhole={1} frac={2} unit="%" size={44} label="pricing" />
               ) : (
-                <span className={ret != null && ret > 0 ? "hl" : ""}>
+                <span className={hl}>
                   <PctNum x={ret} size={44} />
                 </span>
               )}
@@ -403,14 +424,18 @@ export function Receipt({
       ) : (
         <>
           <BarcodeStrip value={r.sig ?? r.id ?? ""} height={38} over={overOf(r)} size="md" />
-          <div className="rc-sig">{r.sig ?? "SIGNATURE PENDING"}</div>
+          <div className="rc-sig">{r.demo ? SEEDED_SIG_LINE : (r.sig ?? "SIGNATURE PENDING")}</div>
           <div className="rc-verify">
             <QR value={url} size={72} className="shrink-0" />
             <div className="rc-verify-t">
-              <strong>SCAN TO VERIFY</strong>
+              <strong>{r.demo ? "SCAN TO OPEN" : "SCAN TO VERIFY"}</strong>
               <div className="rc-url">{url.replace(/^https?:\/\//, "")}</div>
-              <div className="rc-label" style={{ marginTop: 4, letterSpacing: "0.06em" }}>
-                Check it on Solana, not on our word.
+              <div
+                className="rc-label"
+                // balanced, so the seeded line never leaves "CHAIN." alone on its second line
+                style={{ marginTop: 4, letterSpacing: "0.06em", textWrap: r.demo ? "balance" : undefined }}
+              >
+                {r.demo ? SEEDED_SCAN_LINE : "Check it on Solana, not on our word."}
               </div>
             </div>
           </div>

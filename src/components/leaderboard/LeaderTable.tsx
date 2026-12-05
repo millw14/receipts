@@ -1,9 +1,10 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useState, type ReactNode } from "react";
+import { Fragment, useMemo, useState, type ReactNode } from "react";
 import { IntNum, PctNum } from "@/components/receipt/nums";
 import { ErrorVoid } from "@/components/ui/ErrorVoid";
+import { ExampleRule, exampleStart, rankOf, sortSegments } from "@/components/ui/ExampleRule";
 import { couldntLoad } from "@/components/ui/errorCopy";
 import { Glyph } from "@/components/ui/Glyph";
 import { LoadingSlot } from "@/components/ui/LoadingSlot";
@@ -24,6 +25,15 @@ import "./board.css";
  * (−5° / 0° raised 24 px / +4°, DotoNum rank numerals) above a 40 px ledger of
  * the field with fanfold bands every three rows; the rail mount
  * (`limit` with sorts hidden) prints a short two-line board that fits 336 px.
+ *
+ * NEVER AN EMPTY FIRST IMPRESSION (ERRATA 2026-12-04 22:20). With no demo flag, while the live tape
+ * is thin, the API returns every live caller and then the seeded demo callers (`fill`), each ranked
+ * on its own rows. The board keeps them apart: a sort reorders each segment on its own, only the
+ * live callers are ranked (1..n; an example prints the absent dash in the rank column, and a dealt
+ * example slip says EXAMPLE and carries the DEMO overprint where the numeral would be), the deal
+ * holds live callers only (or, with none, the example three under the rule), and the example rule
+ * (`ui/ExampleRule`) sits above the first demo caller in the deal, the field or the rail. Each
+ * demo caller keeps its DEMO tag.
  */
 const SORTS = [
   { key: "total", label: "Total return", get: (s: CallerStats) => s.totalReturnPct },
@@ -146,21 +156,48 @@ function Row({ k, v }: { k: string; v: ReactNode }) {
   );
 }
 
-/** One of the three dealt slips. */
-function Dealt({ s, rank }: { s: CallerStats; rank: number }) {
+/** The rank column of a field or rail row: the live rank, or an example's absent dash. */
+function RankNum({ rank, size }: { rank: number | null; size: number }) {
+  return rank == null ? (
+    <DotoNum value={null} absentWhole={1} frac={0} size={size} tone="ink-3" label="Example, not ranked" />
+  ) : (
+    <DotoNum value={rank} frac={0} size={size} label={`Rank ${rank}`} />
+  );
+}
+
+/**
+ * One of the three dealt slips. `pos` is its place in the deal (the slip's angle, centre raised);
+ * `example`: a seeded caller dealt because the board has no live one. An example slip is not
+ * ranked: its head says EXAMPLE where a live slip says RANKED BY RECEIPTS, and the rank numeral's
+ * place takes the DEMO overprint the tape strikes into a demo receipt's barcode, so the podium
+ * reads as example data even cropped out of the page.
+ */
+function Dealt({ s, pos, example = false }: { s: CallerStats; pos: number; example?: boolean }) {
   return (
-    <li data-rank={rank}>
-      <article className="rc rc--compact lb-card" aria-label={`Rank ${rank}: ${shortAddr(s.wallet, 5)}`}>
+    <li data-rank={pos}>
+      <article
+        className="rc rc--compact lb-card"
+        data-example={example || undefined}
+        aria-label={example ? `Example, not ranked: ${shortAddr(s.wallet, 5)}` : `Rank ${pos}: ${shortAddr(s.wallet, 5)}`}
+      >
         <div className="lb-card-top">
-          <span>Ranked by receipts</span>
+          <span>{example ? "Example" : "Ranked by receipts"}</span>
           <span>
             <IntNum n={s.settled} /> settled
           </span>
         </div>
         <div className="lb-card-head">
           <span className="lb-card-rank">
-            <span className="sr-only">Rank </span>
-            <DotoNum value={rank} frac={0} size={64} label={String(rank)} />
+            {example ? (
+              <span className="lb-card-over" aria-hidden="true">
+                Demo
+              </span>
+            ) : (
+              <>
+                <span className="sr-only">Rank </span>
+                <DotoNum value={pos} frac={0} size={64} label={String(pos)} />
+              </>
+            )}
           </span>
           <span className="lb-card-total">
             <span className="rc-label">Total</span>
@@ -194,18 +231,23 @@ function Dealt({ s, rank }: { s: CallerStats; rank: number }) {
 }
 
 export function LeaderTable({ limit, showSorts = true, minSettled = 0 }: { limit?: number; showSorts?: boolean; minSettled?: number }) {
-  const { data, error, loading, refresh } = useApi("leaderboard", fetchLeaderboard, { refreshMs: 60_000 });
+  const { data, error, loading, refresh } = useApi("leaderboard", () => fetchLeaderboard(), { refreshMs: 60_000 });
   const [sort, setSort] = useState<SortKey>("total");
+  const fill = data?.fill ?? false;
   const rows = useMemo(() => {
     const get = SORTS.find((s) => s.key === sort)!.get;
-    const xs = (data ?? []).filter((s) => s.settled >= minSettled);
-    return [...xs].sort((a, b) => get(b) - get(a)).slice(0, limit ?? xs.length);
-  }, [data, sort, limit, minSettled]);
+    const xs = (data?.callers ?? []).filter((s) => s.settled >= minSettled);
+    return sortSegments(xs, fill, (a, b) => get(b) - get(a)).slice(0, limit ?? xs.length);
+  }, [data, fill, sort, limit, minSettled]);
+  // The first example caller (every one after every live caller), or -1.
+  const ex = exampleStart(rows, fill);
 
   // The rail mount is the one with a limit and no sort stubs: a 336 px column.
   const rail = limit != null && !showSorts;
-  // The full board deals its top three; a limited board lists everyone it has.
-  const deal = limit == null && rows.length > 0 ? rows.slice(0, 3) : [];
+  // The full board deals its top three; a limited board lists everyone it has. The deal never
+  // mixes the segments: live callers only, or — when there is no live caller — the examples'.
+  const dealN = limit == null && rows.length > 0 ? Math.min(3, ex > 0 ? ex : rows.length) : 0;
+  const deal = rows.slice(0, dealN);
   const field = rows.slice(deal.length);
   const offset = deal.length;
 
@@ -252,16 +294,31 @@ export function LeaderTable({ limit, showSorts = true, minSettled = 0 }: { limit
             </li>
           ) : (
             rows.map((s, i) => (
-              <li key={s.wallet} className="lb-li">
-                <span className="lb-li-rank">
-                  <DotoNum value={i + 1} frac={0} size={22} label={`Rank ${i + 1}`} />
-                </span>
-                <Who s={s} seal={20} />
-                <span className="lb-li-total">
-                  <PctNum x={s.totalReturnPct} size={18} />
-                </span>
-                <Streak s={s} />
-              </li>
+              <Fragment key={s.wallet}>
+                {i === ex ? (
+                  <li className="lb-li lb-li--exr">
+                    <ExampleRule />
+                  </li>
+                ) : null}
+                <li className="lb-li" data-demo={s.demo || undefined}>
+                  <span className="lb-li-rank">
+                    <RankNum rank={rankOf(i, ex)} size={22} />
+                  </span>
+                  {s.demo ? (
+                    // The rail's one demo mark: the board's DEMO tag beside the wallet.
+                    <span className="lb-li-who">
+                      <Who s={s} seal={20} />
+                      <Tags s={{ ...s, builderRegistered: false }} />
+                    </span>
+                  ) : (
+                    <Who s={s} seal={20} />
+                  )}
+                  <span className="lb-li-total">
+                    <PctNum x={s.totalReturnPct} size={18} />
+                  </span>
+                  <Streak s={s} />
+                </li>
+              </Fragment>
             ))
           )}
         </ol>
@@ -270,10 +327,11 @@ export function LeaderTable({ limit, showSorts = true, minSettled = 0 }: { limit
   } else {
     body = (
       <>
+        {ex === 0 && <ExampleRule className="lb-exr lb-exr--deal" />}
         {deal.length > 0 && (
-          <ol className="lb-deal" aria-label="Top three">
+          <ol className="lb-deal" data-n={deal.length} aria-label={ex === 0 ? "Top three, examples" : "Top three"}>
             {deal.map((s, i) => (
-              <Dealt key={s.wallet} s={s} rank={i + 1} />
+              <Dealt key={s.wallet} s={s} pos={i + 1} example={rankOf(i, ex) == null} />
             ))}
           </ol>
         )}
@@ -302,42 +360,51 @@ export function LeaderTable({ limit, showSorts = true, minSettled = 0 }: { limit
                     </tr>
                   ) : (
                     field.map((s, i) => (
-                      <tr key={s.wallet} className="lb-row">
-                        <td className="lb-rank">
-                          <DotoNum value={offset + i + 1} frac={0} size={22} label={`Rank ${offset + i + 1}`} />
-                        </td>
-                        <td>
-                          <span className="inline-flex items-center gap-3">
-                            <Who s={s} />
-                            <Tags s={s} />
-                          </span>
-                        </td>
-                        <td data-num>
-                          <IntNum n={s.calls} />
-                          <span className="lb-of">
-                            {" / "}
-                            <IntNum n={s.settled} />
-                          </span>
-                        </td>
-                        <td data-num>
-                          <WinBar rate={s.winRate} />
-                        </td>
-                        <td data-num>
-                          <PctNum x={s.avgReturnPct} size={12} />
-                        </td>
-                        <td data-num>
-                          <PctNum x={s.totalReturnPct} size={18} />
-                        </td>
-                        <td data-num>
-                          <PctNum x={s.bestReturnPct} size={12} tone="ink-3" />
-                        </td>
-                        <td data-num>
-                          <Streak s={s} />
-                        </td>
-                        <td data-num>
-                          <Usd x={s.followersVolumeUsd} />
-                        </td>
-                      </tr>
+                      <Fragment key={s.wallet}>
+                        {offset + i === ex && ex > 0 ? (
+                          <tr className="lb-exr-row">
+                            <td colSpan={9}>
+                              <ExampleRule className="lb-exr" />
+                            </td>
+                          </tr>
+                        ) : null}
+                        <tr className="lb-row" data-demo={s.demo || undefined}>
+                          <td className="lb-rank">
+                            <RankNum rank={rankOf(offset + i, ex)} size={22} />
+                          </td>
+                          <td>
+                            <span className="inline-flex items-center gap-3">
+                              <Who s={s} />
+                              <Tags s={s} />
+                            </span>
+                          </td>
+                          <td data-num>
+                            <IntNum n={s.calls} />
+                            <span className="lb-of">
+                              {" / "}
+                              <IntNum n={s.settled} />
+                            </span>
+                          </td>
+                          <td data-num>
+                            <WinBar rate={s.winRate} />
+                          </td>
+                          <td data-num>
+                            <PctNum x={s.avgReturnPct} size={12} />
+                          </td>
+                          <td data-num>
+                            <PctNum x={s.totalReturnPct} size={18} />
+                          </td>
+                          <td data-num>
+                            <PctNum x={s.bestReturnPct} size={12} tone="ink-3" />
+                          </td>
+                          <td data-num>
+                            <Streak s={s} />
+                          </td>
+                          <td data-num>
+                            <Usd x={s.followersVolumeUsd} />
+                          </td>
+                        </tr>
+                      </Fragment>
                     ))
                   )}
                 </tbody>

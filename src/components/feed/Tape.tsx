@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useState, type CSSProperties } from "react";
+import { Fragment, useEffect, useState, type CSSProperties } from "react";
 import { EmptyReceipt } from "@/components/ui/EmptyReceipt";
 import { ErrorVoid } from "@/components/ui/ErrorVoid";
+import { ExampleRule, exampleStart } from "@/components/ui/ExampleRule";
 import { couldntLoad } from "@/components/ui/errorCopy";
 import { endHandoff, LoadingSlot } from "@/components/ui/LoadingSlot";
 import { SectionHead } from "@/components/ui/SectionHead";
@@ -22,6 +23,12 @@ import "./feed.css";
  * No hero, no market chips: the fetch, the filter keys and their predicates are
  * exactly as before; `Live` is relabelled `Open` (§8.2) and `Winners` is kept,
  * because dropping a working filter is not a re-skin.
+ *
+ * NEVER AN EMPTY FIRST IMPRESSION (ERRATA 2026-12-04 22:20). With no demo flag, while the live tape
+ * is thin, the API returns the live rows and then the seeded demo rows (`fill`). The tape prints
+ * them in that order and draws the example rule (`ui/ExampleRule`) above the first demo row, in the
+ * receipts grid and in the ledger alike; each demo receipt keeps its own DEMO overprint. A filter
+ * keeps the order, so the rule moves with the first demo row that passes it.
  */
 const FILTERS = [
   { key: "all", label: "All" },
@@ -57,6 +64,8 @@ export function Tape({ idx = "{T}", caller, title = "The tape" }: { idx?: string
   const [view, setView] = useState<ViewKey>("receipts");
   const now = useNow(30_000);
   const calls = (data?.calls ?? []).filter((c) => pass(c, f));
+  // The first example row (the API put every one after every live row), or -1.
+  const ex = exampleStart(calls, data?.fill ?? false);
   // /app's tape is where the intro's hand-off lands: once it has mounted the hand-off is over, even
   // when cached data meant no LoadingSlot drew (and spent the flag). Its LoadingSlot, if any, has
   // already read the flag in its first render: effects run after the whole tree has rendered.
@@ -124,8 +133,17 @@ export function Tape({ idx = "{T}", caller, title = "The tape" }: { idx?: string
                 </tr>
               </thead>
               <tbody>
-                {calls.map((c) => (
-                  <CallRow key={c.id} call={c} now={now} />
+                {calls.map((c, i) => (
+                  <Fragment key={c.id}>
+                    {i === ex ? (
+                      <tr className="fl-exr">
+                        <td colSpan={9}>
+                          <ExampleRule />
+                        </td>
+                      </tr>
+                    ) : null}
+                    <CallRow call={c} now={now} />
+                  </Fragment>
                 ))}
               </tbody>
             </table>
@@ -139,9 +157,12 @@ export function Tape({ idx = "{T}", caller, title = "The tape" }: { idx?: string
         <div className="feed-slot" aria-hidden="true" />
         <div className="feed-grid">
           {calls.map((c, i) => (
-            <div key={c.id} className="feed-in" style={{ "--feed-delay": `${Math.min(i, 8) * 0.06}s` } as CSSProperties}>
-              <CallCard call={c} now={now} />
-            </div>
+            <Fragment key={c.id}>
+              {i === ex ? <ExampleRule className="feed-exr" /> : null}
+              <div className="feed-in" style={{ "--feed-delay": `${Math.min(i, 8) * 0.06}s` } as CSSProperties}>
+                <CallCard call={c} now={now} />
+              </div>
+            </Fragment>
           ))}
         </div>
       </>

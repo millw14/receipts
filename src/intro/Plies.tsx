@@ -22,7 +22,7 @@
  */
 import { gsap } from 'gsap';
 import ScrollTrigger from 'gsap/ScrollTrigger';
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { Fragment, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { DotoNum, assertDotoText } from '@/design/DotoNum';
 import { PaperButton } from '@/design/PaperButton';
@@ -30,6 +30,7 @@ import { PaperLink } from '@/design/PaperLink';
 import { Sheet } from '@/design/Sheet';
 import { Glyph } from '@/design/glyphs/Glyph';
 import { Glyph as Identicon } from '@/components/ui/Glyph';
+import { EXAMPLE_RULE, ExampleRule } from '@/components/ui/ExampleRule';
 import { prefersReducedMotion } from '@/stage/quality';
 import type { LeaderRow } from '@/stage/types';
 import { feedEase } from './eases';
@@ -55,6 +56,13 @@ export interface PliesCopy {
     /** "Full leaderboard" */
     cta: string;
     ctaHref: string;
+    /**
+     * The example rule over the seeded rows (ERRATA 2026-12-04 22:20): the boxed word and its line.
+     * Optional so a host that predates it still compiles; absent, the rule prints `EXAMPLE_RULE`.
+     */
+    example?: { word: string; line: string };
+    /** The tag every seeded row carries, `DEMO`. Absent: `EXAMPLE_RULE.demo`. */
+    demo?: string;
   };
   proofs: {
     stub: string;
@@ -193,10 +201,32 @@ function MiniStamp({ r }: { r: 'W' | 'L' }) {
   );
 }
 
+/**
+ * The LEADERBOARD ply. NEVER AN EMPTY FIRST IMPRESSION (ERRATA 2026-12-04 22:20): while the live
+ * tape is thin, /api/intro fills the board with the seeded demo callers AFTER every live one. Each
+ * such row arrives flagged (`WireLeaderRow` in src/app/api/intro/route.ts, riding on the frozen
+ * `LeaderRow`): `demo` prints the DEMO tag beside the wallet, as the app's board does, and
+ * `example` marks the segment, so the example rule (`ui/ExampleRule`, the app's own) is drawn
+ * once above its first row. Only the live rows are ranked: an example prints the absent dash.
+ */
 function Leaderboard({ rows, copy }: { rows: LeaderRow[] | null; copy: PliesCopy['leaderboard'] }) {
   const has = !!rows && rows.length > 0;
+  const flags = (r: LeaderRow) => r as LeaderRow & { demo?: boolean; example?: boolean };
+  const exAt = has ? rows.findIndex((r) => flags(r).example === true) : -1;
+  const demoWord = copy.demo ?? EXAMPLE_RULE.demo;
   return (
     <div className="r-ply-lb">
+      {/* The rule row and the DEMO tag; the ply's own sheet is domC's. */}
+      <style href="rcpt-ply-example" precedence="medium">{`
+.r-ply-exr{display:block;padding:calc(22 * var(--p-u)) 0 calc(10 * var(--p-u));border-bottom:1px dashed var(--r-rule)}
+.r-ply-exr>[role="cell"]{display:block}
+.r-ply-demo{flex:none;display:inline-block;padding:3px 5px 1px;font-family:var(--r-ff-stencil),Impact,"Arial Narrow",sans-serif;
+  font-weight:800;font-size:12px;line-height:1;letter-spacing:.08em;color:color-mix(in srgb,var(--r-violet) 30%,transparent);
+  border:2px double currentColor;border-radius:2px;rotate:-4deg;mix-blend-mode:multiply;
+  -webkit-mask-image:var(--r-speckle-sm);mask-image:var(--r-speckle-sm)}
+.r-ply-c5>.r-ply-demo{display:none}
+@media (max-width:1239.98px){.r-ply-c1>.r-ply-demo{display:none}.r-ply-c5>.r-ply-demo{display:inline-block;margin-left:10px}}
+`}</style>
       <p className="r-ply-aside r-ply-aside-lb">{copy.aside}</p>
       <div className="r-ply-table" role="table" aria-label={copy.stub}>
         {copy.columns && has ? (
@@ -205,22 +235,37 @@ function Leaderboard({ rows, copy }: { rows: LeaderRow[] | null; copy: PliesCopy
             <span role="columnheader" className="r-ply-c r-ply-c5" aria-label="last 10" />
           </div>
         ) : null}
-        {has ? rows.map((row) => (
-          <div className="r-ply-row" role="row" key={row.wallet}>
-            <span role="cell" className="r-ply-c r-ply-c0"><DotoNum value={row.rank} frac={0} size={28} className="r-ply-rank" /></span>
-            <span role="cell" className="r-ply-c r-ply-c1">
-              <span className="r-ply-seal" aria-hidden="true"><Identicon seed={row.wallet} size={28} /></span>
-              <span className="r-ply-addr" title={row.wallet}>{shortWallet(row.wallet)}</span>
-            </span>
-            <span role="cell" className="r-ply-c r-ply-c2"><DotoNum value={row.calls} frac={0} size={20} /></span>
-            <span role="cell" className="r-ply-c r-ply-c3"><DotoNum value={row.winRate} pct unit="%" frac={0} size={20} /></span>
-            <span role="cell" className="r-ply-c r-ply-c4">
-              <DotoNum value={row.avgReturn} pct sign="always" unit="%" frac={1} size={20} tone={row.avgReturn >= 0 ? 'long' : 'short'} />
-            </span>
-            <span role="cell" className="r-ply-c r-ply-c5" aria-label={row.last10.join(' ')}>
-              {row.last10.map((r, i) => <MiniStamp key={i} r={r} />)}
-            </span>
-          </div>
+        {has ? rows.map((row, i) => (
+          <Fragment key={row.wallet}>
+            {i === exAt ? (
+              <div className="r-ply-exr" role="row">
+                <span role="cell"><ExampleRule word={copy.example?.word} line={copy.example?.line} /></span>
+              </div>
+            ) : null}
+            <div className="r-ply-row" role="row" data-demo={flags(row).demo ? '' : undefined}>
+              <span role="cell" className="r-ply-c r-ply-c0">
+                {/* An example is never ranked: its number would read as a place in the live order. */}
+                {flags(row).example
+                  ? <DotoNum value={null} absentWhole={1} frac={0} size={28} tone="ink-3" className="r-ply-rank" label="Example, not ranked" />
+                  : <DotoNum value={row.rank} frac={0} size={28} className="r-ply-rank" />}
+              </span>
+              <span role="cell" className="r-ply-c r-ply-c1">
+                <span className="r-ply-seal" aria-hidden="true"><Identicon seed={row.wallet} size={28} /></span>
+                <span className="r-ply-addr" title={row.wallet}>{shortWallet(row.wallet)}</span>
+                {flags(row).demo ? <span className="r-ply-demo" title="Seeded demo wallet. Not a real caller.">{demoWord}</span> : null}
+              </span>
+              <span role="cell" className="r-ply-c r-ply-c2"><DotoNum value={row.calls} frac={0} size={20} /></span>
+              <span role="cell" className="r-ply-c r-ply-c3"><DotoNum value={row.winRate} pct unit="%" frac={0} size={20} /></span>
+              <span role="cell" className="r-ply-c r-ply-c4">
+                <DotoNum value={row.avgReturn} pct sign="always" unit="%" frac={1} size={20} tone={row.avgReturn >= 0 ? 'long' : 'short'} />
+              </span>
+              <span role="cell" className="r-ply-c r-ply-c5" aria-label={row.last10.join(' ')}>
+                {row.last10.map((r, j) => <MiniStamp key={j} r={r} />)}
+                {/* Below 1240 the wallet's track is too narrow for the tag: it moves to this row. */}
+                {flags(row).demo ? <span className="r-ply-demo" aria-hidden="true">{demoWord}</span> : null}
+              </span>
+            </div>
+          </Fragment>
         )) : (
           <div className="r-ply-row r-ply-empty" role="row">
             <span role="cell"><PaperLink href={copy.emptyHref}>{copy.empty}</PaperLink></span>

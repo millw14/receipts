@@ -19,7 +19,7 @@ import type {
   TakeView,
   VerifyResponse,
 } from "@/lib/types";
-import { demoOn } from "./demo";
+import { demoParam } from "./demo";
 
 export class ApiErr extends Error {
   status: number;
@@ -29,9 +29,14 @@ export class ApiErr extends Error {
   }
 }
 
-/** In demo mode (see ./demo.ts) reads also ask for seeded demo rows, which the UI labels DEMO. */
+/**
+ * Reads carry the tab's demo choice (./demo.ts): `demo=1` in demo mode, `demo=0` for live rows
+ * only, nothing otherwise — then the API prints the seeded rows after the live ones while the live
+ * tape is thin, and says so with `fill` (ERRATA 2026-12-04 22:20). Demo rows are labelled DEMO.
+ */
 function demoQs(qs = new URLSearchParams()): URLSearchParams {
-  if (demoOn()) qs.set("demo", "1");
+  const d = demoParam();
+  if (d) qs.set("demo", d);
   return qs;
 }
 const withQs = (path: string, qs: URLSearchParams) => (qs.size ? `${path}?${qs}` : path);
@@ -63,7 +68,14 @@ export async function fetchMarkets(): Promise<MarketView[]> {
   return (await req<{ markets: MarketView[] }>("/api/markets")).markets ?? [];
 }
 
-export type FeedPage = CallsPage;
+/**
+ * A page of the tape. `fill`: the demo rows on it are the example segment — every one after every
+ * live row — and the tape prints the example rule above the first. False in demo mode (?demo=1),
+ * where demo rows are mixed in by time and need no rule.
+ */
+export interface FeedPage extends CallsPage {
+  fill: boolean;
+}
 
 export async function fetchFeed(
   q: { caller?: string; market?: string; status?: "open" | "settled"; limit?: number; cursor?: string | null } = {},
@@ -74,8 +86,8 @@ export async function fetchFeed(
   if (q.status) qs.set("status", q.status);
   if (q.limit) qs.set("limit", String(q.limit));
   if (q.cursor) qs.set("cursor", q.cursor);
-  const body = await req<CallsPage>(withQs("/api/calls", qs));
-  return { calls: body.calls ?? [], nextCursor: body.nextCursor ?? null };
+  const body = await req<Partial<FeedPage>>(withQs("/api/calls", qs));
+  return { calls: body.calls ?? [], nextCursor: body.nextCursor ?? null, fill: body.fill === true };
 }
 
 export type CallDetail = CallDetailResponse;
@@ -92,9 +104,16 @@ export async function fetchCaller(wallet: string): Promise<CallerDetail> {
   return { stats: body.stats, calls: body.calls ?? [] };
 }
 
-export async function fetchLeaderboard(limit = 100): Promise<LeaderboardResponse["callers"]> {
+/** The board. `fill` as in `FeedPage`: demo callers, if any, are the example segment after every live one. */
+export interface Board {
+  callers: LeaderboardResponse["callers"];
+  fill: boolean;
+}
+
+export async function fetchLeaderboard(limit = 100): Promise<Board> {
   const qs = demoQs(new URLSearchParams({ limit: String(limit) }));
-  return (await req<LeaderboardResponse>(withQs("/api/leaderboard", qs))).callers ?? [];
+  const body = await req<Partial<Board>>(withQs("/api/leaderboard", qs));
+  return { callers: body.callers ?? [], fill: body.fill === true };
 }
 
 export async function fetchCandles(symbol: string, from: number, to: number): Promise<Bar[]> {

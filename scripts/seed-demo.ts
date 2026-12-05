@@ -1,6 +1,11 @@
-// DEMO DATA. Every row it writes has demo = true and is hidden from the API unless ?demo=1 (or
-// SHOW_DEMO=1). Wallets and signatures are random and fake — these are NOT real receipts and must
-// never be presented as such.
+// DEMO DATA. Every row it writes has demo = true. Wallets and signatures are random and fake —
+// these are NOT real receipts and must never be presented as such, and the app never does: every
+// demo row is overprinted DEMO wherever it prints. Where they show (ERRATA 2026-12-04 22:20):
+//   - no flag: only while the live tape holds fewer than 6 calls, and then AFTER every live row, on
+//     /app's tape, /leaderboard and the intro's LEADERBOARD ply, under a rule that says they are
+//     example data; they never count toward a live number;
+//   - ?demo=1 (or SHOW_DEMO=1): demo mode, mixed in with the live rows as before;
+//   - ?demo=0: never.
 //
 // Entries and outcomes come from REAL Phoenix mark-price history, so the scoreboard mechanics can
 // be shown before any real calls exist. Each entry is the close of the real Phoenix one-minute mark
@@ -249,7 +254,7 @@ async function reportOpen(db: Pick<Db, "query">, deps: SeedDeps): Promise<number
     "SELECT id, market, dir, expires_at FROM calls WHERE demo AND status IN ('open','pending') ORDER BY expires_at ASC",
   );
   const open = rows.map((r) => ({ ...r, exp: new Date(r.expires_at).getTime() })).filter((r) => r.exp > now);
-  deps.log(`\nOpen demo calls (they show the order ticket on /c/<id>?demo=1): ${open.length}`);
+  deps.log(`\nOpen demo calls (they show the order ticket on /c/<id>): ${open.length}`);
   for (const r of open) deps.log(`  ${r.id}  ${r.market.padEnd(5)} ${r.dir.padEnd(5)} expires ${utc(r.exp)}  (${span(r.exp - now)})`);
   const lasting = open.filter((r) => r.exp - now > CHECK_WINDOW_H * H).length;
   if (open.length >= MIN_OPEN) {
@@ -294,7 +299,7 @@ export async function runSeed(argv: readonly string[], env: Record<string, strin
       for (const t of r.takes) await deps.insertTake({ ...t, demo: true });
       deps.log(r.line);
     }
-    deps.log(`\nSeeded ${rows.length} DEMO calls (demo=true), each entry inside its stamp minute's Phoenix one-minute candle. View them with ?demo=1 or SHOW_DEMO=1.`);
+    deps.log(`\nSeeded ${rows.length} DEMO calls (demo=true), each entry inside its stamp minute's Phoenix one-minute candle. They print as examples after the live rows while the live tape holds fewer than 6 calls; ?demo=1 or SHOW_DEMO=1 mixes them in, ?demo=0 hides them.`);
     await reportOpen(db, deps);
     return 0;
   } catch (e) {

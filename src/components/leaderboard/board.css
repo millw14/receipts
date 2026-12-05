@@ -145,6 +145,31 @@
 .lb-card-rank {
   line-height: 0.82;
 }
+/* An example slip (no live caller to deal) is not ranked: where the numeral would be, the DEMO
+   overprint the tape strikes into a demo receipt's barcode (receipt.css `.rc-over-mark`, md),
+   at the same overprint strength, never stamp-red (ERRATA 03:54). Ink, not a control. */
+.lb-card-over {
+  --lb-over: color-mix(in srgb, var(--r-violet) 30%, transparent);
+  display: inline-block;
+  margin: 0 0 4px 2px;
+  rotate: -3deg;
+  font-family: var(--r-ff-stencil), Impact, sans-serif;
+  font-weight: 800;
+  font-size: 30px;
+  line-height: var(--r-bl-stencil, 0.78em);
+  letter-spacing: 0.08em;
+  white-space: nowrap;
+  text-transform: uppercase;
+  padding: 0.2em 0.2em 0.14em 0.28em;
+  color: var(--lb-over);
+  border: 3px double var(--lb-over);
+  border-radius: 3px;
+  mix-blend-mode: multiply;
+  pointer-events: none;
+  user-select: none;
+  -webkit-mask-image: var(--r-speckle-sm);
+  mask-image: var(--r-speckle-sm);
+}
 .lb-card-total {
   display: grid;
   justify-items: end;
@@ -330,9 +355,9 @@
 .lb-row {
   transition: background-color 0.2s var(--r-ease-pen);
 }
-.lb-row:nth-child(6n + 4),
-.lb-row:nth-child(6n + 5),
-.lb-row:nth-child(6n + 6) {
+.lb-row:nth-child(6n + 4 of .lb-row),
+.lb-row:nth-child(6n + 5 of .lb-row),
+.lb-row:nth-child(6n + 6 of .lb-row) {
   background-color: color-mix(in srgb, var(--r-paper-lo) 60%, transparent);
 }
 .lb-row:hover {
@@ -497,5 +522,58 @@
   }
   .lb-page-aside {
     justify-self: start;
+  }
+}
+
+/* ── The example rule (ERRATA 2026-12-04 22:20) ────────────────────────────
+   While the live tape is thin, the seeded demo callers follow every live one
+   under `ui/ExampleRule`. Above the deal when there is no live caller; as a
+   full-width row in the field; as its own list item in the rail. The rule row
+   takes no fanfold band and no leader of its own (the rule IS the divider). */
+.lb-exr--deal {
+  margin: 2px 0 26px;
+}
+.lb-table .lb-exr-row > td {
+  height: auto;
+  padding: 22px 12px 12px;
+  white-space: normal;
+  background-image: none;
+}
+/* The field scrolls sideways below 900 px, and the rule must still read whole: it is held to the
+   board's visible width (the `lb` container) and pinned to the left of the scroll as it moves. */
+.lb-table .lb-exr-row .r-exr {
+  position: sticky;
+  left: 12px;
+  width: calc(100cqw - 24px);
+}
+.lb-li--exr {
+  display: block;
+  padding: 14px 14px 10px;
+}
+.lb-li > .lb-li-who {
+  grid-area: who;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.lb-li-who > .lb-who {
+  min-width: 0;
+  font-family: var(--r-ff-mono), ui-monospace, monospace;
+  font-size: 12px;
+}
+
+/* A deal of fewer than three: a thin live board deals only its live callers (the examples go to
+   the field, under the rule), so the table closes up round the slips it has instead of keeping an
+   empty third place (app8). */
+.lb-deal[data-n="2"] {
+  grid-template-columns: repeat(2, minmax(0, 300px));
+}
+.lb-deal[data-n="1"] {
+  grid-template-columns: minmax(0, 300px);
+}
+@container lb (max-width: 759.98px) {
+  .lb-deal[data-n] {
+    grid-template-columns: minmax(0, 320px);
   }
 }

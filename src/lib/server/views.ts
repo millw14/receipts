@@ -1,11 +1,23 @@
 // Response assembly for the read endpoints (feed, call detail, caller page, leaderboard).
-import type { Bar, CallDetailResponse, CallView, CallerResponse, CallerStats, LeaderboardResponse } from "@/lib/types";
+import type { Bar, CallDetailResponse, CallsPage, CallView, CallerResponse, CallerStats, LeaderboardResponse } from "@/lib/types";
 import { getBuilderInfo } from "./flight";
-import { notFound } from "./http";
+import { notFound, type DemoMode } from "./http";
 import { getCachedMarks, getMarkBars, timeframeFor, type Timeframe } from "./phoenix";
 import { callerStats, rankCallers, type LeaderboardSort } from "./score";
 import { freshCall } from "./settle";
-import { allCalls, callsByCaller, getCall, getProfiles, listCalls, saveBuilderFlag, takesForCall, toCallView, type CallRow } from "./store";
+import {
+  allCalls,
+  callsByCaller,
+  countLiveCalls,
+  getCall,
+  getProfiles,
+  listCalls,
+  saveBuilderFlag,
+  takesForCall,
+  toCallView,
+  type CallRow,
+  type ListCallsQuery,
+} from "./store";
 
 async function marks(): Promise<Map<string, number>> {
   return getCachedMarks().catch(() => new Map<string, number>());
@@ -16,9 +28,119 @@ export async function viewRows(rows: CallRow[]): Promise<CallView[]> {
   return rows.map((r) => toCallView(r, mk.get(r.market)));
 }
 
-export async function feedPage(q: Parameters<typeof listCalls>[0]) {
-  const { rows, nextCursor } = await listCalls(q);
-  return { calls: await viewRows(rows), nextCursor };
+// ---------------------------------------------------------------- the example fill
+
+/**
+ * ERRATA 2026-12-04 22:20, "never an empty first impression": while the LIVE tape holds fewer than
+ * this many calls, a read with no demo flag (`DemoMode` "fill") shows the live rows first and the
+ * seeded demo rows after them. From this many on, the demo rows go away by themselves.
+ */
+export const FILL_BELOW = 6;
+
+/** True when a "fill" read appends the demo segment. One COUNT on the live rows. */
+export async function fillsWithExamples(mode: DemoMode): Promise<boolean> {
+  return mode === "fill" && (await countLiveCalls()) < FILL_BELOW;
+}
+
+/**
+ * A page of the tape. `fill` is true when the demo rows on it (if any) are the example segment:
+ * every one of them after every live row, to be printed under the example rule. When it is false
+ * any demo row is demo mode's (?demo=1 / SHOW_DEMO=1), mixed in by time as it always was.
+ */
+export interface FeedPage extends CallsPage {
+  fill: boolean;
+}
+
+/**
+ * The example segment's cursors carry this prefix; a live cursor never does (its body is base64url,
+ * which has no "."). `DEMO_CURSOR` alone is "the example segment, from its first row".
+ */
+export const DEMO_CURSOR = "D.";
+
+const demoCursor = (inner: string | null) => (inner == null ? null : `${DEMO_CURSOR}${inner}`);
+
+/**
+ * The tape, newest first, keyset-paginated. In "fill" mode it is two segments read back to back —
+ * the live rows, then the example rows — and a cursor names its segment, so paging never repeats
+ * or drops a row: a live cursor resumes the live rows and spills into the examples once they run
+ * out; a `D.` cursor resumes the examples. Filters (caller, market, status) apply to both.
+ */
+export async function feedPage(q: Omit<ListCallsQuery, "demo">, mode: DemoMode = "off"): Promise<FeedPage> {
+  const limit = Math.max(1, Math.min(100, q.limit));
+  const cursor = q.cursor ?? null;
+  const inDemo = cursor?.startsWith(DEMO_CURSOR) ?? false;
+
+  if (mode !== "fill") {
+    // A segment cursor outside fill mode: the live rows it followed are done, and this mode has no
+    // example segment to resume, so the read is over rather than restarting from the top.
+    if (inDemo) return { calls: [], nextCursor: null, fill: false };
+    const { rows, nextCursor } = await listCalls({ ...q, limit, demo: mode === "on" });
+    return { calls: await viewRows(rows), nextCursor, fill: false };
+  }
+
+  // Resuming the example segment: it was opened on an earlier page, so it continues even if the
+  // live tape has since reached FILL_BELOW (the reader is already below the rule).
+  if (inDemo) {
+    const inner = cursor!.slice(DEMO_CURSOR.length) || null;
+    const ex = await listCalls({ ...q, limit, cursor: inner, demo: "only" });
+    return { calls: await viewRows(ex.rows), nextCursor: demoCursor(ex.nextCursor), fill: true };
+  }
+
+  const [live, fill] = await Promise.all([listCalls({ ...q, limit, cursor, demo: false }), fillsWithExamples(mode)]);
+  if (!fill || live.nextCursor) {
+    return { calls: await viewRows(live.rows), nextCursor: live.nextCursor, fill };
+  }
+  // The live rows ran out on this page: the examples follow at once, in the same page if it has
+  // room, otherwise from the next one. They start from their own top: the live cursor marks a place
+  // among the live rows and says nothing about where the examples are (they may be newer).
+  const room = limit - live.rows.length;
+  if (room === 0) {
+    const peek = await listCalls({ ...q, limit: 1, cursor: null, demo: "only" });
+    return { calls: await viewRows(live.rows), nextCursor: peek.rows.length ? DEMO_CURSOR : null, fill };
+  }
+  const ex = await listCalls({ ...q, limit: room, cursor: null, demo: "only" });
+  return { calls: await viewRows([...live.rows, ...ex.rows]), nextCursor: demoCursor(ex.nextCursor), fill };
+}
+
+/**
+ * Callers ranked from one set of rows: per wallet, `callerStats` over that wallet's rows only.
+ * The example segment is ranked from the demo rows alone, so a demo row never touches a live
+ * caller's numbers.
+ */
+async function rankRows(rows: CallRow[], sort: LeaderboardSort): Promise<{ ranked: CallerStats[]; byCaller: Map<string, CallView[]> }> {
+  const views = await viewRows(rows);
+  const byCaller = new Map<string, CallView[]>();
+  for (const v of views) {
+    const list = byCaller.get(v.caller);
+    if (list) list.push(v);
+    else byCaller.set(v.caller, [v]);
+  }
+  const profiles = await getProfiles([...byCaller.keys()]);
+  const stats: CallerStats[] = [...byCaller.entries()].map(([w, cs]) => callerStats(w, cs, profiles.get(w)?.builderRegistered ?? false));
+  return { ranked: rankCallers(stats, sort), byCaller };
+}
+
+/**
+ * The board, in three modes. "fill": every live caller ranked on live rows, then (while the live
+ * tape is thin) the demo callers ranked on demo rows, after the last live caller; a wallet already
+ * on the live board is never repeated below. `byCaller` maps each wallet to the rows it was ranked on.
+ */
+export async function rankedBoard(
+  sort: LeaderboardSort,
+  mode: DemoMode,
+): Promise<{ callers: CallerStats[]; fill: boolean; byCaller: Map<string, CallView[]> }> {
+  if (mode !== "fill") {
+    const { ranked, byCaller } = await rankRows(await allCalls(mode === "on"), sort);
+    return { callers: ranked, fill: false, byCaller };
+  }
+  const [liveRows, fill] = await Promise.all([allCalls(false), fillsWithExamples(mode)]);
+  const live = await rankRows(liveRows, sort);
+  if (!fill) return { callers: live.ranked, fill, byCaller: live.byCaller };
+  const ex = await rankRows(await allCalls("only"), sort);
+  const examples = ex.ranked.filter((s) => !live.byCaller.has(s.wallet));
+  const byCaller = new Map(live.byCaller);
+  for (const s of examples) byCaller.set(s.wallet, ex.byCaller.get(s.wallet) ?? []);
+  return { callers: [...live.ranked, ...examples], fill, byCaller };
 }
 
 /** On-chain builder flag for a wallet, mirrored into `profiles` so the leaderboard can show it. */
@@ -36,24 +158,28 @@ async function builderFlag(wallet: string): Promise<boolean> {
   return registered;
 }
 
-export async function callerPage(wallet: string, demo: boolean): Promise<CallerResponse> {
-  const [rows, registered] = await Promise.all([callsByCaller(wallet, demo), builderFlag(wallet)]);
+/**
+ * One wallet's scorecard. "on": its rows, demo included (demo mode). "off": its live rows only.
+ * "fill": its live rows; a wallet with no live row at all shows its demo rows, which is what makes
+ * a seeded caller's page (reached from an example row) a page and not an empty statement — those
+ * stats come from demo rows alone and carry `demo`, so the statement is overprinted DEMO.
+ */
+export async function callerPage(wallet: string, mode: DemoMode): Promise<CallerResponse> {
+  const [all, registered] = await Promise.all([callsByCaller(wallet, mode !== "off"), builderFlag(wallet)]);
+  const live = all.filter((r) => !r.demo);
+  const rows = mode === "on" ? all : mode === "off" || live.length > 0 ? live : all;
   const calls = await viewRows(rows);
   return { stats: callerStats(wallet, calls, registered), calls };
 }
 
-export async function leaderboard(sort: LeaderboardSort, limit: number, demo: boolean): Promise<LeaderboardResponse> {
-  const rows = await allCalls(demo);
-  const views = await viewRows(rows);
-  const byCaller = new Map<string, CallView[]>();
-  for (const v of views) {
-    const list = byCaller.get(v.caller);
-    if (list) list.push(v);
-    else byCaller.set(v.caller, [v]);
-  }
-  const profiles = await getProfiles([...byCaller.keys()]);
-  const stats: CallerStats[] = [...byCaller.entries()].map(([w, cs]) => callerStats(w, cs, profiles.get(w)?.builderRegistered ?? false));
-  return { callers: rankCallers(stats, sort).slice(0, limit) };
+/** The leaderboard response; `fill` as in `FeedPage`: demo callers, if any, follow every live one. */
+export interface BoardPage extends LeaderboardResponse {
+  fill: boolean;
+}
+
+export async function leaderboard(sort: LeaderboardSort, limit: number, mode: DemoMode): Promise<BoardPage> {
+  const { callers, fill } = await rankedBoard(sort, mode);
+  return { callers: callers.slice(0, limit), fill };
 }
 
 export interface CallDetail extends CallDetailResponse {

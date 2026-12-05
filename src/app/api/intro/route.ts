@@ -1,9 +1,8 @@
-import { json, searchParams, wantsDemo } from "@/lib/server/http";
+import { demoMode, json, searchParams, type DemoMode } from "@/lib/server/http";
 import { getMarkBars, getMarkPrice } from "@/lib/server/phoenix";
-import { callerStats, rankCallers, SETTLED } from "@/lib/server/score";
+import { SETTLED } from "@/lib/server/score";
 import { rpcCall } from "@/lib/server/solana";
-import { allCalls, getProfiles } from "@/lib/server/store";
-import { viewRows } from "@/lib/server/views";
+import { rankedBoard } from "@/lib/server/views";
 import type { CallView } from "@/lib/types";
 // The frozen response contract (DESIGN §5.8). Type-only, erased at compile time
 // — see the note where this file's own duplicate declarations used to be.
@@ -137,15 +136,30 @@ function settledNewestFirst(calls: CallView[]): CallView[] {
 }
 
 /**
- * `featuredId` and `top5` in one database read.
+ * A `LeaderRow` as the wire carries it to the LEADERBOARD ply (src/intro/Plies.tsx). The frozen
+ * contract (`src/stage/types.ts`) is unchanged; these two flags ride along on the row:
+ *
+ *   demo     the caller's every call is a seeded demo row: the ply prints it with the DEMO tag.
+ *   example  the row is in the example segment (ERRATA 2026-12-04 22:20): it follows every live
+ *            row, and the ply prints the example rule above the first one. Only in "fill" mode.
+ */
+export type WireLeaderRow = LeaderRow & { demo?: true; example?: true };
+
+/**
+ * `featuredId` and `top5` in one board read (views.rankedBoard).
  *
  * They are one source because they are one query: splitting them would read the
  * whole call table twice, and `allCalls` is the most expensive thing this route
  * does. §5.8 polls them at the same 30 s interval for the same reason.
+ *
+ * The board is the app's: in "fill" mode (no flag) the live callers, then — while the live tape
+ * holds fewer than FILL_BELOW calls — the demo callers after them, each ranked on its own rows.
+ * `featuredId` is "See a live receipt" (§4.6), so outside demo mode it is drawn from live rows
+ * only: an example never stands in for a live receipt.
  */
-async function board(demo: boolean): Promise<{ featuredId: string | null; top5: LeaderRow[] }> {
-  const rows = await allCalls(demo);
-  const calls = await viewRows(rows);
+async function board(mode: DemoMode): Promise<{ featuredId: string | null; top5: WireLeaderRow[] }> {
+  const { callers, fill, byCaller } = await rankedBoard("return", mode);
+  const calls = [...byCaller.values()].flat().filter((c) => mode === "on" || !c.demo);
 
   // §4.6: the newest WINNING call among the last 50 settled — not merely the
   // newest settled one, which on a bad week would feature a stopped-out call on
@@ -153,21 +167,7 @@ async function board(demo: boolean): Promise<{ featuredId: string | null; top5: 
   const recent = settledNewestFirst(calls).slice(0, FEATURED_WINDOW);
   const featuredId = recent.find((c) => c.status === "target")?.id ?? null;
 
-  const byCaller = new Map<string, CallView[]>();
-  for (const c of calls) {
-    const list = byCaller.get(c.caller);
-    if (list) list.push(c);
-    else byCaller.set(c.caller, [c]);
-  }
-  const profiles = await getProfiles([...byCaller.keys()]);
-  const ranked = rankCallers(
-    [...byCaller.entries()].map(([w, cs]) =>
-      callerStats(w, cs, profiles.get(w)?.builderRegistered ?? false),
-    ),
-    "return",
-  ).slice(0, 5);
-
-  const top5: LeaderRow[] = ranked.map((s, i) => ({
+  const top5: WireLeaderRow[] = callers.slice(0, 5).map((s, i) => ({
     rank: i + 1,
     wallet: s.wallet,
     calls: s.calls,
@@ -179,6 +179,8 @@ async function board(demo: boolean): Promise<{ featuredId: string | null; top5: 
     last10: settledNewestFirst(byCaller.get(s.wallet) ?? [])
       .slice(0, 10)
       .map((c) => ((c.returnPct as number) > 0 ? "W" : "L")),
+    ...(s.demo ? { demo: true as const } : {}),
+    ...(s.demo && fill ? { example: true as const } : {}),
   }));
 
   return { featuredId, top5 };
@@ -223,7 +225,12 @@ export async function GET(req: Request) {
   if (q.shot != null) return json(fallback(at), { maxAge: 5, swr: 25 });
 
   try {
-    const demo = wantsDemo(q);
+    const mode = demoMode(q);
+    // `?hud=1`: the /app header's HUD, which polls every 5 s and prints only the slot and the SOL
+    // mark. It skips the board (since the example fill, a COUNT and two full call reads ranked
+    // twice) and the 120-day ridge; the answer still carries all seven fields, `top5: []` and
+    // `ridge: []` being their documented "unknown". The intro's own poll never sends it.
+    const hud = q.hud != null;
     const [slotR, markR, boardR, ridgeR] = await Promise.allSettled([
       withTimeout(
         rpcCall<number>("getSlot", [{ commitment: "confirmed" }], {
@@ -233,8 +240,8 @@ export async function GET(req: Request) {
         "getSlot",
       ),
       withTimeout(getMarkPrice("SOL"), "mark-price"),
-      withTimeout(board(demo), "board"),
-      withTimeout(ridgeSeries(), "ridge"),
+      hud ? Promise.resolve(null) : withTimeout(board(mode), "board"),
+      hud ? Promise.resolve(null) : withTimeout(ridgeSeries(), "ridge"),
     ]);
 
     const read = value(markR);

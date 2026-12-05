@@ -31,6 +31,9 @@ export const STAMP_TONE: Readonly<Record<StampTone, MarkTone>> = {
   black: "void",
 };
 
+/** The open stamp of a seeded demo row: the length of "Stopped out", so it fits every stamp zone. */
+export const SEEDED_STAMP = { text: "Seeded demo", sub: "not on chain" } as const;
+
 export function stampFor(r: ReceiptData): StampSpec | null {
   switch (r.status) {
     case "target":
@@ -40,6 +43,9 @@ export function stampFor(r: ReceiptData): StampSpec | null {
     case "closed":
       return { text: "Expired", sub: `closed ${fmtPct(r.returnPct)}`, tone: "black" };
     case "open":
+      // A seeded demo row was never put on record anywhere but this site's database: its stamp
+      // says so instead of printing the seed's made-up slot (app8, ERRATA 2026-12-04 22:20).
+      if (r.demo) return { text: SEEDED_STAMP.text, sub: SEEDED_STAMP.sub, tone: "blue" };
       return { text: "On record", sub: r.slot ? `slot ${r.slot.toLocaleString("en-US")}` : "solana", tone: "blue" };
     default:
       return null;

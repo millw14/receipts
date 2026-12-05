@@ -1320,3 +1320,31 @@ a.r-menu-row[aria-current="page"]::after {
     transition: none !important;
   }
 }
+
+/* ── After the intro's hand-off (ERRATA 2026-12-05 01:10, chrome/HandoffFade.tsx) ──────────
+   The sheet printed /app's strip, brand, CTAs (or Menu), slot bar and three skeletons; the rest
+   of /app's first frame fades in under them, 160 ms, opacity only, together: the nav links, the
+   HUD, the demo tab, the tape's title row and its controls, the skeletons past the third, the
+   rail and the footer. `html[data-r-ho-in]` is set only after a hand-off, never under reduced
+   motion, and cleared once the fade has run. Scoped to the app shell, like every footer rule. */
+@keyframes r-ho-in {
+  from {
+    opacity: 0;
+  }
+}
+html[data-r-ho-in] .r-app :is(.r-nav-links, .r-nav-hud, .r-demo-tab, .feed-shead, .feed-controls, .r-app-rail),
+html[data-r-ho-in] .r-app .r-foot,
+html[data-r-ho-in] .r-app .feed .r-load[data-entry="handoff"] .r-skel-card:nth-child(n + 4) {
+  animation: r-ho-in 0.16s linear both;
+}
+/* LoadingSlot staggers its sheets with an inline `animation-delay`; the fade has none. */
+html[data-r-ho-in] .r-app .feed .r-load[data-entry="handoff"] .r-skel-card:nth-child(n + 4) {
+  animation-delay: 0s !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  html[data-r-ho-in] .r-app :is(.r-nav-links, .r-nav-hud, .r-demo-tab, .feed-shead, .feed-controls, .r-app-rail),
+  html[data-r-ho-in] .r-app .r-foot,
+  html[data-r-ho-in] .r-app .feed .r-load[data-entry="handoff"] .r-skel-card:nth-child(n + 4) {
+    animation: none;
+  }
+}
