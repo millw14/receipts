@@ -15,7 +15,10 @@ import {
   columnBox, columnCaps, columnFit, columnGlyphs, columnSetCap, mobileArtboard, roadRows, roadToWorld, speckleCell,
   stampHalfLength,
 } from './oldRoads';
-import { FILM_GAUGE, KEYS, upOf } from '../camera/keys';
+import { FILM_GAUGE, HOLE_CELLS, KEYS, holeCellsPerWidth, upOf } from '../camera/keys';
+import { createCameraRig } from '../camera/rig';
+import { createLadder } from '../timeline/ladder';
+import { CANDLE_31_T } from '../timeline/chapters';
 
 /** A key's camera at its hold, as the rig poses it. */
 function keyCam(id: 'K6' | 'M6', w: number, h: number): THREE.PerspectiveCamera {
@@ -244,5 +247,78 @@ describe('oldRoads: the column\'s size (ERRATA 2026-12-04 22:20 item 4)', () => 
 
   it('defaults to the desktop artboard with no window (SSR, vitest)', () => {
     expect(mobileArtboard()).toBe(false);
+  });
+});
+
+/**
+ * ERRATA 2026-12-05 09:15 / 10:40, "4b road tape": the scene prints no TARGET HIT before candle
+ * 31's snap (T 31.3). Graded through the SHIPPED rig on the desktop ladder over the whole 4b hold
+ * up to the snap (T 28.2 – 31.3), at the four desktop artboards, in the K4 textL hole: no road
+ * stamped TARGET HIT has any part of its stamp's box (its drawn half length + 25 %, the full 6 m
+ * across) inside the hole. In page the art pass's green
+ * TARGET HIT was road 0's stamp (projected (581, 802) at 1440, V 10.1; $SCR/out/kitA8/f/who.json).
+ */
+describe('oldRoads: no TARGET HIT in the 4b frame before candle 31 snaps (09:15 / 10:40)', () => {
+  const g = globalThis as { window?: { innerWidth: number; innerHeight?: number } };
+  const DESK: Array<[number, number]> = [[1440, 900], [1920, 1080], [1366, 768], [1280, 800]];
+  /**
+   * The along stamps' half lengths AS DRAWN, metres: `stampHalfLength` = IMPRINT_ACROSS / 2 × the
+   * label's ink-box aspect (the 34 % share never binds), read in page at 1440 off
+   * `parts.oldRoads.state().stampHalfL` — the atlas needs a canvas, which node has not. +25 % margin.
+   */
+  const HALF_L: Record<string, number> = { 'TARGET HIT': 8.2, 'STOPPED OUT': 9.04, EXPIRED: 6.89, 'ON RECORD': 8.29 };
+  /** How far any part of road r's stamp box reaches inside the hole, CSS px (<= 0: none of it). */
+  const reach = (c: THREE.PerspectiveCamera, w: number, h: number, H: { x: number; y: number; w: number; h: number },
+    r: { x: number; z: number; yawDeg: number; len: number }, label: string): number => {
+    const hl = Math.min(1.25 * HALF_L[label], STAMP_HALF_SHARE.along * r.len); const hw = IMPRINT_ACROSS / 2;
+    let best = -Infinity;
+    for (let i = 0; i <= 24; i += 1) for (let j = 0; j <= 6; j += 1) {
+      const [x, z] = roadToWorld(r, -hw + (2 * hw * j) / 6, -hl + (2 * hl * i) / 24);
+      const v = new THREE.Vector3(x, 0.015, z).project(c);
+      if (v.z >= 1 || v.z <= -1) continue;
+      const sx = ((v.x + 1) / 2) * w; const sy = ((1 - v.y) / 2) * h;
+      best = Math.max(best, Math.min(sx - H.x, H.x + H.w - sx, sy - H.y, H.y + H.h - sy));
+    }
+    return best;
+  };
+  const sweep = (labelOf: (i: number) => string) => {
+    const saved = g.window;
+    const seen: Record<string, number> = {};
+    try {
+      for (const [w, h] of DESK) {
+        g.window = { innerWidth: w, innerHeight: h };
+        const rig = createCameraRig(createLadder('desktop'));
+        rig.camera.aspect = w / h; rig.camera.updateProjectionMatrix();
+        const cell = w / holeCellsPerWidth(w); const hc = HOLE_CELLS.textL;
+        const H = { x: hc.left * cell, y: (hc.top ?? 0) * cell, w: w - (hc.left + hc.right) * cell, h: h - ((hc.top ?? 0) + (hc.bottom ?? 0)) * cell };
+        for (let T = 28.2; T < CANDLE_31_T; T += 0.05) {
+          rig.setTime(T, 'desktop');
+          rig.camera.updateMatrixWorld(true);
+          for (const r of roadRows()) {
+            const k = `${labelOf(r.i)}#${r.i}`;
+            seen[k] = Math.max(seen[k] ?? -Infinity, reach(rig.camera, w, h, H, r, labelOf(r.i)));
+          }
+        }
+      }
+    } finally { g.window = saved; }
+    return seen;
+  };
+
+  it('frames road 0 (ON RECORD) and no TARGET HIT, at 1440, 1920, 1366 and 1280', () => {
+    const seen = sweep((i) => roadRows()[i].label);
+    expect(roadRows()[0].label).toBe('ON RECORD');
+    // The instrument sees the stamp the art pass saw: road 0 is well inside the hole ...
+    expect(seen['ON RECORD#0']).toBeGreaterThan(50);
+    // ... and no TARGET HIT stamp reaches into it at all.
+    for (const [k, v] of Object.entries(seen)) if (k.startsWith('TARGET HIT')) expect(v, k).toBeLessThanOrEqual(0);
+  });
+
+  it('POSITIVE CONTROLS: the r8 table fails it (road 0), and so does the first swap tried (road 3)', () => {
+    const r8 = ['TARGET HIT', 'STOPPED OUT', 'EXPIRED', 'ON RECORD', 'TARGET HIT', 'STOPPED OUT'];
+    expect(sweep((i) => r8[i])['TARGET HIT#0']).toBeGreaterThan(50);
+    // Road 3's near end reaches into the hole's right edge at 16:9 (22 px as drawn): a TARGET HIT
+    // there would print its first letters in the frame. The shipped table puts EXPIRED there.
+    const swap03 = ['ON RECORD', 'STOPPED OUT', 'EXPIRED', 'TARGET HIT', 'TARGET HIT', 'STOPPED OUT'];
+    expect(sweep((i) => swap03[i])['TARGET HIT#3']).toBeGreaterThan(0);
   });
 });

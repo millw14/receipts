@@ -15,10 +15,14 @@
  * Ridge haze RE-TUNED (ERRATA 18:18, ridge rings only): mix(col, sky.haze, 0.10 x (1 -
  *            exp(-(R - 60) / 1700))), R in METRES and by RING RADIUS — one constant per
  *            ridge, not per pixel. §1.8's ridge rows are graded AS DRAWN; see below
- * K4 spur    ERRATA 2026-12-05 05:15: a third, nearer ring segment, R 400 over θ 55–92°, h −2–9
- *            m, the same series as a line chart in `ridgeBack` hazed at its radius, its foot a
- *            haze skirt that walks to `groundFar`. Seen only while K4 is the key; drawn IN the back
- *            ring's draw (vertex colours), so the background pass stays at 9. See SPUR
+ * K4 spur    ERRATA 2026-12-05 05:15 / 10:40: a third, nearer ring segment, R 400 over θ 55–92°,
+ *            h −4.5–6.5 m, the same series as a line chart in `ridgeBack` hazed at its radius, its
+ *            foot a skirt of flat stepped paper tones down to `groundFar`. Seen only while K4 is the
+ *            key; drawn IN the back ring's draw (vertex colours), so the background pass stays at
+ *            9. See SPUR
+ * K4 hill    ERRATA 2026-12-05 10:40: a hatched paper foothill on the plain under the spur, in the
+ *            MAIN scene (the plain draws over the background pass), carried by the old roads'
+ *            root. See FOOTHILL
  * Silos      3 thermal rolls, r 15 x 25, at 380-800 m from the origin from a FIXED TABLE (one in
  *            the K0 frame, yawed 25° so its side reads), sunk 3 m, two-tone (body `stub`, cap
  *            paper-violet), each cap wound with an 8-turn hazed spiral around a core tube; rim,
@@ -864,7 +868,9 @@ function ridgeRing(R: number, edge: RidgeEdge): THREE.BufferGeometry {
 /**
  * THE K4 SPUR. ERRATA 2026-12-05 05:15: "kitA raises a ridge silhouette in K4's azimuth to hole
  * fy <= .30 at 1440, 1920 and 1366, with a ~40 px haze skirt in groundFar so no hard horizontal
- * step reads; the ridge breaks no other key".
+ * step reads; the ridge breaks no other key". ERRATA 2026-12-05 10:40: "the haze skirt becomes 2 – 3
+ * stepped flat paper tones from the groundFar family (no gradient fog)", and the 12 px clearance
+ * to the HUD tapes "is binding at every pointer position".
  *
  * WHAT K4 SAW. K4 stands at (−180.6, 37.2, 22.5) and looks along +X (headings 72–88° across the
  * textL hole), pitched −7.8°, so its horizon is ABOVE the hole (fy −.14 at 1440, −.17 at 16:9) and
@@ -889,35 +895,42 @@ function ridgeRing(R: number, edge: RidgeEdge): THREE.BufferGeometry {
  * top (`SLOT` left, `SOL-PERP … LOCKED` right; their bottom edge at hole.y + 35 CSS px at 1280–1440
  * and + 46 at 1920, measured from the DOM at ?shot=1), not just the serrated edge above them: the
  * first cut's h 1–12 m put the stretch's last close (its rally, at the hole's right edge) 1.1 px
- * under the LOCKED chip at 1366 and 5.2 px under it at 1920 (kitA7v). The band now stands 3 m
- * lower, h −2 … 9 m, and through the shipped rig over the whole 4b hold (V 9.4–10.8) the crest
- * clears that strip by >= 18.2 CSS px across the WHOLE hole width (1366 18.2, 1920 29.2, 1280
- * 31.5, 1440 43.8; the ruling's floor is 12) at hole fy .080–.157 at 16:9 and .099–.171 at 1440,
- * the 1440 balance the art pass liked; at the extreme corner of §3.3's pointer parallax it still
- * never reaches a tape (>= 0.9 px at 1366). And the line chart has to keep §1.5's slope floor in
- * THIS frame (RIDGE_STEP: no run on one pixel row past 8 CSS px at dpr 1): the band stays 11 m on
- * 12.3 m chords, worst runs 7.8 px at all four artboards, where 12 m on 13.6 m chords gave 8.2, so
- * the band could drop but not shrink. Its deepest closes now stand 2 m under the plain and their
- * valleys dip into the haze skirt, which moved down 0.8 m with them (see THE HAZE SKIRT).
+ * under the LOCKED chip at 1366 and 5.2 px under it at 1920 (kitA7v), and kitA7's h −2 … 9 m
+ * cleared the strip by >= 18.2 px at rest but only 0.9 px at the corner of §3.3's pointer
+ * parallax (1366). ERRATA 2026-12-05 10:40 makes the 12 px binding "at every pointer position", so
+ * the band stands 2.5 m lower again, h −4.5 … 6.5 m: through the shipped rig over the whole 4b
+ * hold (V 9.4–10.8) the crest clears that strip by 32.3 CSS px at 1366, 45.6 at 1280, 49.3 at 1920
+ * and 59.7 at 1440, and at the four corners of K4's parallax (yaw ± 0.014, pitch ± 0.008 about the
+ * look point) it stays >= 15.2 px under a tape's columns (1366; 1920 25.1, 1280 28.8, 1440 41.3),
+ * where 2 m of drop gave 12.3 (horizon.spur.test.ts; the live page's 5 × 5 pointer grid is
+ * $SCR/out/kitA8/t/par2.mjs). The drop is bound from below by the ground's far edge: the deepest
+ * closes (−4.4 m) still stand >= 0.68 m over the ray that clears it at every artboard and pointer
+ * position, so no close sinks behind the plain. And the line chart has to keep §1.5's slope floor
+ * in THIS frame (RIDGE_STEP: no run on one pixel row past 8 CSS px at dpr 1): the band stays 11 m
+ * on 12.3 m chords, where 12 m on 13.6 m chords gave 8.2, so the band could drop but not shrink.
  *
  * ITS COLOUR is §1.5's back-ridge token, `ridgeBack` #AFA7C6, hazed by the rings' own law at its
  * radius (`ridgeHaze(400)`, 0.018 toward `sky.haze`): darker than the `ridgeFront` body it stands
  * in front of, which is how a nearer ridge reads (aerial perspective), and the same violet-grey
  * the back ring draws at K0, so no new colour enters the world.
  *
- * THE HAZE SKIRT (the ruling's "in groundFar"). From `SPUR_HAZE.y0` down the card IS `groundFar`,
- * the plain's own colour where it ends, so the ray that clears the ground's far edge lands on (all
- * but) the same colour it left: no step. From `y0` up to `y1` it walks to the ridge colour on a
- * smoothstep (`SPUR_HAZE.rows` rows, piecewise-linear between them), 6.5 m that K4 draws ~40 CSS
- * px tall at 1440 (~50 at 1920, ~36 at 1366). The valleys of the crest dip into the ramp, which is
- * what haze does to the low ground of a ridge. The ramp sits 0.8 m lower than the first cut's
- * (−3.5 … 3) so that the band's 3 m drop does not wash its two deepest valleys out to 85 %
- * `groundFar` (they read 30 % of the way to the ridge colour instead of 15 %), and it is sampled on
- * 9 rows, not 5, so the drawn (linear) ramp hugs the smoothstep's flat foot: `y0` is now 0.6 m
- * under the highest point where K4's ground-edge ray meets the card (y −3.72 at rest, −3.51 at
- * the parallax extreme; the lowest is −7.7), where the card AS DRAWN is within ΔE76 0.38 of
- * `groundFar` at rest and 0.51 at that extreme — a quarter of the ruling's 2, under any visible
- * step — and exactly `groundFar` wherever the ray lands under −4.3, most of the hole.
+ * THE SKIRT IS STEPPED PAPER (ERRATA 2026-12-05 10:40, "2 – 3 stepped flat paper tones from the
+ * groundFar family (no gradient fog)"). The card is printed in FOUR flat inks, foot to crest:
+ * `groundFar` itself, two tones on the straight line from `groundFar` to the ridge colour
+ * (`SPUR_STEPS.tones`, 0.36 and 0.70 of the way), and the ridge colour. Each boundary is its own
+ * line chart of the series (another shift, a 1.2–2.6 m band), so the steps read as cut paper
+ * laid over paper, not as a ramp quantised into stripes, and the valleys of the crest take the
+ * lighter tones, which is what haze does to the low ground of a ridge. Every vertex of a band
+ * carries the band's colour (each boundary is written twice), so nothing is interpolated.
+ *
+ * THE FOOT STAYS SEAMLESS. The lowest band IS `groundFar`, the plain's own colour where it ends,
+ * and its top rides `SPUR_STEPS.gap` (0.9–2.3 m) over `spurGroundLine(θ)` — the highest point
+ * where a ray from K4's eye over the ground's far edge meets the card, over the key's nine
+ * parallax extremes — so the ray that clears the plain lands on the colour it left, and the
+ * first step is a broken paper edge 5.8 – 19 CSS px over the plain (median 9 – 13 across the four
+ * artboards), never a straight line along it. The three steps are ΔE76 4.6, 4.8 and 4.7 (L* 80.3
+ * → 77.0 → 73.6 → 70.4): each a visible edge of paper, none the hard lavender step the art pass
+ * saw, and each step band a median 8 – 12.5 CSS px tall in K4's hole (horizon.spur.test.ts).
  *
  * IT COSTS NO DRAW. §9.3's background pass is at its cap of 9, so the spur rides in the BACK
  * ring's mesh: one geometry, one material with `vertexColors` on, the ring's own vertices at
@@ -932,9 +945,9 @@ export const SPUR = {
   th1: 92,
   /** Closes on the arc (1.76° apart). */
   n: 22,
-  /** The crest band, metres above the plain (kitA7 polish: 3 m under the first cut's 1–12, see ITS HEIGHT). */
-  lo: -2,
-  hi: 9,
+  /** The crest band, metres above the plain (ERRATA 2026-12-05 10:40: 5.5 m under the first cut's 1–12, see ITS HEIGHT). */
+  lo: -4.5,
+  hi: 6.5,
   /**
    * The series offset: the spur's close at θ `th1` (K4's far left, out of the hole) reads series
    * close `shift`, and the closes read on to the right. 50 puts closes 55–67 in the K4 hole: a high,
@@ -944,25 +957,82 @@ export const SPUR = {
    */
   shift: 50,
 } as const;
+
 /**
- * The haze skirt, in world y on the spur. `groundFar` at and below `y0`, the ridge colour at and
- * above `y1`; between them a smoothstep sampled on `rows` rows. `y0` sits 0.6 m under the highest
- * point where K4's ground-edge ray meets the card (y −7.7 … −3.72 across the hole at the four
- * artboards, −3.51 at the parallax extreme), so the colour there is `groundFar` to ΔE76 0.38 as
- * drawn (0.51 at that extreme) and exactly `groundFar` wherever the ray meets the card under −4.3.
+ * K4's eye as the skirt's foot is fitted to it: `KEYS.K4` (pos, look) and §3.3's pointer parallax
+ * at K4 (`PARALLAX_YAW` / `PARALLAX_PITCH` × `PARALLAX_SCALE.K4` 0.4), a pivot orbit about the look
+ * point. Pinned to keys.ts and rig.ts by horizon.spur.test.ts.
  */
-export const SPUR_HAZE = { y0: -4.3, y1: 2.2, rows: 9 } as const;
+export const SPUR_EYE = {
+  pos: [-180.579, 37.2135, 22.4827],
+  look: [0, 12.4682, 42.3719],
+  yaw: 0.014,
+  pitch: 0.008,
+} as const;
+/** RoadWorld's ground: GROUND_SIZE 600 about the origin, so its far edges stand at ± 300. */
+export const SPUR_GROUND_HALF = 300;
+
+/** K4's eye at rest and at the eight extremes of its parallax (yaw, pitch each −, 0, +). */
+export function spurEyes(): THREE.Vector3[] {
+  const look = new THREE.Vector3(...SPUR_EYE.look);
+  const up = new THREE.Vector3(0, 1, 0);
+  const out: THREE.Vector3[] = [];
+  for (const a of [-1, 0, 1]) {
+    for (const b of [-1, 0, 1]) {
+      const off = new THREE.Vector3(...SPUR_EYE.pos).sub(look);
+      off.applyAxisAngle(up, a * SPUR_EYE.yaw);
+      const side = new THREE.Vector3().crossVectors(off, up).normalize();
+      off.applyAxisAngle(side, b * SPUR_EYE.pitch);
+      out.push(off.add(look));
+    }
+  }
+  return out;
+}
+
+/**
+ * The highest world height at which a ray from K4's eye that just clears the ground's far edge
+ * meets the spur's circle at θ, over `spurEyes()`: everything on the card under it is hidden by
+ * the plain from every K4 eye; the card just over it is what sits on the plain's edge.
+ */
+export function spurGroundLine(theta: number, eyes: readonly THREE.Vector3[] = spurEyes()): number {
+  const px = SPUR.R * Math.sin(theta);
+  const pz = SPUR.R * Math.cos(theta);
+  const G = SPUR_GROUND_HALF;
+  let best = -Infinity;
+  for (const e of eyes) {
+    const dx = px - e.x; const dz = pz - e.z;
+    // The fraction of the way from the eye (over the plain) to the card where the ray leaves the square.
+    let s = Infinity;
+    if (dx > 0) s = Math.min(s, (G - e.x) / dx); else if (dx < 0) s = Math.min(s, (-G - e.x) / dx);
+    if (dz > 0) s = Math.min(s, (G - e.z) / dz); else if (dz < 0) s = Math.min(s, (-G - e.z) / dz);
+    if (!(s > 0 && s < 1)) continue;
+    best = Math.max(best, e.y * (1 - 1 / s));
+  }
+  return best;
+}
+
+/**
+ * The stepped skirt (ERRATA 2026-12-05 10:40). `tones`: the two middle inks, as fractions of the
+ * way from `groundFar` to `spurColor()` (linear RGB). `gap`: the `groundFar` band's height over
+ * `spurGroundLine`; `t1`, `t2`: the two tones' band heights — each a line chart of the series at
+ * its own `shift` on [lo, hi] metres, stacked on the line under it and clamped under the crest.
+ */
+export const SPUR_STEPS = {
+  tones: [0.36, 0.7],
+  gap: { lo: 0.9, hi: 2.3, shift: 7 },
+  t1: { lo: 1.2, hi: 2.4, shift: 35 },
+  t2: { lo: 1.2, hi: 2.6, shift: 88 },
+} as const;
 
 /** The spur's own colour, linear: `ridgeBack`'s token hazed by the rings' law at `SPUR.R`. */
 export function spurColor(): THREE.Color {
   return new THREE.Color(RIDGE.back.lit).lerp(new THREE.Color(RIDGE_HAZE_TARGET), ridgeHaze(SPUR.R));
 }
 
-/** The spur's colour at world height `y`, linear: `groundFar` below the skirt, the ridge above it. */
-export function spurColorAt(y: number): THREE.Color {
-  const t = clamp01((y - SPUR_HAZE.y0) / (SPUR_HAZE.y1 - SPUR_HAZE.y0));
-  const s = t * t * (3 - 2 * t);
-  return new THREE.Color(SKY.groundFar).lerp(spurColor(), s);
+/** The card's four flat inks, foot to crest, linear: groundFar, the two steps, the ridge colour. */
+export function spurTones(): THREE.Color[] {
+  const gf = new THREE.Color(SKY.groundFar);
+  return [gf.clone(), ...SPUR_STEPS.tones.map((t) => gf.clone().lerp(spurColor(), t)), spurColor()];
 }
 
 /** The spur's closes: θ ascending (radians) and the crest height at each, metres. */
@@ -979,47 +1049,75 @@ export function spurEdge(unit: readonly number[]): { theta: number[]; y: number[
   return { theta, y };
 }
 
-/** The world heights of one spur column's vertex rows, foot to crest, each clamped under the crest. */
-export function spurRows(crest: number): number[] {
-  const ys = [-RIDGE_SKIRT];
-  for (let k = 0; k < SPUR_HAZE.rows; k += 1) {
-    ys.push(SPUR_HAZE.y0 + ((SPUR_HAZE.y1 - SPUR_HAZE.y0) * k) / (SPUR_HAZE.rows - 1));
+export interface SpurBands {
+  theta: number[];
+  crest: number[];
+  /** tops[k][j]: the top of band k (0 groundFar, 1 and 2 the steps) at close j; band 3's top is the crest. */
+  tops: [number[], number[], number[]];
+}
+
+/** The four bands at every close: each boundary stacked on the one under it, clamped under the crest. */
+export function spurBands(unit: readonly number[]): SpurBands {
+  const { theta, y: crest } = spurEdge(unit);
+  const n = SPUR.n;
+  const eyes = spurEyes();
+  const at = (b: { lo: number; hi: number; shift: number }, j: number) =>
+    b.lo + (b.hi - b.lo) * unit[(b.shift + (n - 1 - j)) % unit.length];
+  const tops: [number[], number[], number[]] = [[], [], []];
+  for (let j = 0; j < n; j += 1) {
+    const f = spurGroundLine(theta[j], eyes) + at(SPUR_STEPS.gap, j);
+    const b1 = f + at(SPUR_STEPS.t1, j);
+    const b2 = b1 + at(SPUR_STEPS.t2, j);
+    tops[0].push(Math.min(f, crest[j]));
+    tops[1].push(Math.min(b1, crest[j]));
+    tops[2].push(Math.min(b2, crest[j]));
   }
-  ys.push(crest);
-  return ys.map((y) => Math.min(y, crest));
+  return { theta, crest, tops };
+}
+
+/** Which band (0–3) the card is printed in at height `y` on the chord from close j to j + 1, at `s` ∈ [0, 1]. */
+export function spurBandAt(b: SpurBands, j: number, s: number, y: number): number {
+  for (let k = 0; k < 3; k += 1) {
+    const top = b.tops[k][j] + s * (b.tops[k][j + 1] - b.tops[k][j]);
+    if (y < top) return k;
+  }
+  return 3;
 }
 
 /**
- * The spur as one indexed geometry — rows per column from `spurRows`, two triangles per row pair
- * between neighbouring closes, wound like `ridgeRing` (face normal toward the axis) — with a
- * `color` attribute: each vertex's `spurColorAt(y)` divided by `base`, the material's `uLit`, so
- * that `uLit × color` is the spur's own colour (`spurVertexColors`).
+ * The spur as one indexed geometry — per close, four bands of two vertices (bottom, top) in the
+ * band's own flat colour, two triangles per band between neighbouring closes, wound like
+ * `ridgeRing` (face normal toward the axis) — with a `color` attribute: each band's tone divided
+ * by `base`, the material's `uLit`, so that `uLit × color` is the tone exactly.
  */
 export function spurGeometry(unit: readonly number[], base: THREE.Color): THREE.BufferGeometry {
-  const { theta, y: crest } = spurEdge(unit);
-  const rows = spurRows(0).length;
-  const m = theta.length;
-  const pos = new Float32Array(m * rows * 3);
-  const nor = new Float32Array(m * rows * 3);
-  const col = new Float32Array(m * rows * 3);
+  const b = spurBands(unit);
+  const tones = spurTones();
+  const m = b.theta.length;
+  const per = 8;
+  const pos = new Float32Array(m * per * 3);
+  const nor = new Float32Array(m * per * 3);
+  const col = new Float32Array(m * per * 3);
   for (let j = 0; j < m; j += 1) {
-    const s = Math.sin(theta[j]);
-    const c = Math.cos(theta[j]);
-    const ys = spurRows(crest[j]);
-    for (let k = 0; k < rows; k += 1) {
-      const v = (j * rows + k) * 3;
-      pos.set([SPUR.R * s, ys[k], SPUR.R * c], v);
-      nor.set([-s, 0, -c], v);
-      const tint = spurColorAt(ys[k]);
-      col.set([tint.r / base.r, tint.g / base.g, tint.b / base.b], v);
+    const s = Math.sin(b.theta[j]);
+    const c = Math.cos(b.theta[j]);
+    const ys = [-RIDGE_SKIRT, b.tops[0][j], b.tops[1][j], b.tops[2][j], b.crest[j]];
+    for (let k = 0; k < 4; k += 1) {
+      const tint = tones[k];
+      for (let e = 0; e < 2; e += 1) {
+        const v = (j * per + 2 * k + e) * 3;
+        pos.set([SPUR.R * s, ys[k + e], SPUR.R * c], v);
+        nor.set([-s, 0, -c], v);
+        col.set([tint.r / base.r, tint.g / base.g, tint.b / base.b], v);
+      }
     }
   }
   const idx: number[] = [];
   for (let j = 0; j < m - 1; j += 1) {
-    for (let k = 0; k < rows - 1; k += 1) {
-      const a = j * rows + k; const b = a + 1;              // this column: lower, upper
-      const c = a + rows; const d = c + 1;                  // next column: lower, upper
-      idx.push(a, b, d, a, d, c);
+    for (let k = 0; k < 4; k += 1) {
+      const a = j * per + 2 * k; const bb = a + 1;          // this close: bottom, top
+      const c = a + per; const d = c + 1;                   // next close: bottom, top
+      idx.push(a, bb, d, a, d, c);
     }
   }
   const g = new THREE.BufferGeometry();
@@ -1057,6 +1155,382 @@ export function mergeRingAndSpur(ring: THREE.BufferGeometry, spur: THREE.BufferG
   g.setAttribute('color', new THREE.BufferAttribute(col, 3));
   g.setIndex(idx);
   return g;
+}
+
+// ---------------------------------------------------------------------------
+// The K4 foothill (ERRATA 2026-12-05 10:40, "K4 middle band").
+// ---------------------------------------------------------------------------
+
+/**
+ * THE K4 FOOTHILL. ERRATA 2026-12-05 10:40: "a lower hatched paper foothill fills the pale band
+ * between the skirt and the chart's top rail at 1440, 1920 and 1366; the crest rule above still
+ * holds".
+ *
+ * WHAT THE BAND WAS. From K4's eye the plain between the chart's target ribbon (y 14.2 at x ± 4.4,
+ * ~7.1° down) and the ground's far edge (x 300, ~4.4° down) lies past the ground's fade (250 m along
+ * the ground from the point under the lens, GroundMaterial.ts), so it is drawn as flat `groundFar`:
+ * 2.7° of the hole, ~160 CSS px at 1440, with nothing in it. It is the MAIN scene's ground —
+ * RoadWorld draws the background scene (sky, rings, spur) and then the main scene over it with a
+ * cleared depth buffer — so nothing in the background pass can stand in it.
+ *
+ * WHAT STANDS THERE NOW. A long, low hill on the plain whose front slope IS that band. Its closes
+ * are rays from the point on the plain under K4's eye, `step` 0.25° apart; on each the front foot
+ * stands on the plain line x = `footX` and the crest on the line x = `crestX`, the back foot `back`
+ * metres beyond it, steeper than any K4 ray so it never shows.
+ *
+ * - THE FOOT IS UNDER THE RAIL. The plane through K4's eye and the far target ribbon (x 4.4, y 14.2)
+ *   meets the plain on the straight line x 118.5, so a foot on a line of constant x lies at one
+ *   offset under the ribbon across the whole hole; `footX` 114.5 is 4 m nearer, 5 – 7 CSS px under
+ *   it at rest, and the pointer's pitch moves the foot ± 9.5 – 13.4 px against the rail (the rail is
+ *   by the look point, the foot 300 m out), so at every parallax corner at most 5.9 px of plain
+ *   shows between them (1920; 4.2 – 4.7 at 1280 / 1366 / 1440; the rule is <= 8,
+ *   horizon.foothill.test.ts). At rest none shows. Under the rail the chart stands in front of it.
+ * - THE CREST HUGS THE SKIRT, UNDER THE SPUR. Its heights are `crest`, control points drawn
+ *   through by a monotone cubic (`pchip`): no overshoot, flat at every hump and dip, so the crest
+ *   is a run of ROUNDED humps of unequal width, not a second line chart under the spur's. The humps
+ *   ride at or just over the skirt's first step (`spurBands` tops[0]), so over 61 – 66 % of the
+ *   hole at rest (50 – 71 % at the parallax corners; 1440 / 1920 / 1366 / 1280) the strip of flat
+ *   `groundFar` between the skirt and the hill is <= 6 CSS px, and they stop >= 20 CSS px under the
+ *   spur's crest at every column, parked, at every parallax extreme and through the 4b hold — the
+ *   hill is the LOWER one. Where the spur's crest falls to its own first step (its two valleys in
+ *   K4's hole, θ ~67° and ~78°, and a third just past the hole's left edge that the parallax brings
+ *   in) those two rules cannot both hold: there the crest dips to keep the 20 px, and a pocket of
+ *   the far plain shows under the spur's notch, up to 23 – 33 CSS px deep at rest (POCKETS in
+ *   horizon.foothill.test.ts; the ERRATA's <= 6 px everywhere needs the 20 px rule relaxed there).
+ * - `crestX` 250 (430 m from the lens) puts the crest near the spur's distance (~570 m), so the
+ *   pointer's parallax moves the two silhouettes against each other by <= 3 px.
+ *
+ * PAPER AND INK (the skirt's family, not white). The front slope is `groundFar` laid halfway to the
+ * spur's colour (`spurColor`, L* 75.4): darker than the plain it rises from (80.3), lighter than the
+ * spur's crest (70.4), between the skirt's two steps — the same air-and-distance order the skirt
+ * prints, nearer ground in front, the ridge behind. The back slope a shade under it. The ink is the
+ * world's one violet ink, `#3E2F8F`, at low strength in the hill's paper: hachures at 0.28 and a
+ * crest line (the slope's top `inkRun` metres, ~2 CSS px) at 0.5. Unlit flat colour, like the
+ * horizon's cards; no outline object. One mesh, one material (`vertexColors`: the paper is `uLit`,
+ * every other vertex its colour ÷ the paper), ONE draw, at K4 only (K4'S ALONE).
+ *
+ * THE HACHURES. A map's hill-shading in the world's pen: short ticks down the fall line in ROWS
+ * (contours: row k's heads stand at one fraction of the fall line, `rows.step` apart, jittered),
+ * tapering to `rows.tail` and leaning WITH THE SLOPE — the pen's slight "/" (`slant`) plus a lean
+ * that follows the crest (`fan`): "/" up each hump's left flank, "\" down its right, so the ticks
+ * fan over the humps and converge into the dips — an engraver's hachure, not rain. Ticks stand
+ * ~`pitch` metres apart on the first row and wider on each row down (`rows.spread`); a close takes
+ * more rows the higher its crest stands (`rows.base` + steepness × `rows.count`, ragged, at least
+ * `rows.min`), spread from under the crest to the foot (`hachureRows`), so EVERY close is hatched
+ * down to the foot (r8 verifier: the dips stopped 61 – 137 px over the rail, flat slope paper up
+ * to ~150 × 110 px at 1440); the middle rows keep fewer ticks in the dips (`rows.keep`), so the
+ * ink gathers under the humps (1.8× the ticks per degree of the deepest dip, 4× in the middle
+ * rows) and thins out in the valleys, as a steeper slope takes more ink; the lengths run
+ * 0.55 – 1× `rows.len` (the foot row's 0.85 – 1×, to the foot). Seeded: the same hill on every load.
+ *
+ * WHO CARRIES IT. Of this lane's props only the old roads' root is in the main scene (horizon's
+ * root is the background scene), so `createOldRoads` adds `createFoothill`'s mesh to its root.
+ *
+ * K4'S ALONE. The spur is placed so that it is on screen only at K4; the hill cannot be — it stands
+ * 300 – 440 m out on the plain, and through the ladders it would be on screen at the mobile 4 hold
+ * (M4) at 360 × 640 and along the M6 aerial on the landscape tablets, where cam8's edge-strip rule
+ * reads (horizon.foothill.test.ts). So it draws only for a camera within `gate` 30 m of K4's eye
+ * (`foothillDrawsFor`): every K4 frame, its parallax and its hold drift (< 10 m), and no other key's,
+ * so every other stop is the frame it was, draw count included.
+ */
+export const FOOTHILL = {
+  /** The closes' origin: the point on the plain under K4's eye (`SPUR_EYE.pos`). */
+  cx: SPUR_EYE.pos[0],
+  cz: SPUR_EYE.pos[2],
+  /** The front foot's plain line x = footX; the crest's x = crestX; the back foot `back` beyond. */
+  footX: 114.5,
+  crestX: 250,
+  back: 6,
+  /** The closes: azimuths in degrees from +X toward +Z (K4's hole spans ~2° – 18°), `step` apart. */
+  az0: -4,
+  az1: 24,
+  step: 0.25,
+  /** Degrees at each end over which the crest falls to the feet. */
+  taper: 3,
+  /** The crest's control points, [azimuth°, metres], drawn through by `pchip`. */
+  crest: [
+    [-4, 4.6], [-1, 4.4], [1.75, 4.12], [2.4, 4.95], [3.5, 5.75], [4.75, 5.2], [5.25, 4.1], [5.75, 3.0], [6.25, 2.36],
+    [6.75, 3.4], [7.25, 4.35], [7.75, 4.95], [9.6, 5.6], [11.25, 4.95], [11.75, 4.35], [12.25, 3.6],
+    [12.75, 2.55], [13.4, 1.32], [14.25, 2.9], [14.75, 4.1], [15.25, 4.75], [15.75, 5.4], [17.2, 6.0],
+    [18.25, 5.38], [21, 5.0], [24, 4.8],
+  ] as ReadonlyArray<readonly [number, number]>,
+  /**
+   * The front slope runs on under the plain for `sink` metres toward K4, so its line meets the
+   * plain exactly at `footX` whatever the crest's height (no seam, no foot that wanders with the
+   * dips); the back foot stands `backY` under the plain.
+   */
+  sink: 8,
+  backY: -0.3,
+  /** The crest's ink line: the front slope's top `inkRun` metres along the fall line. */
+  inkRun: 2,
+  /** Hachures: ticks ~`pitch` metres apart along the first row (jittered 0.85 – 1.15×), × (1 + spread × k) on row k. */
+  pitch: 0.8,
+  /**
+   * The lean: degrees of azimuth a tick would drift over the whole fall line. `slant` (× 0.6 – 1.4,
+   * screen-left: "/") is the pen's hand; `fan` more per metre-per-degree the crest climbs toward
+   * screen-right at the tick's close (`fanMax` at most either way), so the ticks fan with the slope:
+   * "/" up a hump's left flank, "\" down its right flank, converging into each dip.
+   */
+  slant: 0.3,
+  fan: 0.45,
+  fanMax: 1.0,
+  /** Ticks stand this far off the slope, along its normal, metres. */
+  lift: 0.12,
+  /**
+   * The rows (THE HACHURES): `count` rows `step` apart down the fall line (fractions, crest 0 → foot
+   * 1); ticks `len` long (× 0.55 – 1; the foot row's × `footLen` – 1, so it runs down to the foot),
+   * heads jittered ± `jitter` / 2; `w` the head width, metres, on the first row → the last, each
+   * tick tapering to `tail` of it; a close takes `steep × count + base` rows (± `ragged` / 2, at
+   * least `min`), SPREAD down the whole fall line: always the first (under the crest's ink) and the
+   * last (at the foot), the rest evenly between (`hachureRows`); the two end rows keep `keep[k]` of
+   * their ticks (the foot row all of them: it is what reads the slope down to the rail), a middle
+   * row `keep[k] × (0.55 + 0.45 × steep)`, so a dip is hatched sparsely, never left bare.
+   */
+  rows: {
+    count: 6, step: 0.16, len: 0.13, jitter: 0.02, w: [0.24, 0.14], tail: 0.45, base: 0.9, ragged: 1.2, spread: 0.3,
+    keep: [0.97, 0.94, 0.9, 0.85, 0.8, 1], min: 3, footLen: 0.85,
+  },
+  seed: 0x4b344849,
+  /** It draws only for a camera within this many metres of K4's eye (K4'S ALONE). */
+  gate: 30,
+} as const;
+
+/** The world's one violet ink (= `SPINDLE_INK`, the pen the whole intro draws in). */
+const FOOTHILL_INK = '#3E2F8F';
+
+/** The foothill's four colours, linear: front paper, back paper, hachure ink, crest ink. */
+export function foothillColors(): { paper: THREE.Color; shade: THREE.Color; hatch: THREE.Color; ink: THREE.Color } {
+  const paper = new THREE.Color(SKY.groundFar).lerp(spurColor(), 0.5);
+  const pen = new THREE.Color(FOOTHILL_INK);
+  return {
+    paper,
+    shade: paper.clone().lerp(pen, 0.1),
+    hatch: paper.clone().lerp(pen, 0.28),
+    ink: paper.clone().lerp(pen, 0.5),
+  };
+}
+
+/**
+ * Monotone cubic (Fritsch–Carlson) through `pts` [x, y], x ascending: C1, never overshoots a
+ * neighbour's value, flat at every local extreme. Clamped to the end values outside.
+ */
+export function pchip(pts: ReadonlyArray<readonly [number, number]>, x: number): number {
+  const n = pts.length;
+  if (x <= pts[0][0]) return pts[0][1];
+  if (x >= pts[n - 1][0]) return pts[n - 1][1];
+  const h = (i: number) => pts[i + 1][0] - pts[i][0];
+  const d = (i: number) => (pts[i + 1][1] - pts[i][1]) / h(i);
+  const slope = (i: number): number => {
+    if (i === 0) return d(0);
+    if (i === n - 1) return d(n - 2);
+    const a = d(i - 1); const b = d(i);
+    if (a * b <= 0) return 0;
+    const w1 = 2 * h(i) + h(i - 1); const w2 = h(i) + 2 * h(i - 1);
+    return (w1 + w2) / (w1 / a + w2 / b);
+  };
+  let i = 0;
+  while (x > pts[i + 1][0]) i += 1;
+  const t = (x - pts[i][0]) / h(i);
+  const t2 = t * t; const t3 = t2 * t;
+  return (2 * t3 - 3 * t2 + 1) * pts[i][1] + (t3 - 2 * t2 + t) * h(i) * slope(i)
+    + (-2 * t3 + 3 * t2) * pts[i + 1][1] + (t3 - t2) * h(i) * slope(i + 1);
+}
+
+/** The foothill's crest: azimuth (radians, ascending toward +Z) and height at each close, ends tapered to the feet. */
+export function foothillCrest(): { az: number[]; y: number[] } {
+  const H = FOOTHILL;
+  const az: number[] = [];
+  const y: number[] = [];
+  const smooth = (x: number) => { const t = clamp01(x); return t * t * (3 - 2 * t); };
+  const n = Math.round((H.az1 - H.az0) / H.step) + 1;
+  for (let j = 0; j < n; j += 1) {
+    const deg = H.az0 + j * H.step;
+    const e = smooth((deg - H.az0) / H.taper) * smooth((H.az1 - deg) / H.taper);
+    az.push((deg * Math.PI) / 180);
+    y.push(pchip(H.crest, deg) * e);
+  }
+  return { az, y };
+}
+
+/**
+ * The rows (0 … `count` − 1, crest → foot) a close that takes `n` of them hatches: spread down the
+ * whole fall line, round(i × (count − 1) / (n − 1)) for i = 0 … n − 1, so the first and the last
+ * are always among them and a dip (few rows) thins its middle rather than stopping short of the foot.
+ */
+export function hachureRows(n: number, count: number = FOOTHILL.rows.count): number[] {
+  const k = Math.max(1, Math.min(count, Math.round(n)));
+  if (k === 1) return [0];
+  const out: number[] = [];
+  for (let i = 0; i < k; i += 1) out.push(Math.round((i * (count - 1)) / (k - 1)));
+  return out;
+}
+
+/** The point at plain coordinate `x` on the close (ray from the centre) at azimuth `a`, at height `y`. */
+export function foothillPoint(x: number, a: number, y: number, out = new THREE.Vector3()): THREE.Vector3 {
+  return out.set(x, y, FOOTHILL.cz + (x - FOOTHILL.cx) * Math.tan(a));
+}
+
+/**
+ * The foothill as one indexed geometry with a `color` attribute (each vertex's colour ÷ `base`,
+ * the material's `uLit`): per close a front foot F, the crest-ink line's foot I, the crest C and a
+ * back foot B; the front slope (paper), the crest line (ink) and the back slope (shade) between
+ * closes, front faces toward K4 and up; then the hachure strokes on the front slope, each a
+ * 4-segment tapered strip whose vertices sit on the slope, lifted along its normal.
+ * `userData.strokes` is the tick count.
+ */
+export function foothillGeometry(base: THREE.Color): THREE.BufferGeometry {
+  const H = FOOTHILL;
+  const { az, y: crest } = foothillCrest();
+  const { paper, shade, hatch, ink } = foothillColors();
+  const pos: number[] = []; const nor: number[] = []; const col: number[] = []; const idx: number[] = [];
+  const push = (p: THREE.Vector3, nn: THREE.Vector3, c: THREE.Color): number => {
+    pos.push(p.x, p.y, p.z); nor.push(nn.x, nn.y, nn.z); col.push(c.r / base.r, c.g / base.g, c.b / base.b);
+    return pos.length / 3 - 1;
+  };
+  const m = az.length;
+  const run = H.crestX - H.footX;
+  const xI = H.crestX - H.inkRun;
+  // The slopes' outward normals at close j (front: toward −x and up; back: toward +x and up).
+  const frontN = (j: number) => new THREE.Vector3(-crest[j], run, 0).normalize();
+  const backN = (j: number) => new THREE.Vector3(crest[j] - H.backY, H.back, 0).normalize();
+  const F: THREE.Vector3[] = []; const I: THREE.Vector3[] = []; const C: THREE.Vector3[] = []; const B: THREE.Vector3[] = [];
+  for (let j = 0; j < m; j += 1) {
+    // The slope's line is y = crest × (x − footX) / run: under the plain short of footX, 0 at it.
+    F.push(foothillPoint(H.footX - H.sink, az[j], -(crest[j] * H.sink) / run));
+    I.push(foothillPoint(xI, az[j], (crest[j] * (xI - H.footX)) / run));
+    C.push(foothillPoint(H.crestX, az[j], crest[j]));
+    B.push(foothillPoint(H.crestX + H.back, az[j], H.backY));
+  }
+  const quad = (a: THREE.Vector3, b: THREE.Vector3, c: THREE.Vector3, d: THREE.Vector3, n0: THREE.Vector3, n1: THREE.Vector3, tint: THREE.Color) => {
+    // a, b: this close's lower, upper; c, d: the next close's lower, upper (the next close is at +z).
+    const ia = push(a, n0, tint); const ib = push(b, n0, tint); const ic = push(c, n1, tint); const id = push(d, n1, tint);
+    idx.push(ia, id, ib, ia, ic, id);
+  };
+  for (let j = 0; j < m - 1; j += 1) {
+    const n0 = frontN(j); const n1 = frontN(j + 1);
+    quad(F[j], I[j], F[j + 1], I[j + 1], n0, n1, paper);
+    quad(I[j], C[j], I[j + 1], C[j + 1], n0, n1, ink);
+    // The back slope runs crest → back foot outward, so its "lower" edge in the winding is the crest.
+    quad(C[j], B[j], C[j + 1], B[j + 1], backN(j), backN(j + 1), shade);
+  }
+
+  // The crest's height at azimuth `a` as the mesh draws it (linear along each chord), and the front
+  // slope's height at plain coordinate x on azimuth a: the line from the foot to that crest.
+  const crestAt = (a: number): number | null => {
+    if (a < az[0] || a > az[m - 1]) return null;
+    const f = ((a - az[0]) / (az[m - 1] - az[0])) * (m - 1);
+    const j = Math.min(m - 2, Math.floor(f));
+    return crest[j] + (f - j) * (crest[j + 1] - crest[j]);
+  };
+  const slopeAt = (x: number, a: number): number => ((crestAt(a) ?? 0) * (x - H.footX)) / run;
+  /** Horizontal distance from the centre of the point at plain coordinate x on azimuth a. */
+  const reach = (x: number, a: number) => (x - H.cx) / Math.cos(a);
+  const hTop = Math.max(...H.crest.map((p) => p[1]));
+  const steep = (h: number) => clamp01((h - 1) / (hTop - 1));
+  const lerp = (r: readonly number[], t: number) => r[0] + (r[1] - r[0]) * t;
+  const rnd = lcg(H.seed);
+  const SEG = 4;
+  const R = H.rows;
+  const tMin = (H.inkRun + 0.6) / run;            // the first row hangs under the crest's ink line
+  const v = new THREE.Vector3(); const nn = new THREE.Vector3();
+  let strokes = 0;
+  /** One tapered tick down close `a0` from t `ta` to `tb`, `w` wide at its head, leaning `lean` rad over the whole fall line. */
+  const tick = (a0: number, ta: number, tb: number, w: number, lean: number) => {
+    const ring: number[] = [];
+    for (let q = 0; q <= SEG; q += 1) {
+      const tq = ta + ((tb - ta) * q) / SEG;
+      const x = H.crestX - tq * run;
+      const a = a0 - lean * (tq - ta);
+      nn.set(-(crestAt(a) ?? 0), run, 0).normalize();
+      const dA = (w * (1 - (1 - R.tail) * (q / SEG))) / 2 / reach(x, a);
+      for (const side of [-1, 1]) {
+        const aa = a + side * dA;
+        foothillPoint(x, aa, slopeAt(x, aa), v).addScaledVector(nn, H.lift);
+        ring.push(push(v, nn, hatch));
+      }
+    }
+    // ring[2q], ring[2q + 1]: the tick's −z, +z edge at step q, head (q 0) to tail. Wound to face −x and up.
+    for (let q = 0; q < SEG; q += 1) {
+      const tl = ring[2 * q]; const tr = ring[2 * q + 1]; const bl = ring[2 * q + 2]; const br = ring[2 * q + 3];
+      idx.push(tl, bl, br, tl, br, tr);
+    }
+    strokes += 1;
+  };
+  // The crest's climb toward +az (screen-right in K4), metres per degree, over one close either side.
+  const stepA = (H.step * Math.PI) / 180;
+  const climb = (a: number): number => {
+    const lo = crestAt(Math.max(az[0], a - stepA)) ?? 0; const hi = crestAt(Math.min(az[m - 1], a + stepA)) ?? 0;
+    return (hi - lo) / (2 * H.step);
+  };
+  // THE ROWS. Row k hangs at t = tMin + k × step (a contour of the slope: every point of it the same
+  // share of the way down, so a row follows the crest's shape and flattens toward the foot). Along a
+  // row the ticks stand ~`pitch` metres apart (jittered); a close takes as many rows as its crest is
+  // high (`steep`, with a seeded ragged edge, at least `min`) spread down the whole fall line
+  // (`hachureRows`), so a hump is hatched densely and a dip sparsely, both from the crest to the
+  // foot; each row keeps a falling share of its ticks (`keep`), heavier at the crest, the middle
+  // rows fewer in the dips. Each tick leans with the slope (`slant` + `fan` × the crest's climb).
+  for (let k = 0; k < R.count; k += 1) {
+    const head = tMin + k * R.step;
+    const w = lerp(R.w, k / Math.max(1, R.count - 1));
+    const pitch = H.pitch * (1 + R.spread * k);
+    const end = k === 0 || k === R.count - 1;
+    for (let a = az[0] + pitch / reach(H.crestX, az[0]); a < az[m - 1]; a += (pitch / reach(H.crestX, a)) * (0.85 + 0.3 * rnd())) {
+      const r0 = rnd(); const r1 = rnd(); const r2 = rnd(); const r3 = rnd();
+      const hc = crestAt(a);
+      if (hc === null || hc < 1) continue;
+      const s = steep(hc);
+      const n = Math.max(R.min, Math.ceil(s * R.count + R.base + (r0 - 0.5) * R.ragged));
+      if (!hachureRows(n, R.count).includes(k)) continue;
+      if (r1 > R.keep[k] * (end ? 1 : 0.55 + 0.45 * s)) continue;
+      const ta = head + (r2 - 0.5) * R.jitter;
+      const lo = k === R.count - 1 ? R.footLen : 0.55;
+      const tb = Math.min(0.985, ta + R.len * (lo + (1 - lo) * r3));
+      const fan = Math.max(-H.fanMax, Math.min(H.fanMax, H.fan * climb(a)));
+      tick(a, ta, tb, w, ((H.slant * (0.6 + 0.8 * rnd()) + fan) * Math.PI) / 180);
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(pos), 3));
+  g.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(nor), 3));
+  g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(col), 3));
+  g.setIndex(idx);
+  g.userData.strokes = strokes;
+  g.computeBoundingSphere();
+  return g;
+}
+
+/**
+ * Whether the foothill draws for a camera at `eye` (world): only within `FOOTHILL.gate` of K4's eye.
+ * See K4'S ALONE in FOOTHILL's doc.
+ */
+export function foothillDrawsFor(eye: THREE.Vector3): boolean {
+  const [x, y, z] = SPUR_EYE.pos;
+  return (eye.x - x) ** 2 + (eye.y - y) ** 2 + (eye.z - z) ** 2 <= FOOTHILL.gate ** 2;
+}
+
+/** The foothill's mesh: one geometry, one unlit vertex-coloured paper material, no outline, no shadow. */
+export function createFoothill(m: Mats): { mesh: THREE.Mesh; dispose(): void } {
+  const { paper } = foothillColors();
+  const geo = foothillGeometry(paper);
+  // `lit` is this hill's own paper, a key no other prop asks `m.make` for, so `vertexColors`
+  // reaches this material only.
+  const mat = m.make({ lit: paper, unlit: true, bite: BITE.ground, grain: HORIZON_GRAIN, stipple: false, receiveShadow: false });
+  mat.vertexColors = true;
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.name = 'oldRoads.foothill';
+  mesh.castShadow = false;
+  mesh.receiveShadow = false;
+  mesh.userData.noOutline = true;   // the crest line is drawn in the mesh
+  // K4's alone: for any other camera the draw range is set past the index's end, which three's
+  // `renderBufferDirect` returns on before it draws or counts a call (a count of 0 would still
+  // issue one); for K4's it is the whole index.
+  const full = geo.index ? geo.index.count : 0;
+  const eye = new THREE.Vector3();
+  mesh.onBeforeRender = (_r, _s, camera) => {
+    if (foothillDrawsFor(eye.setFromMatrixPosition(camera.matrixWorld))) geo.setDrawRange(0, Infinity);
+    else geo.setDrawRange(full + 1, 0);
+  };
+  return { mesh, dispose: () => geo.dispose() };
 }
 
 /**

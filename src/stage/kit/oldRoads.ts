@@ -57,6 +57,7 @@ import * as THREE from 'three';
 import { BITE, GRAIN, createInkPaperMaterial } from '../materials/InkPaperMaterial';
 import { OUTLINE_HEX, WIDTH } from '../materials/EdgeLines';
 import { STAND_IN } from './candles';
+import { createFoothill } from './horizon';
 import { canvasFont, ensureCanvasFonts, filterDecal } from '../textures/canvasText';
 import { lcg } from '../textures/worley';
 import { ARTBOARD_BREAKPOINT, readFlags } from '../quality';
@@ -116,12 +117,33 @@ export interface RoadRow {
  *     artboards. That is what puts two roads on the −x side and four on +x: on −x the K6
  *     frame ends at x −36.1 (16:9) and the hero clearance starts at −22.3, a band one road
  *     wide, so the two −x roads run end to end.
+ *
+ * WHICH STAMP LIES WHERE (ERRATA 2026-12-05 09:15 / 10:40, "4b road tape": the scene prints no
+ * TARGET HIT before candle 31's snap, T 31.3, V 10.4333 at 1440). K4 frames four of the six roads
+ * through the 4b hold: road 0, 26 m off the hero road beside the candles, whose stamp sits ~77 %
+ * inside the textL hole, bottom-left, 99 CSS px in at 1440; and the near ends of roads 1, 3 and 5
+ * at the hole's edges (road 3's stamp box reaches 22 px in at 16:9). From beat 4 every stamp is
+ * outcome-inked, so the art pass saw road 0's green `TARGET HIT` print while the chart was still
+ * climbing and the DOM RESULT row was dotted (art7 MAJOR #2 read it as the hero tape's `result.1`).
+ * The hero's own `result.1` stamp does lie in the hole: all 16 points of its ring at 1920 x 1080,
+ * 1366 x 768 and M4 at 390 x 844, and 7 of 16 at 1440 x 900, where it straddles the right edge
+ * (ring x 1369-1422 against the edge at 1392); measured in page, $SCR/out/kitA8p/4b. ERRATA 10:40
+ * therefore moves its reveal onto candle 31's snap, T 31.3-31.9, in chapters.ts (cam8's file: the
+ * request is $SCR/out/kitA8p/req/cam8-result-reveal.patch). Until that lands RESULT_T0 is 32.7 and
+ * no K4 or M4 frame of the hold prints it. So road 0 carries `ON RECORD` — the one stamp that is
+ * not a result, the state of a call before its candles grade it — and the two TARGET HITs lie on roads 2 and 4, which no
+ * key before the snap frames (road 2 past the tape's end on −x, road 4 behind the printer on +x).
+ * Road 3 takes road 2's `EXPIRED`. Labels only: the six footprints, so every K0 / K6 / M6 rule
+ * above, are unchanged; the set still carries all four outcomes and two TARGET HITs; the column
+ * cap is unchanged (STOPPED OUT on 45 m still sets it). M6 now frames ON RECORD, STOPPED OUT and
+ * TARGET HIT — three of the 6h legend's four, where it framed two. `oldRoads.test.ts` grades the
+ * 4b frame through the shipped rig, with the r8 table as its positive control.
  */
 const TABLE: ReadonlyArray<{ x: number; z: number; len: number; yawDeg: number; label: OutcomeLabel }> = [
-  { x: -25.9, z: 33.2, len: 44, yawDeg: 8.2, label: 'TARGET HIT' },
+  { x: -25.9, z: 33.2, len: 44, yawDeg: 8.2, label: 'ON RECORD' },
   { x: 40.7, z: 22.2, len: 45, yawDeg: -10.5, label: 'STOPPED OUT' },
-  { x: -27.2, z: 98.5, len: 75, yawDeg: -5.9, label: 'EXPIRED' },
-  { x: 27.1, z: 98.0, len: 50, yawDeg: 6.7, label: 'ON RECORD' },
+  { x: -27.2, z: 98.5, len: 75, yawDeg: -5.9, label: 'TARGET HIT' },
+  { x: 27.1, z: 98.0, len: 50, yawDeg: 6.7, label: 'EXPIRED' },
   { x: 34.7, z: -14.4, len: 89, yawDeg: -8.8, label: 'TARGET HIT' },
   { x: 42.8, z: 100.3, len: 65, yawDeg: 3.7, label: 'STOPPED OUT' },
 ];
@@ -775,7 +797,7 @@ export interface KitCOldRoadsProp extends OldRoadsProp {
   /** The colour each stamp ink is drawn in RIGHT NOW, as sRGB hex, one per ink in table order. */
   inkNow(): string[];
   state(): {
-    outcomeInk: number; roads: number; draws: number; triangles: number; minClearance: number;
+    outcomeInk: number; roads: number; draws: number; foothillDraws: number; triangles: number; minClearance: number;
     layout: StampLayout; capM: number[]; stampHalfL: number[];
   };
 }
@@ -793,7 +815,7 @@ export const createOldRoads = ((m: Mats, seed: number, opts: OldRoadsOpts = {}):
   const root = new THREE.Object3D();
   root.name = 'oldRoads';
   void lcg(OLD_ROADS_SEED ^ seed);   // the table is fixed; the seed selects nothing in §1.3
-  void m;                            // the tape's material is patched, so it is this file's own
+  // The tape's material is patched, so it is this file's own; `m` makes the foothill's paper.
 
   const rows = roadRows();
   let layout: StampLayout = (opts.mobile ?? mobileArtboard()) ? 'column' : 'along';
@@ -846,6 +868,12 @@ export const createOldRoads = ((m: Mats, seed: number, opts: OldRoadsOpts = {}):
   roads.computeBoundingSphere();
   root.add(roads);
 
+  // ERRATA 2026-12-05 10:40 ("K4 middle band"): the hatched paper foothill under K4's spur. It
+  // stands on the plain, so it has to draw in the MAIN scene, and of kitA's props this root is the
+  // one there (horizon's root is the background pass). Its own mesh and material: see FOOTHILL.
+  const foothill = createFoothill(m);
+  root.add(foothill.mesh);
+
   // The atlas above is drawn at construction, which is BEFORE `ensureCanvasFonts()` resolves,
   // so `canvasFont('stencil', …)` can fall back to a system face for the first paint. Redraw
   // once the real face is in and re-upload. The ink boxes move when the metrics change, and
@@ -887,6 +915,7 @@ export const createOldRoads = ((m: Mats, seed: number, opts: OldRoadsOpts = {}):
       outcomeInk,
       roads: ROAD_COUNT,
       draws: 1,                         // tapes, stamps, folds and edges: one instanced call
+      foothillDraws: 1,                 // the K4 foothill: one mesh, drawn for K4's camera only
       triangles: ((geo.index ? geo.index.count : 0) / 3) * ROAD_COUNT,
       minClearance: Math.min(...rows.map((r) => r.clearance)),
       layout,
@@ -895,6 +924,7 @@ export const createOldRoads = ((m: Mats, seed: number, opts: OldRoadsOpts = {}):
     }),
     dispose() {
       geo.dispose();
+      foothill.dispose();
       roads.dispose();
       material.dispose();
       map.dispose();
