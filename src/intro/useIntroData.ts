@@ -48,11 +48,41 @@
  * `ridge: []` is the "no live series" sentinel (REQUESTS line 12): pass `seedRidge` to substitute
  * the seeded 120-point series. `kit/horizon.ts` is not on this tree yet, so nothing is imported
  * for it here; the option is the seam.
+ *
+ * THE BOARD (ERRATA 2026-12-05 09:15). The LEADERBOARD ply never prints "No settled calls yet"
+ * while /api/intro is slow or failing: an empty `top5` is the server's word only when the answer
+ * also says no example fill was due. Until then the ply draws skeleton rows (`boardOf` →
+ * 'skeleton') and the poll retries on a bounded backoff:
+ *
+ *   board      what the ply prints            when
+ *   pending    skeleton rows                  before the first answer; while polls fail (two in a
+ *                                             row revert to the fallback column, §5.8 rule 2); an
+ *                                             answer with 0 rows that cannot rule out a fill
+ *   answered   the rows, or the empty line    an answer with rows, or with 0 rows and fill off
+ *
+ * "Fill off" is the answer's own `fill: false` (the example fill was not due on that read). The
+ * route does not send `fill` yet (scr/out/app9/intro-fill.patch adds it, with `null` when its board
+ * read failed); without it only a `?demo=0` / `?demo=1` read is fill off, since those never fill.
+ * A 0-row answer that cannot be confirmed never replaces rows already printed, and neither it nor
+ * a pending board spends the 30 s slow-adoption window: the next confirmed answer lands at once.
+ *
+ * OPEN (asked of the orchestrator, round r8 polish): on a default read (no `?demo`) of a board with
+ * no live call AND no seeded caller (an unseeded deploy) the empty line can never print, with or
+ * without the patch: the route answers `fill: true` whenever fewer than 6 live calls exist, so its
+ * 0 rows carry `fill: true`, which the letter of 09:15 ("0 rows with fill off") does not accept, and
+ * the ply holds its skeleton. A seeded deploy never reaches that state (the fill prints the seeded
+ * callers). If `fill: true` with 0 rows is ruled the server's word (examples were due and none
+ * exist), `confirmsEmpty` takes any boolean (scr/out/app9/p/confirms-fill.patch).
+ *
+ * Retries: a failed poll retries after 1, 2, 4, then 8 s (`nextPollIn`), each attempt's timeout
+ * growing 4 → 10 → 16 s (`fetchTimeoutFor`) so a server that answers in 8 s is still heard; an
+ * answered-but-unconfirmed board re-asks after 1, 2, 4, then every 5 s. Nothing gives up while
+ * the page is open and visible.
  */
 import { useEffect, useRef, useSyncExternalStore } from 'react';
 import { INTRO_FALLBACK, INTRO_SHOT } from '@/stage/types';
 import type { IntroData, LeaderRow } from '@/stage/types';
-import { demoParam } from '@/lib/client/demo';
+import { demoMode, demoParam, type DemoChoice } from '@/lib/client/demo';
 
 export type IntroPhase = 'loading' | 'live' | 'cache' | 'fallback' | 'error';
 
@@ -70,6 +100,58 @@ export interface IntroFeed {
    * fallback. The only number a SOL mark may print (read it through `markOf`).
    */
   liveMark: number | null;
+  /**
+   * Whether `data.top5` is the server's word (`answered`) or not yet (`pending`); read it through
+   * `boardOf`. Absent on a feed built outside the poll (a pinned still, a test, a dev harness):
+   * its `top5` is then taken as given, except in the loading and never-reached states.
+   */
+  board?: BoardStatus;
+  /** Consecutive answers whose 0-row board could not be confirmed (drives the board's retry). */
+  boardMisses?: number;
+}
+
+export type BoardStatus = 'pending' | 'answered';
+
+/** What the LEADERBOARD ply draws: skeleton rows, the rows, or the one empty line. */
+export type BoardView = 'skeleton' | 'rows' | 'empty';
+
+/** ERRATA 2026-12-05 09:15: the one way the ply reads the board out of the feed. */
+export function boardOf(feed: IntroFeed): BoardView {
+  if ((feed.data.top5?.length ?? 0) > 0) return 'rows';
+  if (feed.board === 'pending') return 'skeleton';
+  if (feed.board === 'answered') return 'empty';
+  return feed.phase === 'loading' || feed.phase === 'error' ? 'skeleton' : 'empty';
+}
+
+/** What the board's live region says: nothing, the wait, or the end of a wait the reader met. */
+export type BoardSay = '' | 'wait' | 'done';
+
+/**
+ * The LEADERBOARD ply's `role=status` line (checker r2, accessibility). The region is mounted
+ * empty for the board's whole life and speaks only to a reader who has REACHED the ply: the page
+ * loads ~16 000 px above it, so a "loaded" said then is heard at the hero, about nothing on screen.
+ * A reader who arrives while the board waits hears the wait, then its end (rows or the empty line);
+ * a board that printed before the reader arrived says nothing, its rows are there to read. A drop
+ * back to the skeleton after the reader arrived (§5.8 rule 2) is a wait they meet, so it speaks.
+ *
+ * `metWait`: the board has shown its skeleton since the reader reached it (the ply keeps it).
+ */
+export function boardSay(view: BoardView, reached: boolean, metWait: boolean): BoardSay {
+  if (!reached) return '';
+  if (view === 'skeleton') return 'wait';
+  return metWait ? 'done' : '';
+}
+
+/**
+ * Whether a 0-row answer is the server's word that the board is empty: its `fill` is false (no
+ * example fill was due). `true` means examples were due and none came; `null` (the patched route's
+ * "the board read failed") and a missing `fill` on an auto read prove nothing. A `?demo=0` or
+ * `?demo=1` read never fills, so without the field those two may confirm.
+ */
+export function confirmsEmpty(fill: boolean | null | undefined, demo: DemoChoice): boolean {
+  if (fill === false) return true;
+  if (fill === true || fill === null) return false;
+  return demo !== 'auto';
 }
 
 /** What a SOL mark prints: a live figure, the last live figure tagged STALE, or the absent dash. */
@@ -101,6 +183,27 @@ export function introUrl(base: string = INTRO_URL): string {
 export const POLL_MS = 5000;
 export const SLOW_ADOPT_MS = 30_000;
 export const FETCH_TIMEOUT_MS = 4000;
+/** The retry backoff's first step and its ceiling (ERRATA 2026-12-05 09:15). */
+export const RETRY_BASE_MS = 1000;
+export const RETRY_MAX_MS = 8000;
+/** The longest a retry waits for an answer. */
+export const FETCH_TIMEOUT_MAX_MS = 16_000;
+
+/**
+ * When to poll next: on the cadence when all is well; after a failure, 1, 2, 4, then every 8 s;
+ * while an answered board stays unconfirmed, 1, 2, 4, then the cadence.
+ */
+export function nextPollIn(feed: IntroFeed, intervalMs: number = POLL_MS): number {
+  if (feed.failures > 0) return Math.min(RETRY_BASE_MS * 2 ** (feed.failures - 1), RETRY_MAX_MS);
+  const m = feed.boardMisses ?? 0;
+  if (m > 0) return Math.min(RETRY_BASE_MS * 2 ** (m - 1), intervalMs);
+  return intervalMs;
+}
+
+/** How long an attempt waits, after `failures` failed polls in a row: 4, 10, then 16 s. */
+export function fetchTimeoutFor(failures: number): number {
+  return Math.min(FETCH_TIMEOUT_MS + Math.max(0, failures) * 6000, FETCH_TIMEOUT_MAX_MS);
+}
 
 export const INITIAL_FEED: IntroFeed = Object.freeze({
   data: INTRO_FALLBACK,
@@ -109,6 +212,8 @@ export const INITIAL_FEED: IntroFeed = Object.freeze({
   failures: 0,
   polls: 0,
   liveMark: null,
+  board: 'pending',
+  boardMisses: 0,
 }) as IntroFeed;
 
 // ---------------------------------------------------------------------------
@@ -118,15 +223,21 @@ export const INITIAL_FEED: IntroFeed = Object.freeze({
 const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 const isPrice = (v: unknown): v is number => isNum(v) && v > 0;
 
+/** An answer as parsed: the frozen payload plus the board's `fill` flag when the route sends it. */
+export interface IntroAnswer extends IntroData {
+  /** `true`/`false`: whether the example fill was due on this read; `null`: the board read failed. */
+  fill?: boolean | null;
+}
+
 /** A response is adopted only if every field the intro prints is the right type. */
-export function parseIntro(v: unknown): IntroData | null {
+export function parseIntro(v: unknown): IntroAnswer | null {
   if (!v || typeof v !== 'object') return null;
   const o = v as Record<string, unknown>;
   if (!isNum(o.slot) || !isNum(o.solMark) || typeof o.at !== 'string') return null;
   if (o.source !== 'live' && o.source !== 'cache' && o.source !== 'fallback') return null;
   const ridge = Array.isArray(o.ridge) && o.ridge.every(isNum) ? (o.ridge as number[]) : [];
   const top5 = Array.isArray(o.top5) ? (o.top5 as LeaderRow[]).slice(0, 5) : [];
-  return {
+  const out: IntroAnswer = {
     slot: Math.max(0, Math.floor(o.slot)),
     solMark: o.solMark,
     at: o.at,
@@ -135,6 +246,8 @@ export function parseIntro(v: unknown): IntroData | null {
     top5,
     ridge,
   };
+  if (typeof o.fill === 'boolean' || o.fill === null) out.fill = o.fill;
+  return out;
 }
 
 export interface ReduceCtx {
@@ -144,22 +257,32 @@ export interface ReduceCtx {
   /** The ridge already adopted (first good response), or null. */
   ridge: number[] | null;
   seedRidge?: readonly number[];
+  /** The read's demo choice (src/lib/client/demo.ts); decides a 0-row answer without `fill`. */
+  demo?: DemoChoice;
 }
 
 /** One poll's outcome folded into the feed. Returns the next feed and the next slow-adoption time. */
 export function reduceFeed(
   prev: IntroFeed,
-  res: IntroData | null,
+  res: IntroAnswer | null,
   ctx: ReduceCtx,
 ): { feed: IntroFeed; slowAt: number | null; ridge: number[] | null } {
   const polls = prev.polls + 1;
   if (res) {
-    const adoptSlow = ctx.slowAt === null || ctx.now - ctx.slowAt >= SLOW_ADOPT_MS;
-    const ridge = ctx.ridge ?? (res.ridge.length > 0 ? res.ridge : ctx.seedRidge ? [...ctx.seedRidge] : []);
+    const { fill, ...answer } = res;
+    // The board (ERRATA 2026-12-05 09:15): rows are always the server's word; 0 rows only with
+    // fill off. Printed rows keep the 30 s cadence; a pending board or the empty line takes the
+    // next confirmed answer at once (that is not a reshuffle under the reader's eye).
+    const confirmed = answer.top5.length > 0 || confirmsEmpty(fill, ctx.demo ?? 'auto');
+    const printed = prev.data.top5.length > 0;
+    const adoptSlow = confirmed && (ctx.slowAt === null || ctx.now - ctx.slowAt >= SLOW_ADOPT_MS || !printed);
+    // Not adopted: the board keeps what it printed (rows, or an empty line the server confirmed).
+    const board: BoardStatus = adoptSlow ? 'answered' : prev.board ?? (printed ? 'answered' : 'pending');
+    const ridge = ctx.ridge ?? (answer.ridge.length > 0 ? answer.ridge : ctx.seedRidge ? [...ctx.seedRidge] : []);
     const data: IntroData = {
-      ...res,
-      featuredId: adoptSlow ? res.featuredId : prev.data.featuredId,
-      top5: adoptSlow ? res.top5 : prev.data.top5,
+      ...answer,
+      featuredId: adoptSlow ? answer.featuredId : prev.data.featuredId,
+      top5: adoptSlow ? answer.top5 : prev.data.top5,
       ridge,
     };
     // Only a `live` answer writes the mark; `cache` keeps the page's own last live one; a fallback
@@ -170,21 +293,29 @@ export function reduceFeed(
     // A `live` label on a non-price cannot print as live.
     const phase: IntroPhase = res.source === 'live' && liveMark === null ? 'fallback' : res.source;
     return {
-      feed: { data, phase, okAt: ctx.now, failures: 0, polls, liveMark },
+      feed: {
+        data, phase, okAt: ctx.now, failures: 0, polls, liveMark, board,
+        boardMisses: confirmed ? 0 : (prev.boardMisses ?? 0) + 1,
+      },
       slowAt: adoptSlow ? ctx.now : ctx.slowAt,
       ridge,
     };
   }
   const failures = prev.failures + 1;
   if (prev.okAt === null) {
-    // Never reached the server: print the absent state honestly.
-    return { feed: { data: INTRO_FALLBACK, phase: 'error', okAt: null, failures, polls, liveMark: null }, slowAt: ctx.slowAt, ridge: ctx.ridge };
+    // Never reached the server: print the absent state honestly; the board waits (skeleton).
+    return {
+      feed: { data: INTRO_FALLBACK, phase: 'error', okAt: null, failures, polls, liveMark: null, board: 'pending', boardMisses: 0 },
+      slowAt: ctx.slowAt,
+      ridge: ctx.ridge,
+    };
   }
   if (failures === 1) {
     // One miss: keep the last good values, say they are not fresh. The last live mark holds, STALE.
     return { feed: { ...prev, data: { ...prev.data, source: 'cache' }, phase: 'cache', failures, polls }, slowAt: ctx.slowAt, ridge: ctx.ridge };
   }
-  // §5.8 rule 2: two in a row revert to the fallback values; the horizon keeps its shape.
+  // §5.8 rule 2: two in a row revert to the fallback values; the horizon keeps its shape. The
+  // fallback board is not the server's word, so the ply draws its skeleton until one lands.
   return {
     feed: {
       data: { ...INTRO_FALLBACK, ridge: prev.data.ridge },
@@ -193,6 +324,8 @@ export function reduceFeed(
       failures,
       polls,
       liveMark: null,
+      board: 'pending',
+      boardMisses: 0,
     },
     slowAt: ctx.slowAt,
     ridge: ctx.ridge,
@@ -257,8 +390,12 @@ async function pollOnce(): Promise<void> {
   inflight?.abort();
   const ac = new AbortController();
   inflight = ac;
-  const kill = setTimeout(() => ac.abort(), FETCH_TIMEOUT_MS);
-  let res: IntroData | null = null;
+  // A slow server is waited for a little longer on each retry (4 → 10 → 16 s), or an answer that
+  // takes 8 s would be cut off on every attempt and the board would never land.
+  const kill = setTimeout(() => ac.abort(), fetchTimeoutFor(feed.failures));
+  // The demo choice of THIS read: it is what the server answered for (see `confirmsEmpty`).
+  const demo: DemoChoice = typeof window === 'undefined' ? 'auto' : demoMode();
+  let res: IntroAnswer | null = null;
   try {
     res = parseIntro(await (opts.fetcher ?? defaultFetcher)(introUrl(opts.url ?? INTRO_URL), ac.signal));
   } catch {
@@ -268,7 +405,7 @@ async function pollOnce(): Promise<void> {
   }
   if (inflight !== ac || pinned) return;
   inflight = null;
-  const out = reduceFeed(feed, res, { now: performance.now(), slowAt, ridge, seedRidge: opts.seedRidge });
+  const out = reduceFeed(feed, res, { now: performance.now(), slowAt, ridge, seedRidge: opts.seedRidge, demo });
   slowAt = out.slowAt;
   ridge = out.ridge;
   setFeed(out.feed);
@@ -280,7 +417,9 @@ function schedule(ms: number): void {
     timer = null;
     if (users === 0 || pinned) return;
     if (typeof document !== 'undefined' && document.hidden) return; // resumes on visibilitychange
-    void pollOnce().finally(() => { if (users > 0 && !pinned) schedule(opts.intervalMs ?? POLL_MS); });
+    void pollOnce().finally(() => {
+      if (users > 0 && !pinned) schedule(nextPollIn(feed, opts.intervalMs ?? POLL_MS));
+    });
   }, ms);
 }
 
@@ -296,7 +435,8 @@ export function startIntroFeed(o: FeedOptions = {}): () => void {
     const shot = o.shot ?? (typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('shot'));
     if (shot) {
       pinned = true;
-      setFeed({ data: INTRO_SHOT, phase: INTRO_SHOT.source, okAt: null, failures: 0, polls: 0, liveMark: null });
+      // The pinned dataset is its own word: its `top5: []` is §8.4's designed empty row.
+      setFeed({ data: INTRO_SHOT, phase: INTRO_SHOT.source, okAt: null, failures: 0, polls: 0, liveMark: null, board: 'answered' });
     } else if (!pinned) {
       document.addEventListener('visibilitychange', onVisible);
       schedule(0);
@@ -382,4 +522,28 @@ export function useIntroData(o?: FeedOptions): IntroData {
 /** Read the feed WITHOUT starting a poll (a consumer that renders beside one that does). */
 export function useIntroFeedPassive(): IntroFeed {
   return useSyncExternalStore(subscribeIntro, getIntroFeed, serverFeed);
+}
+
+const subscribeNever = () => () => {};
+const fillReadNow = () => demoMode() === 'auto';
+const fillReadServer = () => true;
+
+/**
+ * Whether this tab's board read is the default one (no `?demo` choice): its answer may hang the
+ * rows under the example rule, so the ply's skeleton keeps the rule's place (it is the first
+ * impression of a thin tape, ERRATA 2026-12-04 22:20). The server render assumes the default.
+ */
+export function useFillRead(): boolean {
+  return useSyncExternalStore(subscribeNever, fillReadNow, fillReadServer);
+}
+
+const boardNow = () => boardOf(getIntroFeed());
+const boardServer = () => boardOf(INITIAL_FEED);
+
+/**
+ * The LEADERBOARD ply's state, without starting a poll: a string, so the ply re-renders only when
+ * it changes, not on every 5 s tick. The server render is the skeleton (INITIAL_FEED is pending).
+ */
+export function useIntroBoard(): BoardView {
+  return useSyncExternalStore(subscribeIntro, boardNow, boardServer);
 }

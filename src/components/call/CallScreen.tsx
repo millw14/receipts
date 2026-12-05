@@ -184,7 +184,14 @@ function Figures({
             <Price v={call.entry} size={size} />
           </dd>
           <dd className={s.figSub}>
-            {call.entrySlot ? <NumText text={`slot ${call.entrySlot.toLocaleString("en-US")}`} size={11} /> : "Phoenix mark"}
+            {call.entrySlot ? (
+              <NumText text={`slot ${call.entrySlot.toLocaleString("en-US")}`} size={11} />
+            ) : call.demo ? (
+              // the seed chose it inside the real candle; Phoenix never stamped it (18:15)
+              "seeded"
+            ) : (
+              "Phoenix mark"
+            )}
           </dd>
         </div>
         <div className={s.fig}>

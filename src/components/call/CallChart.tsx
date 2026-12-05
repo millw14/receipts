@@ -53,6 +53,94 @@ function timeLabel(ms: number, spanMs: number) {
   return hm;
 }
 
+type Box = { l: number; r: number; t: number; b: number };
+export type RetSide = "above" | "right" | "left" | "below";
+const overlaps = (a: Box, c: Box, gap = 4) => a.l < c.r + gap && c.l < a.r + gap && a.t < c.b + gap && c.t < a.b + gap;
+
+/** The ENTRY tag's box, from its text: 11 px mono at +.06em measures ~8.4 px a glyph plus 11 px of padding. */
+export function entryTagBox(x: number, entryY: number, below: boolean, chars: number): Box {
+  const w = chars * 8.4 + 12;
+  const t = below ? entryY + 4 : entryY - 22;
+  return { l: x, r: x + w, t, b: t + 17 };
+}
+
+/**
+ * Where the settled return is written: above the settling candle (the default), else beside the
+ * ring (right, then left), else under it; the first place that stays inside the plot and clears
+ * the ENTRY tag. A settle in the first minutes sits under the tag, and the return printed over
+ * it (+2.00 % on 'ENTRY 49 754.00', 8 of 12 settled demo charts at 1440 / 1024 / 390 / 360).
+ * Near the right edge the left side comes first, as before (the TARGET / STOP labels are there).
+ *
+ * Given the chart's `rails` (the y of ENTRY, TARGET and STOP) and its candles (`marks`), the chit
+ * also stays off them: a settled call's ring sits ON the rail it hit, so the chit beside it lay
+ * across that rail and its paper hid the faded candles that follow (12 of 24 settled demo charts
+ * at 1440 and 390 crossed a rail; 71 candles under chits). Among the places that clear the plot
+ * and the tag it takes the one across no rail that covers the least ink (a printed candle costs
+ * 3, a faded one 1), the order above breaking ties; beside the ring it may also sit just above or
+ * just below a rail that runs through the ring. No place clear of every rail: the least covered.
+ */
+export function placeReturn(o: {
+  ring: { x: number; y: number; rx: number; ry: number };
+  highY: number;
+  plot: Box;
+  tag: Box | null;
+  w: number;
+  h?: number;
+  rails?: readonly number[];
+  marks?: readonly { box: Box; cost: number }[];
+}): { side: RetSide; left: number; top: number } {
+  const { ring, plot, tag, w } = o;
+  const h = o.h ?? 28;
+  const cx = Math.min(Math.max(ring.x, plot.l + w / 2), plot.r - w / 2);
+  const T = Math.max(o.highY - 10, plot.t + 34);
+  const below = ring.y + ring.ry + 6;
+  const R = ring.x + ring.rx + 6;
+  const L = ring.x - ring.rx - 6;
+  const beside = (side: "right" | "left", cy: number) => ({
+    side,
+    left: side === "right" ? R : L,
+    top: cy,
+    box: side === "right" ? { l: R, r: R + w, t: cy - h / 2, b: cy + h / 2 } : { l: L - w, r: L, t: cy - h / 2, b: cy + h / 2 },
+  });
+  const at: Record<RetSide, { side: RetSide; left: number; top: number; box: Box }> = {
+    above: { side: "above", left: cx, top: T, box: { l: cx - w / 2, r: cx + w / 2, t: T - 10 - h, b: T - 10 } },
+    right: beside("right", ring.y),
+    left: beside("left", ring.y),
+    below: { side: "below", left: cx, top: below, box: { l: cx - w / 2, r: cx + w / 2, t: below, b: below + h } },
+  };
+  const order: RetSide[] = ring.x > plot.r - 80 ? ["left", "above", "below"] : ["above", "right", "left", "below"];
+  const inside = (b: Box) => b.l >= plot.l && b.r <= plot.r && b.t >= plot.t - 4 && b.b <= plot.b;
+  const clear = (b: Box) => inside(b) && !(tag && overlaps(b, tag));
+  const rails = o.rails ?? [];
+  const marks = o.marks ?? [];
+  if (!rails.length && !marks.length) {
+    const pick = order.find((k) => clear(at[k].box)) ?? order[0];
+    return { side: pick, left: at[pick].left, top: at[pick].top };
+  }
+  const cands = order.map((k) => at[k]);
+  for (const side of ["right", "left"] as const) {
+    if (!order.includes(side)) continue;
+    for (const y of rails) {
+      if (Math.abs(y - ring.y) > ring.ry) continue;
+      cands.push(beside(side, y - h / 2 - 5), beside(side, y + h / 2 + 5));
+    }
+  }
+  const crosses = (b: Box) => rails.filter((y) => y >= b.t - 2 && y <= b.b + 2).length;
+  const ink = (b: Box) => marks.reduce((n, m) => n + (overlaps(b, m.box, 0) ? m.cost : 0), 0);
+  let best: (typeof cands)[number] | null = null;
+  let bestScore = Infinity;
+  cands.forEach((c, i) => {
+    if (!clear(c.box)) return;
+    const score = crosses(c.box) * 1000 + ink(c.box) + i * 0.01;
+    if (score < bestScore) {
+      bestScore = score;
+      best = c;
+    }
+  });
+  const pick: { side: RetSide; left: number; top: number } = best ?? at[order[0]];
+  return { side: pick.side, left: pick.left, top: pick.top };
+}
+
 /** A ballpoint ring: two slightly offset elliptical passes, like a pen circling a figure twice. */
 function ringPath(cx: number, cy: number, rx: number, ry: number) {
   const pts: string[] = [];
@@ -143,8 +231,6 @@ export function CallChart({ call, bars, now }: { call: CallView; bars: Bar[]; no
         ry: Math.max(16, (y(settle.l) - y(settle.h)) / 2 + 12),
       }
     : null;
-  // near the right edge the return would run into the TARGET/STOP labels: print it left of the ring
-  const retLeft = ring != null && ring.x > M.l + plotW - 80;
 
   // right-edge rails: [value, label, ink]; ENTRY is labelled in place, on its rail
   const rails: [number, string, string][] = [];
@@ -191,6 +277,28 @@ export function CallChart({ call, bars, now }: { call: CallView; bars: Bar[]; no
   const entryY = call.entry != null ? y(call.entry) : null;
   // keep the ENTRY tag inside the plot: above its rail, or below it near the top
   const entryTagBelow = entryY != null && entryY - M.t < 30;
+  const entryChars =
+    6 +
+    fmtPrice(call.entry).length +
+    (narrow ? 0 : call.demo ? 9 : 15 + (call.entrySlot ? 8 + call.entrySlot.toLocaleString("en-US").length : 0));
+  // the return, written where it clears the ENTRY tag (placeReturn)
+  const ret =
+    settle && ring && call.returnPct != null
+      ? placeReturn({
+          ring,
+          highY: y(settle.h),
+          plot: { l: M.l, r: M.l + plotW, t: M.t, b: M.t + PLOT_H },
+          tag: entryY != null ? entryTagBox(M.l + 8, entryY, entryTagBelow, entryChars) : null,
+          w: fmtPct(call.returnPct).length * 13.2 + 2,
+          rails: [entryY, call.tp != null ? y(call.tp) : null, call.sl != null ? y(call.sl) : null].filter(
+            (v): v is number => v != null,
+          ),
+          marks: data.map((d) => {
+            const half = Math.max(bodyW / 2, 1.5);
+            return { box: { l: cx(d) - half, r: cx(d) + half, t: y(d.h), b: y(d.l) }, cost: tExit != null && d.t > tExit ? 1 : 3 };
+          }),
+        })
+      : null;
 
   return (
     <div ref={wrapRef} className={s.chartWrap}>
@@ -335,7 +443,10 @@ export function CallChart({ call, bars, now }: { call: CallView; bars: Bar[]; no
           aria-hidden="true"
         >
           ENTRY <Price v={call.entry} size={11} tone="violet" />
-          {!narrow && (
+          {/* A seeded demo entry was chosen by the seed (inside the real candle of its minute),
+              never stamped at a Phoenix slot: it is never paired with the word PHOENIX (18:15). */}
+          {!narrow && call.demo && " · SEEDED"}
+          {!narrow && !call.demo && (
             <>
               {" "}
               · PHOENIX MARK
@@ -370,18 +481,11 @@ export function CallChart({ call, bars, now }: { call: CallView; bars: Bar[]; no
       )}
 
       {/* the return, printed beside the ballpoint ring (numbers stay in DotoNum) */}
-      {settle && ring && call.returnPct != null && (
+      {ret && call.returnPct != null && (
         <span
           className={s.retLab}
-          data-side={retLeft ? "left" : undefined}
-          style={
-            retLeft
-              ? { left: ring.x - ring.rx - 6, top: ring.y }
-              : {
-                  left: Math.min(Math.max(ring.x, M.l + 40), M.l + plotW - 40),
-                  top: Math.max(y(settle.h) - 10, M.t + 34),
-                }
-          }
+          data-side={ret.side === "above" ? undefined : ret.side}
+          style={{ left: ret.left, top: ret.top }}
         >
           <DotoNum
             value={call.returnPct}

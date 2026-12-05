@@ -70,6 +70,29 @@ describe("the rule's leader never shrinks to a stub (app8 polish)", () => {
     // the leader asks for 24 px and grows: on its own row it runs the host's full width
     expect(css).toMatch(/\.r-exr-dots\{flex:1 0 24px;/);
     const src = readFileSync(path.join(__dirname, "ExampleRule.tsx"), "utf8");
-    expect(src).toMatch(/<span className="r-exr-m">\s*<span className="r-exr-k">\{word\}<\/span>\s*<span className="r-exr-t">\{line\}<\/span>\s*<\/span>\s*<span className="r-exr-dots"/);
+    // (the line prints bare; only the blank skeleton wraps it, to draw a bar per wrapped line)
+    expect(src).toMatch(
+      /<span className="r-exr-m">\s*<span className="r-exr-k">\{word\}<\/span>\s*<span className="r-exr-t">\{(?:line|blank \? <span className="r-exr-b">\{line\}<\/span> : line)\}<\/span>\s*<\/span>\s*<span className="r-exr-dots"/,
+    );
+  });
+});
+
+describe("the blank rule (a host's skeleton, app9 polish)", () => {
+  it("is the rule's own markup with its words set blank, hidden and not counted as a rule", async () => {
+    const { createElement } = await import("react");
+    const { renderToStaticMarkup } = await import("react-dom/server");
+    const { ExampleRule } = await import("./ExampleRule");
+    const blank = renderToStaticMarkup(createElement(ExampleRule, { blank: true }));
+    expect(blank).toMatch(/<div class="r-exr" data-blank="" aria-hidden="true">/);
+    expect(blank).not.toMatch(/<div[^>]*data-example-rule/);
+    expect(blank).toContain('<span class="r-exr-b">' + EXAMPLE_RULE.line + "</span>");
+    // positive control: the rule itself is a rule, its line bare
+    const rule = renderToStaticMarkup(createElement(ExampleRule));
+    expect(rule).toContain('data-example-rule=""');
+    expect(rule).not.toMatch(/<div[^>]*data-blank/);
+    expect(rule).toContain('<span class="r-exr-t">' + EXAMPLE_RULE.line + "</span>");
+    const css = EXAMPLE_RULE_CSS.replace(/\s+/g, " ");
+    expect(css).toMatch(/\.r-exr\[data-blank\] \.r-exr-b\{color:transparent;/);
+    expect(css).toMatch(/\.r-exr\[data-blank\] \.r-exr-dots\{visibility:hidden\}/);
   });
 });
