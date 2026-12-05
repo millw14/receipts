@@ -1,12 +1,13 @@
 /**
  * src/intro/autoplay.ts — `?autoplay=1`, the demo-recording mode. Owner `auto`. DESIGN §4.16,
- * §9.5; ERRATA 2026-12-05 09:15 ("?autoplay=1").
+ * §9.5; ERRATA 2026-12-05 09:15 ("?autoplay=1"), 2026-12-05 15:40 ("Autoplay data", "Autoplay length",
+ * "4b pause frame").
  *
  * RECORDING URL: `/?autoplay=1`, opened cold (no `#hash`, not a return from /app), at 1920 × 1080
  * or 1440 × 900. Nothing else in the query. NOT `&shot=1`: shot mode freezes the figures
  * (`RoadWorld`: `setDrift(false)` and no `figure.update`), skips the loader and runs Lenis at
- * lerp 1, so a shot recording has statues for people. `?autoplay=1` selects the same
- * deterministic data on its own (below). Add `&dev=1` for `__rcpt` while measuring; it changes
+ * lerp 1, so a shot recording has statues for people, and pins data that never reads LIVE.
+ * `?autoplay=1` reads the live feed (below). Add `&dev=1` for `__rcpt` while measuring; it changes
  * nothing else.
  *
  * RECORDING PROCEDURE. Start the recorder, load the URL, and keep your hands off once the paper
@@ -14,46 +15,51 @@
  * focus the window, or the recorder's own shortcut, cannot cancel the take. Once the run moves,
  * any wheel, touch, click or key stops it for good (by design: the reader takes over); a bare
  * modifier, a Cmd/Ctrl chord and a mouse move do not. A stopped run says so in the console
- * (`[intro] ?autoplay=1 stopped by …`), and `window.__rcptAutoplay.phase` reads `stopped`. The
- * server must answer /api/intro once during the loader (`__rcptAutoplay.board` reads `ok`), or the
- * LEADERBOARD ply has no rows to show.
+ * (`[intro] ?autoplay=1 stopped by …`), and `window.__rcptAutoplay.phase` reads `stopped`. Before
+ * the take, `__rcptAutoplay.data` should read `live` (the LIVE chip, the Phoenix mark) and
+ * `__rcptAutoplay.board` `rows` (the LEADERBOARD ply's rows): on a seeded deploy that is the seeded
+ * EXAMPLE rows; `skeleton` means the board read has not answered yet.
  *
  * WHAT IT DOES, in order:
- *   data     the pinned `?shot` dataset, without `?shot`: `pinIntroFeed` from IntroRoot's first
- *            layout effect, before any child's effect can start the poll, so the HUD never polls —
- *            clock 2026-12-02T14:40:00Z, mark 142.31, slot 312,447,901, `source: 'fallback'`; the
- *            seed 0x52435054 is the default seed (`STORY_SEED`, `WORLEY_SEED`, `GRAIN_SEED`).
- *            §4.16 pins the clock, seed, mark and slot, NOT an empty board: `INTRO_SHOT.top5` is
- *            `[]`, which prints "No settled calls yet", the dead-product line ERRATA 2026-12-04
- *            22:20 and 2026-12-05 09:15 forbid while the server has rows. So the same layout
- *            effect issues ONE /api/intro read (the tab's demo choice, as the poll would carry)
- *            and re-pins with its `top5` and `featuredId` only: the live callers, then the seeded
- *            example rows under their EXAMPLE rule and DEMO tags, exactly the board a manual visit
- *            shows. An empty or failed answer is retried (`BOARD_READ`, all inside the ladder's
- *            first minute), and the empty row stands only when the server keeps answering 0 rows.
- *            Only a cold entry pins: a hash or a return visit keeps the live feed.
+ *   data     the LIVE feed, exactly as `/` reads it (ERRATA 2026-12-05 15:40 "Autoplay data",
+ *            §4.16 amended): the one 5 s poll of /api/intro, so the HUD and the loader's MARK line
+ *            print the real Phoenix SOL-PERP mark under LIVE, the slot tape and the 2b SLOT row the
+ *            live slot, and the LEADERBOARD ply the same board as `/` (rows, or skeleton rows while
+ *            unread; the empty line only when the server confirms an empty board). The pinned
+ *            `?shot` values (clock 2026-12-02T14:40:00Z, mark 142.31, slot 312,447,901) stand in
+ *            only PER FIELD where the live read fails (`setIntroStandIn(INTRO_SHOT)`, see
+ *            useIntroData's `standInFeed`) and then read FALLBACK: the pinned slot where the read
+ *            has none, the whole set when /api/intro is unreachable, never under a LIVE chip. The
+ *            seed 0x52435054 is the default seed (`STORY_SEED`, `WORLEY_SEED`, `GRAIN_SEED`). Only
+ *            a cold entry stands in; a hash or a return visit is a plain `/` visit.
  *   pointer  parked at the hole's centre: `world.setParallax(false)` is exactly the rig's
  *            `nx = ny = 0`, the hole-relative pointer at the hole's centre (Stage.ts `onPointer`).
- *            The cursor and the HUD crosshair (whose T readout is the wall clock) stay hidden
- *            from the arm to the end of the run, whatever the mouse does, so a nudged mouse
- *            cannot print 10:20:49 beside the pinned 14:40Z clock in a one-take recording.
+ *            The cursor and the HUD crosshair (hairlines and T · P readout) stay hidden from the
+ *            arm to the end of the run, whatever the mouse does, so a nudged mouse cannot print a
+ *            crosshair over a one-take recording whose pointer is parked.
  *   humans   head drift on: the default, untouched (only `?shot` turns it off).
  *   scroll   the loader plays as on any cold visit; on its `unlock` cue the run starts and drives
  *            LENIS — `lenis.scrollTo(px, { immediate: true, force: true })` on the loop's one rAF,
  *            at bus priority −0.5, before the ladder samples `lenis.scroll` at 0 — which is the
  *            same door a wheel opens, so the ladder, the Director, every card, band, the HUD and
  *            the plies' ScrollTriggers see exactly a manual scroll.
- *   schedule 0.38 V/s through the ladder; a 1.6 s stationary pause at the midpoint of each of the
- *            five beat holds (1b 2b 3b 4b 5b) and of the aerial hold (6h); then the plies and the
- *            footer in §4.16's 22 s, ending at the document's foot. Every start, stop and change of
- *            pace is a 0.3 s linear velocity ramp (a moving average of the piecewise-linear
- *            schedule), so no card types, no candle pops and no hand writes to a dead stop.
- *            Desktop at any size: 17.0 / 0.38 + 6 × (1.6 + 0.3) + 22 + 0.3 = 78.4 s (75 ± 4).
+ *   schedule 0.38 V/s through the ladder; a 1.6 s pause at the midpoint of each of the five beat
+ *            holds (1b 2b 3b 4b 5b) and of the aerial hold (6h); then the plies and the footer in
+ *            §4.16's 22 s, ending at the document's foot. Every start, stop and change of pace is
+ *            a 0.3 s linear velocity ramp (a moving average of the piecewise-linear schedule), so
+ *            no card types, no candle pops and no hand writes to a dead stop. The ramps are FOLDED
+ *            INTO the pauses (ERRATA 2026-12-05 15:40 "Autoplay length"): each pause costs exactly
+ *            1.6 s of run time, as §4.16's arithmetic counts it (6 × 1.6 = 9.6 s), easing to rest
+ *            over 0.3 s, at rest 1.3 s on the pause's px, easing away over 0.3 s. Desktop at any
+ *            size: 17.0 / 0.38 + 6 × 1.6 + 22 + 0.3 = 76.64 s planned (≤ 77.7; 75 ± 4 with 2.36 s
+ *            of headroom for frames a loaded machine drops, which the 0.1 s step clamp adds).
  *   reduced  the stills path (`prefers-reduced-motion`, `?reduced=1`, the low-end gate) has no
  *            scrubbed entries at all: each reduced chapter is one jump, so every change is the
  *            still's own 0.15 s blink, and it stays on screen as long as its hold does in full
  *            motion (hold / 0.38 V/s, + 1.6 s for the six paused holds); 7b stops twice (the
  *            manifesto, then the proof card), the flow stops at each ply and the footer. 54.8 s.
+ *            With no loader in front of it, it starts when the first poll settles (≤ 4.5 s), so
+ *            its first still already prints the live mark; input before that hands the page back.
  *   input    once running, any wheel, touch, pointer press or key (a bare modifier, or a Cmd/Ctrl
  *            chord such as the recorder's own shortcut, excepted) stops it AT ONCE: the driver
  *            unhooks in the capture phase, before Lenis reads the same event, so that event
@@ -64,14 +70,18 @@
  *   scope    only on `/` with `autoplay=1` exactly, on a cold entry; never on /app, the share or
  *            OG routes (nothing outside the intro imports this module).
  *
- * `window.__rcptAutoplay` (only while the flag is on) exposes `phase`, `board`, the plan, and a
- * per-frame log of `[t, px, V]` for the measurement harness. It is not read by anything in the app.
+ * `window.__rcptAutoplay` (only while the flag is on) exposes `phase`, `board` (`rows`, `skeleton`
+ * or `empty`: what the LEADERBOARD ply draws), `data` (the feed's phase, slot and mark as printed),
+ * the plan, and a per-frame log of `[t, px, V]` for the measurement harness. Nothing in the app
+ * reads it.
  */
 import { useLayoutEffect } from 'react';
 import { INTRO_SHOT } from '@/stage/types';
-import type { Bus, Chapter, ChapterId, IntroData, LeaderRow } from '@/stage/types';
-import { introUrl, parseIntro, pinIntroFeed, type IntroFeed } from '@/intro/useIntroData';
-import { readIntroBoot } from '@/intro/fx/introBoot';
+import type { Bus, Chapter, ChapterId } from '@/stage/types';
+import {
+  boardOf, getIntroFeed, getIntroFeedRaw, markOf, setIntroStandIn, type BoardView, type IntroPhase,
+} from '@/intro/useIntroData';
+import { firstPoll, readIntroBoot } from '@/intro/fx/introBoot';
 
 // ---------------------------------------------------------------------------
 // constants
@@ -80,9 +90,13 @@ import { readIntroBoot } from '@/intro/fx/introBoot';
 export const AUTOPLAY = {
   /** DESIGN §4.16: the ladder's pace. */
   speedV: 0.38,
-  /** DESIGN §4.16: stationary time at each pause. */
+  /**
+   * DESIGN §4.16: the run time each pause costs. The ramps are folded into it (ERRATA 2026-12-05
+   * 15:40 "Autoplay length"): `rampS` easing to rest, `pauseS − rampS` at rest, then the ease away
+   * overlaps the next leg's first `rampS`, exactly as every other change of pace does.
+   */
   pauseS: 1.6,
-  /** Width of every velocity ramp (start, stop, change of pace). Adds `rampS` per pause. */
+  /** Width of every velocity ramp (start, stop, change of pace). Folded into the pauses. */
   rampS: 0.3,
   /** DESIGN §4.16: the plies and the footer, from V 17.0 to the document's foot. */
   flowS: 22,
@@ -146,7 +160,7 @@ export interface Knot { t: number; px: number }
 
 export interface PlannedPause extends AutoplayPause {
   px: number;
-  /** Run time the scroll comes to rest at `px`, and leaves it. `t1 − t0 === pauseS`. */
+  /** Run time the scroll comes to rest at `px`, and leaves it. `t1 − t0 === pauseS − rampS`. */
   t0: number;
   t1: number;
 }
@@ -196,9 +210,11 @@ export function planAutoplay(o: PlanInput): AutoplayPlan {
   for (const p of pausePoints(o.chapters)) {
     const at = p.v * o.rvhPx;
     travel(at, (at - px) / speed);
-    // The raw plateau is the pause plus one ramp: the moving average eats w of it.
-    pauses.push({ ...p, px: at, t0: t + w, t1: t + pauseS + w });
-    t += pauseS + w;
+    // The raw plateau IS the pause (the ramps folded in): the moving average spends its first w
+    // easing to rest, so the scroll rests for pauseS − w and the pause costs pauseS of run time.
+    const plateau = Math.max(pauseS, w);
+    pauses.push({ ...p, px: at, t0: t + w, t1: t + plateau });
+    t += plateau;
     knots.push({ t, px });
   }
   travel(ladderEndPx, (ladderEndPx - px) / speed);
@@ -238,7 +254,8 @@ function rawAt(k: readonly Knot[], s: number): number {
 /**
  * The scroll px at run time `t`: the raw schedule averaged over the last `rampS` seconds, so its
  * velocity is the raw velocity with every step turned into a linear ramp `rampS` wide. Starts at
- * 0 with zero velocity, rests exactly on each pause's px for `pauseS`, ends at `endPx` at `total`.
+ * 0 with zero velocity, rests exactly on each pause's px for `pauseS − rampS`, ends at `endPx` at
+ * `total`.
  */
 export function autoplayPx(plan: AutoplayPlan, t: number): number {
   const w = plan.rampS;
@@ -542,150 +559,72 @@ export function createStillsAutoplay(d: StillsDeps): StillsController {
 }
 
 // ---------------------------------------------------------------------------
-// the board: the pinned `?shot` data, with the server's LEADERBOARD rows (pure + injected)
+// the data: the live feed, with the pinned `?shot` values standing in per field (pure + glue)
 // ---------------------------------------------------------------------------
 
-/** What the one /api/intro read contributes to the pinned feed: the board, and nothing else. */
-export interface AutoplayBoard { top5: LeaderRow[]; featuredId: string | null }
-
-export type BoardStatus = 'idle' | 'pending' | 'ok' | 'empty' | 'failed';
-
-/**
- * The board read's retry: an empty or failed answer is tried again `gapMs` later, at most `tries`
- * times. Worst case 6 × 6 s + 5 × 3 s = 51 s from the first layout effect, still inside the
- * ladder's first minute (the plies start ~61 s after load), so the flow's px never changes
- * under the run. Each try has its own timeout; /api/intro's sources time out at 2 s each.
- */
-export const BOARD_READ = { tries: 6, gapMs: 3000, timeoutMs: 6000 } as const;
-
-/**
- * The feed `?autoplay=1` pins: `INTRO_SHOT`'s slot, mark, clock, source and (seeded) ridge, with
- * the server's `top5` and `featuredId` when it has answered. `source: 'fallback'` and no
- * `liveMark`, so the HUD prints exactly what a `?shot` still prints.
- */
-export function autoplayFeed(board: AutoplayBoard | null): IntroFeed {
-  const data: IntroData = board
-    ? { ...INTRO_SHOT, top5: board.top5.slice(0, 5), featuredId: board.featuredId }
-    : INTRO_SHOT;
-  // After app9 merges (IntroFeed.board, boardOf; ERRATA 2026-12-05 09:15): a board the read has not
-  // filled (pending, failed, or 0 rows) is 'pending', so the ply draws skeleton rows, never the
-  // "No settled calls yet" line. Without this, boardOf() reads a pinned 'fallback' feed with
-  // top5 [] as 'empty'.
-  return { data, phase: data.source, okAt: null, failures: 0, polls: 0, liveMark: null, board: data.top5.length > 0 ? 'answered' : 'pending' };
-}
-
-export interface BoardReadDeps {
-  fetcher(url: string, signal: AbortSignal): Promise<unknown>;
-  url(): string;
-  /** Resolves after `ms`, or at once when `signal` aborts. */
-  sleep(ms: number, signal: AbortSignal): Promise<void>;
-  signal: AbortSignal;
-  tries?: number;
-  gapMs?: number;
-  timeoutMs?: number;
-}
-
-/**
- * ONE /api/intro answer's board. A parsed answer with rows is taken at once; an answer with no
- * rows (a board read the server timed out on reads the same as an empty table) or a failed try is
- * retried. After the last try: the last parsed answer (the server really has no rows: `empty`),
- * or null (it never answered: `failed`).
- */
-export async function readBoard(d: BoardReadDeps): Promise<AutoplayBoard | null> {
-  const tries = d.tries ?? BOARD_READ.tries;
-  let last: AutoplayBoard | null = null;
-  for (let i = 0; i < tries && !d.signal.aborted; i += 1) {
-    if (i > 0) await d.sleep(d.gapMs ?? BOARD_READ.gapMs, d.signal);
-    if (d.signal.aborted) break;
-    const ac = new AbortController();
-    const kill = setTimeout(() => ac.abort(), d.timeoutMs ?? BOARD_READ.timeoutMs);
-    const onAbort = () => ac.abort();
-    d.signal.addEventListener('abort', onAbort);
-    try {
-      const res = parseIntro(await d.fetcher(d.url(), ac.signal));
-      if (res) {
-        last = { top5: res.top5.slice(0, 5), featuredId: res.featuredId };
-        if (last.top5.length > 0) return last;
-      }
-    } catch {
-      // a failed try: the next one, if any
-    } finally {
-      clearTimeout(kill);
-      d.signal.removeEventListener('abort', onAbort);
-    }
-  }
-  return d.signal.aborted ? null : last;
-}
-
-/** The pin decision: the flag, and a cold entry (a hash or a return keeps the live feed). */
-export function pinsData(requested: boolean, entryKind: string | null | undefined): boolean {
+/** The stand-in decision: the flag, and a cold entry (a hash or a return is a plain `/` visit). */
+export function standsIn(requested: boolean, entryKind: string | null | undefined): boolean {
   return requested && entryKind === 'cold';
 }
 
+/** What the run prints, as the measurement harness and the operator read it. */
+export interface AutoplayData {
+  /** The feed's phase as printed: `live` (LIVE chip), `cache` (STALE), `fallback` (FALLBACK)… */
+  phase: IntroPhase;
+  /** The slot the tape and the 2b card print (0: the dashes). */
+  slot: number;
+  /** The SOL-PERP mark as printed: the figure, or null for the dash. */
+  mark: number | null;
+  markState: 'live' | 'stale' | 'absent';
+  /** Whether the pinned `?shot` values are standing in for a field the live read lacked. */
+  standIn: { slot: boolean; all: boolean };
+}
+
+/** Pure: the debug global's `data` from the feed the reader sees and the poll's own. */
+export function describeData(
+  seen: { phase: IntroPhase; data: { slot: number }; liveMark: number | null },
+  raw: { phase: IntroPhase; data: { slot: number } },
+): AutoplayData {
+  const m = markOf(seen as Parameters<typeof markOf>[0]);
+  return {
+    phase: seen.phase,
+    slot: seen.data.slot,
+    mark: m.value,
+    markState: m.state,
+    standIn: { slot: seen.data.slot !== raw.data.slot, all: raw.phase === 'error' && seen.phase !== 'error' },
+  };
+}
+
 // ---------------------------------------------------------------------------
-// DOM glue: the data pin, the arm, the cursor, the debug global
+// DOM glue: the stand-ins, the arm, the cursor, the debug global
 // ---------------------------------------------------------------------------
 
 /** Set by IntroRoot once the visit is open: a hash or a return re-enters; only a cold entry plays. */
 let armedEntry: string | null = null;
-let pinHolders = 0;
-let board: { status: BoardStatus; value: AutoplayBoard | null; ac: AbortController | null } = { status: 'idle', value: null, ac: null };
-
-const fetchJson = async (url: string, signal: AbortSignal): Promise<unknown> => {
-  // `no-store`, as the poll's own fetcher (useIntroData's `defaultFetcher`) and for its reason.
-  const r = await fetch(url, { signal, cache: 'no-store', headers: { accept: 'application/json' } });
-  if (!r.ok) throw new Error(`HTTP ${r.status}`);
-  return r.json();
-};
-
-const sleepFor = (ms: number, signal: AbortSignal) => new Promise<void>((resolve) => {
-  const t = setTimeout(done, ms);
-  function done() { clearTimeout(t); signal.removeEventListener('abort', done); resolve(); }
-  signal.addEventListener('abort', done);
-});
-
-/** The page's one board read: once per pinned visit (a StrictMode re-run finds it pending). */
-function startBoardRead(): void {
-  if (board.status !== 'idle') return;
-  const ac = new AbortController();
-  board = { status: 'pending', value: null, ac };
-  void readBoard({ fetcher: fetchJson, url: () => introUrl(), sleep: sleepFor, signal: ac.signal }).then((b) => {
-    if (ac.signal.aborted) return;
-    board = { status: b ? (b.top5.length > 0 ? 'ok' : 'empty') : 'failed', value: b, ac: null };
-    if (b && pinHolders > 0) pinIntroFeed(autoplayFeed(b));
-    if (board.status !== 'ok') console.info(`[intro] ?autoplay=1 board ${board.status}: /api/intro gave no LEADERBOARD rows`);
-  });
-}
-
-function resetBoard(): void {
-  board.ac?.abort();
-  board = { status: 'idle', value: null, ac: null };
-}
+let standInHolders = 0;
 
 /**
  * IntroRoot's hook, both halves in LAYOUT effects, which all run before any passive effect:
- *  - the data: under the flag, on a cold entry, pin the `?shot` dataset before a child's effect
- *    starts the poll, so the HUD never polls; then the one board read re-pins it with the
- *    server's rows. The entry is the visit's own (`readIntroBoot`, the object IntroRoot reads: on
- *    the hydrating render IntroRoot still holds the server's null). The unpin waits a task and
- *    only fires with no holder left, so a StrictMode re-run or the next visit's re-pin keeps it,
- *    and the store is released when the intro is really gone (the hand-off hides `/` in an
- *    `Activity`, which runs this cleanup);
+ *  - the data: under the flag, on a cold entry, the pinned `?shot` values stand in per field for
+ *    what the live read fails to bring (useIntroData's `standInFeed`). The poll is the page's own,
+ *    started by IntroExperience as on `/`. The entry is the visit's own (`readIntroBoot`, the
+ *    object IntroRoot reads: on the hydrating render IntroRoot still holds the server's null). The
+ *    release waits a task and only fires with no holder left, so a StrictMode re-run or the next
+ *    visit keeps it, and the store is plain again when the intro is really gone (the hand-off
+ *    hides `/` in an `Activity`, which runs this cleanup);
  *  - the arm: the visit's entry kind, so IntroStills' own effect (a child's, in the same commit
  *    as the boot) already sees it.
  */
 export function useAutoplayVisit(entryKind: string | null | undefined): void {
   useLayoutEffect(() => {
-    if (!requestedHere() || !pinsData(true, readIntroBoot().start.entry.kind)) return undefined;
-    pinHolders += 1;
-    pinIntroFeed(autoplayFeed(board.value));
-    startBoardRead();
+    if (!requestedHere() || !standsIn(true, readIntroBoot().start.entry.kind)) return undefined;
+    standInHolders += 1;
+    setIntroStandIn(INTRO_SHOT);
     return () => {
-      pinHolders -= 1;
+      standInHolders -= 1;
       window.setTimeout(() => {
-        if (pinHolders > 0) return;
-        resetBoard();
-        pinIntroFeed(null);
+        if (standInHolders > 0) return;
+        setIntroStandIn(null);
       }, 0);
     };
   }, []);
@@ -695,10 +634,14 @@ export function useAutoplayVisit(entryKind: string | null | undefined): void {
   }, [entryKind]);
 }
 
+const boardNow = (): BoardView => boardOf(getIntroFeed());
+const dataNow = (): AutoplayData => describeData(getIntroFeed(), getIntroFeedRaw());
+
 interface DebugGlobal {
   readonly phase: AutoplayPhase | 'declined';
   readonly reason: string | null;
-  readonly board?: BoardStatus;
+  readonly board?: BoardView;
+  readonly data?: AutoplayData;
   readonly plan?: unknown;
   readonly log?: AutoplayLog;
   readonly jumps?: StillsController['jumps'];
@@ -778,7 +721,8 @@ export function attachAutoplay(w: LadderAutoplayWiring): AutoplayController | nu
   expose({
     get phase() { return ctl.phase; },
     get reason() { return ctl.reason; },
-    get board() { return board.status; },
+    get board() { return boardNow(); },
+    get data() { return dataNow(); },
     get plan() { return ctl.plan(); },
     log: ctl.log,
     stop: () => ctl.stop('api'),
@@ -789,7 +733,10 @@ export function attachAutoplay(w: LadderAutoplayWiring): AutoplayController | nu
     get elapsed() { return ctl.elapsed; },
     log: ctl.log,
     plan: ctl.plan,
-    start: () => ctl.start(),
+    start: () => {
+      if (ctl.phase === 'armed') noteStart();
+      ctl.start();
+    },
     stop: (r) => ctl.stop(r),
     dispose: () => {
       ctl.dispose();
@@ -797,6 +744,14 @@ export function attachAutoplay(w: LadderAutoplayWiring): AutoplayController | nu
       expose(null);
     },
   };
+}
+
+/** The operator's one line at the unlock, only when the take would not print live values. */
+function noteStart(): void {
+  const d = dataNow();
+  const b = boardNow();
+  if (d.phase === 'live' && b === 'rows') return;
+  console.info(`[intro] ?autoplay=1 starts with data ${d.phase}${d.standIn.all ? ' (pinned stand-ins: /api/intro unreachable)' : d.standIn.slot ? ' (pinned slot)' : ''}, board ${b}`);
 }
 
 /**
@@ -838,13 +793,29 @@ export function startStillsAutoplay(o: {
   expose({
     get phase() { return ctl.phase; },
     get reason() { return ctl.reason; },
-    get board() { return board.status; },
+    get board() { return boardNow(); },
+    get data() { return dataNow(); },
     plan,
     jumps: ctl.jumps,
     stop: () => ctl.stop('api'),
   });
-  ctl.start();
+  // The stills path has no loader to wait behind: the run starts once the first poll has settled
+  // (introBoot's `firstPoll`, at most 4.5 s), so its first still prints the live mark under LIVE,
+  // not SYNC's dashes. The plan's clock starts then, so the run's timing is unchanged. A reader's
+  // hand before that hands the page back at once (nothing has moved yet, and nothing will).
+  let gone = false;
+  const offEarly = listen(window, (e) => {
+    if (ctl.phase === 'armed' && isHandoverInput(e as KeyboardEvent)) ctl.stop(`input:${e.type}`);
+  });
+  void firstPoll().then(() => {
+    offEarly();
+    if (gone || ctl.phase !== 'armed') return;
+    noteStart();
+    ctl.start();
+  });
   return () => {
+    gone = true;
+    offEarly();
     ctl.dispose();
     cursor('stopped');
     expose(null);

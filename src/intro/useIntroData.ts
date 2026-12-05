@@ -78,6 +78,15 @@
  * growing 4 → 10 → 16 s (`fetchTimeoutFor`) so a server that answers in 8 s is still heard; an
  * answered-but-unconfirmed board re-asks after 1, 2, 4, then every 5 s. Nothing gives up while
  * the page is open and visible.
+ *
+ * STAND-INS (`?autoplay=1`, ERRATA 2026-12-05 15:40 "Autoplay data", §4.16 amended). The demo
+ * recording reads this same poll, so its HUD, loader and 2b card print the live Phoenix mark and
+ * the live slot under the LIVE chip exactly as `/` does. `setIntroStandIn(INTRO_SHOT)` only fills
+ * the fields a failed read leaves empty, one by one (`standInFeed`): the pinned slot where the
+ * read has no slot, and the whole pinned set when /api/intro was never reached, which then reads
+ * FALLBACK (the phase is `fallback`, never `live`), so pinned data is never labelled LIVE and the
+ * mark under it prints the dash, as a `?shot` still does. The poll itself (its retries, the board's
+ * skeleton until the server's word) is untouched: `getIntroFeedRaw()` is the poll's own feed.
  */
 import { useEffect, useRef, useSyncExternalStore } from 'react';
 import { INTRO_FALLBACK, INTRO_SHOT } from '@/stage/types';
@@ -341,11 +350,48 @@ export function reduceFeed(
   };
 }
 
+/**
+ * The feed a reader sees when `pin` stands in for what the live read failed to bring (`?autoplay=1`
+ * pins `INTRO_SHOT`). Per field, never over a live value, never under a LIVE chip:
+ *
+ *   raw phase   what stands in                                       phase shown
+ *   loading     nothing (the read has not failed yet)                loading
+ *   live        nothing (a slot of 0 under LIVE stays the dash)     live
+ *   cache       the slot, when the read had none                     cache (STALE)
+ *   fallback    the slot when the read had none; the clock when      fallback
+ *               it is the absent epoch; the mark (prints the dash)
+ *   error       every pinned value; the board stays the poll's      fallback
+ *               (skeleton until the server's word)
+ *
+ * The board (`top5`, `featuredId`, `board`) and the ridge are always the poll's own: a pinned
+ * `top5: []` would print "No settled calls yet" (ERRATA 2026-12-05 15:40 "Autoplay board"). Pure;
+ * returns `raw` itself when nothing stands in.
+ */
+export function standInFeed(raw: IntroFeed, pin: IntroData): IntroFeed {
+  if (raw.phase === 'loading' || raw.phase === 'live') return raw;
+  if (raw.phase === 'error') {
+    return {
+      ...raw,
+      data: { ...pin, featuredId: raw.data.featuredId, top5: raw.data.top5, ridge: raw.data.ridge },
+      phase: 'fallback',
+      liveMark: null,
+    };
+  }
+  const slot = raw.data.slot > 0 ? raw.data.slot : pin.slot;
+  if (raw.phase === 'cache') return slot === raw.data.slot ? raw : { ...raw, data: { ...raw.data, slot } };
+  const at = raw.data.at === INTRO_FALLBACK.at ? pin.at : raw.data.at;
+  if (slot === raw.data.slot && at === raw.data.at && pin.solMark === raw.data.solMark) return raw;
+  return { ...raw, data: { ...raw.data, slot, at, solMark: pin.solMark } };
+}
+
 // ---------------------------------------------------------------------------
 // The module store
 // ---------------------------------------------------------------------------
 
+/** The poll's own feed. Consumers read `view` (the same object unless a stand-in is set). */
 let feed: IntroFeed = INITIAL_FEED;
+let view: IntroFeed = INITIAL_FEED;
+let standIn: IntroData | null = null;
 const listeners = new Set<() => void>();
 let users = 0;
 let timer: ReturnType<typeof setTimeout> | null = null;
@@ -368,13 +414,37 @@ function emit(): void {
   for (const fn of [...listeners]) fn();
 }
 
+/** Derive what consumers see; the same object whenever nothing stands in (snapshot stability). */
+function refreshView(): void {
+  view = standIn ? standInFeed(feed, standIn) : feed;
+}
+
 function setFeed(next: IntroFeed): void {
   feed = next;
+  refreshView();
   emit();
 }
 
+/** What every consumer prints: the poll's feed, with `?autoplay=1`'s stand-ins when set. */
 export function getIntroFeed(): IntroFeed {
+  return view;
+}
+
+/** The poll's own feed, before any stand-in: did /api/intro answer at all (`phase !== 'error'`)? */
+export function getIntroFeedRaw(): IntroFeed {
   return feed;
+}
+
+/**
+ * Let `pin` stand in, field by field, for what the live read fails to bring (`standInFeed`); null
+ * removes it. The poll keeps running either way: this is not `pinIntroFeed`.
+ */
+export function setIntroStandIn(pin: IntroData | null): void {
+  if (pin === standIn) return;
+  standIn = pin;
+  const before = view;
+  refreshView();
+  if (view !== before) emit();
 }
 
 export function subscribeIntro(fn: () => void): () => void {
@@ -482,6 +552,7 @@ export function pinIntroFeed(next: IntroFeed | null): void {
   }
   pinned = false;
   feed = INITIAL_FEED;
+  refreshView();
   slowAt = null;
   ridge = null;
   emit();
@@ -500,6 +571,8 @@ export function resetIntroFeed(): void {
   ridge = null;
   opts = {};
   feed = INITIAL_FEED;
+  standIn = null;
+  view = INITIAL_FEED;
   listeners.clear();
 }
 

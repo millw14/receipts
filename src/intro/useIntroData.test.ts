@@ -20,10 +20,14 @@ import {
   confirmsEmpty,
   fetchTimeoutFor,
   getIntroFeed,
+  getIntroFeedRaw,
+  markOf,
   nextPollIn,
   parseIntro,
   reduceFeed,
   resetIntroFeed,
+  setIntroStandIn,
+  standInFeed,
   startIntroFeed,
   subscribeIntro,
   type IntroAnswer,
@@ -302,6 +306,111 @@ describe('the store: slow, failing, recovering', () => {
     await vi.advanceTimersByTimeAsync(10_000);
     expect(calls).toEqual([]);
     expect(boardOf(getIntroFeed())).toBe('empty');
+  });
+
+  // ---- ?autoplay=1's stand-ins (ERRATA 2026-12-05 15:40 "Autoplay data") -----------------------
+
+  const live = (top5: LeaderRow[], extra: Partial<IntroData> = {}) => ({ ...answer(top5, true, { slot: 477_921_271, solMark: 56.67, ...extra }) });
+
+  it('autoplay polls like /: the live mark and slot under LIVE, the server\'s rows, the poll keeps going', async () => {
+    script = [{ ms: 300, body: live(ROWS) }, { ms: 300, body: live(ROWS, { slot: 477_921_290, solMark: 56.71 }) }];
+    setIntroStandIn(INTRO_SHOT);
+    release = startIntroFeed({ fetcher, shot: false });
+    await vi.advanceTimersByTimeAsync(400);
+    const f = getIntroFeed();
+    expect(f.phase).toBe('live');
+    expect(markOf(f)).toEqual({ value: 56.67, state: 'live' });
+    expect(f.data.slot).toBe(477_921_271);
+    expect(boardOf(f)).toBe('rows');
+    expect(f).toBe(getIntroFeedRaw()); // nothing stands in over a live read
+    await vi.advanceTimersByTimeAsync(POLL_MS + 400);
+    expect(calls).toEqual([0, 5300]);
+    expect(markOf(getIntroFeed()).value).toBe(56.71);
+  });
+
+  it('autoplay with /api/intro unreachable: the pinned values stand in under FALLBACK, never LIVE; the board waits', async () => {
+    script = Array.from({ length: 8 }, () => ({ ms: 20, fail: true as const }));
+    setIntroStandIn(INTRO_SHOT);
+    release = startIntroFeed({ fetcher, shot: false });
+    expect(getIntroFeed().phase).toBe('loading'); // nothing stands in before the read has failed
+    await vi.advanceTimersByTimeAsync(20_000);
+    const f = getIntroFeed();
+    expect(getIntroFeedRaw().phase).toBe('error');
+    expect(f.phase).toBe('fallback');
+    expect(f.data.slot).toBe(INTRO_SHOT.slot);
+    expect(f.data.at).toBe(INTRO_SHOT.at);
+    expect(markOf(f)).toEqual({ value: null, state: 'absent' });
+    expect(boardOf(f)).toBe('skeleton');
+    expect(views).not.toContain('empty');
+    expect(calls.length).toBeGreaterThan(3); // still retrying
+    // positive control: the same outage without a stand-in reads OFFLINE with the absent slot
+    setIntroStandIn(null);
+    expect(getIntroFeed().phase).toBe('error');
+    expect(getIntroFeed().data.slot).toBe(0);
+  });
+
+  it('autoplay with only the board read failing: live mark and slot, skeleton rows, then rows when it answers', async () => {
+    script = [{ ms: 20, body: { ...live([]), fill: null } }, { ms: 20, body: live(ROWS) }];
+    setIntroStandIn(INTRO_SHOT);
+    release = startIntroFeed({ fetcher, shot: false });
+    await vi.advanceTimersByTimeAsync(100);
+    expect(getIntroFeed().phase).toBe('live');
+    expect(markOf(getIntroFeed()).value).toBe(56.67);
+    expect(boardOf(getIntroFeed())).toBe('skeleton');
+    await vi.advanceTimersByTimeAsync(1100); // an unconfirmed board re-asks 1 s later
+    expect(boardOf(getIntroFeed())).toBe('rows');
+    expect(views).not.toContain('empty');
+  });
+
+  it('autoplay when Phoenix is down but the server answers: the live slot, the dash, FALLBACK', async () => {
+    script = [{ ms: 20, body: live(ROWS, { source: 'fallback', solMark: 142.31 }) }];
+    setIntroStandIn(INTRO_SHOT);
+    release = startIntroFeed({ fetcher, shot: false });
+    await vi.advanceTimersByTimeAsync(100);
+    const f = getIntroFeed();
+    expect(f.phase).toBe('fallback');
+    expect(f.data.slot).toBe(477_921_271); // the live slot is not replaced by the pinned one
+    expect(markOf(f).value).toBeNull();
+    expect(boardOf(f)).toBe('rows');
+  });
+});
+
+describe('standInFeed: the pinned values stand in per field, never under LIVE', () => {
+  const base = (over: Partial<IntroFeed>, data: Partial<IntroData> = {}): IntroFeed => ({
+    ...INITIAL_FEED, okAt: 1, polls: 1, board: 'answered',
+    data: { ...INTRO_FALLBACK, at: '2026-12-05T21:00:00.000Z', top5: ROWS, featuredId: 'call-1', ridge: [1, 2], ...data },
+    ...over,
+  });
+  it('loading and live: the feed itself, untouched (a slot of 0 under LIVE stays the dash)', () => {
+    const loading = INITIAL_FEED;
+    expect(standInFeed(loading, INTRO_SHOT)).toBe(loading);
+    const l = base({ phase: 'live', liveMark: 56.6 }, { slot: 0, source: 'live', solMark: 56.6 });
+    expect(standInFeed(l, INTRO_SHOT)).toBe(l);
+  });
+  it('error: the whole pinned set under fallback, with the poll\'s board and ridge', () => {
+    const e = base({ phase: 'error', okAt: null, board: 'pending' }, { top5: [], featuredId: null, ridge: [] });
+    const s2 = standInFeed(e, INTRO_SHOT);
+    expect(s2.phase).toBe('fallback');
+    expect(s2.liveMark).toBeNull();
+    expect(s2.data).toEqual({ ...INTRO_SHOT, top5: [], featuredId: null, ridge: [] });
+    expect(s2.board).toBe('pending');
+    expect(boardOf(s2)).toBe('skeleton'); // never the pinned set's "No settled calls yet"
+  });
+  it('fallback: the pinned slot only where the read had none; the clock only for the absent epoch', () => {
+    const withSlot = base({ phase: 'fallback' }, { slot: 477_000_001 });
+    expect(standInFeed(withSlot, INTRO_SHOT)).toBe(withSlot);
+    const reverted = base({ phase: 'fallback', failures: 2 }, { slot: 0, at: INTRO_FALLBACK.at });
+    const s2 = standInFeed(reverted, INTRO_SHOT);
+    expect(s2.data.slot).toBe(INTRO_SHOT.slot);
+    expect(s2.data.at).toBe(INTRO_SHOT.at);
+    expect(s2.data.top5).toBe(ROWS); // the printed board holds
+    expect(s2.phase).toBe('fallback');
+  });
+  it('cache: the slot only (the last live mark stays STALE, the poll\'s own)', () => {
+    const c = base({ phase: 'cache', liveMark: 56.6 }, { slot: 0, source: 'cache' });
+    const s2 = standInFeed(c, INTRO_SHOT);
+    expect(s2.data.slot).toBe(INTRO_SHOT.slot);
+    expect(markOf(s2)).toEqual({ value: 56.6, state: 'stale' });
   });
 });
 

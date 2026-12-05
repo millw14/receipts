@@ -4,13 +4,14 @@
  */
 import { describe, expect, it } from 'vitest';
 import { createLadder } from '@/stage/timeline/ladder';
-import { INTRO_SHOT, type LeaderRow } from '@/stage/types';
+import { INTRO_SHOT } from '@/stage/types';
 import { MANIFESTO_REDUCED_P } from '@/intro/ManifestoTape';
 import {
-  AUTOPLAY, AUTOPLAY_CSS, BOARD_READ, HIDE_ATTR, INPUT_EVENTS, PAUSE_CHAPTERS, STILLS_7B, autoplayFeed, autoplayPx,
-  autoplayRequested, autoplayVelocity, createAutoplay, createStillsAutoplay, isHandoverInput, pausePoints, pinsData,
-  planAutoplay, planStills, readBoard, stillIndexAt, type AutoplayPhase,
+  AUTOPLAY, AUTOPLAY_CSS, HIDE_ATTR, INPUT_EVENTS, PAUSE_CHAPTERS, STILLS_7B, autoplayPx, autoplayRequested,
+  autoplayVelocity, createAutoplay, createStillsAutoplay, describeData, isHandoverInput, pausePoints, planAutoplay,
+  planStills, standsIn, stillIndexAt, type AutoplayPhase,
 } from './autoplay';
+import { INITIAL_FEED, standInFeed, type IntroFeed } from './useIntroData';
 
 const desktop = createLadder('desktop');
 const mobile = createLadder('mobile');
@@ -68,15 +69,21 @@ describe('pause points: the midpoints of the five beat holds and the aerial hold
 });
 
 describe('the full-motion schedule', () => {
-  it('total is 75 ± 4 s on both artboards, and is 17.0 / 0.38 + 6 × (1.6 + ramp) + flow + ramp on desktop', () => {
-    // DESIGN §4.16: 44.7 s of ladder + 9.6 s of pauses + 22 s of plies-and-footer autoscroll.
+  it('total is <= 77.7 s and 75 ± 4 on both artboards: 17.0 / 0.38 + 6 × 1.6 + flow + one ramp on desktop', () => {
+    // DESIGN §4.16: 44.7 s of ladder + 9.6 s of pauses + 22 s of plies-and-footer autoscroll; ERRATA
+    // 2026-12-05 15:40 "Autoplay length": the ramps are folded into the pauses, planned <= 77.7 s.
     expect(AUTOPLAY.flowS).toBe(22);
+    expect(AUTOPLAY.pauseS).toBe(1.6);
     expect(AUTOPLAY.rampS).toBe(0.3);
-    const expected = 17.0 / 0.38 + 6 * (AUTOPLAY.pauseS + AUTOPLAY.rampS) + AUTOPLAY.flowS + AUTOPLAY.rampS;
+    const expected = 17.0 / 0.38 + 6 * AUTOPLAY.pauseS + AUTOPLAY.flowS + AUTOPLAY.rampS;
     expect(planD.total).toBeCloseTo(expected, 6);
-    expect(planD.total).toBeCloseTo(78.437, 2);
+    expect(planD.total).toBeCloseTo(76.637, 2);
+    expect(planD.total).toBeLessThanOrEqual(77.7);
+    expect(planM.total).toBeLessThanOrEqual(77.7);
     expect(Math.abs(planD.total - 75)).toBeLessThanOrEqual(4);
     expect(Math.abs(planM.total - 75)).toBeLessThanOrEqual(4);
+    // the headroom under 75 + 4 a loaded machine's clamped frames may spend
+    expect(79 - planD.total).toBeGreaterThan(2.3);
     // the run does not depend on the viewport height on the desktop artboard (V is the unit)
     const p1080 = planAutoplay({ chapters: desktop.chapters, totalV: desktop.totalV, rvhPx: 1080, maxPx: 21000 });
     expect(p1080.total).toBeCloseTo(planD.total, 9);
@@ -91,18 +98,33 @@ describe('the full-motion schedule', () => {
     for (let i = 1; i < s.length; i += 1) expect(s[i][1]).toBeGreaterThanOrEqual(s[i - 1][1] - 1e-9);
   });
 
-  it('rests EXACTLY on each pause px for pauseS (1.6 s), at the planned times', () => {
+  it('rests EXACTLY on each pause px for pauseS − rampS (1.3 s), at the planned times', () => {
     const dt = 1 / 1000;
     for (const plan of [planD, planM]) {
       expect(plan.pauses).toHaveLength(6);
       for (const p of plan.pauses) {
-        expect(p.t1 - p.t0).toBeCloseTo(AUTOPLAY.pauseS, 9);
+        expect(p.t1 - p.t0).toBeCloseTo(AUTOPLAY.pauseS - AUTOPLAY.rampS, 9);
         // inside: exactly on the px
         for (let t = p.t0; t <= p.t1; t += dt) expect(autoplayPx(plan, t)).toBeCloseTo(p.px, 6);
-        // just outside: not yet / no longer there (so the rest is not longer than 1.6 s)
+        // just outside: not yet / no longer there (so the rest is not longer than planned)
         expect(p.px - autoplayPx(plan, p.t0 - 0.02)).toBeGreaterThan(0);
         expect(autoplayPx(plan, p.t1 + 0.02) - p.px).toBeGreaterThan(0);
+        // it eases in over one ramp: rampS before the rest, the scroll still moves, at under cruise
+        const v0 = autoplayVelocity(plan, p.t0 - AUTOPLAY.rampS / 2);
+        expect(v0).toBeGreaterThan(0);
+        expect(v0).toBeLessThan(AUTOPLAY.speedV * (plan === planD ? D1440.rvhPx : M390.rvhPx));
       }
+    }
+  });
+
+  it('each pause costs exactly pauseS of run time (the ramps folded in), as §4.16 counts 6 × 1.6 s', () => {
+    for (const [l, d] of [[desktop, D1440], [mobile, M390]] as const) {
+      const none = planAutoplay({ chapters: l.chapters, totalV: l.totalV, ...d, pauseS: AUTOPLAY.rampS });
+      const full = planAutoplay({ chapters: l.chapters, totalV: l.totalV, ...d });
+      // a pause as short as its own ramp has no rest at all: the difference is the 6 pauses' time
+      expect(full.total - none.total).toBeCloseTo(6 * (AUTOPLAY.pauseS - AUTOPLAY.rampS), 9);
+      const travel = l.totalV / AUTOPLAY.speedV;
+      expect(full.total).toBeCloseTo(travel + 6 * AUTOPLAY.pauseS + AUTOPLAY.flowS + AUTOPLAY.rampS, 9);
     }
   });
 
@@ -130,14 +152,14 @@ describe('the full-motion schedule', () => {
     expect(Math.abs(autoplayPx(planD, planD.ladderEndT) / D1440.rvhPx - 17.0)).toBeLessThan(0.02);
     expect(autoplayPx(planD, planD.ladderEndT + AUTOPLAY.rampS) / D1440.rvhPx).toBeGreaterThan(17.0);
     expect(planD.total - planD.ladderEndT).toBeCloseTo(AUTOPLAY.flowS + AUTOPLAY.rampS / 2, 9);
-    // the ladder part's length is the spec's 44.7 s of travel plus six pauses and their ramps
-    expect(planD.ladderEndT - AUTOPLAY.rampS / 2).toBeCloseTo(17.0 / 0.38 + 6 * (AUTOPLAY.pauseS + AUTOPLAY.rampS), 9);
+    // the ladder part's length is the spec's 44.7 s of travel plus six 1.6 s pauses
+    expect(planD.ladderEndT - AUTOPLAY.rampS / 2).toBeCloseTo(17.0 / 0.38 + 6 * AUTOPLAY.pauseS, 9);
   });
 
   it('keeps the same V at the same time when --r-vh changes (a resize keeps the reader on the story)', () => {
     const a = planAutoplay({ chapters: desktop.chapters, totalV: desktop.totalV, rvhPx: 900, maxPx: 17826 });
     const b = planAutoplay({ chapters: desktop.chapters, totalV: desktop.totalV, rvhPx: 1080, maxPx: 21000 });
-    for (const t of [3, 9.9, 20, 33.3, 47, 55]) expect(autoplayPx(a, t) / 900).toBeCloseTo(autoplayPx(b, t) / 1080, 9);
+    for (const t of [3, 9.9, 20, 33.3, 47, 54]) expect(autoplayPx(a, t) / 900).toBeCloseTo(autoplayPx(b, t) / 1080, 9);
   });
 });
 
@@ -407,110 +429,43 @@ describe('the reduced controller', () => {
 });
 
 // ---------------------------------------------------------------------------
-// the data: the pinned ?shot values, the server's board (ERRATA 2026-12-04 22:20, 2026-12-05 09:15)
+// the data: the live feed, the pinned ?shot values standing in per field (ERRATA 2026-12-05 15:40)
 // ---------------------------------------------------------------------------
 
-const row = (rank: number, wallet: string, flags: { demo?: true; example?: true } = {}): LeaderRow =>
-  ({ rank, wallet, calls: 4, winRate: 0.5, avgReturn: 0.012, last10: ['W', 'L'], ...flags }) as LeaderRow;
-
-/** A /api/intro answer as the route writes it: live values, the example fill, a live featured id. */
-const answer = (top5: LeaderRow[], featuredId: string | null = 'call-1') => ({
-  slot: 476_800_123, solMark: 231.07, at: '2026-12-05T10:00:00.000Z', source: 'live', featuredId, top5, ridge: [1, 2, 3],
-});
-const FILL = [row(1, 'Live1'), row(2, 'Demo1', { demo: true, example: true }), row(3, 'Demo2', { demo: true, example: true })];
-
-const never = new AbortController().signal;
-const instant = () => Promise.resolve();
-
-describe('the pinned feed: ?shot values with the server board', () => {
-  it('keeps INTRO_SHOT\'s slot, mark, clock, source and seeded ridge; takes top5 and featuredId', () => {
-    const f = autoplayFeed({ top5: FILL, featuredId: 'call-1' });
-    expect(f.data.slot).toBe(312_447_901);
-    expect(f.data.solMark).toBe(142.31);
-    expect(f.data.at).toBe('2026-12-02T14:40:00.000Z');
-    expect(f.data.source).toBe('fallback');
-    expect(f.data.ridge).toEqual([]);
-    expect(f.data.top5).toEqual(FILL);
-    expect(f.data.featuredId).toBe('call-1');
-    // the HUD prints what a ?shot still prints: no live mark, the fallback chip
-    expect(f.phase).toBe('fallback');
-    expect(f.liveMark).toBeNull();
-    // the example fill keeps its flags, so the ply draws the EXAMPLE rule and the DEMO tags
-    expect((f.data.top5[1] as LeaderRow & { example?: boolean }).example).toBe(true);
-  });
-  it('before the server answers, it is INTRO_SHOT itself', () => {
-    expect(autoplayFeed(null).data).toBe(INTRO_SHOT);
-  });
-  it('never more than five rows', () => {
-    const many = Array.from({ length: 8 }, (_, i) => row(i + 1, `W${i}`));
-    expect(autoplayFeed({ top5: many, featuredId: null }).data.top5).toHaveLength(5);
-  });
+const liveFeed = (over: Partial<IntroFeed> = {}): IntroFeed => ({
+  data: { slot: 477_900_000, solMark: 56.67, at: '2026-12-05T21:00:00.000Z', source: 'live', featuredId: null, top5: [], ridge: [1, 2] },
+  phase: 'live', okAt: 1, failures: 0, polls: 1, liveMark: 56.67, board: 'answered', boardMisses: 0, ...over,
 });
 
-describe('the one board read', () => {
-  it('the autoplay feed\'s top5 is never empty when the server has rows', async () => {
-    const urls: string[] = [];
-    const b = await readBoard({ fetcher: async (u) => { urls.push(u); return answer(FILL); }, url: () => '/api/intro', sleep: instant, signal: never });
-    expect(urls).toEqual(['/api/intro']); // one read, not a poll
-    expect(b).toEqual({ top5: FILL, featuredId: 'call-1' });
-    expect(autoplayFeed(b).data.top5.length).toBeGreaterThan(0);
-  });
-
-  it('a failed try or an empty answer (a board the server timed out on) is tried again', async () => {
-    const seq: Array<() => unknown> = [() => { throw new Error('HTTP 502'); }, () => ({ nope: 1 }), () => answer([]), () => answer(FILL)];
-    let n = 0;
-    const gaps: number[] = [];
-    const b = await readBoard({
-      fetcher: async () => seq[n++](), url: () => '/api/intro', signal: never,
-      sleep: async (ms) => { gaps.push(ms); },
+describe('what the run reports it prints (describeData)', () => {
+  it('a live feed: the live mark and slot, no stand-in', () => {
+    const f = liveFeed();
+    expect(describeData(standInFeed(f, INTRO_SHOT), f)).toEqual({
+      phase: 'live', slot: 477_900_000, mark: 56.67, markState: 'live', standIn: { slot: false, all: false },
     });
-    expect(n).toBe(4);
-    expect(gaps).toEqual([BOARD_READ.gapMs, BOARD_READ.gapMs, BOARD_READ.gapMs]);
-    expect(b?.top5).toEqual(FILL);
   });
-
-  it('the server that keeps answering 0 rows gets its honest empty board; one that never answers, null', async () => {
-    let n = 0;
-    const empty = await readBoard({ fetcher: async () => { n += 1; return answer([], null); }, url: () => '/x', sleep: instant, signal: never });
-    expect(n).toBe(BOARD_READ.tries);
-    expect(empty).toEqual({ top5: [], featuredId: null });
-    const dead = await readBoard({ fetcher: async () => { throw new Error('offline'); }, url: () => '/x', sleep: instant, signal: never });
-    expect(dead).toBeNull();
-  });
-
-  it('a hung try times out and the next one is made; the whole read fits inside the ladder\'s first minute', async () => {
-    let n = 0;
-    const b = await readBoard({
-      fetcher: (_u, signal) => {
-        n += 1;
-        if (n === 1) return new Promise((_r, reject) => signal.addEventListener('abort', () => reject(new Error('aborted'))));
-        return Promise.resolve(answer(FILL));
-      },
-      url: () => '/x', sleep: instant, signal: never, timeoutMs: 20,
+  it('/api/intro unreachable: every pinned value stands in, FALLBACK, the dash for the mark', () => {
+    const raw: IntroFeed = { ...INITIAL_FEED, phase: 'error', failures: 3, polls: 3, board: 'pending' };
+    const seen = standInFeed(raw, INTRO_SHOT);
+    expect(describeData(seen, raw)).toEqual({
+      phase: 'fallback', slot: INTRO_SHOT.slot, mark: null, markState: 'absent', standIn: { slot: true, all: true },
     });
-    expect(n).toBe(2);
-    expect(b?.top5).toHaveLength(3);
-    const worstS = (BOARD_READ.tries * BOARD_READ.timeoutMs + (BOARD_READ.tries - 1) * BOARD_READ.gapMs) / 1000;
-    // the plies start after the loader (~5 s) and the ladder's travel and pauses
-    expect(worstS).toBeLessThan(planD.ladderEndT);
   });
-
-  it('a teardown aborts it: no try after, and no board', async () => {
-    const ac = new AbortController();
-    let n = 0;
-    const p = readBoard({ fetcher: async () => { n += 1; ac.abort(); return answer([]); }, url: () => '/x', sleep: instant, signal: ac.signal });
-    expect(await p).toBeNull();
-    expect(n).toBe(1);
+  it('positive control: without a stand-in the same outage reads OFFLINE with no slot', () => {
+    const raw: IntroFeed = { ...INITIAL_FEED, phase: 'error', failures: 3, polls: 3, board: 'pending' };
+    expect(describeData(raw, raw)).toEqual({
+      phase: 'error', slot: 0, mark: null, markState: 'absent', standIn: { slot: false, all: false },
+    });
   });
 });
 
-describe('the pin and the hidden pointer', () => {
-  it('pins only under the flag, on a cold entry', () => {
-    expect(pinsData(true, 'cold')).toBe(true);
-    for (const k of ['hash', 'return', null, undefined]) expect(pinsData(true, k)).toBe(false);
-    expect(pinsData(false, 'cold')).toBe(false);
+describe('the stand-ins and the hidden pointer', () => {
+  it('stand in only under the flag, on a cold entry', () => {
+    expect(standsIn(true, 'cold')).toBe(true);
+    for (const k of ['hash', 'return', null, undefined]) expect(standsIn(true, k)).toBe(false);
+    expect(standsIn(false, 'cold')).toBe(false);
   });
-  it('the run\'s stylesheet hides the cursor, the crosshair hairlines and the wall-clock readout', () => {
+  it('the run\'s stylesheet hides the cursor, the crosshair hairlines and the T · P readout', () => {
     expect(AUTOPLAY_CSS).toContain(`html[${HIDE_ATTR}] .r-xhair { display: none !important; }`);
     expect(AUTOPLAY_CSS).toContain(`html[${HIDE_ATTR}] .r-xhair-read { opacity: 0 !important;`);
     expect(AUTOPLAY_CSS).toContain('cursor: none !important');
