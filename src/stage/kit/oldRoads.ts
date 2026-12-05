@@ -124,10 +124,14 @@ export interface RoadRow {
  * inside the textL hole, bottom-left, 99 CSS px in at 1440; and the near ends of roads 1, 3 and 5
  * at the hole's edges (road 3's stamp box reaches 22 px in at 16:9). From beat 4 every stamp is
  * outcome-inked, so the art pass saw road 0's green `TARGET HIT` print while the chart was still
- * climbing and the DOM RESULT row was dotted (art7 MAJOR #2 read it as the hero tape's `result.1`;
- * that block is hidden until T 33.0 and projects off the hole's right edge — measured in page,
- * $SCR/out/kitA8). So road 0 carries `ON RECORD` — the one stamp that is not a result, the state
- * of a call before its candles grade it — and the two TARGET HITs lie on roads 2 and 4, which no
+ * climbing and the DOM RESULT row was dotted (art7 MAJOR #2 read it as the hero tape's `result.1`).
+ * The hero's own `result.1` stamp does lie in the hole: all 16 points of its ring at 1920 x 1080,
+ * 1366 x 768 and M4 at 390 x 844, and 7 of 16 at 1440 x 900, where it straddles the right edge
+ * (ring x 1369-1422 against the edge at 1392); measured in page, $SCR/out/kitA8p/4b. ERRATA 10:40
+ * therefore moves its reveal onto candle 31's snap, T 31.3-31.9, in chapters.ts (cam8's file: the
+ * request is $SCR/out/kitA8p/req/cam8-result-reveal.patch). Until that lands RESULT_T0 is 32.7 and
+ * no K4 or M4 frame of the hold prints it. So road 0 carries `ON RECORD` — the one stamp that is
+ * not a result, the state of a call before its candles grade it — and the two TARGET HITs lie on roads 2 and 4, which no
  * key before the snap frames (road 2 past the tape's end on −x, road 4 behind the printer on +x).
  * Road 3 takes road 2's `EXPIRED`. Labels only: the six footprints, so every K0 / K6 / M6 rule
  * above, are unchanged; the set still carries all four outcomes and two TARGET HITs; the column

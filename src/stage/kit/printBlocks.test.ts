@@ -19,7 +19,7 @@ import {
   type Measure,
 } from './printBlocks';
 import { FLAT_Z0, FLAT_Z1, TAPE_HALF } from './tape';
-import { CANDLE_31_T, RESULT_T0, RESULT_T1, buildWorldTimeline } from '../timeline/chapters';
+import { CANDLE_31_T, RESULT_T0, RESULT_T1, SNAP_DUR, buildWorldTimeline } from '../timeline/chapters';
 import { createLadder } from '../timeline/ladder';
 import type { RevealBlock, World } from '../types';
 
@@ -408,12 +408,36 @@ describe('printBlocks: the result rows stay unprinted until candle 31 snaps (10:
       for (let T = 0; T < CANDLE_31_T; T += 0.01) {
         for (const [id, shown] of Object.entries(d.at(T))) expect(shown, `${mode} ${id} T ${T.toFixed(2)}`).toBe(0);
       }
-      // The stamp (k0 RESULT_LINE_K1 of the result reveal) lands at T 33.03, after the snap.
+      // The stamp (k0 RESULT_LINE_K1 of the result reveal) lands at RESULT_T0 + 0.55 (RESULT_T1 - RESULT_T0):
+      // T 33.03 on the 2026-12-03 21:17 schedule (32.7 -> 33.3), T 31.63 once cam8 lands ERRATA 10:40's
+      // snap schedule (31.3 -> 31.9; $SCR/out/kitA8p/req/cam8-result-reveal.patch). Both are after the snap.
       const first = (() => { for (let T = CANDLE_31_T; T <= 40; T += 0.01) if (d.at(T)['result.1'] > 0) return T; return NaN; })();
       expect(first).toBeGreaterThanOrEqual(CANDLE_31_T);
       expect(first).toBeCloseTo(RESULT_T0 + RESULT_LINE_K1 * (RESULT_T1 - RESULT_T0), 1);
       expect(d.at(RESULT_T1 + 0.1)['result.1']).toBe(1);
       d.kill();
+    }
+  });
+
+  it('on the 10:40 snap schedule (CANDLE_31_T -> + SNAP_DUR) result.1 first prints at T 31.63 and is solid by 31.9, inside 4b', () => {
+    // The ramp cam8 is asked to ship, read through the same gate. The shipped-schedule test above
+    // follows RESULT_T0 / RESULT_T1, so it reads this schedule too once chapters.ts carries it.
+    const r1 = rowSpecs().find((r) => r.id === 'result.1')!;
+    const shown = (T: number) => {
+      const k = Math.min(Math.max((T - CANDLE_31_T) / SNAP_DUR, 0), 1);
+      const e = rowExtent(r1, { front: 24.5, reveals: { imprint: 0, entry: 0, ticks: 0, result: k }, ticks: [] });
+      return e.along * e.across;
+    };
+    let first = NaN;
+    for (let T = 30; T <= 34; T += 0.005) if (shown(T) > 0) { first = T; break; }
+    expect(first).toBeGreaterThanOrEqual(CANDLE_31_T);
+    expect(first).toBeCloseTo(CANDLE_31_T + RESULT_LINE_K1 * SNAP_DUR, 1);
+    expect(Math.abs(first - 31.63)).toBeLessThan(0.02);
+    expect(shown(CANDLE_31_T + SNAP_DUR)).toBe(1);
+    for (const mode of ['desktop', 'mobile'] as const) {
+      const b4 = createLadder(mode).chapters.find((c) => c.id === '4b')!;
+      expect(CANDLE_31_T + SNAP_DUR, mode).toBeLessThanOrEqual(b4.t1);
+      expect(first, mode).toBeGreaterThan(b4.t0);
     }
   });
 
