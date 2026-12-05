@@ -112,6 +112,19 @@ export const CANDLES_CAST_SHADOW = false;
  * shut frame. `false` restores the ruling's letter (32–39 only), for the orchestrator's re-rule.
  */
 export const SPENT_DROPS = true;
+/**
+ * EVERY CANDLE IS SPENT AT THE CLOSE (ERRATA 2026-12-05 05:15, "candles at the close": "every
+ * candle 1–39 and its drop line folds behind the 7c shut window as 32–39 do; no candle reads in
+ * K7 or M7"). Folding only the post-exit tail left the 32 standing candles in the closing frame: at
+ * 1440 V 16.2–17.0 `candles.fills` instances 60–123 projected into a ~50 × 65 px jagged green and
+ * red cluster at the hole's top edge, half under the SOL-PERP chip, and on the mobile artboard (390,
+ * 360, 768, 1024 V 15.65) a green 'caterpillar' column stood cut by the hole's right edge beside the
+ * spike (art6 POLISH #8). So the whole chart — candles 0–39, bodies, wicks, edges and drop lines —
+ * folds back into the lows over the same `setSpent` window and leaves the draw at 1 (`popped` 0,
+ * `fills` not visible). The crane (K6, V 13.4) and the aerial (V 14.7 / M6 13.85) come BEFORE the
+ * window (T 45.0), so they keep the whole staircase. `false` restores 22:20's tail-only fold.
+ */
+export const SPENT_ALL = true;
 /** Where an unpopped candle's geometry is parked: under the ground, behind the depth test. */
 export const PARK_Y = -1;
 /**
@@ -384,10 +397,11 @@ export interface KitBCandlesProp extends CandlesProp {
   }>;
   /** `draws` counts this prop's own draw objects: ONE instanced mesh, fills and lines in it. */
   /**
-   * ERRATA 2026-12-04 22:20 (spent props at the close): the post-exit candles (32–39, the dithered
-   * ones) fold back down into their own lows as k runs 0 → 1, and at 1 they are out of `count`;
-   * every candle's drop line draws back up into its low on the same fold (`SPENT_DROPS`).
-   * The world drives it over the 7c cut's closing window, so they are gone by its shut frame.
+   * ERRATA 2026-12-04 22:20 (spent props at the close) and 2026-12-05 05:15 (`SPENT_ALL`): every
+   * candle, 0–39, folds back down into its own low as k runs 0 → 1, and at 1 none is in `count`
+   * and the draw is off; every drop line draws back up into its low on the same fold
+   * (`SPENT_DROPS`). The world drives it over the 7c cut's closing window, so the chart is gone by
+   * its shut frame.
    */
   setSpent(k: number): void;
   state(): {
@@ -551,13 +565,14 @@ export const createCandles = ((m: Mats, s: StoryValues): KitBCandlesProp => {
     poseT = T;
     popped = 0;
     _q.identity();
-    // ERRATA 2026-12-04 22:20: the post-exit candles fold back into their lows (`setSpent`).
+    // ERRATA 2026-12-04 22:20 / 2026-12-05 05:15: the candles fold back into their lows (`setSpent`).
     const fold = 1 - spentK * spentK * (3 - 2 * spentK);
 
     rows.forEach((r, n) => {
       // By index, not by `post`: the folded rows must stay the TAIL of the layout, or `count`
-      // (a prefix) would cut a standing candle instead of a folded one.
-      const g = r.i > FIRST_TOUCH ? popOf(r, T) * fold : popOf(r, T);
+      // (a prefix) would cut a standing candle instead of a folded one. With `SPENT_ALL` every row
+      // folds on the one curve, so at k 1 none is popped and the draw is off.
+      const g = SPENT_ALL || r.i > FIRST_TOUCH ? popOf(r, T) * fold : popOf(r, T);
       r.pop = g;
       const base = n * PER_CANDLE;
 

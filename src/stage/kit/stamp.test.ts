@@ -24,8 +24,8 @@ import {
   BEAM_Y, BODY_D, BODY_W, CONTACT_Y, CROWN_ABOVE_DIE, CUSHION_PROUD, DIE_CUSHION_H, DIE_D, DIE_H, DIE_RUBBER_H, DIE_W,
   IMPRINT_AIM, IMPRINT_ALPHA_NEEDLE, IMPRINT_CANVAS, IMPRINT_FADE, IMPRINT_FREEZE_T, IMPRINT_GRID, IMPRINT_REVEAL, IMPRINT_Y,
   KNOB_DOME_H, KNOB_DOME_R, KNOB_DOME_THETA, KNOB_GRIP_H, KNOB_LIFT, KNOB_PROFILE, KNOB_R, KNOB_SEAT, KNOB_STEM_H,
-  NECK_H, REST_Y, RETRACT_RISE, RETRACT_T, SLAM, SQUASH, STAMP_FADE_T, anamorphicGrid, createImprint, createStamp, imprintAt,
-  knobCrease, patchImprintAlpha, retractFromBoard, slamDrop, slamSquash, stampFadeAt,
+  NECK_H, REST_Y, RETRACT_RISE, RETRACT_T, SLAM, SQUASH, STAMP_Z, STOW_CLEAR, STOW_DEG, STOW_T, anamorphicGrid, createImprint,
+  createStamp, imprintAt, knobCrease, patchImprintAlpha, retractFromBoard, slamDrop, slamSquash, stowAt,
 } from './stamp';
 
 describe('the slam schedule (DESIGN:1289, RULED 2026-12-03)', () => {
@@ -134,27 +134,38 @@ describe('the K3 retract (ERRATA 22:20, K3 stamp option A, driven by the board)'
     expect(SLAM.liftT1).toBeLessThan(RETRACT_T[0]);
   });
 
-  it('fallback B: dissolves over the second half of the rise, after the board has stood, and is gone for the K3 hold', () => {
-    expect(STAMP_FADE_T).toEqual([21.6, 22.2]);
-    expect(STAMP_FADE_T[0]).toBeGreaterThanOrEqual(RETRACT_T[0]);
-    expect(STAMP_FADE_T[1]).toBeLessThanOrEqual(RETRACT_T[1]);
-    expect(stampFadeAt(21.59)).toBe(1);
-    expect(stampFadeAt(21.9)).toBeCloseTo(0.5, 12);
-    expect(stampFadeAt(STAMP_FADE_T[1])).toBe(0);
-    // the K3 hold (3b, T 24.0–27.0) never sees it
-    for (const T of [24.0, 25.2, 26.4, 26.9]) expect(stampFadeAt(T)).toBe(0);
-    // never an instant hide: no step over 0.2 between samples 0.05 T (1/60 V) apart (smoothstep's peak is 0.125)
-    for (let T = 21.5; T < 22.3; T += 0.01) expect(Math.abs(stampFadeAt(T + 0.05) - stampFadeAt(T))).toBeLessThan(0.2);
-    // positive control: a hide at 22.2 would be a full step
-    expect(Number(22.2 >= 22.2) - Number(22.19 >= 22.2)).toBe(1);
+  it('leaves by MOTION (ERRATA 05:15, 3a ghosts): the arm swings up behind the beam as the board stands, and stays for the K3 hold', () => {
+    expect(STOW_T).toEqual([21.2, 22.2]);
+    // inside the board's rise, starting once the retract has nearly parked (raise 0.97 by T 21.4)
+    expect(STOW_T[0]).toBeGreaterThan(RETRACT_T[0]);
+    expect(STOW_T[1]).toBeLessThanOrEqual(RETRACT_T[1]);
+    expect(stowAt(STOW_T[0] - 0.01)).toBe(0);
+    expect(stowAt(STOW_T[0])).toBe(0);
+    expect(stowAt(21.7)).toBeCloseTo(0.5, 12);
+    expect(stowAt(STOW_T[1])).toBe(1);
+    for (const T of [24.0, 25.2, 26.4, 26.9]) expect(stowAt(T)).toBe(1);
+    expect(stowAt(Number.NaN)).toBe(0);
+    // a swing, not a cut: monotone, and no step over 0.08 between samples 0.05 T (1/60 V) apart
+    for (let T = 21.0; T < 22.4; T += 0.01) {
+      expect(stowAt(T + 0.01)).toBeGreaterThanOrEqual(stowAt(T));
+      expect(Math.abs(stowAt(T + 0.05) - stowAt(T))).toBeLessThan(0.08);
+    }
+    // past level, so the head lies behind and above the beam's underside, not under it
+    expect(STOW_DEG).toBeGreaterThan(90);
+    expect(STOW_DEG).toBeLessThan(135);
   });
 
-  it('parks the die bottom over the 7.68 m that clears the K3 board, and the crown under the beam', () => {
+  it('parks the die bottom over the 7.68 m that clears the K3 board, with the crown clear of the beam for the swing', () => {
     const parked = REST_Y + RETRACT_RISE * retractFromBoard(24.0, 1);
-    expect(parked).toBeCloseTo(8.9, 12);
+    expect(parked).toBeCloseTo(8.0, 12);
     expect(parked).toBeGreaterThanOrEqual(7.68);
     expect(CROWN_ABOVE_DIE).toBeCloseTo(5.97, 12);
     expect(parked + CROWN_ABOVE_DIE).toBeLessThan(BEAM_Y);
+    // the crown is the head's nearest point to the hinge; nearer than the beam's half-diagonal it
+    // would sweep through the beam's section as the arm turns
+    expect(BEAM_Y - (parked + CROWN_ABOVE_DIE)).toBeGreaterThan(STOW_CLEAR);
+    // Positive control: kitB6's 8.9 park leaves the crown 0.13 m under the beam — no room to swing.
+    expect(BEAM_Y - (8.9 + CROWN_ABOVE_DIE)).toBeLessThan(STOW_CLEAR);
     // Positive control: the rest height the K3 frame failed at (c293fb9) is under the bar.
     expect(REST_Y).toBeLessThan(7.68);
   });
@@ -254,10 +265,31 @@ describe('the ON RECORD imprint (ERRATA 22:20, K2)', () => {
     // re-aimed through the K2 hold, frozen from 2b's end (T 20.7) as 3a leaves K2
     expect(IMPRINT_FREEZE_T).toBe(20.7);
     expect(IMPRINT_FREEZE_T).toBeLessThanOrEqual(IMPRINT_FADE[0]);
-    // it goes as the board's flat card comes (T 20.7 → 21.0), and is gone before the 3a move's
-    // shear lays the letters flat (18° at T 21.2, 60° at 21.4)
-    expect(IMPRINT_FADE).toEqual([20.7, 21.1]);
-    expect(IMPRINT_FADE[1]).toBeLessThan(21.2);
+    // it goes as the board's flat card comes (T 20.88 → 21.0), and is gone before the 3a move's
+    // shear lays the letters flat (0° at T 21.0, 18° at 21.2, 60° at 21.4)
+    expect(IMPRINT_FADE).toEqual([20.94, 21.0]);
+    expect(IMPRINT_FADE[1]).toBeLessThanOrEqual(21.0);
+  });
+
+  it('ERRATA 05:15 (3a ghosts): no 0.02 V VIEW frame at 1440 (T = 3V) holds the mark part-printed, in or out', () => {
+    expect(IMPRINT_REVEAL).toEqual([19.5, 19.56]);
+    const partial: number[] = [];
+    for (let i = 0; i <= 1000; i += 1) {
+      const V = 6.0 + i * 0.002;
+      if (Math.abs(V * 50 - Math.round(V * 50)) > 1e-9) continue;     // the 0.02 V frames only
+      const k = imprintAt(3 * V);
+      if (k > 0 && k < 1) partial.push(V);
+    }
+    expect(partial).toEqual([]);
+    // the K2 hold's frames see it whole from V 6.52 to 6.98
+    expect(imprintAt(3 * 6.52)).toBe(1);
+    expect(imprintAt(3 * 6.98)).toBe(1);
+    expect(imprintAt(3 * 7.0)).toBe(0);
+    // Positive control: kitB6's spans (19.5 → 19.7 in, 20.7 → 21.1 out) held it part-printed on 9 frames.
+    const old = (T: number) => Math.min(1, Math.max(0, (T - 19.5) / 0.2)) * (1 - Math.min(1, Math.max(0, (T - 20.7) / 0.4)));
+    let n = 0;
+    for (let V = 6.0; V <= 7.5 + 1e-9; V += 0.02) { const k = old(3 * Number(V.toFixed(2))); if (k > 1e-9 && k < 1 - 1e-9) n += 1; }
+    expect(n).toBe(9);
   });
 
   it('its alpha is the ink coverage: one line of the shader, patched exactly once', () => {
@@ -389,6 +421,52 @@ describe('the props, built on a recording canvas (node has no DOM)', () => {
     expect(s.crownY).toBeCloseTo(REST_Y + RETRACT_RISE + CROWN_ABOVE_DIE, 6);
     expect(s.crownY).toBeLessThan(BEAM_Y);
     expect(s.rodLength).toBeGreaterThan(0);
+    st.dispose();
+  });
+
+  it('createStamp: setStow swings the head and rod about the rod top, opaque, up behind the beam', () => {
+    const st = createStamp(createMats());
+    const mesh = st.root.getObjectByName('stamp.mesh') as THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
+    st.setDrop(0);
+    st.setRetract(1);
+    st.setStow(0);
+    const hanging = st.state();
+    // hanging: the head's lowest point is the die's bottom
+    expect(hanging.lowestY).toBeCloseTo(REST_Y + RETRACT_RISE, 6);
+    expect(hanging).toMatchObject({ stow: 0, fade: 1, draws: 2 });
+    // the rod's top is the hinge, under the beam's centre, at every stow
+    const rodTop = (): THREE.Vector3 => {
+      st.root.updateMatrixWorld(true);
+      const P = mesh.geometry.getAttribute('position') as THREE.BufferAttribute;
+      let top = -Infinity;
+      const v = new THREE.Vector3();
+      const best = new THREE.Vector3();
+      for (let i = 0; i < P.count; i += 1) {
+        v.fromBufferAttribute(P, i).applyMatrix4(mesh.matrixWorld);
+        const d = -v.distanceTo(new THREE.Vector3(0, BEAM_Y, STAMP_Z));
+        if (d > top) { top = d; best.copy(v); }
+      }
+      return best;
+    };
+    expect(rodTop().distanceTo(new THREE.Vector3(0, BEAM_Y, STAMP_Z))).toBeLessThan(0.3);
+    st.setStow(1);
+    const stowed = st.state();
+    expect(stowed).toMatchObject({ stow: 1, fade: 1, draws: 2 });
+    expect(stowed.dieBottomY).toBeCloseTo(hanging.dieBottomY, 12);   // the stow turns the rod; the head stays on it
+    expect(rodTop().distanceTo(new THREE.Vector3(0, BEAM_Y, STAMP_Z))).toBeLessThan(0.3);
+    // nothing of the head hangs more than 0.7 m under the beam's underside
+    expect(stowed.lowestY).toBeGreaterThan(BEAM_Y - 0.7);
+    // and the die went BACK (−z, away from the story cameras), not forward
+    st.root.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(mesh);
+    expect(box.min.z).toBeLessThan(STAMP_Z - 6);
+    expect(box.max.z).toBeLessThan(STAMP_Z + 1.5);
+    // scrubbed back, it hangs again
+    st.setStow(0);
+    expect(st.state().lowestY).toBeCloseTo(hanging.lowestY, 6);
+    // positive control: half-way, the head is still well under the beam (the read-out is live)
+    st.setStow(0.5);
+    expect(st.state().lowestY).toBeLessThan(BEAM_Y - 2);
     st.dispose();
   });
 });

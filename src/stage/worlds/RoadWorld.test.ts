@@ -4,17 +4,17 @@
 import * as THREE from 'three';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { KEYS } from '@/stage/camera/keys';
-import { AUDITOR } from '@/stage/figure';
+import { AUDITOR, AUDITOR_REST } from '@/stage/figure';
 import { createMats } from '@/stage/materials/InkPaperMaterial';
 import { printFrontAt } from '@/stage/kit/tape';
 import { CUT_CLOSE_P, CUT_OPEN_P, createLadder } from '@/stage/timeline/ladder';
 import { ANCHOR_ALIASES } from '@/stage/types';
 import {
-  AUDITOR_PHONE_LIT, BOARD_DRAW_T, FADE, FLAT_FADE_T, GATE_DRAW_T, IMPRINT_T, SPENT_T,
-  buildAuditorPhone, counterSlot, drawnFlat, flatFade, groundFade, kitAImprintAt, raises,
+  AUDITOR_K2_IN, AUDITOR_K2_OUT, AUDITOR_K2_SHIFT, AUDITOR_PHONE_LIT, BOARD_DRAW_T, BOARD_FADE_T, FADE, FLAT_FADE_T, GATE_DRAW_T, IMPRINT_T,
+  SPENT_T, auditorK2At, auditorRestAt, buildAuditorPhone, counterSlot, drawnFlat, flatFade, groundFade, kitAImprintAt, raises,
 } from './RoadWorld';
-import { IMPRINT_FADE, IMPRINT_REVEAL, imprintAt } from '@/stage/kit/stamp';
-import { counterDigits } from '@/stage/kit/gate';
+import { BEAM_Y, IMPRINT_FADE, IMPRINT_REVEAL, REST_Y, RETRACT_RISE, imprintAt } from '@/stage/kit/stamp';
+import { COUNTER_DROP, counterDigits } from '@/stage/kit/gate';
 import { INTRO_SHOT, type IntroData } from '@/stage/types';
 import { storyFrom } from '@/stage/story';
 
@@ -90,15 +90,22 @@ describe('visibility rules', () => {
    * the scroll stops a reader can land on (V × 900 px) are T 13.3 / 13.45 / 13.6 and 20.7 / 20.85
    * / 21.0 — the six frames rendered for the record.
    */
-  it('fades the flat gate in over T 13.3 → 13.6 and the board over 20.7 → 21.0, ending as each rise starts', () => {
+  it('fades the flat gate in over T 13.3 → 13.6 and the board over 20.88 → 21.0, ending as each rise starts', () => {
     expect(FLAT_FADE_T).toBe(0.3);
+    expect(BOARD_FADE_T).toBe(0.12);
     const at = (T: number) => flatFade(T);
     expect(at(13.3).gate).toBe(0);
     expect(at(13.45).gate).toBeCloseTo(0.5, 9);
     expect(at(13.6).gate).toBeCloseTo(1, 9);
     expect(at(20.7).board).toBe(0);
-    expect(at(20.85).board).toBeCloseTo(0.5, 9);
+    expect(at(20.85).board).toBe(0);
+    expect(at(20.88).board).toBe(0);
+    expect(at(20.94).board).toBeCloseTo(0.5, 9);
     expect(at(21.0).board).toBeCloseTo(1, 9);
+    // ERRATA 05:15: at most one 0.02 V VIEW frame at 1440 (T = 3V) holds the board part-drawn
+    const partial = Array.from({ length: 31 }, (_, i) => 6.8 + i * 0.01).filter((V) => Math.abs(V * 50 - Math.round(V * 50)) < 1e-9)
+      .filter((V) => { const k = at(3 * V).board; return k > 0 && k < 1; });
+    expect(partial.map((V) => V.toFixed(2))).toEqual(['6.98']);
     // On the scroll's own float T (V × 3): 4.4833… × 3 is mid-fade, not a step.
     expect(at(4.035e3 / 900 * 3).gate).toBeGreaterThan(0.45);
     expect(at(4.035e3 / 900 * 3).gate).toBeLessThan(0.55);
@@ -215,8 +222,9 @@ describe('the built world, in node on a recording canvas', () => {
     g.getComputedStyle = keepGCS;
   });
 
-  type Gate = { counter(): { digits: string; fade: number } };
-  type Stamp = { state(): { retract: number; fade: number; dieBottomY: number; draws: number } };
+  type Gate = { counter(): { digits: string; fade: number; drop: number; plateTopY: number; drawn: boolean } };
+  type Stamp = { state(): { retract: number; stow: number; fade: number; dieBottomY: number; lowestY: number; draws: number } };
+  type Figure = { bones: { root: THREE.Object3D } };
   async function built(data: IntroData) {
     const { createRoadWorld } = await import('./RoadWorld');
     const w = createRoadWorld({ shot: true });
@@ -239,26 +247,87 @@ describe('the built world, in node on a recording canvas', () => {
     w.dispose();
   });
 
-  it('K3: the stamp has ridden the board to its park and dissolved; the counter has stood down', async () => {
+  it('K3 (ERRATA 05:15, 3a ghosts): the stamp has ridden the board up and swung behind the beam, the counter has dropped under the road — opaque throughout', async () => {
     const w = await built(INTRO_SHOT);
     const stamp = w.parts.stamp as Stamp;
     const gate = w.parts.gate as Gate;
     w.setTime(20.25);                                     // K2
-    expect(stamp.state()).toMatchObject({ retract: 0, fade: 1, draws: 2 });
-    expect(gate.counter().fade).toBe(1);
-    w.setTime(21.42);                                     // the board has stood: the stamp is parked
+    expect(stamp.state()).toMatchObject({ retract: 0, stow: 0, fade: 1, draws: 2 });
+    expect(gate.counter()).toMatchObject({ fade: 1, drop: 0, drawn: true });
+    w.setTime(21.42);                                     // the board has stood: the stamp is parked, the counter is down
     expect(stamp.state().retract).toBeGreaterThan(0.999);
+    expect(stamp.state().stow).toBeGreaterThan(0);
     expect(stamp.state().fade).toBe(1);
+    expect(gate.counter().drop).toBeGreaterThan(0.98);     // raise 0.992 → r² 0.985: the plate's top is at the road
+    expect(gate.counter().plateTopY).toBeLessThan(0.01);
+    // every sample through 3a: never a partial opacity on either
+    for (let T = 20.6; T <= 24.0; T += 0.02) {
+      w.setTime(T);
+      expect(stamp.state().fade).toBe(1);
+      expect(gate.counter().fade).toBe(1);
+    }
     for (const T of [24.0, 25.2, 26.4, 26.9]) {           // the K3 hold
       w.setTime(T);
-      expect(stamp.state()).toMatchObject({ retract: 1, fade: 0, draws: 0 });
-      expect(stamp.state().dieBottomY).toBeCloseTo(8.9, 9);
-      expect(gate.counter().fade).toBe(0);
+      expect(stamp.state()).toMatchObject({ retract: 1, stow: 1, fade: 1 });
+      expect(stamp.state().dieBottomY).toBeCloseTo(REST_Y + RETRACT_RISE, 9);
+      expect(stamp.state().lowestY).toBeGreaterThan(BEAM_Y - 0.7);
+      expect(gate.counter()).toMatchObject({ fade: 1, drop: 1, drawn: false });
+      expect(gate.counter().plateTopY).toBeCloseTo(-0.12, 9);
+      // stowed behind the beam it is out of frame (measured 0 px, every aspect), so not drawn
       expect(w.debug.visible.stamp).toBe(false);
     }
+    // mid-swing it is drawn, whole (the motion is how it leaves)
+    w.setTime(21.7);
+    expect(w.debug.visible.stamp).toBe(true);
+    expect(stamp.state()).toMatchObject({ fade: 1, draws: 2 });
     // scrubbed back to K2 it is all there again (pure in T)
     w.setTime(20.25);
-    expect(stamp.state()).toMatchObject({ retract: 0, fade: 1, draws: 2 });
+    expect(stamp.state()).toMatchObject({ retract: 0, stow: 0, fade: 1, draws: 2 });
+    expect(gate.counter()).toMatchObject({ drop: 0, drawn: true });
+    expect(w.debug.visible.stamp).toBe(true);
+    expect(COUNTER_DROP).toBeGreaterThan(7.4);
     w.dispose();
+  });
+
+  it('the Auditor stands at K2\'s mark only on desktop, and on his own mark again for the K3 hold', async () => {
+    const w = await built(INTRO_SHOT);
+    const root = (w.parts.auditor as unknown as Figure).bones.root;
+    const x0 = AUDITOR_REST.rootPos[0];
+    for (const [T, want] of [[0, x0], [6.0, x0], [12.0, x0 + AUDITOR_K2_SHIFT[0]], [19.2, x0 + AUDITOR_K2_SHIFT[0]], [21.0, x0 + AUDITOR_K2_SHIFT[0]],
+      [23.4, x0], [25.5, x0], [40, x0], [12.0, x0 + AUDITOR_K2_SHIFT[0]], [0, x0]] as const) {
+      w.setTime(T);
+      expect(root.position.x, `T ${T}`).toBeCloseTo(want, 6);
+      expect(root.position.z, `T ${T}`).toBeCloseTo(AUDITOR_REST.rootPos[2], 6);
+    }
+    w.dispose();
+  });
+});
+
+describe('the Auditor\'s K2 mark (ERRATA 2026-12-05 05:15, "K2 Auditor")', () => {
+  it('moves him 0.9 m toward the tape for K2, switched in while he is out of frame and back with his pivot', () => {
+    expect(AUDITOR_K2_SHIFT).toEqual([-0.9, 0]);
+    expect(AUDITOR_K2_IN).toEqual([8.0, 12.0]);
+    expect(AUDITOR_K2_OUT).toEqual([21.0, 23.4]);
+    for (const T of [0, 4.5, 7.99, 23.4, 24.0, 25.5, 30, 46]) expect(auditorK2At(T, 'desktop'), `T ${T}`).toBe(0);
+    for (const T of [12.0, 16.2, 17.7, 19.2, 20.25, 21.0]) expect(auditorK2At(T, 'desktop'), `T ${T}`).toBe(1);
+    expect(auditorK2At(10.0, 'desktop')).toBeCloseTo(0.5, 12);
+    expect(auditorK2At(22.2, 'desktop')).toBeCloseTo(0.5, 12);
+    // mobile keeps his §2.2 mark everywhere
+    for (let T = 0; T < 47; T += 0.25) expect(auditorK2At(T, 'mobile')).toBe(0);
+    expect(auditorK2At(Number.NaN, 'desktop')).toBe(0);
+    // the return is a step, not a cut: no change over 0.03 between samples 0.05 T (1/60 V) apart
+    for (let T = 7.5; T < 24; T += 0.01) expect(Math.abs(auditorK2At(T + 0.05, 'desktop') - auditorK2At(T, 'desktop'))).toBeLessThan(0.04);
+  });
+
+  it('auditorRestAt moves only the rest root, by k of the shift; k 0 is AUDITOR_REST itself', () => {
+    expect(auditorRestAt(0)).toBe(AUDITOR_REST);
+    expect(auditorRestAt(Number.NaN)).toBe(AUDITOR_REST);
+    const r = auditorRestAt(0.5);
+    expect(r.rootPos[0]).toBeCloseTo(AUDITOR_REST.rootPos[0] - 0.45, 12);
+    expect(r.rootPos[1]).toBe(AUDITOR_REST.rootPos[1]);
+    expect(r.rootPos[2]).toBe(AUDITOR_REST.rootPos[2]);
+    expect(r.rootYaw).toBe(AUDITOR_REST.rootYaw);
+    // positive control: the shifted mark is off the right leg's sight-line by the measured 0.9 m
+    expect(auditorRestAt(1).rootPos[0]).toBeCloseTo(3.9, 12);
   });
 });

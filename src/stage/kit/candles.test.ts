@@ -20,7 +20,7 @@ import { CANDLE_COUNT, FIRST_TOUCH, storyFrom } from '../story';
 import type { Mats } from '../types';
 import {
   GREEN, INK_LINES_DEFINE, INK_LINES_PATCHABLE, INK_LINE_NEEDLES, INSTANCE_LINE_ATTRIBUTE,
-  LAW_SHADE_SENTINEL, PARK_Y, PER_CANDLE, POP_DUR, POP_STAGGER, POP_T0, RED, SPENT_DROPS, STAND_IN,
+  LAW_SHADE_SENTINEL, PARK_Y, PER_CANDLE, POP_DUR, POP_STAGGER, POP_T0, RED, SPENT_ALL, SPENT_DROPS, STAND_IN,
   createCandles, patchInkLineShaders, setLineFlag,
 } from './candles';
 
@@ -161,29 +161,46 @@ describe('createCandles: one instanced draw (ERRATA 2026-12-04 04:37)', () => {
 describe('spent props: the post-exit candles fold behind 7c (ERRATA 2026-12-04 22:20)', () => {
   const lastPop = POP_T0 + POP_STAGGER * (CANDLE_COUNT - 1) + POP_DUR;
 
-  it('folds candles 32-39 into their lows and out of the draw; 0-31 stand; 0 restores', () => {
+  it('folds EVERY candle (0-39) into its low and the chart out of the draw; 0 restores (ERRATA 2026-12-05 05:15)', () => {
+    expect(SPENT_ALL).toBe(true);
     const c = createCandles(NO_MATS, story);
     const mesh = meshesOf(c.root)[0];
     c.setPopped(lastPop + 1);
     expect(c.state().popped).toBe(CANDLE_COUNT);
-    // half-way: every post-exit candle is half grown, every candle before it is whole
+    // half-way: every candle, before the first touch and after it, is half grown
     c.setSpent(0.5);
-    for (const r of c.rows()) expect(r.pop, `candle ${r.i}`).toBeCloseTo(r.i > FIRST_TOUCH ? 0.5 : 1, 6);
+    for (const r of c.rows()) expect(r.pop, `candle ${r.i}`).toBeCloseTo(0.5, 6);
     expect(c.state().popped).toBe(CANDLE_COUNT);
-    // spent: the tail is out of `count`, so it is not in the draw at all
+    // spent: nothing is in `count` and the one draw is off — no candle can read at K7 / M7
     c.setSpent(1);
-    expect(c.state()).toMatchObject({ spent: 1, popped: FIRST_TOUCH + 1, draws: 1 });
-    expect(mesh.count).toBe((FIRST_TOUCH + 1) * PER_CANDLE);
-    expect(mesh.count).toBe(480);
-    for (const r of c.rows()) expect(r.pop, `candle ${r.i}`).toBe(r.i > FIRST_TOUCH ? 0 : 1);
-    // Positive control: the same candles, not spent, are all in the draw.
+    expect(c.state()).toMatchObject({ spent: 1, popped: 0, draws: 0, instances: 0 });
+    expect(mesh.count).toBe(0);
+    expect(mesh.visible).toBe(false);
+    for (const r of c.rows()) expect(r.pop, `candle ${r.i}`).toBe(0);
+    // Positive control: the same candles, not spent, are all in the draw (the crane and the aerial
+    // come before the fold and keep the whole staircase).
     c.setSpent(0);
     expect(c.state().popped).toBe(CANDLE_COUNT);
     expect(mesh.count).toBe(CANDLE_COUNT * PER_CANDLE);
+    expect(mesh.visible).toBe(true);
     c.dispose();
   });
 
-  it('every drop line draws back up into its low on the same fold; the candles 0-31 stand (SPENT_DROPS)', () => {
+  it('a fold never leaves a gap in the popped prefix, at any k', () => {
+    const c = createCandles(NO_MATS, story);
+    c.setPopped(lastPop + 1);
+    for (let k = 0; k <= 1.0001; k += 0.05) {
+      c.setSpent(k);
+      const pops = c.rows().map((r) => r.pop);
+      const popped = pops.filter((g) => g > 0).length;
+      // every popped candle sits before every folded one, so `count` (a prefix) cuts only folded ones
+      expect(pops.slice(0, popped).every((g) => g > 0), `k ${k.toFixed(2)}`).toBe(true);
+      expect(c.state().popped).toBe(popped);
+    }
+    c.dispose();
+  });
+
+  it('every drop line draws back up into its low on the same fold (SPENT_DROPS)', () => {
     expect(SPENT_DROPS).toBe(true);
     const c = createCandles(NO_MATS, story);
     const mesh = meshesOf(c.root)[0];
@@ -206,12 +223,15 @@ describe('spent props: the post-exit candles fold behind 7c (ERRATA 2026-12-04 2
       expect(drop(r.i).len, `candle ${r.i}`).toBeCloseTo((r.lowY - 0.02) * 0.5, 4);
       expect(drop(r.i).top).toBeCloseTo(r.lowY, 6);
     }
-    // spent: zero-length (the line path throws it out of the clip volume); the bodies of 0-31 stand
-    c.setSpent(1);
-    for (const r of rows.filter((q) => q.i <= FIRST_TOUCH)) {
-      expect(drop(r.i).len, `candle ${r.i}`).toBe(0);
-      expect(body(r.i), `candle ${r.i}`).toBeCloseTo(r.bodyHi - r.bodyLo, 6);
+    // nearly spent: the drops are almost gone and the bodies shrink into their lows with them
+    c.setSpent(0.9);
+    for (const r of rows) {
+      expect(drop(r.i).len, `candle ${r.i}`).toBeLessThan((r.lowY - 0.02) * 0.03);
+      expect(body(r.i), `candle ${r.i}`).toBeLessThan(Math.max(r.bodyHi - r.bodyLo, 1e-4) * 0.03 + 1e-4);
     }
+    // spent: every instance parked (zero-length lines; the line path throws them out of the clip volume)
+    c.setSpent(1);
+    for (const r of rows) expect(drop(r.i).len, `candle ${r.i}`).toBe(0);
     c.dispose();
   });
 
