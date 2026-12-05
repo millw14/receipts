@@ -2,16 +2,21 @@
  * src/intro/autoplay.test.ts — owner `auto`. DESIGN §4.16's `?autoplay=1` schedule, the reduced
  * run, and the hand-back: the pause points, the pace, the total, and stop-on-input.
  */
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createLadder } from '@/stage/timeline/ladder';
+import { createLoadRegistry } from '@/stage/loadRegistry';
 import { INTRO_SHOT } from '@/stage/types';
 import { MANIFESTO_REDUCED_P } from '@/intro/ManifestoTape';
+import { firstPoll } from '@/intro/fx/introBoot';
 import {
   AUTOPLAY, AUTOPLAY_CSS, HIDE_ATTR, INPUT_EVENTS, PAUSE_CHAPTERS, STILLS_7B, autoplayPx, autoplayRequested,
   autoplayVelocity, createAutoplay, createStillsAutoplay, describeData, isHandoverInput, pausePoints, planAutoplay,
-  planStills, standsIn, stillIndexAt, type AutoplayPhase,
+  planStills, standInBehindClock, standsIn, startWhenSettled, stillIndexAt, type AutoplayPhase,
 } from './autoplay';
-import { INITIAL_FEED, standInFeed, type IntroFeed } from './useIntroData';
+import {
+  INITIAL_FEED, getIntroFeed, getIntroFeedRaw, resetIntroFeed, setIntroStandIn, standInFeed, startIntroFeed,
+  type IntroFeed,
+} from './useIntroData';
 
 const desktop = createLadder('desktop');
 const mobile = createLadder('mobile');
@@ -428,6 +433,101 @@ describe('the reduced controller', () => {
   });
 });
 
+describe('the stills path waits for the first poll (startWhenSettled)', () => {
+  function waiting() {
+    const plan = planStills({ reduced: reduced.chapters, desktop: desktop.chapters });
+    let now = 0;
+    const timers: Array<{ at: number; fn: () => void; id: number }> = [];
+    let id = 0;
+    const jumps: number[] = [];
+    const target = new EventTarget();
+    const ctl = createStillsAutoplay({
+      plan,
+      resolve: (at) => (at.kind === 'v' ? Math.round(at.v * 900) : at.kind === 'end' ? 9999 : 5000 + at.n),
+      jump: (px) => jumps.push(px),
+      target,
+      now: () => now,
+      setTimer: (fn, ms) => { id += 1; timers.push({ at: now + ms, fn, id }); return id; },
+      clearTimer: (h) => { const i = timers.findIndex((x) => x.id === h); if (i >= 0) timers.splice(i, 1); },
+    });
+    const advance = (ms: number) => {
+      const end = now + ms;
+      for (;;) {
+        timers.sort((a, b) => a.at - b.at);
+        const next = timers[0];
+        if (!next || next.at > end) break;
+        timers.shift();
+        now = next.at;
+        next.fn();
+      }
+      now = end;
+    };
+    let settle: () => void = () => {};
+    const settled = new Promise<void>((r) => { settle = r; });
+    let started = 0;
+    const cancel = startWhenSettled(ctl, settled, target, () => { started += 1; });
+    const flush = async () => { await Promise.resolve(); await Promise.resolve(); };
+    return { plan, ctl, jumps, target, advance, settle, flush, cancel, started: () => started, timers };
+  }
+
+  it('nothing moves before the first poll settles; the plan\'s clock starts at the settle', async () => {
+    const s = waiting();
+    s.advance(3200); // the first poll takes 3.2 s
+    await s.flush();
+    expect(s.ctl.phase).toBe('armed');
+    expect(s.jumps).toHaveLength(0);
+    s.settle();
+    await s.flush();
+    expect(s.started()).toBe(1);
+    expect(s.ctl.phase).toBe('running');
+    expect(s.jumps).toHaveLength(1); // the first still, at the settle
+    s.advance(s.plan.total * 1000 + 50);
+    expect(s.ctl.phase).toBe('done');
+    // every jump on the plan's own clock, counted from the settle (not from the page load)
+    for (const [i, j] of s.ctl.jumps.entries()) expect(j[0]).toBeCloseTo(s.plan.stops[i].t0, 3);
+  });
+
+  it('a reader\'s hand during the wait hands the page back: it never starts, nothing jumps', async () => {
+    const s = waiting();
+    s.advance(1000);
+    s.target.dispatchEvent(new Event('wheel'));
+    expect(s.ctl.phase).toBe('stopped');
+    expect(s.ctl.reason).toBe('input:wheel');
+    s.settle();
+    await s.flush();
+    expect(s.started()).toBe(0);
+    s.advance(60_000);
+    expect(s.jumps).toHaveLength(0);
+    expect(s.timers).toHaveLength(0);
+  });
+
+  it('a bare modifier or the recorder\'s Cmd chord during the wait does not; it starts on the settle', async () => {
+    const s = waiting();
+    s.target.dispatchEvent(Object.assign(new Event('keydown'), { key: 'Shift' }));
+    s.target.dispatchEvent(Object.assign(new Event('keydown'), { key: 'r', metaKey: true }));
+    expect(s.ctl.phase).toBe('armed');
+    s.settle();
+    await s.flush();
+    expect(s.ctl.phase).toBe('running');
+  });
+
+  it('positive control: the controller alone ignores input while armed (the wait\'s listener is what stops it)', () => {
+    const s = waiting();
+    s.cancel(); // unhook the wait's listener
+    s.target.dispatchEvent(new Event('wheel'));
+    expect(s.ctl.phase).toBe('armed');
+  });
+
+  it('a teardown during the wait: the settle starts nothing', async () => {
+    const s = waiting();
+    s.cancel();
+    s.settle();
+    await s.flush();
+    expect(s.ctl.phase).toBe('armed');
+    expect(s.jumps).toHaveLength(0);
+  });
+});
+
 // ---------------------------------------------------------------------------
 // the data: the live feed, the pinned ?shot values standing in per field (ERRATA 2026-12-05 15:40)
 // ---------------------------------------------------------------------------
@@ -456,6 +556,136 @@ describe('what the run reports it prints (describeData)', () => {
     expect(describeData(raw, raw)).toEqual({
       phase: 'error', slot: 0, mark: null, markState: 'absent', standIn: { slot: false, all: false },
     });
+  });
+});
+
+describe('the loader\'s CLOCK line under the stand-in (standInBehindClock, auto2 checker r1)', () => {
+  // introBoot's CLOCK line exactly as `open()` composes it: `rejectOnError(firstPoll())`, which asks
+  // the feed once, at the first settle, whether /api/intro was reached.
+  const clockLine = () => firstPoll().then(() => { if (getIntroFeed().phase === 'error') throw new Error('offline'); });
+  const failing = (_u: string, signal: AbortSignal) => new Promise<unknown>((_r, reject) => {
+    signal.addEventListener('abort', () => reject(new Error('aborted')));
+    setTimeout(() => reject(new Error('HTTP 502')), 50);
+  });
+  const answering = (_u: string, signal: AbortSignal) => new Promise<unknown>((resolve, reject) => {
+    signal.addEventListener('abort', () => reject(new Error('aborted')));
+    setTimeout(() => resolve({
+      slot: 477_941_881, solMark: 57.01, at: '2026-12-05T21:00:00.000Z', source: 'live', featuredId: null, top5: [], ridge: [], fill: true,
+    }), 300);
+  });
+  let release: (() => void) | null = null;
+  beforeEach(() => {
+    vi.useFakeTimers({ now: 0 });
+    vi.stubGlobal('window', { location: { search: '?autoplay=1' }, setTimeout, clearTimeout });
+    vi.stubGlobal('document', { hidden: false, addEventListener() {}, removeEventListener() {} });
+    resetIntroFeed();
+  });
+  afterEach(() => {
+    release?.(); release = null;
+    resetIntroFeed();
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+  const verdict = (r: ReturnType<typeof createLoadRegistry>) => r.settled().find((x) => x.line === 'CLOCK')?.label;
+
+  // IntroExperience's story capture, as it boots the stage: `await firstPoll(), getIntroFeed().data`
+  // (the 2b SLOT row prints its slot). Registered after introBoot's line, as on the page.
+  const storyCapture = () => firstPoll().then(() => getIntroFeed().data.slot);
+
+  it('/api/intro unreachable: CLOCK reads FALLBACK; the HUD and the 2b story both take the pinned slot', async () => {
+    const reg = createLoadRegistry();
+    reg.add('CLOCK', clockLine());
+    const off = standInBehindClock(reg, setIntroStandIn, INTRO_SHOT);
+    release = startIntroFeed({ fetcher: failing, shot: false });
+    const story = storyCapture();
+    expect(getIntroFeed().phase).toBe('loading'); // nothing shows before the read has failed
+    await vi.advanceTimersByTimeAsync(200);
+    expect(verdict(reg)).toBe('FALLBACK');
+    expect(getIntroFeedRaw().phase).toBe('error');
+    expect(getIntroFeed().phase).toBe('fallback'); // relabelled after the verdict: the FALLBACK chip
+    expect(getIntroFeed().data.slot).toBe(INTRO_SHOT.slot);
+    expect(await story).toBe(INTRO_SHOT.slot); // the 2b row prints the HUD's pinned slot
+    off();
+  });
+
+  it('positive control: standing the values in only after the verdict leaves the 2b story the dashes', async () => {
+    const reg = createLoadRegistry();
+    reg.add('CLOCK', clockLine());
+    reg.onSettle((line) => { if (line === 'CLOCK') setIntroStandIn(INTRO_SHOT); });
+    release = startIntroFeed({ fetcher: failing, shot: false });
+    const story = storyCapture();
+    await vi.advanceTimersByTimeAsync(200);
+    expect(verdict(reg)).toBe('FALLBACK');
+    expect(getIntroFeed().data.slot).toBe(INTRO_SHOT.slot); // the HUD: pinned
+    expect(await story).toBe(0); // the 2b row: dashes, out of step with the HUD
+  });
+
+  it('the stand-in held unlabelled: the pinned values under the poll\'s own error phase until the verdict', () => {
+    resetIntroFeed();
+    setIntroStandIn(INTRO_SHOT, { relabel: false });
+    const raw: IntroFeed = { ...INITIAL_FEED, phase: 'error', failures: 1, polls: 1, board: 'pending' };
+    const held = standInFeed(raw, INTRO_SHOT, false);
+    expect(held.phase).toBe('error');
+    expect(held.data.slot).toBe(INTRO_SHOT.slot);
+    expect(standInFeed(raw, INTRO_SHOT).phase).toBe('fallback');
+  });
+
+  it('positive control: a stand-in in place before the verdict makes CLOCK read OK for a clock never reached', async () => {
+    const reg = createLoadRegistry();
+    reg.add('CLOCK', clockLine());
+    setIntroStandIn(INTRO_SHOT); // the r1 order: installed at the layout effect
+    release = startIntroFeed({ fetcher: failing, shot: false });
+    await vi.advanceTimersByTimeAsync(200);
+    expect(getIntroFeedRaw().phase).toBe('error');
+    expect(verdict(reg)).toBe('OK');
+  });
+
+  it('the network up: CLOCK reads OK and nothing stands in over the live read', async () => {
+    const reg = createLoadRegistry();
+    reg.add('CLOCK', clockLine());
+    const off = standInBehindClock(reg, setIntroStandIn, INTRO_SHOT);
+    release = startIntroFeed({ fetcher: answering, shot: false });
+    await vi.advanceTimersByTimeAsync(400);
+    expect(verdict(reg)).toBe('OK');
+    expect(getIntroFeed().phase).toBe('live');
+    expect(getIntroFeed()).toBe(getIntroFeedRaw());
+    expect(getIntroFeed().data.slot).toBe(477_941_881);
+    off();
+  });
+
+  it('a first answer slower than the line\'s 2.0 s: CLOCK times out to FALLBACK, the stand-in waits harmlessly', async () => {
+    const slow = (_u: string, signal: AbortSignal) => new Promise<unknown>((resolve, reject) => {
+      signal.addEventListener('abort', () => reject(new Error('aborted')));
+      setTimeout(() => resolve({
+        slot: 477_941_881, solMark: 57.01, at: '2026-12-05T21:00:00.000Z', source: 'live', featuredId: null, top5: [], ridge: [], fill: true,
+      }), 2020);
+    });
+    const reg = createLoadRegistry();
+    reg.add('CLOCK', clockLine());
+    const off = standInBehindClock(reg, setIntroStandIn, INTRO_SHOT);
+    release = startIntroFeed({ fetcher: slow, shot: false });
+    await vi.advanceTimersByTimeAsync(2010);
+    expect(verdict(reg)).toBe('FALLBACK'); // the race the RECORDING PROCEDURE's step 3 catches
+    expect(getIntroFeed().phase).toBe('loading'); // the stand-in leaves a loading feed alone
+    await vi.advanceTimersByTimeAsync(100);
+    expect(getIntroFeed().phase).toBe('live');
+    expect(getIntroFeed()).toBe(getIntroFeedRaw());
+    off();
+  });
+
+  it('stands the values in unlabelled at once; a verdict already given relabels at once (replay)', async () => {
+    const reg = createLoadRegistry();
+    reg.add('CLOCK', Promise.reject(new Error('offline')));
+    await vi.advanceTimersByTimeAsync(0);
+    const set = vi.fn();
+    const off = standInBehindClock(reg, set, INTRO_SHOT);
+    expect(set.mock.calls).toEqual([[INTRO_SHOT, { relabel: false }], [INTRO_SHOT]]);
+    off();
+    const reg2 = createLoadRegistry();
+    const set2 = vi.fn();
+    const off2 = standInBehindClock(reg2, set2, INTRO_SHOT);
+    expect(set2.mock.calls).toEqual([[INTRO_SHOT, { relabel: false }]]); // no verdict yet
+    off2();
   });
 });
 

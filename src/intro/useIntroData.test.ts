@@ -362,6 +362,30 @@ describe('the store: slow, failing, recovering', () => {
     expect(views).not.toContain('empty');
   });
 
+  it('autoplay, an outage after live reads (two missed polls): the dashes as on /, never the pinned slot', async () => {
+    script = [{ ms: 20, body: live(ROWS) }, { ms: 20, fail: true }, { ms: 20, fail: true }, { hang: true }];
+    setIntroStandIn(INTRO_SHOT);
+    release = startIntroFeed({ fetcher, shot: false });
+    await vi.advanceTimersByTimeAsync(100);
+    expect(getIntroFeed().data.slot).toBe(477_921_271);
+    const seen: number[] = [];
+    const off = subscribeIntro(() => { seen.push(getIntroFeed().data.slot); });
+    await vi.advanceTimersByTimeAsync(POLL_MS + 20); // miss 1: STALE, the live slot holds
+    expect(getIntroFeed().phase).toBe('cache');
+    expect(getIntroFeed().data.slot).toBe(477_921_271);
+    await vi.advanceTimersByTimeAsync(1100); // miss 2 (1 s retry): §5.8 rule 2's revert
+    off();
+    const f = getIntroFeed();
+    expect(getIntroFeedRaw().phase).toBe('fallback');
+    expect(f).toBe(getIntroFeedRaw()); // nothing stands in once the poll has had an answer
+    expect(f.data.slot).toBe(0); // the dashes, as / prints them
+    expect(seen).not.toContain(INTRO_SHOT.slot); // the tape never rolled back to the pinned slot
+    expect(markOf(f).value).toBeNull();
+    expect(boardOf(f)).toBe('rows'); // the printed board holds (ERRATA 15:40)
+    // positive control: the poll's own feed has the empty slot a per-field stand-in would fill
+    expect(standInFeed({ ...f, phase: 'error', okAt: null }, INTRO_SHOT).data.slot).toBe(INTRO_SHOT.slot);
+  });
+
   it('autoplay when Phoenix is down but the server answers: the live slot, the dash, FALLBACK', async () => {
     script = [{ ms: 20, body: live(ROWS, { source: 'fallback', solMark: 142.31 }) }];
     setIntroStandIn(INTRO_SHOT);
@@ -396,21 +420,26 @@ describe('standInFeed: the pinned values stand in per field, never under LIVE', 
     expect(s2.board).toBe('pending');
     expect(boardOf(s2)).toBe('skeleton'); // never the pinned set's "No settled calls yet"
   });
-  it('fallback: the pinned slot only where the read had none; the clock only for the absent epoch', () => {
+  it('fallback after an answer: nothing stands in (the dashes, as on /), not the pinned slot or clock', () => {
     const withSlot = base({ phase: 'fallback' }, { slot: 477_000_001 });
     expect(standInFeed(withSlot, INTRO_SHOT)).toBe(withSlot);
+    // §5.8 rule 2's revert after live reads: slot 0 and the absent epoch, the board held
     const reverted = base({ phase: 'fallback', failures: 2 }, { slot: 0, at: INTRO_FALLBACK.at });
-    const s2 = standInFeed(reverted, INTRO_SHOT);
-    expect(s2.data.slot).toBe(INTRO_SHOT.slot);
-    expect(s2.data.at).toBe(INTRO_SHOT.at);
-    expect(s2.data.top5).toBe(ROWS); // the printed board holds
-    expect(s2.phase).toBe('fallback');
+    expect(standInFeed(reverted, INTRO_SHOT)).toBe(reverted);
+    // the server's own fallback answer with no slot: its own dashes
+    const serverFb = base({ phase: 'fallback', failures: 0 }, { slot: 0, source: 'fallback' });
+    expect(standInFeed(serverFb, INTRO_SHOT)).toBe(serverFb);
   });
-  it('cache: the slot only (the last live mark stays STALE, the poll\'s own)', () => {
+  it('cache: the poll\'s own values under STALE, never a pinned slot (it would claim a live read)', () => {
     const c = base({ phase: 'cache', liveMark: 56.6 }, { slot: 0, source: 'cache' });
     const s2 = standInFeed(c, INTRO_SHOT);
-    expect(s2.data.slot).toBe(INTRO_SHOT.slot);
+    expect(s2).toBe(c);
+    expect(s2.data.slot).toBe(0);
     expect(markOf(s2)).toEqual({ value: 56.6, state: 'stale' });
+  });
+  it('positive control: the same empty slot with no answer yet (never reached) does take the pinned set', () => {
+    const e = base({ phase: 'error', okAt: null, failures: 2, board: 'pending' }, { slot: 0, top5: [], featuredId: null });
+    expect(standInFeed(e, INTRO_SHOT).data.slot).toBe(INTRO_SHOT.slot);
   });
 });
 

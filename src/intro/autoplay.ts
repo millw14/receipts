@@ -15,10 +15,16 @@
  * focus the window, or the recorder's own shortcut, cannot cancel the take. Once the run moves,
  * any wheel, touch, click or key stops it for good (by design: the reader takes over); a bare
  * modifier, a Cmd/Ctrl chord and a mouse move do not. A stopped run says so in the console
- * (`[intro] ?autoplay=1 stopped by …`), and `window.__rcptAutoplay.phase` reads `stopped`. Before
- * the take, `__rcptAutoplay.data` should read `live` (the LIVE chip, the Phoenix mark) and
- * `__rcptAutoplay.board` `rows` (the LEADERBOARD ply's rows): on a seeded deploy that is the seeded
- * EXAMPLE rows; `skeleton` means the board read has not answered yet.
+ * (`[intro] ?autoplay=1 stopped by …`), and `window.__rcptAutoplay.phase` reads `stopped`.
+ *   1. Warm the server first: open `/api/intro` in another tab and reload it until it answers in
+ *      under 1.5 s (the Network panel's time). Its first reads after a deploy or a restart run up
+ *      to the route's 2.0 s per-source cap, and the loader's CLOCK line gives up at 2.0 s: an answer
+ *      that lands at 2.02 s prints "CLOCK ........ FALLBACK" over a live MARK (auto2 checker r1).
+ *   2. Take. Once it moves, `__rcptAutoplay.data.phase` should read `live` (the LIVE chip, the
+ *      Phoenix mark) and `__rcptAutoplay.board` `rows` (the LEADERBOARD ply's rows): on a seeded
+ *      deploy that is the seeded EXAMPLE rows; `skeleton` means the board read has not answered.
+ *   3. Check the loader: `__rcptAutoplay.lines` must hold `CLOCK OK`. `CLOCK FALLBACK` beside a
+ *      live `data` is a slow first answer, not an outage: the take is not honest on camera, retake.
  *
  * WHAT IT DOES, in order:
  *   data     the LIVE feed, exactly as `/` reads it (ERRATA 2026-12-05 15:40 "Autoplay data",
@@ -26,12 +32,17 @@
  *            print the real Phoenix SOL-PERP mark under LIVE, the slot tape and the 2b SLOT row the
  *            live slot, and the LEADERBOARD ply the same board as `/` (rows, or skeleton rows while
  *            unread; the empty line only when the server confirms an empty board). The pinned
- *            `?shot` values (clock 2026-12-02T14:40:00Z, mark 142.31, slot 312,447,901) stand in
- *            only PER FIELD where the live read fails (`setIntroStandIn(INTRO_SHOT)`, see
- *            useIntroData's `standInFeed`) and then read FALLBACK: the pinned slot where the read
- *            has none, the whole set when /api/intro is unreachable, never under a LIVE chip. The
- *            seed 0x52435054 is the default seed (`STORY_SEED`, `WORLEY_SEED`, `GRAIN_SEED`). Only
- *            a cold entry stands in; a hash or a return visit is a plain `/` visit.
+ *            `?shot` values (clock 2026-12-02T14:40:00Z, slot 312,447,901; the mark prints the
+ *            dash) stand in only where the live read fails, and then read FALLBACK, never LIVE
+ *            (`setIntroStandIn(INTRO_SHOT)`, useIntroData's `standInFeed`): while /api/intro has
+ *            never answered. Once any answer has landed the run prints the poll's own feed, as `/`
+ *            does: an outage after live reads prints the dashes, never a pinned slot behind the
+ *            live one. The never-reached feed is relabelled FALLBACK only after the loader's
+ *            CLOCK line has given its verdict on it (`standInBehindClock`), so an unreachable
+ *            /api/intro prints "CLOCK ........ FALLBACK", never OK, and the 2b SLOT row prints
+ *            the same pinned slot as the HUD. The seed 0x52435054 is the default seed
+ *            (`STORY_SEED`, `WORLEY_SEED`, `GRAIN_SEED`). Only a cold entry stands in; a hash or a
+ *            return visit is a plain `/` visit.
  *   pointer  parked at the hole's centre: `world.setParallax(false)` is exactly the rig's
  *            `nx = ny = 0`, the hole-relative pointer at the hole's centre (Stage.ts `onPointer`).
  *            The cursor and the HUD crosshair (hairlines and T · P readout) stay hidden from the
@@ -72,12 +83,12 @@
  *
  * `window.__rcptAutoplay` (only while the flag is on) exposes `phase`, `board` (`rows`, `skeleton`
  * or `empty`: what the LEADERBOARD ply draws), `data` (the feed's phase, slot and mark as printed),
- * the plan, and a per-frame log of `[t, px, V]` for the measurement harness. Nothing in the app
- * reads it.
+ * `lines` (the loader's settled lines, `CLOCK OK`), the plan, and a per-frame log of `[t, px, V]`
+ * for the measurement harness. Nothing in the app reads it.
  */
 import { useLayoutEffect } from 'react';
 import { INTRO_SHOT } from '@/stage/types';
-import type { Bus, Chapter, ChapterId } from '@/stage/types';
+import type { Bus, Chapter, ChapterId, IntroData, LoadRegistry } from '@/stage/types';
 import {
   boardOf, getIntroFeed, getIntroFeedRaw, markOf, setIntroStandIn, type BoardView, type IntroPhase,
 } from '@/intro/useIntroData';
@@ -558,8 +569,38 @@ export function createStillsAutoplay(d: StillsDeps): StillsController {
   return ctl;
 }
 
+/**
+ * The stills path's start. It has no loader to wait behind, so the run starts once `settled` does
+ * (introBoot's `firstPoll`: the first poll's answer or failure, at most 4.5 s), and its first
+ * still prints the live mark under LIVE, not SYNC's dashes. The controller's clock starts at
+ * `start()`, so the plan's timing is measured from then and is unchanged. A reader's hand during
+ * the wait stops the run at once (nothing has moved yet, and nothing will); the controller's own
+ * listener only hears a RUNNING run. Returns the cancel.
+ */
+export function startWhenSettled(
+  ctl: Pick<StillsController, 'phase' | 'start' | 'stop'>,
+  settled: Promise<void>,
+  target: EventTarget,
+  onStart?: () => void,
+): () => void {
+  let gone = false;
+  const off = listen(target, (e) => {
+    if (ctl.phase === 'armed' && isHandoverInput(e as KeyboardEvent)) ctl.stop(`input:${e.type}`);
+  });
+  void settled.then(() => {
+    off();
+    if (gone || ctl.phase !== 'armed') return;
+    onStart?.();
+    ctl.start();
+  });
+  return () => {
+    gone = true;
+    off();
+  };
+}
+
 // ---------------------------------------------------------------------------
-// the data: the live feed, with the pinned `?shot` values standing in per field (pure + glue)
+// the data: the live feed, the pinned `?shot` values standing in while it is unreached (pure + glue)
 // ---------------------------------------------------------------------------
 
 /** The stand-in decision: the flag, and a cold entry (a hash or a return is a plain `/` visit). */
@@ -576,7 +617,7 @@ export interface AutoplayData {
   /** The SOL-PERP mark as printed: the figure, or null for the dash. */
   mark: number | null;
   markState: 'live' | 'stale' | 'absent';
-  /** Whether the pinned `?shot` values are standing in for a field the live read lacked. */
+  /** Whether the pinned `?shot` values stand in (only while /api/intro is unreached: both true). */
   standIn: { slot: boolean; all: boolean };
 }
 
@@ -599,14 +640,40 @@ export function describeData(
 // DOM glue: the stand-ins, the arm, the cursor, the debug global
 // ---------------------------------------------------------------------------
 
+/**
+ * Stand `pin` in at once, but relabel a never-reached feed FALLBACK only once the loader's CLOCK
+ * line has given its verdict. introBoot's CLOCK line asks the feed ONCE, at the first settle,
+ * whether /api/intro was reached (`phase === 'error'`): a stand-in already relabelled `fallback`
+ * answered for the poll, and the loader printed "CLOCK ........ OK" for a clock it never reached
+ * (auto2 checker r1, fail1440-loader.png). The pinned VALUES are in from the start, so the story
+ * IntroExperience captures at the same settle (the 2b SLOT row) prints the same pinned slot as the
+ * HUD. The relabel lands in the same task as the settle (the verdict's promise chain), before any
+ * paint, or at the line's 2.0 s timeout while the feed still loads; the chip never shows OFFLINE.
+ * Returns the release (the stand-in itself stays; the caller removes it).
+ */
+export function standInBehindClock(
+  registry: Pick<LoadRegistry, 'onSettle'>,
+  set: (pin: IntroData | null, o?: { relabel?: boolean }) => void,
+  pin: IntroData,
+): () => void {
+  let done = false;
+  set(pin, { relabel: false });
+  return registry.onSettle((line) => {
+    if (line !== 'CLOCK' || done) return;
+    done = true;
+    set(pin);
+  });
+}
+
 /** Set by IntroRoot once the visit is open: a hash or a return re-enters; only a cold entry plays. */
 let armedEntry: string | null = null;
 let standInHolders = 0;
 
 /**
  * IntroRoot's hook, both halves in LAYOUT effects, which all run before any passive effect:
- *  - the data: under the flag, on a cold entry, the pinned `?shot` values stand in per field for
- *    what the live read fails to bring (useIntroData's `standInFeed`). The poll is the page's own,
+ *  - the data: under the flag, on a cold entry, the pinned `?shot` values stand in while
+ *    /api/intro has never answered (useIntroData's `standInFeed`), relabelled FALLBACK once the
+ *    loader's CLOCK line has given its verdict (`standInBehindClock`). The poll is the page's own,
  *    started by IntroExperience as on `/`. The entry is the visit's own (`readIntroBoot`, the
  *    object IntroRoot reads: on the hydrating render IntroRoot still holds the server's null). The
  *    release waits a task and only fires with no holder left, so a StrictMode re-run or the next
@@ -617,10 +684,12 @@ let standInHolders = 0;
  */
 export function useAutoplayVisit(entryKind: string | null | undefined): void {
   useLayoutEffect(() => {
-    if (!requestedHere() || !standsIn(true, readIntroBoot().start.entry.kind)) return undefined;
+    const boot = readIntroBoot();
+    if (!requestedHere() || !standsIn(true, boot.start.entry.kind)) return undefined;
     standInHolders += 1;
-    setIntroStandIn(INTRO_SHOT);
+    const off = standInBehindClock(boot.start.registry, setIntroStandIn, INTRO_SHOT);
     return () => {
+      off();
       standInHolders -= 1;
       window.setTimeout(() => {
         if (standInHolders > 0) return;
@@ -637,11 +706,22 @@ export function useAutoplayVisit(entryKind: string | null | undefined): void {
 const boardNow = (): BoardView => boardOf(getIntroFeed());
 const dataNow = (): AutoplayData => describeData(getIntroFeed(), getIntroFeedRaw());
 
+/**
+ * The loader's lines as the registry settled them, `CLOCK OK` or `CLOCK FALLBACK` (the operator's
+ * check after a take; MARK prints the mark itself, see Loader.tsx). Read from the visit open at
+ * the arm, never by reopening one.
+ */
+function linesOf(): () => string[] {
+  const reg = readIntroBoot().start.registry;
+  return () => reg.settled().map((s) => `${s.line} ${s.label}`);
+}
+
 interface DebugGlobal {
   readonly phase: AutoplayPhase | 'declined';
   readonly reason: string | null;
   readonly board?: BoardView;
   readonly data?: AutoplayData;
+  readonly lines?: string[];
   readonly plan?: unknown;
   readonly log?: AutoplayLog;
   readonly jumps?: StillsController['jumps'];
@@ -706,6 +786,7 @@ export function attachAutoplay(w: LadderAutoplayWiring): AutoplayController | nu
   if (!requestedHere()) return null;
   if (armedEntry !== 'cold') return declined(`entry ${armedEntry ?? 'unknown'} (only a cold load plays)`);
   const cursor = hiddenUntilOver(() => ({ reason: ctl.reason, elapsed: ctl.elapsed }));
+  const lines = linesOf();
   const ctl = createAutoplay({
     bus: w.bus,
     lenis: w.lenis,
@@ -723,6 +804,7 @@ export function attachAutoplay(w: LadderAutoplayWiring): AutoplayController | nu
     get reason() { return ctl.reason; },
     get board() { return boardNow(); },
     get data() { return dataNow(); },
+    get lines() { return lines(); },
     get plan() { return ctl.plan(); },
     log: ctl.log,
     stop: () => ctl.stop('api'),
@@ -766,6 +848,7 @@ export function startStillsAutoplay(o: {
   if (!requestedHere()) return undefined;
   if (armedEntry !== 'cold') { declined(`entry ${armedEntry ?? 'unknown'} (only a cold load plays)`); return () => expose(null); }
   const plan = planStills({ reduced: o.reduced.chapters, desktop: o.desktop.chapters });
+  const lines = linesOf();
   const t0 = performance.now();
   const cursor = hiddenUntilOver(() => ({ reason: ctl.reason, elapsed: (performance.now() - t0) / 1000 }));
   const resolve = (at: StillTarget): number | null => {
@@ -795,27 +878,14 @@ export function startStillsAutoplay(o: {
     get reason() { return ctl.reason; },
     get board() { return boardNow(); },
     get data() { return dataNow(); },
+    get lines() { return lines(); },
     plan,
     jumps: ctl.jumps,
     stop: () => ctl.stop('api'),
   });
-  // The stills path has no loader to wait behind: the run starts once the first poll has settled
-  // (introBoot's `firstPoll`, at most 4.5 s), so its first still prints the live mark under LIVE,
-  // not SYNC's dashes. The plan's clock starts then, so the run's timing is unchanged. A reader's
-  // hand before that hands the page back at once (nothing has moved yet, and nothing will).
-  let gone = false;
-  const offEarly = listen(window, (e) => {
-    if (ctl.phase === 'armed' && isHandoverInput(e as KeyboardEvent)) ctl.stop(`input:${e.type}`);
-  });
-  void firstPoll().then(() => {
-    offEarly();
-    if (gone || ctl.phase !== 'armed') return;
-    noteStart();
-    ctl.start();
-  });
+  const cancel = startWhenSettled(ctl, firstPoll(), window, noteStart);
   return () => {
-    gone = true;
-    offEarly();
+    cancel();
     ctl.dispose();
     cursor('stopped');
     expose(null);
