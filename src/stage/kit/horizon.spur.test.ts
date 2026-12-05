@@ -4,6 +4,10 @@
  *
  * "kitA raises a ridge silhouette in K4's azimuth to hole fy <= .30 at 1440, 1920 and 1366, with a
  * ~40 px haze skirt in groundFar so no hard horizontal step reads; the ridge breaks no other key."
+ * ERRATA 2026-12-05 10:40: "the 12 px clearance to the HUD tapes is binding at every pointer
+ * position (§3.3 parallax) at 1366, 1920, 1440 and 1280 … the vitest parallax check rises to
+ * >= 12 px", and "the haze skirt becomes 2 – 3 stepped flat paper tones from the groundFar family
+ * (no gradient fog)".
  *
  * Every row is graded through the SHIPPED rig (`createCameraRig`), parked on K4 the way a page
  * parks it, and every row has a positive control: the same measurement on the frame WITHOUT the
@@ -13,12 +17,13 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import {
-  RIDGE, RIDGE_SEED, RIDGE_SKIRT, RIDGE_STEP, SPUR, SPUR_HAZE,
-  hazedRidgeColor, mergeRingAndSpur, normaliseRidge, ridgeHaze, spurColor, spurColorAt, spurEdge, spurGeometry, spurRows,
+  RIDGE, RIDGE_SEED, RIDGE_SKIRT, RIDGE_STEP, SPUR, SPUR_EYE, SPUR_GROUND_HALF, SPUR_STEPS,
+  hazedRidgeColor, mergeRingAndSpur, normaliseRidge, ridgeHaze, spurBandAt, spurBands, spurColor, spurEdge, spurEyes,
+  spurGeometry, spurGroundLine, spurTones,
 } from './horizon';
 import { SKY } from '../materials/SkyDome';
 import { HOLE_CELLS, KEYS, holeCellsPerWidth } from '../camera/keys';
-import { createCameraRig } from '../camera/rig';
+import { PARALLAX_PITCH, PARALLAX_SCALE, PARALLAX_YAW, createCameraRig } from '../camera/rig';
 import { createLadder } from '../timeline/ladder';
 import type { Mode } from '../types';
 
@@ -45,17 +50,20 @@ const dE = (a: THREE.Color, b: THREE.Color): number => {
   return Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]);
 };
 
+const bands = spurBands(unit);
+const tones = spurTones();
 /**
- * The skirt's colour AS DRAWN at world height `y` under every crest: `spurGeometry` writes
- * `spurColorAt` at its rows (`spurRows`) and the rasteriser interpolates LINEARLY between them, so
- * between two rows the card is the lerp of the two rows' colours, not the smoothstep itself.
+ * The card's colour AS DRAWN at height `y` on the chord from close j to j + 1 at `s`: every vertex
+ * of a band carries the band's tone (`spurGeometry`), so the rasteriser has nothing to interpolate
+ * and the colour is the tone of the band the point lies in, its boundaries linear along the chord.
  */
-function drawnSkirtColorAt(y: number): THREE.Color {
-  const rows = spurRows(SPUR.hi);
-  for (let k = 0; k + 1 < rows.length; k += 1) {
-    if (y >= rows[k] && y <= rows[k + 1]) return spurColorAt(rows[k]).lerp(spurColorAt(rows[k + 1]), (y - rows[k]) / (rows[k + 1] - rows[k]));
-  }
-  return spurColorAt(y);
+function drawnColorAt(j: number, s: number, y: number): THREE.Color {
+  return tones[spurBandAt(bands, j, s, y)].clone();
+}
+/** CONTROL: the 05:15 skirt as kitA7 drew it — groundFar → ridge on a smoothstep over y −4.3 … 2.2, 9 rows. */
+function smoothSkirtAt(y: number): THREE.Color {
+  const t = Math.min(1, Math.max(0, (y + 4.3) / 6.5));
+  return new THREE.Color(SKY.groundFar).lerp(spurColor(), t * t * (3 - 2 * t));
 }
 
 // ---- the shipped rig, parked like a page ---------------------------------------------------
@@ -101,8 +109,8 @@ function holeOf(w: number, h: number) {
 // ---- ray geometry ---------------------------------------------------------------------------
 const edge = spurEdge(unit);
 /** The first hit of a ray on the spur card (its quads between closes, crest to −RIDGE_SKIRT). */
-function hitSpur(o: THREE.Vector3, r: THREE.Vector3): { t: number; y: number } | null {
-  let best: { t: number; y: number } | null = null;
+function hitSpur(o: THREE.Vector3, r: THREE.Vector3): { t: number; y: number; j: number; s: number } | null {
+  let best: { t: number; y: number; j: number; s: number } | null = null;
   for (let j = 0; j < edge.theta.length - 1; j += 1) {
     const ax = SPUR.R * Math.sin(edge.theta[j]); const az = SPUR.R * Math.cos(edge.theta[j]);
     const bx = SPUR.R * Math.sin(edge.theta[j + 1]); const bz = SPUR.R * Math.cos(edge.theta[j + 1]);
@@ -116,7 +124,7 @@ function hitSpur(o: THREE.Vector3, r: THREE.Vector3): { t: number; y: number } |
     const y = o.y + t * r.y;
     const top = edge.y[j] + s * (edge.y[j + 1] - edge.y[j]);
     if (y > top || y < -RIDGE_SKIRT) continue;
-    if (!best || t < best.t) best = { t, y };
+    if (!best || t < best.t) best = { t, y, j, s };
   }
   return best;
 }
@@ -128,7 +136,13 @@ function hitsFrontRing(o: THREE.Vector3, r: THREE.Vector3): boolean {
   return y < RIDGE.front.lo && y > -RIDGE_SKIRT;
 }
 
-interface Column { fx: number; edgeFy: number; crestFy: number | null; edgeHit: { t: number; y: number } | null; ringAtEdge: boolean; rampPx: number }
+interface Column {
+  fx: number; edgeFy: number; crestFy: number | null; edgeHit: { t: number; y: number; j: number; s: number } | null; ringAtEdge: boolean;
+  /** The drawn bands from the crest down to the ground's far edge, as runs of CSS px. */
+  runs: Array<{ band: number; px: number }>;
+  /** CONTROL: distinct 8-bit colours the 05:15 smoothstep skirt drew down the same column. */
+  smoothColours: number;
+}
 /** Columns across K4's hole: the ground's far edge, the spur's crest, what sits just over the edge. */
 function columns(c: THREE.PerspectiveCamera, w: number, h: number, n = 60): Column[] {
   const H = holeOf(w, h);
@@ -143,20 +157,26 @@ function columns(c: THREE.PerspectiveCamera, w: number, h: number, n = 60): Colu
       const p = c.position.clone().addScaledVector(r, -c.position.y / r.y);
       if (Math.abs(p.x) <= GROUND_HALF && Math.abs(p.z) <= GROUND_HALF) { edgeFy = fy; break; }
     }
-    let crestFy: number | null = null; let y0Fy: number | null = null; let y1Fy: number | null = null;
-    for (let fy = -0.2; fy < edgeFy; fy += 0.0005) {
+    let crestFy: number | null = null;
+    const runs: Array<{ band: number; px: number }> = [];
+    const smooth = new Set<string>();
+    const step = 0.25 / H.h;   // a quarter CSS px
+    for (let fy = -0.2; fy < edgeFy; fy += step) {
       const hs = hitSpur(c.position, ray(fx, fy));
       if (!hs) continue;
       if (crestFy === null) crestFy = fy;
-      if (y1Fy === null && hs.y <= SPUR_HAZE.y1) y1Fy = fy;
-      if (y0Fy === null && hs.y <= SPUR_HAZE.y0) { y0Fy = fy; break; }
+      const band = spurBandAt(bands, hs.j, hs.s, hs.y);
+      if (runs.length && runs[runs.length - 1].band === band) runs[runs.length - 1].px += 0.25;
+      else runs.push({ band, px: 0.25 });
+      smooth.add(smoothSkirtAt(hs.y).getHexString());
     }
     const above = ray(fx, edgeFy - 1 / H.h);   // one CSS px over the ground's far edge
     out.push({
       fx, edgeFy, crestFy,
       edgeHit: hitSpur(c.position, above),
       ringAtEdge: hitsFrontRing(c.position, above),
-      rampPx: y1Fy !== null ? ((y0Fy ?? edgeFy) - y1Fy) * H.h : 0,
+      runs,
+      smoothColours: smooth.size,
     });
   }
   return out;
@@ -179,18 +199,59 @@ describe('horizon: the K4 spur (ERRATA 2026-12-05 05:15)', () => {
     for (let j = 1; j < SPUR.n; j += 1) expect(Math.abs(edge.y[j] - edge.y[j - 1]) / (SPUR.hi - SPUR.lo)).toBeGreaterThanOrEqual(RIDGE_STEP.min - 1e-9);
   });
 
-  it('is ridgeBack hazed at its radius, and its skirt is groundFar exactly below y0', () => {
+  it('is ridgeBack hazed at its radius, printed in four flat inks: groundFar, two steps of the groundFar family, the ridge', () => {
     const want = new THREE.Color(RIDGE.back.lit).lerp(new THREE.Color(SKY.haze), ridgeHaze(SPUR.R));
     expect(spurColor().equals(want)).toBe(true);
     const gf = new THREE.Color(SKY.groundFar);
-    for (const y of [-RIDGE_SKIRT, -50, SPUR_HAZE.y0]) expect(spurColorAt(y).equals(gf)).toBe(true);
-    for (const y of [SPUR_HAZE.y1, SPUR_HAZE.y1 + 1, SPUR.hi]) expect(dE(spurColorAt(y), spurColor())).toBeLessThan(1e-9);
-    // A smoothstep: monotone in L*, flat at both ends.
-    let prev = Infinity;
-    for (let y = SPUR_HAZE.y0; y <= SPUR_HAZE.y1 + 1e-9; y += 0.05) { const L = labOf(spurColorAt(y))[0]; expect(L).toBeLessThanOrEqual(prev + 1e-9); prev = L; }
-    expect(dE(spurColorAt(SPUR_HAZE.y0 + 0.1), gf)).toBeLessThan(0.1);
+    expect(tones).toHaveLength(4);
+    expect(tones[0].equals(gf)).toBe(true);
+    expect(tones[3].equals(spurColor())).toBe(true);
+    // The two steps lie ON the line from groundFar to the ridge colour (no new hue), in order.
+    SPUR_STEPS.tones.forEach((t, k) => expect(dE(tones[k + 1], gf.clone().lerp(spurColor(), t))).toBeLessThan(1e-9));
+    const L = tones.map((c) => labOf(c)[0]);
+    for (let k = 1; k < 4; k += 1) expect(L[k]).toBeLessThan(L[k - 1]);
+    // Each step is a visible paper edge, not fog and not a hard band: ΔE76 2 – 8 between neighbours.
+    const steps = [1, 2, 3].map((k) => dE(tones[k], tones[k - 1]));
+    for (const d of steps) { expect(d).toBeGreaterThanOrEqual(2); expect(d).toBeLessThanOrEqual(8); }
     // Darker than the ridgeFront body it stands in front of in K4 (aerial perspective): ΔL* >= 7.
     expect(labOf(hazedRidgeColor('front'))[0] - labOf(spurColor())[0]).toBeGreaterThanOrEqual(7);
+  });
+
+  it('stacks its bands foot to crest at every close, the groundFar band clear of K4\'s ground line', () => {
+    for (let j = 0; j < SPUR.n; j += 1) {
+      const [f, b1, b2] = [bands.tops[0][j], bands.tops[1][j], bands.tops[2][j]];
+      expect(f).toBeLessThanOrEqual(b1);
+      expect(b1).toBeLessThanOrEqual(b2);
+      expect(b2).toBeLessThanOrEqual(bands.crest[j] + 1e-12);
+      // The groundFar band's top stands >= gap.lo over the ground line, or the close is groundFar to its crest.
+      const g = spurGroundLine(bands.theta[j]);
+      if (bands.crest[j] > g + SPUR_STEPS.gap.lo) expect(f - g).toBeGreaterThanOrEqual(SPUR_STEPS.gap.lo - 1e-9);
+    }
+  });
+
+  it('fits its foot to K4 as keys.ts and rig.ts have it: the eye, the parallax, the plain\'s edge', () => {
+    for (let i = 0; i < 3; i += 1) {
+      expect(SPUR_EYE.pos[i]).toBeCloseTo(KEYS.K4.pos[i], 6);
+      expect(SPUR_EYE.look[i]).toBeCloseTo(KEYS.K4.look[i], 6);
+    }
+    expect(SPUR_EYE.yaw).toBeCloseTo(PARALLAX_YAW * (PARALLAX_SCALE.K4 ?? 1), 12);
+    expect(SPUR_EYE.pitch).toBeCloseTo(PARALLAX_PITCH * (PARALLAX_SCALE.K4 ?? 1), 12);
+    expect(SPUR_GROUND_HALF).toBe(GROUND_HALF);
+    const eyes = spurEyes();
+    expect(eyes).toHaveLength(9);
+    expect(eyes[4].distanceTo(new THREE.Vector3(...KEYS.K4.pos))).toBeLessThan(1e-9);
+    // spurGroundLine against a brute-force march: the ray from each eye through the card point at
+    // height y meets the plain inside the square iff y is under the line.
+    for (const deg of [62, 70, 78, 84]) {
+      const th = (deg * Math.PI) / 180; const g = spurGroundLine(th, eyes);
+      const P = (y: number) => new THREE.Vector3(SPUR.R * Math.sin(th), y, SPUR.R * Math.cos(th));
+      const hidden = (y: number) => eyes.some((e) => {
+        const d = P(y).sub(e); const t = -e.y / d.y; if (!(t > 0 && t < 1)) return false;
+        const x = e.x + d.x * t; const z = e.z + d.z * t; return Math.abs(x) <= GROUND_HALF && Math.abs(z) <= GROUND_HALF;
+      });
+      expect(hidden(g - 0.01)).toBe(true);
+      expect(hidden(g + 0.01)).toBe(false);
+    }
   });
 
   it('rides in the back ring\'s ONE draw: the ring keeps colour (1,1,1), the spur draws its own colour', () => {
@@ -207,20 +268,25 @@ describe('horizon: the K4 spur (ERRATA 2026-12-05 05:15)', () => {
     for (let i = 0; i < 4; i += 1) { expect(col.getX(i)).toBe(1); expect(col.getY(i)).toBe(1); expect(col.getZ(i)).toBe(1); }
     expect(Array.from(m.getIndex()!.array.slice(0, 6))).toEqual([0, 1, 3, 0, 3, 2]);
     expect(Math.min(...Array.from(m.getIndex()!.array.slice(6)))).toBe(4);
-    // uLit × colour is the spur's own colour at every spur vertex, channel by channel (linear).
+    // Per close four bands of two vertices (bottom, top), every vertex in its band's flat tone:
+    // uLit × colour is the tone exactly, channel by channel (linear) — nothing to interpolate.
+    expect(spur.getAttribute('position').count).toBe(SPUR.n * 8);
     for (let i = 4; i < pos.count; i += 1) {
-      const want = spurColorAt(pos.getY(i));
+      const k = Math.floor(((i - 4) % 8) / 2);
+      const want = tones[k];
       expect(base.r * col.getX(i)).toBeCloseTo(want.r, 6);
       expect(base.g * col.getY(i)).toBeCloseTo(want.g, 6);
       expect(base.b * col.getZ(i)).toBeCloseTo(want.b, 6);
     }
-    // Rows foot → crest, clamped under the crest, the haze rows between y0 and y1.
-    const rows = spurRows(SPUR.hi);
-    expect(rows[0]).toBe(-RIDGE_SKIRT);
-    expect(rows[1]).toBe(SPUR_HAZE.y0);
-    expect(rows[SPUR_HAZE.rows]).toBe(SPUR_HAZE.y1);
-    expect(rows[rows.length - 1]).toBe(SPUR.hi);
-    expect(Math.max(...spurRows(SPUR.lo))).toBe(SPUR.lo);
+    // Close j's bands: foot at −RIDGE_SKIRT, the three boundaries, the crest on top.
+    for (let j = 0; j < SPUR.n; j += 1) {
+      const y = (e: number) => pos.getY(4 + j * 8 + e);
+      expect(y(0)).toBe(-RIDGE_SKIRT);
+      expect(y(1)).toBeCloseTo(bands.tops[0][j], 5); expect(y(2)).toBeCloseTo(bands.tops[0][j], 5);
+      expect(y(3)).toBeCloseTo(bands.tops[1][j], 5); expect(y(4)).toBeCloseTo(bands.tops[1][j], 5);
+      expect(y(5)).toBeCloseTo(bands.tops[2][j], 5); expect(y(6)).toBeCloseTo(bands.tops[2][j], 5);
+      expect(y(7)).toBeCloseTo(edge.y[j], 5);
+    }
     // Wound like ridgeRing: the face normal points toward the axis (every camera is inside R 400).
     const p = spur.getAttribute('position'); const idx = spur.getIndex()!;
     const a = new THREE.Vector3().fromBufferAttribute(p, idx.getX(0));
@@ -247,25 +313,35 @@ describe('horizon: the K4 spur (ERRATA 2026-12-05 05:15)', () => {
     expect(report).toHaveLength(4);
   });
 
-  it('meets the ground\'s far edge in groundFar: no step in any column (POSITIVE CONTROL: the ring\'s step)', () => {
+  it('meets the ground\'s far edge in groundFar exactly: no step in any column, any pointer position, the whole hold (POSITIVE CONTROL: the ring\'s step)', () => {
     const gf = new THREE.Color(SKY.groundFar);
+    let worst = 0; let rays = 0;
     for (const [w, h] of DESKTOP) {
       const base = k4(w, h);
-      for (const [yaw, pitch] of [[0, 0], [0.014, 0], [-0.014, 0], [0, 0.008], [0, -0.008]]) {
-        for (const col of columns(orbit(base, yaw, pitch), w, h, 40)) {
-          // The ray one CSS px over the ground's far edge lands on the spur, low in its skirt ...
+      const cams: THREE.PerspectiveCamera[] = [];
+      for (const a of [-1, 0, 1]) for (const b of [-1, 0, 1]) cams.push(orbit(base, a * SPUR_EYE.yaw, b * SPUR_EYE.pitch));
+      // ... and the shipped rig through the 4b hold (V 9.4 – 10.8), wherever it drifts.
+      const rig = rigAt('desktop', w, h);
+      for (let V = 9.4; V <= 10.8 + 1e-9; V += 0.2) { rig.setTime(V * 3, 'desktop'); rig.camera.updateMatrixWorld(true); cams.push(rig.camera.clone()); }
+      for (const c of cams) {
+        for (const col of columns(c, w, h, 30)) {
+          // The ray one CSS px over the ground's far edge lands on the spur ...
           expect(col.edgeHit).not.toBeNull();
-          // ... where the card AS DRAWN (vertex colours, linear between the skirt's rows) is
-          // groundFar to within ΔE76 1 — half the ruling's 2 — and 0.5 at rest (exactly groundFar
-          // at y0 and below it, where most of the hole's edge rays land). Measured: 0.38 at rest
-          // (edge hit y −3.72 at 1366), 0.51 at the parallax extreme (y −3.51).
-          const step = dE(drawnSkirtColorAt(col.edgeHit!.y), gf);
-          expect(step).toBeLessThan(yaw === 0 && pitch === 0 ? 0.5 : 1);
+          // ... in its lowest band, which IS groundFar: the plain and the card meet in one colour.
+          const hit = col.edgeHit!;
+          worst = Math.max(worst, dE(drawnColorAt(hit.j, hit.s, hit.y), gf));
+          rays += 1;
+          // ... and the first step (groundFar → the lighter tone) stands >= 0.5 m over that ray's
+          // landing, so it never runs along the plain's edge.
+          const f = bands.tops[0][hit.j] + hit.s * (bands.tops[0][hit.j + 1] - bands.tops[0][hit.j]);
+          expect(f - hit.y).toBeGreaterThanOrEqual(0.5);
           // CONTROL: without the spur the same ray meets the R 700 ring's body, ΔE76 >= 3 off groundFar.
           expect(col.ringAtEdge).toBe(true);
         }
       }
     }
+    expect(rays).toBeGreaterThan(1000);
+    expect(worst).toBeLessThan(1e-9);
     expect(dE(hazedRidgeColor('front'), gf)).toBeGreaterThanOrEqual(3);
   });
 
@@ -298,9 +374,10 @@ describe('horizon: the K4 spur (ERRATA 2026-12-05 05:15)', () => {
       }
       return top;
     };
-    const firstCut = edge.y.map((y) => y + 3);   // CONTROL: h 1–12 m, the band kitA7v failed
+    const firstCut = edge.y.map((y) => y + 5.5);   // CONTROL: h 1–12 m, the band kitA7v failed
+    const kitA7 = edge.y.map((y) => y + 2.5);      // CONTROL: h −2–9 m, the band 10:40 re-ruled (0.9 px at 1366)
     const report: string[] = [];
-    let ctlRest = Infinity; let ctlPar = Infinity; let par = Infinity;
+    let ctlRest = Infinity; let ctlPar = Infinity; let ctlA7 = Infinity; let par = Infinity;
     for (const [w, h] of DESKTOP) {
       const H = holeOf(w, h); const T = TAPES[w];
       const strip = Math.max(H.y + 35, T.bottom);
@@ -325,27 +402,50 @@ describe('horizon: the K4 spur (ERRATA 2026-12-05 05:15)', () => {
         for (const [x0, x1] of [T.L, [T.R[0] - LIVE_MARK, T.R[1]]]) {
           par = Math.min(par, crestTop(o, w, h, edge.y, x0, x1) - T.bottom);
           ctlPar = Math.min(ctlPar, crestTop(o, w, h, firstCut, x0, x1) - T.bottom);
+          ctlA7 = Math.min(ctlA7, crestTop(o, w, h, kitA7, x0, x1) - T.bottom);
         }
       }
     }
-    expect(par).toBeGreaterThanOrEqual(0);
+    // ERRATA 2026-12-05 10:40: binding at every pointer position. Measured 15.2 px (1366).
+    expect(par).toBeGreaterThanOrEqual(12);
     // CONTROLS: the first cut's band fails both — 1.1 px under LOCKED at 1366 at rest, as kitA7v
-    // measured, and under a tape at the parallax extremes.
+    // measured, and under a tape at the parallax extremes — and kitA7's band (2.5 m higher than
+    // this one) fails the 10:40 parallax rule: 0.9 px at 1366.
     expect(ctlRest).toBeLessThan(12);
     expect(ctlPar).toBeLessThan(0);
+    expect(ctlA7).toBeLessThan(12);
     expect(report).toHaveLength(4);
   });
 
-  it('draws its haze skirt ~40 CSS px tall (30 – 60 at 1440, 1920, 1366)', () => {
-    const med: Record<number, number> = {};
-    for (const [w, h] of DESKTOP.slice(0, 3)) {
-      const px = columns(k4(w, h), w, h, 40).map((c) => c.rampPx).filter((v) => v > 0).sort((a, b) => a - b);
-      med[w] = px[px.length >> 1];
-      expect(med[w]).toBeGreaterThanOrEqual(30);
-      expect(med[w]).toBeLessThanOrEqual(60);
+  it('draws its skirt as stepped flat paper, no gradient: 2 – 3 tones over the plain, each a visible band (POSITIVE CONTROL: the 05:15 smoothstep)', () => {
+    for (const [w, h] of DESKTOP) {
+      const cols = columns(k4(w, h), w, h, 40);
+      const seen = new Map<number, number[]>();
+      let maxRuns = 0; const smooth: number[] = [];
+      for (const c of cols) {
+        // Crest → plain the bands only ever step DOWN toward groundFar: one run per band at most.
+        for (let i = 1; i < c.runs.length; i += 1) expect(c.runs[i].band).toBeLessThan(c.runs[i - 1].band);
+        maxRuns = Math.max(maxRuns, c.runs.length);
+        for (const r of c.runs) seen.set(r.band, [...(seen.get(r.band) ?? []), r.px]);
+        // The band the plain meets is groundFar, >= 4 CSS px tall: the first step is never on the plain's edge.
+        const last = c.runs[c.runs.length - 1];
+        expect(last.band).toBe(0);
+        expect(last.px).toBeGreaterThanOrEqual(4);
+        smooth.push(c.smoothColours);
+      }
+      // Each column draws at most the four flat inks; the skirt's two steps both show in the hole,
+      // each a band a median >= 6 CSS px tall where it shows.
+      expect(maxRuns).toBeLessThanOrEqual(4);
+      for (const k of [1, 2]) {
+        const px = (seen.get(k) ?? []).sort((a, b) => a - b);
+        expect(px.length).toBeGreaterThan(10);
+        expect(px[px.length >> 1]).toBeGreaterThanOrEqual(6);
+      }
+      // CONTROL: the 05:15 skirt drew a ramp — a median >= 8 distinct 8-bit colours down a column
+      // (only the columns whose crest sinks under its foot drew one).
+      smooth.sort((a, b) => a - b);
+      expect(smooth[smooth.length >> 1]).toBeGreaterThanOrEqual(8);
     }
-    expect(med[1440]).toBeGreaterThanOrEqual(35);
-    expect(med[1440]).toBeLessThanOrEqual(48);
   });
 
   it('keeps §1.5\'s slope floor in K4\'s frame: no run on one pixel row past 8 CSS px at dpr 1', () => {

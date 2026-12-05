@@ -386,8 +386,16 @@ function barrel(me: Mesher, cx: number, cy: number, cz: number, r: number, len: 
   }
 }
 
+/**
+ * The FEED and LED discs' tessellation. ERRATA 2026-12-05 10:40 (K5 printer finish, art7 POLISH
+ * #11): at 14 sides the K5 hold at 1440 dpr 2 read them as polygons, a facet ~9 device px long on
+ * the FEED's ~60 px rim. 48 sides (≥ the ruling's 32) put a facet under 4 device px, and the rim's
+ * outline, drawn from these same faces, rounds with them. Same mesh, same draw: no new calls.
+ */
+export const PUCK_SEGS = 48;
+
 /** A Z-axis disc standing `proud` off the front face. FEED and LED. */
-function puck(me: Mesher, cx: number, cy: number, r: number, proud: number, segs = 14): void {
+function puck(me: Mesher, cx: number, cy: number, r: number, proud: number, segs = PUCK_SEGS): void {
   const at = (i: number) => {
     const th = (i / segs) * Math.PI * 2;
     return { x: cx + r * Math.cos(th), y: cy + r * Math.sin(th) };

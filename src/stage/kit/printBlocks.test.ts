@@ -15,10 +15,13 @@ import { createMats } from '../materials/InkPaperMaterial';
 import {
   ATLAS_COLUMNS, ATLAS_GUTTER, ATLAS_MAX_PX, ATLAS_W, K6_CANDLE_BAND_X, NO_LIT_RECT, PERF, PERF4_GAP,
   PRINT_GRAZE, PRINT_INK_NEEDLES, PRINT_W, SPANS, TICK_COUNT, applyInkSelectors, atlasItems, fitLine, fitShared, grazeKeep,
-  lineAt, liveDecal, packAtlas, patchPrintInk, rowExtent, rowSpecs, type GateState, type LineSpec,
+  RESULT_LINE_K1, lineAt, liveDecal, packAtlas, patchPrintInk, rowExtent, rowSpecs, type GateState, type LineSpec,
   type Measure,
 } from './printBlocks';
 import { FLAT_Z0, FLAT_Z1, TAPE_HALF } from './tape';
+import { CANDLE_31_T, RESULT_T0, RESULT_T1, buildWorldTimeline } from '../timeline/chapters';
+import { createLadder } from '../timeline/ladder';
+import type { RevealBlock, World } from '../types';
 
 /** A monospace fake: every glyph is 0.6 em, so a cell is exactly 0.6 px per px of size. */
 const mono: Measure = (_fam, _w, px, s) => 0.6 * px * [...s].length;
@@ -373,5 +376,52 @@ describe('printBlocks: liveDecal — the material samples the texture its owner 
     liveDecal(mat, tex);
     expect(mat.uniforms.uDecalMap.value).toBe(tex);
     mat.dispose();
+  });
+});
+
+/**
+ * ERRATA 2026-12-05 10:40, "4b road tape (09:15)": "printBlocks' result.1 block (TARGET HIT) is
+ * revealed only from T 31.3 (candle 31's snap), so the scene's stamp and the DOM RESULT row resolve
+ * together". Graded on the SHIPPED schedule: `cam`'s chapters timeline drives a recording `blocks`
+ * part, and every result row's gate (`rowExtent`) is read at each T. (The green TARGET HIT the art
+ * pass saw at K4 was an old road's stamp, not this block: see oldRoads.ts, WHICH STAMP LIES WHERE.)
+ */
+describe('printBlocks: the result rows stay unprinted until candle 31 snaps (10:40)', () => {
+  const RESULT_ROWS = ['perf.4a', 'perf.4b', 'result.0', 'result.1'];
+  const drive = (mode: 'desktop' | 'mobile') => {
+    const reveals: Record<RevealBlock, number> = { imprint: 0, entry: 0, ticks: 0, result: 0 };
+    const parts = { blocks: { setReveal: (b: RevealBlock, k: number, i?: number) => { if (b !== 'ticks' || !i) reveals[b] = k; } } };
+    const tl = buildWorldTimeline({ parts: {} } as unknown as World, createLadder(mode), parts);
+    const at = (T: number) => {
+      tl.time(T);
+      return Object.fromEntries(rowSpecs().filter((r) => RESULT_ROWS.includes(r.id)).map((r) => {
+        const e = rowExtent(r, { front: 24.5, reveals, ticks: [] });
+        return [r.id, e.along * e.across];
+      }));
+    };
+    return { at, kill: () => tl.kill() };
+  };
+
+  it('prints no result row at any T before 31.3, on both ladders; the stamp is solid by the 5c cut', () => {
+    for (const mode of ['desktop', 'mobile'] as const) {
+      const d = drive(mode);
+      for (let T = 0; T < CANDLE_31_T; T += 0.01) {
+        for (const [id, shown] of Object.entries(d.at(T))) expect(shown, `${mode} ${id} T ${T.toFixed(2)}`).toBe(0);
+      }
+      // The stamp (k0 RESULT_LINE_K1 of the result reveal) lands at T 33.03, after the snap.
+      const first = (() => { for (let T = CANDLE_31_T; T <= 40; T += 0.01) if (d.at(T)['result.1'] > 0) return T; return NaN; })();
+      expect(first).toBeGreaterThanOrEqual(CANDLE_31_T);
+      expect(first).toBeCloseTo(RESULT_T0 + RESULT_LINE_K1 * (RESULT_T1 - RESULT_T0), 1);
+      expect(d.at(RESULT_T1 + 0.1)['result.1']).toBe(1);
+      d.kill();
+    }
+  });
+
+  it('POSITIVE CONTROL: the same gate read at a reveal that started at K4 (T 30.3) shows result.1 before the snap', () => {
+    const r1 = rowSpecs().find((r) => r.id === 'result.1')!;
+    // A reveal ramp over T 30.3 – 30.9 puts k at 1 by T 30.9 < 31.3.
+    const k = (T: number) => Math.min(Math.max((T - 30.3) / 0.6, 0), 1);
+    const e = rowExtent(r1, { front: 24.5, reveals: { imprint: 0, entry: 0, ticks: 0, result: k(31.0) }, ticks: [] });
+    expect(e.along * e.across).toBe(1);
   });
 });

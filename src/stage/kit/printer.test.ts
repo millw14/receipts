@@ -22,7 +22,7 @@ import { createMats, sunDirFrom } from '../materials/InkPaperMaterial';
 import {
   ARC_CY, ARC_CZ, ARC_R, CROWN_Y, DEPTH, FOOT, FOOT_INSET, FRONT_TOP_Y, HALF_W,
   LID_SEAM_Z, BARREL_R, DOT_PROUD, REAR_TOP_Y, SLOT_W, SLOT_Z0, SLOT_Z1, THROAT_Y,
-  UNDERSIDE_Y, createPrinterKit,
+  UNDERSIDE_Y, createPrinterKit, CONTROL_PROUD, CONTROL_X, FEED_R, FEED_Y, LED_R, LED_Y, PUCK_SEGS,
 } from './printer';
 import { createTapeKit } from './tape';
 
@@ -348,5 +348,60 @@ describe('printer: the 04:37 draw budget', () => {
     expect(printer.adoptOutline(tape)).toBe(0);
     printer.dispose();
     tape.dispose();
+  });
+});
+
+/**
+ * ERRATA 2026-12-05 10:40, K5 printer finish (art7 POLISH #11): "at dpr 2 the printer's buttons
+ * read round (>= 32 segments, no new draw calls)". Counted on the shipped mesh: the distinct rim
+ * vertices on each disc's front face, and the rim edges the outline draws from those faces.
+ */
+describe('printer: the FEED and LED discs read round (10:40)', () => {
+  const printer = createPrinterKit(createMats());
+  const controls = printer.root.getObjectByName('printer.controls') as THREE.Mesh;
+  /** Distinct rim vertices of the disc at (CONTROL_X, cy) radius r on its front face (z = proud). */
+  const rimSides = (pos: THREE.BufferAttribute | THREE.InterleavedBufferAttribute, cy: number, r: number) => {
+    const angles = new Set<number>();
+    for (let i = 0; i < pos.count; i += 1) {
+      const x = pos.getX(i) - CONTROL_X, y = pos.getY(i) - cy;
+      if (Math.abs(pos.getZ(i) - CONTROL_PROUD) > 1e-6 || Math.abs(Math.hypot(x, y) - r) > 1e-5) continue;
+      angles.add(Math.round(((Math.atan2(y, x) + 2 * Math.PI) % (2 * Math.PI)) * 1e4) % 62832);
+    }
+    return angles.size;
+  };
+
+  it('tessellates each disc in >= 32 sides (48 shipped)', () => {
+    const pos = controls.geometry.getAttribute('position');
+    expect(PUCK_SEGS).toBeGreaterThanOrEqual(32);
+    expect(rimSides(pos, FEED_Y, FEED_R)).toBe(PUCK_SEGS);
+    expect(rimSides(pos, LED_Y, LED_R)).toBe(PUCK_SEGS);
+  });
+
+  it('POSITIVE CONTROL: the same count reads a 14-gon (the shipped r8 disc) as 14', () => {
+    const g: number[] = [];
+    for (let i = 0; i < 14; i += 1) {
+      const a = (i / 14) * Math.PI * 2;
+      g.push(CONTROL_X + FEED_R * Math.cos(a), FEED_Y + FEED_R * Math.sin(a), CONTROL_PROUD);
+    }
+    expect(rimSides(new THREE.Float32BufferAttribute(g, 3), FEED_Y, FEED_R)).toBe(14);
+  });
+
+  it('adds no draw: still the four printer draws, and the rim outline rounds with the faces', () => {
+    expect(draws(printer.root)).toEqual(
+      ['printer.badge', 'printer.bodyMesh', 'printer.controls', 'printer.outline'].sort());
+    // The rim's 90° fold is an outline edge, one per side per disc: >= 2 × 32 segments lie on
+    // the two front rims.
+    const line = printer.root.getObjectByName('printer.outline') as THREE.Mesh;
+    const st = line.geometry.getAttribute('instanceStart') as THREE.InterleavedBufferAttribute;
+    const en = line.geometry.getAttribute('instanceEnd') as THREE.InterleavedBufferAttribute;
+    const onRim = (i: number, cy: number, r: number) => [st, en].every((a) =>
+      Math.abs(a.getZ(i) - CONTROL_PROUD) < 1e-4 && Math.abs(Math.hypot(a.getX(i) - CONTROL_X, a.getY(i) - cy) - r) < 1e-4);
+    let feed = 0, led = 0;
+    for (let i = 0; i < st.count; i += 1) {
+      if (onRim(i, FEED_Y, FEED_R)) feed += 1;
+      if (onRim(i, LED_Y, LED_R)) led += 1;
+    }
+    expect(feed).toBeGreaterThanOrEqual(32);
+    expect(led).toBeGreaterThanOrEqual(32);
   });
 });
