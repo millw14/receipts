@@ -6,6 +6,9 @@
 //     example data; they never count toward a live number;
 //   - ?demo=1 (or SHOW_DEMO=1): demo mode, mixed in with the live rows as before;
 //   - ?demo=0: never.
+// The board prints five rows (the ply, /leaderboard's first five, /app's rail), so the seed writes
+// five example callers (DEMO_CALLERS, ERRATA 2026-12-06 01:55): with no live caller every row is
+// filled, and with live callers the examples fill the rows under them.
 //
 // Entries and outcomes come from REAL Phoenix mark-price history, so the scoreboard mechanics can
 // be shown before any real calls exist. Each entry is the close of the real Phoenix one-minute mark
@@ -15,12 +18,13 @@
 // If any candle cannot be fetched, the seed fails loudly and writes NOTHING: no unverifiable entry,
 // and on --refresh the old demo rows stay.
 //
-//   pnpm tsx scripts/seed-demo.ts            # adds ~15 demo calls (3 stay open for a week)
+//   pnpm tsx scripts/seed-demo.ts            # adds ~18 demo calls by 5 example callers (3 stay open for a week)
 //   pnpm tsx scripts/seed-demo.ts --clear    # removes all demo rows
 //   pnpm tsx scripts/seed-demo.ts --refresh  # seed, then swap: the old demo rows go only once the
 //                                            # new ones are verified; the open calls' week restarts
 //   pnpm tsx scripts/seed-demo.ts --check    # lists the open demo calls and when each expires; exits 1
-//                                            # when fewer than 2 stay open for the next 24 h (reads rows)
+//                                            # when fewer than 2 stay open for the next 24 h (reads rows);
+//                                            # says how many example callers the board has (needs 5)
 //
 // WHERE IT WRITES. The local PGlite dev DB (PGLITE_DATA_DIR, default .data/pglite). When
 // DATABASE_URL is set it REFUSES to open that database at all (seed, --clear, --refresh AND
@@ -41,7 +45,9 @@
 //     Postgres deploy `… --check --allow-database-url && pnpm start`), so a host whose open calls
 //     have run out refuses to start instead of quietly hiding the Take flow;
 //   - a seed that fails ("no Phoenix one-minute mark candle …") changed nothing: Phoenix's candle
-//     API was unreachable or had a gap at a stamp minute. Re-run it a minute later.
+//     API was unreachable or had a gap at a stamp minute. Re-run it a minute later;
+//   - a database seeded before the board needed five example callers holds four (every run and
+//     `--check` print "Example callers on the board: N"): `--refresh` rewrites it with five.
 // Every seed prints the open calls' expiry and the date to refresh by.
 import { Keypair } from "@solana/web3.js";
 import bs58 from "bs58";
@@ -59,26 +65,46 @@ const MIN = 60_000;
 /** The flag that lets the seed write to the database DATABASE_URL names. */
 export const ALLOW_DATABASE_URL = "--allow-database-url";
 
-export const PLAN: { market: string; dir: Dir; hoursAgo: number; horizonH: number; tpPct: number; slPct: number; note: string }[] = [
-  { market: "SOL", dir: "long", hoursAgo: 70, horizonH: 24, tpPct: 4, slPct: 2.5, note: "Demo: reclaiming the range high" },
-  { market: "BTC", dir: "short", hoursAgo: 66, horizonH: 24, tpPct: 2.5, slPct: 1.5, note: "Demo: failed breakout" },
-  { market: "ETH", dir: "long", hoursAgo: 52, horizonH: 4, tpPct: 1.5, slPct: 1, note: "Demo: funding reset" },
-  { market: "SOL", dir: "short", hoursAgo: 48, horizonH: 24, tpPct: 3, slPct: 2, note: "Demo: rejection at weekly level" },
-  { market: "NVDA", dir: "long", hoursAgo: 40, horizonH: 24, tpPct: 2, slPct: 1.5, note: "Demo: earnings drift" },
-  { market: "BTC", dir: "long", hoursAgo: 30, horizonH: 4, tpPct: 1, slPct: 0.8, note: "Demo: bid stacked below" },
-  { market: "ETH", dir: "short", hoursAgo: 26, horizonH: 24, tpPct: 2.5, slPct: 2, note: "Demo: ETH/BTC weakness" },
-  { market: "SOL", dir: "long", hoursAgo: 20, horizonH: 4, tpPct: 1.2, slPct: 1, note: "Demo: momentum continuation" },
-  { market: "BTC", dir: "short", hoursAgo: 14, horizonH: 24, tpPct: 2, slPct: 1.5, note: "Demo: lower high" },
-  { market: "SOL", dir: "long", hoursAgo: 8, horizonH: 24, tpPct: 3, slPct: 2, note: "Demo: higher low holding" },
-  { market: "ETH", dir: "long", hoursAgo: 3, horizonH: 24, tpPct: 2.5, slPct: 1.5, note: "Demo: squeeze setup" },
-  { market: "BTC", dir: "long", hoursAgo: 1, horizonH: 4, tpPct: 1, slPct: 0.7, note: "Demo: range bid" },
+/**
+ * How many example callers the seed writes (ERRATA 2026-12-06 01:55, "A full judged board"). The
+ * LEADERBOARD ply, /leaderboard and /app's board rail print five rows; with no live caller every
+ * one of them is an example caller, so the seed writes at least five, or the board's 5-row reserve
+ * leaves a blank row of paper under the last one.
+ */
+export const DEMO_CALLERS = 5;
+
+/**
+ * The demo calls. `who` is the example caller (0 .. DEMO_CALLERS − 1) who made it: every caller
+ * has at least two calls that settle by the plan alone (`hoursAgo` past `horizonH`), on markets
+ * other than NVDA too, so each prints a record of its own and no caller drops off the board if a
+ * market is unlisted. The ids follow the row's place in this list (the pseudo-random sequence is
+ * drawn row by row), so new rows are appended and `who` may change without changing an id.
+ */
+export const PLAN: { who: number; market: string; dir: Dir; hoursAgo: number; horizonH: number; tpPct: number; slPct: number; note: string }[] = [
+  { who: 0, market: "SOL", dir: "long", hoursAgo: 70, horizonH: 24, tpPct: 4, slPct: 2.5, note: "Demo: reclaiming the range high" },
+  { who: 1, market: "BTC", dir: "short", hoursAgo: 66, horizonH: 24, tpPct: 2.5, slPct: 1.5, note: "Demo: failed breakout" },
+  { who: 2, market: "ETH", dir: "long", hoursAgo: 52, horizonH: 4, tpPct: 1.5, slPct: 1, note: "Demo: funding reset" },
+  { who: 3, market: "SOL", dir: "short", hoursAgo: 48, horizonH: 24, tpPct: 3, slPct: 2, note: "Demo: rejection at weekly level" },
+  { who: 4, market: "NVDA", dir: "long", hoursAgo: 40, horizonH: 24, tpPct: 2, slPct: 1.5, note: "Demo: earnings drift" },
+  { who: 3, market: "BTC", dir: "long", hoursAgo: 30, horizonH: 4, tpPct: 1, slPct: 0.8, note: "Demo: bid stacked below" },
+  { who: 2, market: "ETH", dir: "short", hoursAgo: 26, horizonH: 24, tpPct: 2.5, slPct: 2, note: "Demo: ETH/BTC weakness" },
+  { who: 0, market: "SOL", dir: "long", hoursAgo: 20, horizonH: 4, tpPct: 1.2, slPct: 1, note: "Demo: momentum continuation" },
+  { who: 1, market: "BTC", dir: "short", hoursAgo: 14, horizonH: 24, tpPct: 2, slPct: 1.5, note: "Demo: lower high" },
+  { who: 0, market: "SOL", dir: "long", hoursAgo: 8, horizonH: 24, tpPct: 3, slPct: 2, note: "Demo: higher low holding" },
+  { who: 2, market: "ETH", dir: "long", hoursAgo: 3, horizonH: 24, tpPct: 2.5, slPct: 1.5, note: "Demo: squeeze setup" },
+  { who: 3, market: "BTC", dir: "long", hoursAgo: 1, horizonH: 4, tpPct: 1, slPct: 0.7, note: "Demo: range bid" },
   // Still OPEN days after the seed runs (ERRATA 2026-12-04 14:55), so demo mode shows a live
   // call's order ticket and time left, not only settled receipts. 7D horizons, and exits 16–30 %
   // away so an ordinary week touches none of them. Appended last, so every id above keeps the
   // fake signature it had (the sequence is seeded). Re-run with --refresh to restart the week.
-  { market: "SOL", dir: "long", hoursAgo: 2, horizonH: 168, tpPct: 30, slPct: 20, note: "Demo: weekly range reclaim, room to run" },
-  { market: "ETH", dir: "long", hoursAgo: 6, horizonH: 168, tpPct: 26, slPct: 18, note: "Demo: base built above the old high" },
-  { market: "BTC", dir: "short", hoursAgo: 4, horizonH: 168, tpPct: 22, slPct: 16, note: "Demo: distribution under the high" },
+  { who: 0, market: "SOL", dir: "long", hoursAgo: 2, horizonH: 168, tpPct: 30, slPct: 20, note: "Demo: weekly range reclaim, room to run" },
+  { who: 2, market: "ETH", dir: "long", hoursAgo: 6, horizonH: 168, tpPct: 26, slPct: 18, note: "Demo: base built above the old high" },
+  { who: 1, market: "BTC", dir: "short", hoursAgo: 4, horizonH: 168, tpPct: 22, slPct: 16, note: "Demo: distribution under the high" },
+  // The fifth caller's record and the second caller's (ERRATA 2026-12-06 01:55), settled by the
+  // plan alone. Appended after the open calls, so every id above keeps its signature.
+  { who: 1, market: "BTC", dir: "short", hoursAgo: 44, horizonH: 4, tpPct: 1.5, slPct: 1, note: "Demo: funding too hot" },
+  { who: 4, market: "SOL", dir: "short", hoursAgo: 58, horizonH: 24, tpPct: 2.5, slPct: 2, note: "Demo: fading the overnight pump" },
+  { who: 4, market: "ETH", dir: "long", hoursAgo: 34, horizonH: 4, tpPct: 1.2, slPct: 1, note: "Demo: sweep of the Asia low" },
 ];
 
 /** Open demo calls must outlive this window for the Take flow to show (the `--check` bar). */
@@ -157,7 +183,7 @@ export async function planDemo(deps: SeedDeps): Promise<DemoRow[]> {
   const rand = () => ((seed = (seed * 1103515245 + 12345) % 2 ** 31) / 2 ** 31);
   const fakeSig = () => bs58.encode(Uint8Array.from({ length: 64 }, () => Math.floor(rand() * 256)));
 
-  const callers = Array.from({ length: 4 }, () => deps.wallet());
+  const callers = Array.from({ length: DEMO_CALLERS }, () => deps.wallet());
   const followers = Array.from({ length: 6 }, () => deps.wallet());
   const now = deps.now();
   const rows: DemoRow[] = [];
@@ -194,7 +220,7 @@ export async function planDemo(deps: SeedDeps): Promise<DemoRow[]> {
     const call: NewCall = {
       id: sig.slice(0, 12),
       sig,
-      caller: callers[i % callers.length],
+      caller: callers[p.who],
       market: m.symbol,
       dir: p.dir,
       tp,
@@ -238,7 +264,7 @@ export async function planDemo(deps: SeedDeps): Promise<DemoRow[]> {
     rows.push({
       call,
       takes,
-      line: `demo ${m.symbol.padEnd(5)} ${p.dir.padEnd(5)} entry ${entry} inside ${at} UTC candle ${candle.l}–${candle.h} → ${verdict} (${n} takes)`,
+      line: `demo ${m.symbol.padEnd(5)} ${p.dir.padEnd(5)} caller ${p.who + 1}  entry ${entry} inside ${at} UTC candle ${candle.l}–${candle.h} → ${verdict} (${n} takes)`,
     });
   }
   return rows;
@@ -267,6 +293,22 @@ async function reportOpen(db: Pick<Db, "query">, deps: SeedDeps): Promise<number
   return lasting;
 }
 
+/**
+ * Prints how many example callers the board can show (ERRATA 2026-12-06 01:55): fewer than
+ * DEMO_CALLERS leaves a blank row under the examples when no live caller exists. A notice, not a
+ * failure: a thin board is not a reason to keep the app from starting. Returns the count.
+ */
+async function reportCallers(db: Pick<Db, "query">, deps: SeedDeps): Promise<number> {
+  const [r] = await db.query<{ n: number | string | null }>("SELECT COUNT(DISTINCT caller)::int AS n FROM calls WHERE demo");
+  const n = Number(r?.n ?? 0) || 0;
+  deps.log(
+    n >= DEMO_CALLERS
+      ? `Example callers on the board: ${n} (it prints ${DEMO_CALLERS} rows).`
+      : `Example callers on the board: ${n}, fewer than the ${DEMO_CALLERS} rows it prints: run --refresh.`,
+  );
+  return n;
+}
+
 /** The whole run. Returns the exit code; never calls process.exit itself. */
 export async function runSeed(argv: readonly string[], env: Record<string, string | undefined>, deps: SeedDeps = realDeps): Promise<number> {
   const guard = databaseGuard(env, argv);
@@ -279,6 +321,7 @@ export async function runSeed(argv: readonly string[], env: Record<string, strin
     deps.log(db.kind === "postgres" ? "DB: postgres at DATABASE_URL (every row flagged demo = true)" : `DB: ${db.kind} at ${pgliteDataDir()}`);
     if (argv.includes("--check")) {
       const lasting = await reportOpen(db, deps);
+      await reportCallers(db, deps);
       if (lasting < MIN_OPEN) {
         deps.error(`CHECK FAILED: ${lasting} open demo call(s) outlive the next ${CHECK_WINDOW_H} h; need ${MIN_OPEN}. Run --refresh.`);
         return 1;
@@ -299,8 +342,9 @@ export async function runSeed(argv: readonly string[], env: Record<string, strin
       for (const t of r.takes) await deps.insertTake({ ...t, demo: true });
       deps.log(r.line);
     }
-    deps.log(`\nSeeded ${rows.length} DEMO calls (demo=true), each entry inside its stamp minute's Phoenix one-minute candle. They print as examples after the live rows while the live tape holds fewer than 6 calls; ?demo=1 or SHOW_DEMO=1 mixes them in, ?demo=0 hides them.`);
+    deps.log(`\nSeeded ${rows.length} DEMO calls (demo=true) by ${new Set(rows.map((r) => r.call.caller)).size} example callers, each entry inside its stamp minute's Phoenix one-minute candle. They print as examples after the live rows while the live tape holds fewer than 6 calls; ?demo=1 or SHOW_DEMO=1 mixes them in, ?demo=0 hides them.`);
     await reportOpen(db, deps);
+    await reportCallers(db, deps);
     return 0;
   } catch (e) {
     deps.error(e instanceof SeedError ? `SEED FAILED, nothing written: ${e.message}` : `FAILED: ${(e as Error)?.message ?? e}`);
