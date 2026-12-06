@@ -34,9 +34,12 @@ import { useIntroFeed } from '@/intro/useIntroData';
 import { IntroExperience } from '@/intro/IntroExperience';
 import { FOOTER_COPY, HUD, MANIFESTO_LINES, NAV_CHAPTERS, NAV_COPY, PLIES_COPY, exampleValues } from '@/intro/fx/introCopy';
 import { noteIntroCommit } from '@/intro/fx/commitSink';
-import { holdIntroBoot, readIntroBoot, readIntroBootServer, subscribeIntroBoot, type IntroBoot } from '@/intro/fx/introBoot';
+import { holdIntroBoot, readIntroBoot, readIntroBootServer, renewIntroBoot, subscribeIntroBoot, type IntroBoot } from '@/intro/fx/introBoot';
+import { SHORT_LANDSCAPE_MQ } from '@/intro/gate';
+import { HERO } from '@/intro/copy';
+import type { Entry } from '@/intro/fx/scroll';
 import { DOC_CSS, SkipLink, StillLayer } from '@/intro/fx/IntroDoc';
-import { keepVPx, reducedPx } from '@/intro/fx/scroll';
+import { FLOW_ANCHORS, keepVPx, reducedPx } from '@/intro/fx/scroll';
 import { startStillsAutoplay, useAutoplayVisit } from '@/intro/autoplay';
 
 /** The mobile artboard (§9.1, §9.6): below 1240 CSS px. */
@@ -62,6 +65,7 @@ export function IntroRoot({ proofExplorer }: IntroRootProps) {
   useAutoplayVisit(boot?.start.entry.kind);
   // The first visit keeps the key the server rendered under, so hydration reuses its DOM.
   const visit = boot && boot.id > 1 ? `v${boot.id}` : 'v1';
+  useTurnGate(boot);
 
   if (boot?.gate.path === 'stills') {
     return <IntroStills key={visit} boot={boot} proofExplorer={proofExplorer} />;
@@ -74,6 +78,95 @@ export function IntroRoot({ proofExplorer }: IntroRootProps) {
 }
 
 /**
+ * THE TURN (ERRATA 2026-12-05 10:40, "Short landscape viewports"). A phone turned across the
+ * short-landscape gate changes path — WebGL ⇄ stills — so the visit is renewed: the old tree
+ * unmounts whole (the stage releases its context), the next visit reads its gate afresh from the
+ * new viewport and enters like a return at the reader's chapter. A stills path taken for another
+ * reason (reduced motion, the low-end gate) is not the turn's to change and stays.
+ */
+function useTurnGate(boot: IntroBoot | null): void {
+  useEffect(() => {
+    if (!boot || typeof window.matchMedia !== 'function') return undefined;
+    const mq = window.matchMedia(SHORT_LANDSCAPE_MQ);
+    const turned = boot.gate.reason === 'short-landscape';
+    // The ply the reader is in, read a frame after each scroll. The turn's own resize reflows the
+    // page and scrolls it (clamped to the new layout) a frame or more before the media query
+    // reports, so a read on a frame whose viewport differs from the last one is skipped: the
+    // anchor the turn reads is the one from the reader's last frame at the old size.
+    let anchor: string | null = null;
+    let size = '';
+    let raf = 0;
+    const track = () => {
+      if (raf) return;
+      raf = window.requestAnimationFrame(() => {
+        raf = 0;
+        const now = `${window.innerWidth}x${window.innerHeight}`;
+        if (size && now !== size) { size = now; return; }
+        size = now;
+        anchor = flowAnchorNow();
+      });
+    };
+    const onChange = () => {
+      const short = mq.matches;
+      if (short === turned) return;
+      if (short && boot.gate.path === 'stills') return;
+      renewIntroBoot(turnEntry(short ? 'stills' : 'webgl', anchor));
+    };
+    // A turn between the visit's open and this effect is caught here, not lost.
+    onChange();
+    mq.addEventListener('change', onChange);
+    window.addEventListener('scroll', track, { passive: true });
+    return () => {
+      mq.removeEventListener('change', onChange);
+      window.removeEventListener('scroll', track);
+      if (raf) window.cancelAnimationFrame(raf);
+    };
+  }, [boot]);
+}
+
+/** The plies a turn can come back to: FLOW_ANCHORS's own hashes (#open-app is the nav's door, not a place in the flow). */
+const PLY_ANCHORS = ['#leaderboard', '#faq'] as const;
+
+/**
+ * Past the ladder, the ply anchor the reader is reading: the last one whose top is above the
+ * viewport's middle. Null on the ladder, or above the first of them.
+ */
+function flowAnchorNow(): string | null {
+  const s = getDirector().state;
+  if (!(s.chapter === '7b' && s.p >= 1)) return null;
+  let at: string | null = null;
+  let best = -Infinity;
+  for (const hash of PLY_ANCHORS) {
+    const sel = FLOW_ANCHORS[hash];
+    const el = sel ? document.querySelector(sel) : null;
+    if (!el) continue;
+    const top = el.getBoundingClientRect().top;
+    if (top <= window.innerHeight / 2 && top > best) { best = top; at = hash; }
+  }
+  return at;
+}
+
+/**
+ * Where the reader is, for the path they are turning into. The Director runs on either path; its
+ * chapter ids are the full ladder's (the reduced ladder's eight are a subsequence). The stills read
+ * a DESKTOP V and land on that chapter's reduced hold (`reducedVOf`); WebGL reads its own ladder's
+ * V, the artboard the new viewport is on. Past the ladder (the plies, the footer) the reader comes
+ * back at the flow anchor they were reading (`anchor`, a hash entry both paths resolve against
+ * their own layout), else at the flow's top. At the hero it is V 0: a return, so the short
+ * loader, never the full one again.
+ */
+function turnEntry(to: 'stills' | 'webgl', anchor: string | null): Entry {
+  const s = getDirector().state;
+  const ladder = createLadder(to === 'stills' || !narrowNow() ? 'desktop' : 'mobile');
+  const ch = s.chapter;
+  if (!ch || ch === 'H') return { kind: 'return', v: 0 };
+  const last = s.chapter === '7b' && s.p >= 1;
+  if (last && anchor) return { kind: 'hash', hash: anchor };
+  const v = last ? ladder.totalV : ladder.vOf(ch, Math.min(Math.max(s.p, 0.02), 0.98));
+  return { kind: 'return', v: Math.round(v * 1000) / 1000 };
+}
+
+/**
  * §9.2's stills path: no WebGL, no Lenis, a plain native scroll over the reduced ladder (4.6 V).
  * One still per chapter under the paper window; the story's copy (`StillLayer`) in that window's
  * panel; the nav, the HUD, the manifesto, the plies and the footer are the WebGL path's own
@@ -83,6 +176,8 @@ export function IntroRoot({ proofExplorer }: IntroRootProps) {
 function IntroStills({ boot, proofExplorer }: { boot: IntroBoot; proofExplorer?: ReactNode }) {
   const start = boot.start;
   const mode = boot.gate.mode ?? 'reduced';
+  // ERRATA 2026-12-05 10:40: sent here because the phone is held sideways, the hero says so.
+  const turn = boot.gate.reason === 'short-landscape' ? HERO.turn : undefined;
   const feed = useIntroFeed();
   const reduced = useMemo(() => createLadder('reduced'), []);
   const desktop = useMemo(() => createLadder('desktop'), []);
@@ -202,7 +297,7 @@ function IntroStills({ boot, proofExplorer }: { boot: IntroBoot; proofExplorer?:
       <div className="r-rd-ladder" data-r-ladder="">
         {reduced.chapters.map((c) => (
           <div key={c.id} className="r-ch" data-ch={c.id} style={{ height: `calc(${+(c.v1 - c.v0).toFixed(4)} * var(--r-vh, 100vh))` }}>
-            <StillLayer chapter={c.id} values={values} featuredId={featuredId} live="H" onFocusChapter={onFocusChapter} />
+            <StillLayer chapter={c.id} values={values} featuredId={featuredId} live="H" onFocusChapter={onFocusChapter} turn={turn} />
           </div>
         ))}
         <div className="r-ch" data-ch="tail" style={{ height: 'var(--r-vh, 100vh)' }} />

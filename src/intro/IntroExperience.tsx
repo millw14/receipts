@@ -35,7 +35,7 @@ import { IntroFooter } from '@/intro/IntroFooter';
 import { Loader, type LoaderCue } from '@/intro/Loader';
 import { ManifestoTape } from '@/intro/ManifestoTape';
 import {
-  AERIAL_WINDOW, B1_WINDOW, B2_WINDOW, B3_WINDOW, B4_RESULT_DESKTOP, B4_RESULT_MOBILE_V, B4_WINDOW, B5_WINDOW,
+  AERIAL_WINDOW, B1_WINDOW, B2_ARRIVE_V, B2_WINDOW, B3_ARRIVE_V, B3_WINDOW, B4_RESULT_DESKTOP, B4_RESULT_MOBILE_V, B4_WINDOW, B5_WINDOW,
   spikeBandOpen, spikeBandYield,
 } from '@/intro/bandSchedule';
 import { NavCard, type NavJump } from '@/intro/NavCard';
@@ -551,8 +551,8 @@ export function IntroExperience({ start, proofExplorer }: IntroExperienceProps) 
               openAt={B1_WINDOW}
               beat={bandProps(B1, 'R', '1a', '1b', v, featuredId, EXAMPLE_TAG, <MobileComposer text={fill(COMPOSER.field, { tp: v.tp, sl: v.sl })} typeIn="1b" />)}
             />
-            <MobileBand trigger={['2a', '2b', '3a']} openAt={B2_WINDOW} beat={bandProps(B2, 'L', '2a', '2b', v, featuredId)} />
-            <MobileBand trigger={['3a', '3b', '4c']} openAt={B3_WINDOW} beat={bandProps(B3, 'R', '3a', '3b', v, featuredId)} />
+            <MobileBand trigger={['2a', '2b', '3a']} openAt={B2_WINDOW} arriveAt={B2_ARRIVE_V} beat={bandProps(B2, 'L', '2a', '2b', v, featuredId)} />
+            <MobileBand trigger={['3a', '3b', '4c']} openAt={B3_WINDOW} arriveAt={B3_ARRIVE_V} beat={bandProps(B3, 'R', '3a', '3b', v, featuredId)} />
             <MobileBand trigger={['4c', '4b', '5c']} openAt={B4_WINDOW} resultAt={B4_RESULT_MOBILE_V} beat={bandProps(B4, 'L', '4c', '4b', v, featuredId)} />
             {/* The band's ticket prints the order's amounts, leverage and fee, none of the example's
                 numbers, so it carries no EXAMPLE caption (ERRATA 04:30 tags what quotes the call). */}

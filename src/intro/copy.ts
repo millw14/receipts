@@ -119,6 +119,8 @@ export const HERO = {
   cue: 'FOLLOW ONE CALL ↓',
   annotation: "screenshots don't count.",
   strap: 'PRICES FROM PHOENIX · SIGNED IN YOUR WALLET · SCORED FROM CHAIN',
+  /** ERRATA 2026-12-05 10:40: the stills path's one line on a phone held sideways. */
+  turn: 'Turn your phone for the full story.',
 } as const;
 
 // ---------------------------------------------------------------------------

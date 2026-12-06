@@ -61,6 +61,7 @@ import { prefersReducedMotion } from '@/stage/quality';
 import { createLadder } from '@/stage/timeline/ladder';
 import { easeOf } from './eases';
 import { useIntroTrack } from './useDirector';
+import { SHORT_LANDSCAPE_MQ } from './gate';
 
 export interface ManifestoTapeProps {
   /** DESIGN §4.12's 21 rows, verbatim. */
@@ -524,6 +525,12 @@ function buildTimeline(root: HTMLDivElement, steps: number[]): gsap.core.Timelin
 // CSS
 // ---------------------------------------------------------------------------
 
+/**
+ * Sideways (SHORT_LANDSCAPE_MQ), the rows before this index print on the tape's left stub and the
+ * rest on its right: §4.12's block breaks before its first leader row, SIGNED.
+ */
+export const MANIFESTO_SPLIT = 9;
+
 const CSS = String.raw`
 .r-mf {
   --m-u: var(--r-u);
@@ -771,5 +778,27 @@ const CSS = String.raw`
 @media (max-width: 1239.98px) and (max-height: 760px) {
   .r-mf { --m-row: calc(var(--r-fs-receipt) * 1.5); }
   .r-mf-print { line-height: 1.5; }
+}
+/* A phone held sideways (ERRATA 2026-12-05 10:40; gate.ts SHORT_LANDSCAPE_MQ) is on the stills
+   path, where the tape is a cut, whole from the start. One roll of 21 rows at the 12 px floor is
+   ~410 px under a slot bar 115 px down: at 375 and 360 px tall its last six rows were under the
+   screen's foot. Sideways it is a wide ticket in two columns, the header and its three lines on
+   the left stub, the five signatures and the sign-off on the right, at a till's 1.4 leading:
+   12 rows, the right stub's, are the tape's height. */
+@media ${SHORT_LANDSCAPE_MQ} {
+  .r-mf { --m-row: calc(var(--r-fs-receipt) * 1.4); }
+  .r-mf-col { --m-cw: min(calc(100vw - 48px), 720px); }
+  .r-mf-tape { height: auto; }
+  .r-mf-print {
+    line-height: 1.4;
+    display: grid;
+    grid-template-columns: auto auto;
+    grid-auto-flow: row dense;
+    justify-content: center;
+    column-gap: 40px;
+    align-items: start;
+  }
+  .r-mf-row { grid-column: 1; }
+  .r-mf-row:nth-child(n + ${MANIFESTO_SPLIT + 1}) { grid-column: 2; }
 }
 `;

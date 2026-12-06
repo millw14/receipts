@@ -9,7 +9,7 @@
  */
 import type { ChapterId } from '@/stage/types';
 import { CANDLE_31_T, SNAP_DUR } from '@/stage/timeline/chapters';
-import { createLadder, vOfT } from '@/stage/timeline/ladder';
+import { HOLD_OUT_V, createLadder, vOfT } from '@/stage/timeline/ladder';
 import { MANIFESTO_SCREEN_P } from './ManifestoTape';
 
 /**
@@ -109,3 +109,21 @@ export const B4_RESULT_DESKTOP = (() => {
 })();
 /** The mobile result band's release: the snap's V on the mobile ladder (≈ 9.386). */
 export const B4_RESULT_MOBILE_V = vOfT(MOBILE_LADDER, CANDLE_31_T);
+
+/**
+ * ERRATA 2026-12-05 10:40 "Tablet band type-on": a band's receipt line finishes typing within its
+ * picture's arrival settle. Every approach ends in its hold-out (§3.2: 0.20 V in which the frame
+ * has stopped and the copy is read), so from the hold-out's first V on the mobile ladder the line
+ * reads whole: a type-on still running there (a reader at a steady pace is a few steps from its
+ * end) is completed on that frame, a reader who gets there sooner (a nav jump, a stop-to-stop
+ * step, a fling) finds it printed, and a band that opens with the picture already settled feeds in
+ * printed. The band never shows half a price, or none, beside a board that reads it whole (B3's
+ * ENTRY at 768 × 1024 read "142" ~1 s after the arrival, art pass r8; a jump that rounded to
+ * V 7.2998, a hair short of 3a's end, still showed its leader dots and no value).
+ */
+export const arriveV = (approach: ChapterId): number => {
+  const c = MOBILE_LADDER.chapters.find((x) => x.id === approach);
+  return c ? c.v1 - HOLD_OUT_V : Infinity;
+};
+export const B2_ARRIVE_V = arriveV('2a');
+export const B3_ARRIVE_V = arriveV('3a');

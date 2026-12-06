@@ -710,7 +710,7 @@ const CSS = `
   margin:0 0 0 .1em;transform-origin:50% 50%;rotate:var(--r-mg-aim,0deg)}
 .r-mg[data-side="R"] .r-mg-glyph{margin:0 .1em 0 0;scale:-1 1}
 .r-mg-glyph path{fill:none;stroke:currentColor;stroke-width:max(calc(2 * var(--r-u)),1.5px);
-  vector-effect:non-scaling-stroke;stroke-linecap:round;stroke-linejoin:round}
+  vector-effect:non-scaling-stroke;stroke-linecap:round;stroke-linejoin:round;visibility:hidden}
 @media (prefers-reduced-motion: reduce){.r-mg-w{clip-path:none}}
 `;
 
@@ -830,8 +830,16 @@ export function Marginalia({ text, anchor, side, writeP, voice }: MarginaliaOwnP
     // wipe stops wherever the reader stops — a stuck cursor on the note. The tip belongs only to
     // a hand written on the wall clock, where it can fade once and be gone.
     // The margin arrow, then the circle: the hand's order (§6 marks draw tip-last).
+    // THE PEN-START MARK (ERRATA 2026-12-05 15:40). The margin arrow's stroke is non-scaling, and
+    // Chrome lays a non-scaling stroke's dashes in screen px, not in the path's `pathLength` of 1:
+    // at dashoffset 1 the "hidden" stroke still drew a ~5 px dash where the pen will start, under
+    // the CTA of the 1b and 3b cards from the hold's start, and the autoplay pauses held it there
+    // (1920 / 1440, V 3.6 and 8.5). The path is `visibility: hidden` (MG_CSS) and becomes visible
+    // on the instant its own stroke starts, after the note's words: a zero-length tween, so a
+    // scrub back past that instant hides it again.
     const gp = glyphPathRef.current;
     if (gp) {
+      tl.fromTo(gp, { visibility: 'hidden' }, { visibility: 'visible', duration: 0 }, t);
       tl.fromTo(gp, { strokeDashoffset: 1 }, { strokeDashoffset: 0, duration: AIM_S, ease: 'pen' }, t);
       t += AIM_S;
     }

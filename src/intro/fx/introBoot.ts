@@ -91,6 +91,9 @@ let current: IntroBoot | null = null;
 let close: (() => void) | null = null;
 let holders = 0;
 let visits = 0;
+/** The entry the next visit opens with, when a renewal hands it one (`renewIntroBoot`). */
+let handed: Entry | null = null;
+const listeners = new Set<() => void>();
 
 function open(): IntroBoot {
   const prev = history.scrollRestoration;
@@ -98,7 +101,10 @@ function open(): IntroBoot {
   const rvh = installRvh();
   const search = window.location.search;
   const flags = readFlags(search);
-  const entry = readEntry(window.location.hash, takeReturnV(session()));
+  // A renewal hands its entry over; the stored return is still read once (and deleted) either way.
+  const stored = readEntry(window.location.hash, takeReturnV(session()));
+  const entry = handed ?? stored;
+  handed = null;
   // The loader always opens at the top; a re-entry jumps from there behind a shutter.
   window.scrollTo(0, 0);
   const short = entry.kind !== 'cold';
@@ -111,12 +117,16 @@ function open(): IntroBoot {
     history.scrollRestoration = prev;
   };
   visits += 1;
+  // The gate first: only the WebGL path reads the stage's mode (IntroExperience). `detectMode`
+  // probes WebGL2 through `lowEndGate`, a throwaway context, and a stills path creates none
+  // (ERRATA 2026-12-05 10:40: a phone held sideways gets no canvas and no WebGL context).
+  const gate = readGate(search);
   return {
     id: visits,
-    gate: readGate(search),
+    gate,
     start: {
-      entry, shot: flags.shot, mode: detectMode(search), reduced: prefersReducedMotion(), search, rvh,
-      registry, stageGate: deferred(),
+      entry, shot: flags.shot, mode: gate.path === 'webgl' ? detectMode(search) : 'reduced',
+      reduced: prefersReducedMotion(), search, rvh, registry, stageGate: deferred(),
     },
   };
 }
@@ -132,9 +142,30 @@ export function readIntroBootServer(): null {
   return null;
 }
 
-/** The visit never changes while it is open, so there is nothing to subscribe to. */
-export function subscribeIntroBoot(): () => void {
-  return () => {};
+/**
+ * The visit never changes while it is open; a subscriber hears only a renewal (a rotation across
+ * the short-landscape gate), after which `readIntroBoot` opens the next visit.
+ */
+export function subscribeIntroBoot(cb: () => void): () => void {
+  listeners.add(cb);
+  return () => { listeners.delete(cb); };
+}
+
+/**
+ * Close the open visit now and open the next one on the next read, entering at `entry` (ERRATA
+ * 2026-12-05 10:40: a phone turned across the short-landscape gate changes path, WebGL ⇄ stills).
+ * The next visit reads its gate afresh, so it takes the path the new viewport is owed, and it
+ * enters like a return: the short loader, then a jump to the reader's chapter behind a shutter.
+ * IntroRoot keys its tree on the visit, so the old path unmounts whole (the stage releases its
+ * WebGL context) before the new one mounts. Nothing is written to sessionStorage or the URL.
+ */
+export function renewIntroBoot(entry: Entry): void {
+  if (!current) return;
+  close?.();
+  close = null;
+  current = null;
+  handed = entry;
+  for (const cb of [...listeners]) cb();
 }
 
 /** Hold the visit open for a mounted root; the returned release closes it on the next task. */

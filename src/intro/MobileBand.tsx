@@ -112,6 +112,13 @@ export interface MobileBandProps {
    */
   resultAt?: number;
   /**
+   * Optional, V on the mobile ladder: the picture's arrival (its approach chapter's end,
+   * bandSchedule `arriveV`). From that V the receipt line reads whole: a band that opens there
+   * prints it with the paper, and one still typing when the reader reaches it finishes on that
+   * frame (ERRATA 2026-12-05 10:40, "Tablet band type-on").
+   */
+  arriveAt?: number;
+  /**
    * Optional: from this chapter on the band's print is FROZEN in its final state — the paper may
    * still feed (a yield, a close), but no glyph re-burns, re-types or re-writes (art pass
    * 2026-12-04 22:20: "the mobile band freezes once 7b starts").
@@ -131,6 +138,16 @@ const FEED_S = 0.56;
 const EYEBROW_AT_S = 0.5;
 /** The receipt line types on from here, at §5.5's typed-glyph stagger. */
 const RCPT_AT_S = 0.6;
+/**
+ * A band whose picture ARRIVES (`arriveAt`: B2's and B3's boards) prints its receipt line as the
+ * paper feeds, from the feed's first advance, and is done by RCPT_ARRIVE_END_S. At a steady
+ * 0.38 V/s the band opens at 3a p 0.6 (V 6.82 on the mobile ladder) and the board reads 142.31
+ * by V 6.95: from 0.6 s the line typed only its label before the arrival printed it whole (V 7.1),
+ * so the type-on never played at reading pace (introQ checker r1). Done 0.47 s after the open is
+ * V 7.0 at that pace; `data-arrived` stays the backstop for a faster reader.
+ */
+const RCPT_ARRIVE_AT_S = FEED_S / 8;
+const RCPT_ARRIVE_END_S = 0.47;
 
 /*
  * The Auditor's note writes after the reveal, at §6's 0.06 s per glyph. The desktop
@@ -442,6 +459,7 @@ function useBandToggle(
   fit: boolean,
   resultAt?: number,
   freezeFrom?: ChapterId,
+  arriveAt?: number,
 ): void {
   const when = useRef(openAt);
   const yields = useRef(yieldAt);
@@ -459,6 +477,7 @@ function useBandToggle(
     let frozen = false;
     let snapped = false;
     let wasLate = false;
+    let arrived = false;
     // `openAt` is read through the ref each frame (a new closure per render must not re-run this).
     const cfg = { chapters, get openAt() { return when.current; } };
     const settleInert = () => el.toggleAttribute('inert', !isOpen || covered);
@@ -533,21 +552,28 @@ function useBandToggle(
           el.toggleAttribute('data-pend', pd);
         }
       }
+      // The picture has arrived: the receipt line reads whole from this frame. Written before
+      // `data-open` so a band opening on this frame takes both in one style change, and its line
+      // never starts the type-on (BAND_CSS `data-arrived`).
+      if (arriveAt !== undefined) {
+        const a = s.V >= arriveAt;
+        if (a !== arrived) { arrived = a; el.toggleAttribute('data-arrived', a); }
+      }
       const want = step.open;
       if (want === isOpen) return;
       if (want) open(); else close(inside && !!yields.current?.(s.chapter, s.p));
     });
     const unfit = fit ? watchFit(el) : () => {};
     return () => { off(); unfit(); ro?.disconnect(); io?.disconnect(); close(); };
-  }, [root, key, fit, resultAt, freezeFrom]);
+  }, [root, key, fit, resultAt, freezeFrom, arriveAt]);
 }
 
-export function MobileBand({ beat, trigger, openAt, yieldAt, resultAt, freezeFrom }: MobileBandProps) {
+export function MobileBand({ beat, trigger, openAt, yieldAt, resultAt, freezeFrom, arriveAt }: MobileBandProps) {
   const root = useRef<HTMLElement | null>(null);
   const reduced = useReducedMotion();
   const uid = useId().replace(/:/g, '');
   const key = typeof trigger === 'string' ? trigger : trigger.join(',');
-  useBandToggle(root, key, openAt, yieldAt, true, resultAt, freezeFrom);
+  useBandToggle(root, key, openAt, yieldAt, true, resultAt, freezeFrom, arriveAt);
 
   const eyebrow = beat.eyebrow.replace(CIRCLED, '');
   const [l1, l2] = beat.title;
@@ -568,7 +594,11 @@ export function MobileBand({ beat, trigger, openAt, yieldAt, resultAt, freezeFro
     // §6's 0.06 s per glyph, capped so the Caller's eyebrow is written inside the 1.4 s reveal.
     '--mb-eb-dur': `${Math.min(ebGlyphs * 0.06, MOBILE_BAND_REVEAL_S - EYEBROW_AT_S - 0.05).toFixed(2)}s`,
     '--mb-rcpt-n': `${rcptGlyphs}`,
-    '--mb-rcpt-dur': `${Math.min(rcptGlyphs * STAGGER.typedGlyph, MOBILE_BAND_REVEAL_S - RCPT_AT_S).toFixed(2)}s`,
+    '--mb-rcpt-at': `${(arriveAt !== undefined ? RCPT_ARRIVE_AT_S : RCPT_AT_S).toFixed(2)}s`,
+    '--mb-rcpt-dur': `${Math.min(
+      rcptGlyphs * STAGGER.typedGlyph,
+      arriveAt !== undefined ? RCPT_ARRIVE_END_S - RCPT_ARRIVE_AT_S : MOBILE_BAND_REVEAL_S - RCPT_AT_S,
+    ).toFixed(2)}s`,
     '--mb-hand-ms': `${(handMs / 1000).toFixed(2)}s`,
     // The value's own type-on once a held result is released (`resultAt`): §5.5's 0.03 s a glyph.
     '--mb-val-n': `${valGlyphs}`,
@@ -1349,11 +1379,16 @@ const BAND_CSS = `
 .mb[data-open="1"] .mb-body { color: var(--r-ink-2); transition: color 0s linear 0s; }
 .mb[data-open="1"] .mb-cta { opacity: 1; transition: opacity 0s linear 0s; }
 /* the caption prints with the receipt line it qualifies */
-.mb[data-open="1"] .mb-ex { opacity: 1; transition: opacity 0.2s linear ${RCPT_AT_S}s; }
+.mb[data-open="1"] .mb-ex { opacity: 1; transition: opacity 0.2s linear var(--mb-rcpt-at, ${RCPT_AT_S}s); }
 .mb[data-open="1"] .mb-rcpt {
   clip-path: inset(-2px 0 -2px 0);
-  transition: clip-path var(--mb-rcpt-dur) steps(var(--mb-rcpt-n), end) ${RCPT_AT_S}s;
+  transition: clip-path var(--mb-rcpt-dur) steps(var(--mb-rcpt-n), end) var(--mb-rcpt-at, ${RCPT_AT_S}s);
 }
+/* The picture has arrived (MobileBand arriveAt): the line is printed with the paper, its caption
+   with it, and a type-on still running is finished on this frame (dropping the transition ends it
+   at its end value). ERRATA 2026-12-05 10:40. */
+.mb[data-open="1"][data-arrived] .mb-rcpt,
+.mb[data-open="1"][data-arrived] .mb-ex { transition: none; }
 .mb[data-open="1"] .r-hand.mb-hand .r-hand-wipe {
   clip-path: inset(-0.3em -0.3em -0.3em -0.3em);
   transition: clip-path var(--r-hand-dur) var(--r-ease-pen) var(--mb-hand-at);
