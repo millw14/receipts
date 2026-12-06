@@ -78,6 +78,18 @@
  * growing 4 → 10 → 16 s (`fetchTimeoutFor`) so a server that answers in 8 s is still heard; an
  * answered-but-unconfirmed board re-asks after 1, 2, 4, then every 5 s. Nothing gives up while
  * the page is open and visible.
+ *
+ * STAND-INS (`?autoplay=1`, ERRATA 2026-12-05 15:40 "Autoplay data", §4.16 amended). The demo
+ * recording reads this same poll, so its HUD, loader and 2b card print the live Phoenix mark and
+ * the live slot under the LIVE chip exactly as `/` does. `setIntroStandIn(INTRO_SHOT)` stands in
+ * only while /api/intro has never answered (`standInFeed`): the pinned slot, clock and mark, read
+ * FALLBACK (the phase is `fallback`, never `live`), so pinned data is never labelled LIVE and the
+ * mark under it prints the dash, as a `?shot` still does. Once any answer has landed, the run
+ * prints the poll's own feed, dashes and all, as `/` does. The poll itself (its retries, the
+ * board's skeleton until the server's word) is untouched: `getIntroFeedRaw()` is the poll's own
+ * feed. autoplay.ts relabels a never-reached feed FALLBACK only after the loader's CLOCK line has
+ * given its verdict on it (`setIntroStandIn(pin, { relabel: false })`, then `setIntroStandIn(pin)`;
+ * autoplay's `standInBehindClock`).
  */
 import { useEffect, useRef, useSyncExternalStore } from 'react';
 import { INTRO_FALLBACK, INTRO_SHOT } from '@/stage/types';
@@ -341,11 +353,52 @@ export function reduceFeed(
   };
 }
 
+/**
+ * The feed a reader sees when `pin` stands in for what the live read failed to bring (`?autoplay=1`
+ * pins `INTRO_SHOT`). Only while /api/intro has never answered, and never under a LIVE chip:
+ *
+ *   raw feed                         what stands in                              phase shown
+ *   error (never reached; okAt null) the pinned slot, clock and mark (the mark   fallback
+ *                                    prints the dash); the board and the ridge
+ *                                    stay the poll's (skeleton until the
+ *                                    server's word)
+ *   anything else                    nothing: the feed itself, as `/` prints it  its own
+ *
+ * Once the poll has had an answer (`okAt !== null`) nothing pinned stands in (auto2 checker r1):
+ *  - an outage after live reads (two missed polls, §5.8 rule 2) prints the dashes, as `/` does,
+ *    never a pinned slot 165 M slots behind the live one the tape (and the 2b card) just printed;
+ *  - a `cache` feed keeps the poll's own values under STALE: a pinned slot there would say it was
+ *    once read live;
+ *  - the server's own `fallback` answer prints its own slot (a real chain slot, or the dashes).
+ *
+ * The board (`top5`, `featuredId`, `board`) and the ridge are always the poll's own: a pinned
+ * `top5: []` would print "No settled calls yet" (ERRATA 2026-12-05 15:40 "Autoplay board"). Pure;
+ * returns `raw` itself when nothing stands in.
+ *
+ * `relabel: false` keeps the never-reached feed's own `error` phase under the pinned values (see
+ * `setIntroStandIn`): a reader of the data (the 2b card's story, captured at the first settle)
+ * gets the pinned slot, and a reader of the phase (the loader's CLOCK verdict) still hears that
+ * /api/intro was never reached.
+ */
+export function standInFeed(raw: IntroFeed, pin: IntroData, relabel = true): IntroFeed {
+  if (raw.phase !== 'error' || raw.okAt !== null) return raw;
+  return {
+    ...raw,
+    data: { ...pin, featuredId: raw.data.featuredId, top5: raw.data.top5, ridge: raw.data.ridge },
+    phase: relabel ? 'fallback' : 'error',
+    liveMark: null,
+  };
+}
+
 // ---------------------------------------------------------------------------
 // The module store
 // ---------------------------------------------------------------------------
 
+/** The poll's own feed. Consumers read `view` (the same object unless a stand-in is set). */
 let feed: IntroFeed = INITIAL_FEED;
+let view: IntroFeed = INITIAL_FEED;
+let standIn: IntroData | null = null;
+let standInRelabel = true;
 const listeners = new Set<() => void>();
 let users = 0;
 let timer: ReturnType<typeof setTimeout> | null = null;
@@ -368,13 +421,44 @@ function emit(): void {
   for (const fn of [...listeners]) fn();
 }
 
+/** Derive what consumers see; the same object whenever nothing stands in (snapshot stability). */
+function refreshView(): void {
+  view = standIn ? standInFeed(feed, standIn, standInRelabel) : feed;
+}
+
 function setFeed(next: IntroFeed): void {
   feed = next;
+  refreshView();
   emit();
 }
 
+/** What every consumer prints: the poll's feed, with `?autoplay=1`'s stand-ins when set. */
 export function getIntroFeed(): IntroFeed {
+  return view;
+}
+
+/** The poll's own feed, before any stand-in: did /api/intro answer at all (`phase !== 'error'`)? */
+export function getIntroFeedRaw(): IntroFeed {
   return feed;
+}
+
+/**
+ * Let `pin` stand in for what the live read fails to bring (`standInFeed`); null removes it. The
+ * poll keeps running either way: this is not `pinIntroFeed`.
+ *
+ * `relabel: false` (autoplay.ts, until the loader's CLOCK line has given its verdict) stands the
+ * pinned values in but leaves a never-reached feed's phase `error`: introBoot's CLOCK line asks
+ * `getIntroFeed().phase === 'error'` once, at the first settle, and must hear the truth. The
+ * relabel to `fallback` (the FALLBACK chip) follows in the same task, before any paint.
+ */
+export function setIntroStandIn(pin: IntroData | null, o: { relabel?: boolean } = {}): void {
+  const relabel = o.relabel ?? true;
+  if (pin === standIn && relabel === standInRelabel) return;
+  standIn = pin;
+  standInRelabel = relabel;
+  const before = view;
+  refreshView();
+  if (view !== before) emit();
 }
 
 export function subscribeIntro(fn: () => void): () => void {
@@ -482,6 +566,7 @@ export function pinIntroFeed(next: IntroFeed | null): void {
   }
   pinned = false;
   feed = INITIAL_FEED;
+  refreshView();
   slowAt = null;
   ridge = null;
   emit();
@@ -500,6 +585,9 @@ export function resetIntroFeed(): void {
   ridge = null;
   opts = {};
   feed = INITIAL_FEED;
+  standIn = null;
+  standInRelabel = true;
+  view = INITIAL_FEED;
   listeners.clear();
 }
 
