@@ -20,6 +20,7 @@ import { BEAM_Y, IMPRINT_FADE, IMPRINT_REVEAL, REST_Y, RETRACT_RISE, imprintAt }
 import { COUNTER_DROP, counterDigits } from '@/stage/kit/gate';
 import { INTRO_SHOT, type IntroData } from '@/stage/types';
 import { storyFrom } from '@/stage/story';
+import { exampleStory, isExampleData } from '@/stage/kit/example';
 
 /** CIE L* of an sRGB hex. */
 function lStar(hex: string): number {
@@ -232,7 +233,9 @@ describe('the built world, in node on a recording canvas', () => {
     const { createRoadWorld } = await import('./RoadWorld');
     const w = createRoadWorld({ shot: true });
     const registry = { add: () => undefined } as unknown as Parameters<typeof w.build>[0]['registry'];
-    await w.build({ registry, story: storyFrom(data.solMark, Date.parse(data.at)), data, tier: 'high', mode: 'desktop', seed: 1 });
+    // as the intro boots it (REPIN X6): the example's data builds on the example's real candles
+    const story = isExampleData(data) ? exampleStory() : storyFrom(data.solMark, Date.parse(data.at));
+    await w.build({ registry, story, data, tier: 'high', mode: 'desktop', seed: 1 });
     return w;
   }
 
