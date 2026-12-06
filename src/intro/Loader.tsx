@@ -290,9 +290,11 @@ export function Loader({
   // a live "MARK 59.25", one receipt claiming both. So, as MARK already does, the line follows the
   // poll until the loader leaves: once the poll has been answered (`okAt`, the same word
   // introBoot's `rejectOnError` takes as OK: any answer, never `?autoplay=1`'s stand-in, which has
-  // none) the line reads OK. Kept once seen, so the tape never flips back while it falls.
+  // none) the line reads OK. Kept once seen, so the tape never flips back while it falls. It latches
+  // through 'exit' too (integrator, r12 recheck): MARK and SLOT keep following the feed while the
+  // tape falls, so CLOCK must as well.
   const [clockLate, setClockLate] = useState(false);
-  if (!clockLate && phase === 'print' && feed.okAt !== null) setClockLate(true);
+  if (!clockLate && phase !== 'gone' && feed.okAt !== null) setClockLate(true);
   const verdict = (r: Extract<Row, { k: 'line' }>): boolean | null => {
     if (r.line === 'MARK') return feed.phase === 'loading' ? null : mark.state === 'live';
     if (r.line !== 'CLOCK') return r.ok;

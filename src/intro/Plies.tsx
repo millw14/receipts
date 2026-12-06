@@ -201,6 +201,26 @@ function shortWallet(w: string): string {
   return w.length > 12 ? `${w.slice(0, 4)}…${w.slice(-4)}` : w;
 }
 
+/**
+ * AVG / CALL at one decimal (integrator, r12 seed2 recheck): an average that rounds to 0.0 % is
+ * neither a win nor a loss, so it prints "0.0%" in plain ink with no sign, as /leaderboard prints
+ * "0.00%" for the same caller. Green and red stay for outcome (DESIGN: the one-ink rule).
+ * `avgReturn` is a fraction; 0.0005 is half of the 0.1 % the cell can show.
+ */
+export function avgFlat(avg: number): boolean {
+  return Math.abs(avg) < 0.0005;
+}
+export function avgShown(avg: number): number {
+  return avgFlat(avg) ? 0 : avg;
+}
+export function avgSign(avg: number): 'always' | 'auto' {
+  return avgFlat(avg) ? 'auto' : 'always';
+}
+export function avgTone(avg: number): 'ink' | 'long' | 'short' {
+  if (avgFlat(avg)) return 'ink';
+  return avg > 0 ? 'long' : 'short';
+}
+
 function MiniStamp({ r }: { r: 'W' | 'L' }) {
   return (
     <span className="r-ply-mini" data-r={r}>
@@ -332,7 +352,7 @@ function Leaderboard({ rows, copy }: { rows: LeaderRow[] | null; copy: PliesCopy
               <span role="cell" className="r-ply-c r-ply-c2"><DotoNum value={row.calls} frac={0} size={20} /></span>
               <span role="cell" className="r-ply-c r-ply-c3"><DotoNum value={row.winRate} pct unit="%" frac={0} size={20} /></span>
               <span role="cell" className="r-ply-c r-ply-c4">
-                <DotoNum value={row.avgReturn} pct sign="always" unit="%" frac={1} size={20} tone={row.avgReturn >= 0 ? 'long' : 'short'} />
+                <DotoNum value={avgShown(row.avgReturn)} pct sign={avgSign(row.avgReturn)} unit="%" frac={1} size={20} tone={avgTone(row.avgReturn)} />
               </span>
               <span role="cell" className="r-ply-c r-ply-c5" aria-label={row.last10.join(' ')}>
                 {row.last10.map((r, j) => <MiniStamp key={j} r={r} />)}

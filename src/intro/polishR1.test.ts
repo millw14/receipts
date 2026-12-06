@@ -110,7 +110,7 @@ describe('the loader — a late CLOCK answer upgrades its line until the tape le
   it('reads the poll\'s answer while printing, and keeps it once seen', () => {
     const loader = read('intro', 'Loader.tsx');
     expect(loader).toContain('const [clockLate, setClockLate] = useState(false);');
-    expect(loader).toContain("if (!clockLate && phase === 'print' && feed.okAt !== null) setClockLate(true);");
+    expect(loader).toContain("if (!clockLate && phase !== 'gone' && feed.okAt !== null) setClockLate(true);");
     expect(loader).toContain('if (!hold) return r.ok || clockLate;');
   });
 
