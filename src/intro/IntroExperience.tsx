@@ -237,9 +237,9 @@ export function IntroExperience({ start, proofExplorer }: IntroExperienceProps) 
         stageMod.current = mod;
         setCommitSink(mod.noteCommit);
         // ERRATA 2026-12-04 04:30: the story the world prints is the EXAMPLE call — its own entry,
-        // its own day, so the tape's TARGET 153.69 / ENTRY 142.31 / RESULT +8.00 % (ERRATA 01:11)
-        // are the numbers the cards quote. Only the slot, the featured call, the top five and the
-        // ridge are today's.
+        // its own day, its real candles (exampleCall.ts, ERRATA 2026-12-06 01:55) — so the tape's
+        // TARGET / ENTRY / RESULT lines (ERRATA 01:11) are the numbers the cards quote. Only the
+        // slot, the featured call, the top five and the ridge are today's.
         const b = await mod.bootStage({
           host, registry, story: exampleStory(), data: worldData, mode, shot,
           dolly: !skipLoader && !short, isCancelled: () => cancelled,

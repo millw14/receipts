@@ -23,6 +23,14 @@ import {
 } from './fx/introCopy';
 import { RVH_MIN_DH, installRvh, keepVPx } from './fx/scroll';
 import { INTRO_SHOT } from '@/stage/types';
+import { EXAMPLE_PIN } from '@/stage/exampleCall';
+
+// REPIN (ERRATA 2026-12-06 01:55): the example's numbers are written only in src/stage/exampleCall.ts
+// (and its test); here they are derived from it. Entry = the stamp minute's close; the target keeps
+// its +8 % (round2, the intro's display convention, REPIN Critic M3).
+const ENTRY = EXAMPLE_PIN.stampCandle.c.toFixed(2);
+const TP = (Math.round(EXAMPLE_PIN.stampCandle.c * 108) / 100).toFixed(2);
+const DAY = EXAMPLE_PIN.stamp.slice(0, 10);
 
 describe('ERRATA 03:50 — the torn card is thrown clear of the viewport', () => {
   it('throws by everything the card paints below the viewport top, plus 48 px', () => {
@@ -70,17 +78,20 @@ describe('ERRATA 03:51 — the wallet line', () => {
 describe('ERRATA 04:30 — the example call', () => {
   it('is tagged EXAMPLE with its own date', () => {
     expect(EXAMPLE).toBe('EXAMPLE');
-    expect(EXAMPLE_DATE).toBe('2026-12-02');
-    expect(EXAMPLE_TAG).toBe('EXAMPLE · 2026-12-02');
+    expect(EXAMPLE_DATE).toBe(DAY);
+    expect(EXAMPLE_TAG).toBe(`EXAMPLE · ${DAY}`);
   });
-  it("quotes the example's own 142.31 / 153.69 / +8.00 %", () => {
-    const v = exampleValues(312_447_901);
-    expect(v.mark).toBe('142.31');
-    expect(v.tp).toBe('153.69');
+  it("quotes the example's own entry / target / +8.00 % (REPIN: one source, exampleCall.ts)", () => {
+    const v = exampleValues(INTRO_SHOT.slot);
+    expect(v.mark).toBe(ENTRY);
+    expect(v.tp).toBe(TP);
     expect(v.ret).toBe('+8.00%');
-    expect(composerExampleLine(v)).toBe('ENTRY 142.31 · TARGET 153.69 · +8.00%');
+    expect(composerExampleLine(v)).toBe(`ENTRY ${ENTRY} · TARGET ${TP} · +8.00%`);
     expect(scorerExampleCaption(v)).toContain(EXAMPLE_TAG);
-    expect(scorerExampleCaption(v)).toContain('142.31');
+    expect(scorerExampleCaption(v)).toContain(ENTRY);
+    // The candles are the example's real Phoenix one-minute candles now, and the caption says so.
+    expect(scorerExampleCaption(v)).toContain('PHOENIX 1-MIN CANDLES');
+    expect(scorerExampleCaption(v)).not.toMatch(/ILLUSTRATIVE/);
   });
   it('never computes against the live mark, nor prints the live slot (ERRATA 2026-12-06 01:55)', () => {
     const a = exampleValues(1);
@@ -96,13 +107,13 @@ describe('ERRATA 04:30 — the example call', () => {
     expect(d.solMark).toBe(EXAMPLE_CALL.mark);
     expect(d.at).toBe(EXAMPLE_CALL.at);
     expect(d.slot).toBe(7);
-    expect(exampleStory().tp).toBeCloseTo(153.69, 2);
+    expect(exampleStory().tp.toFixed(2)).toBe(TP);
   });
   it('tags every beat card that quotes it, and no other', () => {
     // ERRATA 2026-12-06 01:55: B2's SLOT row prints the example's slot, so B2 is tagged too
     expect([B1, B2, B3, B4, B5].map((b) => quotesExample(b))).toEqual([false, true, true, true, false]);
     expect([B1, B2, B3, B4, B5].map((b) => quotesExample(b, false))).toEqual([false, false, true, true, false]);
-    const v = exampleValues(312_447_901);
+    const v = exampleValues(INTRO_SHOT.slot);
     const tagOf = (b: typeof B1 | typeof B2 | typeof B3 | typeof B4 | typeof B5) => beatProps(b, 'R', '1a', '1b', v, null).example;
     expect(tagOf(B3)).toBe(EXAMPLE_TAG);
     expect(tagOf(B4)).toBe(EXAMPLE_TAG);

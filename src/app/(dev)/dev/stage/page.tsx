@@ -76,7 +76,7 @@ import { ARTBOARD_BREAKPOINT, readFlags } from '@/stage/quality';
 import { disposeStage, getStage } from '@/stage/Stage';
 import { createCameraRig, getDirector, disposeDirector } from '@/stage/stub';
 import { createLoadRegistry } from '@/stage/loadRegistry';
-import { storyFrom } from '@/stage/story';
+import { exampleStory } from '@/stage/kit/example';
 import { createLadder } from '@/stage/timeline/ladder';
 import { INTRO_SHOT } from '@/stage/types';
 import type { AnchorPoint, CameraRig, KeyId, Ladder, Mats, Mode, Tier, World } from '@/stage/types';
@@ -297,7 +297,7 @@ export default function DevStagePage() {
 
       await world.build({
         registry: createLoadRegistry(),
-        story: storyFrom(142.31, Date.UTC(2026, 11, 3)),
+        story: exampleStory(), // the example call's real candles (src/stage/exampleCall.ts), as `/` boots
         data: SHOT_DATA,
         tier: stage.tier,
         mode,

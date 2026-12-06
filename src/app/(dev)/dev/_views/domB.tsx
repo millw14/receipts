@@ -30,7 +30,6 @@ import { ARTBOARD_BREAKPOINT, readFlags } from '@/stage/quality';
 import { disposeStage, getStage } from '@/stage/Stage';
 import { HOLE_CELLS } from '@/stage/camera/keys';
 import { createLoadRegistry } from '@/stage/loadRegistry';
-import { storyFrom } from '@/stage/story';
 import { createLadder } from '@/stage/timeline/ladder';
 import { BUS_PRIORITY, INTRO_SHOT } from '@/stage/types';
 import type {
@@ -43,10 +42,12 @@ import { AerialCaption } from '@/intro/AerialCaption';
 import { BeatCard, type BeatCardProps } from '@/intro/BeatCard';
 import { ComposerCard, COMPOSER_TIMING } from '@/intro/ComposerCard';
 import { CopyTicket } from '@/intro/CopyTicket';
-import { ScorerSlip, scorerCaption } from '@/intro/ScorerSlip';
+import { ScorerSlip } from '@/intro/ScorerSlip';
 import { B1, B2, B3, B4, B5, COMPOSER, fill, type BeatCopy } from '@/intro/copy';
-import { EXAMPLE_TAG, lineValue, noteOf } from '@/intro/fx/introCopy';
-import { EXAMPLE_SOURCE, LIVE_SOURCE } from '@/stage/kit/example';
+import {
+  EXAMPLE_TAG, composerExampleLine, exampleValues, lineValue, noteOf, scorerExampleCaption,
+} from '@/intro/fx/introCopy';
+import { EXAMPLE_SOURCE, LIVE_SOURCE, exampleStory } from '@/stage/kit/example';
 import { useSearch } from '../../_lib/useLocation';
 
 /** §3.1's hole cells for one window state, in px. Mobile states use the mobile cell. */
@@ -174,11 +175,15 @@ function vOfT(ladder: Ladder, T: number): number {
   return T < ladder.chapters[0].t0 ? 0 : ladder.totalV;
 }
 
-const STORY = storyFrom(INTRO_SHOT.solMark, Date.UTC(2026, 11, 3));
-const MARK = INTRO_SHOT.solMark.toFixed(2);
-const SLOT = INTRO_SHOT.slot.toLocaleString('en-US');
-const TP = STORY.tp.toFixed(2);
-const SL = STORY.sl.toFixed(2);
+// The example call, as the page prints it (ERRATA 2026-12-06 01:55; src/stage/exampleCall.ts): its
+// real candles (`exampleStory`) and the values every card reads (`exampleValues`, the slot being
+// the EXAMPLE-tagged stand-in). Nothing here writes one of its numbers.
+const STORY = exampleStory();
+const VALUES = exampleValues(INTRO_SHOT.slot);
+const MARK = VALUES.mark;
+const SLOT = VALUES.slot;
+const TP = VALUES.tp;
+const SL = VALUES.sl;
 
 function props(b: BeatCopy, side: 'L' | 'R', chapterIn: BeatCardProps['chapterIn'], chapterHold: BeatCardProps['chapterHold'], src: string = EXAMPLE_SOURCE): Omit<BeatCardProps, 'children'> {
   const v = { slot: SLOT, mark: MARK, t31: STORY.t31, h31: STORY.h31.toFixed(2), src };
@@ -313,14 +318,14 @@ export default function DomBView() {
 
       {show('beat1') ? (
         <BeatCard {...props(B1, 'R', '1a', '1b')}>
-          <ComposerCard text={fill(COMPOSER.field, { tp: TP, sl: SL })} {...COMPOSER_TIMING} anchor="pad" />
+          <ComposerCard text={fill(COMPOSER.field, { tp: TP, sl: SL })} {...COMPOSER_TIMING} anchor="pad" example={{ tag: EXAMPLE_TAG, line: composerExampleLine(VALUES) }} />
         </BeatCard>
       ) : null}
       {show('beat2') ? <BeatCard {...props(B2, 'L', '2a', '2b')} /> : null}
       {show('beat3') ? <BeatCard {...props(B3, 'R', '3a', '3b', q.src)} /> : null}
       {show('beat4') ? (
         <BeatCard {...props(B4, 'L', '4c', '4b')}>
-          <ScorerSlip t31={STORY.t31} h31={STORY.h31.toFixed(2)} tp={TP} printP={0.79} stampP={0.86} caption={scorerCaption(MARK)} />
+          <ScorerSlip t31={STORY.t31} h31={STORY.h31.toFixed(2)} tp={TP} printP={0.79} stampP={0.86} caption={scorerExampleCaption(VALUES)} />
         </BeatCard>
       ) : null}
       {show('beat5') ? (

@@ -159,16 +159,24 @@ function readQuery(search: string): Query {
 }
 
 /**
- * The forced feeds. A forced `live` feed's mark is INTRO_SHOT's 142.31 standing in for a live read;
+ * A specimen of a live Phoenix read for the forced feeds below: neither INTRO_SHOT's mark (the
+ * example call's entry, src/stage/exampleCall.ts) nor INTRO_FALLBACK's constant, so the dev harness
+ * never prints the example's price under LIVE (ERRATA 2026-12-05 15:40: pinned data is never
+ * relabelled LIVE). The same specimen domA.test.ts uses for "a real read".
+ */
+const DEV_LIVE_MARK = 68.71;
+
+/**
+ * The forced feeds. A forced `live` feed's mark is DEV_LIVE_MARK standing in for a live read;
  * `cache` holds that same figure as the page's last live mark (STALE), and `cache0` is a cache
  * answer on a page that never saw a live one (a dash). Every other phase carries no live mark.
  */
 function forcedFeed(kind: string | null): IntroFeed | null {
   const now = typeof performance !== 'undefined' ? performance.now() : 0;
-  const held = INTRO_SHOT.solMark;
+  const held = DEV_LIVE_MARK;
   switch (kind) {
-    case 'live': return { data: { ...INTRO_SHOT, source: 'live' }, phase: 'live', okAt: now, failures: 0, polls: 1, liveMark: held };
-    case 'cache': return { data: { ...INTRO_SHOT, source: 'cache' }, phase: 'cache', okAt: now, failures: 1, polls: 2, liveMark: held };
+    case 'live': return { data: { ...INTRO_SHOT, solMark: held, source: 'live' }, phase: 'live', okAt: now, failures: 0, polls: 1, liveMark: held };
+    case 'cache': return { data: { ...INTRO_SHOT, solMark: held, source: 'cache' }, phase: 'cache', okAt: now, failures: 1, polls: 2, liveMark: held };
     case 'cache0': return { data: { ...INTRO_SHOT, source: 'cache' }, phase: 'cache', okAt: now, failures: 0, polls: 1, liveMark: null };
     case 'fallback': return { data: INTRO_FALLBACK, phase: 'fallback', okAt: now, failures: 2, polls: 3, liveMark: null };
     case 'loading': return INITIAL_FEED;

@@ -51,7 +51,7 @@ export interface CopyTicketProps {
   copyP: number;
   tearP: number;
   /**
-   * `EXAMPLE · 2026-12-02`: the order's TP / SL are the example call's, and the ticket carries
+   * `EXAMPLE · {date}`: the order's TP / SL are the example call's, and the ticket carries
    * the same tag as the composer and the beat cards, date included (ERRATA 2026-12-04 04:30). On
    * one line the tag (157 px at 1440) beside the 182 px button overflows the 315 px action row by
    * 24 px, so here it is set as two short rows, the boxed word over its date, left of the button.

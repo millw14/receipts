@@ -6,7 +6,7 @@
  * ink, then the date in the label ink — set like every other machine label on the receipts
  * (Martian, `--r-fs-label`), so it reads as part of the print and not as a banner.
  *
- * `tag` is `EXAMPLE · 2026-12-02` (fx/introCopy's `EXAMPLE_TAG`): the word before the first
+ * `tag` is `EXAMPLE · {date}` (fx/introCopy's `EXAMPLE_TAG`, the stamp day in exampleCall.ts): the word before the first
  * middle dot is boxed, the rest follows. Static: no state, no timeline.
  */
 import type { ReactNode } from 'react';

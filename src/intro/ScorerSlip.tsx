@@ -20,9 +20,11 @@
  *   next chapter (5c)      it tears off with the beat card over the cut's close
  *
  * `T = 28.2 + 4.2 p` on this hold, so p 0.79 sits after candle 31's snap at T 31.3 and inside
- * the ladder's `result prints T 31.5–32.1` window. The caption `ILLUSTRATIVE CANDLES · LIVE
- * ENTRY {mark}` sits under the hole's bottom-right, printed with the slip, on a patch of plain
- * `--r-paper` so the page's dot grid does not run through its glyphs.
+ * the ladder's `result prints T 31.5–32.1` window. The caption (fx/introCopy
+ * `scorerExampleCaption`: `EXAMPLE · {date} · PHOENIX 1-MIN CANDLES · ENTRY {mark}`, the chart
+ * being the example's real one-minute candles, ERRATA 2026-12-06 01:55) sits under the hole's
+ * bottom-right, printed with the slip, on a patch of plain `--r-paper` so the page's dot grid does
+ * not run through its glyphs.
  */
 import { useMemo, type ReactNode } from 'react';
 import { gsap } from 'gsap';

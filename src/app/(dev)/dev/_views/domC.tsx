@@ -40,7 +40,7 @@ import { readFlags } from '@/stage/quality';
 import { disposeStage, getStage } from '@/stage/Stage';
 import { createCameraRig, disposeDirector, getDirector } from '@/stage/stub';
 import { createLoadRegistry } from '@/stage/loadRegistry';
-import { storyFrom } from '@/stage/story';
+import { exampleStory } from '@/stage/kit/example';
 import { createLadder } from '@/stage/timeline/ladder';
 import { HOLE_CELLS } from '@/stage/camera/keys';
 import { INTRO_SHOT } from '@/stage/types';
@@ -325,7 +325,7 @@ function StageSection({ defaultV, label, children }: { defaultV: number; label: 
       world = mod.default({ tier: stage.tier, mobile: false });
       await world.build({
         registry: createLoadRegistry(),
-        story: storyFrom(142.31, Date.UTC(2026, 11, 3)),
+        story: exampleStory(), // the example call's real candles (src/stage/exampleCall.ts)
         data: INTRO_SHOT,
         tier: stage.tier,
         mode: 'desktop',

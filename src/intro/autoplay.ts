@@ -43,8 +43,8 @@
  *            print the real Phoenix SOL-PERP mark under LIVE, the HUD's slot tape the live slot,
  *            every card what it prints on `/`, and the LEADERBOARD ply the same board as `/` (rows,
  *            or skeleton rows while unread; the empty line only when the server confirms an empty
- *            board). The pinned `?shot` values (clock 2026-12-02T14:40:00Z, slot 312,447,901; the
- *            mark prints the dash) stand in only where the live read fails, and then read FALLBACK,
+ *            board). The pinned `?shot` values (`INTRO_SHOT`: the example call's clock and its
+ *            EXAMPLE slot stand-in, src/stage/exampleCall.ts; the mark prints the dash) stand in only where the live read fails, and then read FALLBACK,
  *            never LIVE (`setIntroStandIn(INTRO_SHOT)`, useIntroData's `standInFeed`): while
  *            /api/intro has never answered. Nothing is pinned before the poll goes: the stand-in
  *            is registered when the visit opens (`useAutoplayVisit`), but `standInFeed` returns
@@ -54,9 +54,10 @@
  *            never-reached feed is relabelled FALLBACK only after the loader's CLOCK line has
  *            given its verdict on it (`standInBehindClock`), so an unreachable /api/intro prints
  *            "CLOCK ........ FALLBACK", never OK, and whatever reads the feed at that settle
- *            reads the same pinned values as the HUD. The seed 0x52435054 is the default seed
- *            (`STORY_SEED`, `WORLEY_SEED`, `GRAIN_SEED`). Only a cold entry stands in; a hash or
- *            a return visit is a plain `/` visit.
+ *            reads the same pinned values as the HUD. The seed 0x52435054 is the textures' default
+ *            seed (`WORLEY_SEED`, `GRAIN_SEED`); the example's candles are real one-minute
+ *            candles (exampleCall.ts), not `STORY_SEED`'s walk. Only a cold entry stands in; a
+ *            hash or a return visit is a plain `/` visit.
  *   pointer  parked at the hole's centre: `world.setParallax(false)` is exactly the rig's
  *            `nx = ny = 0`, the hole-relative pointer at the hole's centre (Stage.ts `onPointer`).
  *            The cursor and the HUD crosshair (hairlines and T · P readout) stay hidden from the

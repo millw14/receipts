@@ -191,7 +191,7 @@ function StillHero({ turn }: { turn?: string }) {
 function StillCard({ side, eyebrow, title, titleId, body, lines, cta, example }: {
   side: 'L' | 'R'; eyebrow: string; title: readonly string[]; titleId: string; body: string;
   lines: ReadonlyArray<{ label: string; value: string }>; cta: Cta;
-  /** ERRATA 04:30: `EXAMPLE · 2026-12-02` when the rows quote the example call. */
+  /** ERRATA 04:30: `EXAMPLE · {date}` when the rows quote the example call. */
   example?: string;
 }) {
   const n = Math.max(...title.map((t) => t.length));
