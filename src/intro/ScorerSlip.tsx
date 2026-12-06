@@ -207,7 +207,4 @@ export function ScorerSlip({ t31, h31, tp, printP, stampP, caption }: ScorerSlip
   );
 }
 
-/** The caption string for a mark, so the consumer and the harness fill it the same way. */
-export const scorerCaption = (mark: string): string => fill(SCORER.caption, { mark });
-
 export default ScorerSlip;

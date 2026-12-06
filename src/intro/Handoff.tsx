@@ -29,7 +29,8 @@
  *         `sessionStorage[HANDOFF_KEY] = '1'`, `router.push('/app')`
  *
  * The push waits for the feed to land (§4.15 tables it at 1.05 with the real header at 1.25):
- * with `/app` prefetched the route commits within a frame or two of the push, and a push
+ * with `/app` prefetched (on intent, and again on the press) the route commits within a frame or
+ * two of the push, and a push
  * before the sheet has covered the viewport showed `/app` under a half-fed sheet.
  *
  * ONE PRESS, ONE HAND-OFF. A press is consumed by the timeline it starts. Next keeps `/` alive in
@@ -60,6 +61,8 @@ export const HANDOFF_LABEL_CLEAR_S = HANDOFF_T.close + HANDOFF_STAMP_S - 0.08;
 export const HANDOFF_FEED_S = HANDOFF_T.push - HANDOFF_T.feed;
 /** The attribute that swallows the paper's cards into the slot (IntroExperience's ROOT_CSS). */
 export const HANDOFF_ATTR = 'data-r-ho';
+/** Everything on `/` that opens the app: the nav card's button (and the skip link to it), every `/app` link. */
+export const APP_OPENERS = '#open-app, .r-skip, a[href="/app"]';
 
 export interface HandoffProps {
   /** Null while idle; the pressed element once a hand-off starts. */
@@ -179,10 +182,30 @@ export function Handoff({ from, engine, reduced, readV, onTeardown }: HandoffPro
   const cbs = useRef({ readV, onTeardown });
   useEffect(() => { cbs.current = { readV, onTeardown }; });
 
-  // Prefetch: after 4 s idle (§4.15). The press prefetches again, which is a no-op when warm.
+  // The sheet's grain tile is drawn after 4 s idle (§4.15), off the press's frame.
   useEffect(() => {
-    const t = window.setTimeout(() => { router.prefetch('/app'); grainTile(); }, 4000);
+    const t = window.setTimeout(() => { grainTile(); }, 4000);
     return () => window.clearTimeout(t);
+  }, [router]);
+
+  // Prefetch on intent (r17), not on idle: the first pointer over, touch on or focus of anything
+  // that opens the app (`APP_OPENERS`) warms `/app`, and the press prefetches again (a no-op when
+  // warm; the push is 1.22 s after it). Next preloads /app's stylesheets and font with the route,
+  // so the 4 s idle prefetch had Chrome warn about every unused preload, again and again: 77
+  // console lines over a full scroll at 1440 (r17 item 3, measured). A reader who never reaches
+  // for the app never loads it.
+  useEffect(() => {
+    const opts = { capture: true, passive: true } as const;
+    const kinds = ['pointerover', 'touchstart', 'focusin'] as const;
+    const off = () => { for (const k of kinds) document.removeEventListener(k, on, opts); };
+    function on(e: Event) {
+      const t = e.target;
+      if (!(t instanceof Element) || !t.closest(APP_OPENERS)) return;
+      off();
+      router.prefetch('/app');
+    }
+    for (const k of kinds) document.addEventListener(k, on, opts);
+    return off;
   }, [router]);
 
   useEffect(() => {

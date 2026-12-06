@@ -10,7 +10,8 @@
  *   04:33      the slit's line is inset by each HUD tape's width, and its label and its tick are
  *              on separate runs of the line; on mobile it is seated from the hole's own two edges,
  *              8 px clear of the tape at every hole height
- *   04:30      the HUD's tag keeps the word LIVE and is ruled off from the LOCKED chip
+ *   04:30      the HUD's figure keeps the word LIVE: since ERRATA 2026-12-06 21:36 the chip never
+ *              locks, so the chip carries it and the separate tag (and its rule) are retired
  *
  * The measured halves are the harness's: Tab × 2, × 6 and × 14 under the loader leave scrollY at
  * 0 with focus on the skip link and the loader's own skip (and the same Tab after the loader
@@ -192,14 +193,14 @@ describe('ERRATA 04:33 — the slit line clears the HUD tapes, and its tick clea
   });
 });
 
-describe('ERRATA 04:30 — the HUD figure keeps its LIVE tag beside a LOCKED chip', () => {
-  it('keeps the word, and rules the tag off from the chip', () => {
-    expect(HUD.liveTag).toBe('LIVE');
-    expect(HUD.locked).toBe('LOCKED');
-    const at = CSS.indexOf('\n.r-hud-tag::after {');
-    expect(at).toBeGreaterThan(0);
-    const after = CSS.slice(at, CSS.indexOf('\n}', at));
-    expect(after).toContain('margin-left: var(--r-hud-gap);');
-    expect(after).toMatch(/width: max\(1px, [^;]+\);/);
+describe('ERRATA 04:30 (amended 2026-12-06 21:36) — the HUD figure keeps the word LIVE', () => {
+  it('in its chip, which never locks; the LOCKED chip and the figure\'s stand-in tag are retired', () => {
+    expect(HUD.chip.live).toBe('LIVE');
+    expect('locked' in HUD).toBe(false);
+    expect('liveTag' in HUD).toBe(false);
+    expect(CSS).not.toContain('.r-hud-tag');
+    expect(CSS).not.toContain('data-locked');
+    // control: the chip's own rules are still there to be read
+    expect(CSS).toContain('.r-hud-chip[data-phase="cache"] .r-hud-dot');
   });
 });

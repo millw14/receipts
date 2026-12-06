@@ -305,16 +305,31 @@ export function IntroExperience({ start, proofExplorer }: IntroExperienceProps) 
     if (!booted || !engine || mode !== 'mobile') return undefined;
     // ERRATA 2026-12-05 01:10: the focused IntroDoc CTA pill clears the band it would print over.
     // `--r-band-b` is the larger of the band's live edge and the open band's full height, so the
-    // pill is above the paper before the paper feeds up to it (IntroDoc's DOC_CSS reads it).
-    const html = document.documentElement;
+    // pill is above the paper before the paper feeds up to it (IntroDoc's DOC_CSS reads it). It is
+    // written on its one reader's host, each section's `.r-doc-cta` (r17): on <html> every change
+    // restyled the whole document, as the window's edges did (ERRATA 2026-12-06 17:26).
+    let hosts: HTMLElement[] = [];
+    const docCtas = (): HTMLElement[] => {
+      if (!hosts.length || !hosts.every((h) => h.isConnected)) {
+        hosts = Array.from(document.querySelectorAll<HTMLElement>('[data-r-ladder] .r-doc-cta'));
+      }
+      return hosts;
+    };
     let bandB = -1;
     const off = booted.stage.bus.on('raf', () => {
       const inset = readMobileBandInset();
       engine.setBandHeight(inset);
       const b = Math.round(Math.max(inset, readOpenBandHeight()));
-      if (b !== bandB) { bandB = b; html.style.setProperty('--r-band-b', `${b}px`); }
+      if (b !== bandB) {
+        bandB = b;
+        for (const h of docCtas()) h.style.setProperty('--r-band-b', `${b}px`);
+      }
     }, BUS_PRIORITY.ladder + 0.5);
-    return () => { off(); engine.setBandHeight(null); html.style.removeProperty('--r-band-b'); };
+    return () => {
+      off();
+      engine.setBandHeight(null);
+      for (const h of hosts) h.style.removeProperty('--r-band-b');
+    };
   }, [booted, engine, mode]);
 
   // ---- the spike's band never under the manifesto -----------------------------------------------
@@ -520,62 +535,70 @@ export function IntroExperience({ start, proofExplorer }: IntroExperienceProps) 
       <PaperWindow initial="closed" onReady={setEngine} />
       <HudTape side="L" copy={HUD} />
       <HudTape side="R" copy={HUD} />
-      <Hero copy={HERO} play={heroPlay} />
-      <CutSlit label={FEEDING} />
       <NavCard copy={NAV_COPY} chapters={NAV_CHAPTERS} onJump={onJump} onOpenApp={openFromNav} entered={navIn} />
 
-      {/* The scrubbed cards. Their copy is read from the sections in the spacer column below. */}
-      <div ref={visRef} data-r-vis="" aria-hidden="true">
-        <BeatCard {...beatProps(B1, 'R', '1a', '1b', v, featuredId)}>
-          <ComposerCard text={fill(COMPOSER.field, { tp: v.tp, sl: v.sl })} {...COMPOSER_TIMING} anchor="pad" example={composerExample} />
-        </BeatCard>
-        <BeatCard {...beatProps(B2, 'L', '2a', '2b', v, featuredId)} />
-        <BeatCard {...beatProps(B3, 'R', '3a', '3b', v, featuredId)} />
-        <BeatCard {...beatProps(B4, 'L', '4c', '4b', v, featuredId)} result={B4_RESULT_DESKTOP}>
-          <ScorerSlip t31={v.t31} h31={v.h31} tp={v.tp} printP={0.79} stampP={0.86} caption={scorerExampleCaption(v)} />
-        </BeatCard>
-        <BeatCard {...beatProps(B5, 'L', '5c', '5b', v, featuredId)}>
-          <CopyTicket presets={[10, 25, 50, 100]} lev={3} tp={v.tp} sl={v.sl} typeP={[0.05, 0.45]} copyP={0.5} tearP={0.9} example={EXAMPLE_TAG} />
-        </BeatCard>
-        <AerialCaption />
-        <SpikeCard featuredId={featuredId} leanPath={LEDGER_LEAN_PATH} copy={SPIKE_COPY} />
-        {/* ERRATA 2026-12-04 14:55: below 1240 px the beat cards and the proof card do not lay
-            out (no 40-cell panel beside a phone's hole); their copy prints in the bands instead,
-            each open from its beat's approach through its hold. The crane carries no band (it has
-            no copy on desktop either; the hole opens to the foot). The aerial's caption prints in
-            its own band over 6h (ERRATA 2026-12-04 19:45, Mobile bands), and the AerialCaption
-            card stays a desktop card. */}
-        {mode === 'mobile' ? (
-          <>
-            <MobileBand
-              trigger={['1a', '1b', '2a']}
-              openAt={B1_WINDOW}
-              beat={bandProps(B1, 'R', '1a', '1b', v, featuredId, EXAMPLE_TAG, <MobileComposer text={fill(COMPOSER.field, { tp: v.tp, sl: v.sl })} typeIn="1b" />)}
-            />
-            <MobileBand trigger={['2a', '2b', '3a']} openAt={B2_WINDOW} arriveAt={B2_ARRIVE_V} beat={bandProps(B2, 'L', '2a', '2b', v, featuredId)} />
-            <MobileBand trigger={['3a', '3b', '4c']} openAt={B3_WINDOW} arriveAt={B3_ARRIVE_V} beat={bandProps(B3, 'R', '3a', '3b', v, featuredId)} />
-            <MobileBand trigger={['4c', '4b', '5c']} openAt={B4_WINDOW} resultAt={B4_RESULT_MOBILE_V} beat={bandProps(B4, 'L', '4c', '4b', v, featuredId)} />
-            {/* The band's ticket prints the order's amounts, leverage and fee, none of the example's
-                numbers, so it carries no EXAMPLE caption (ERRATA 04:30 tags what quotes the call). */}
-            <MobileBand trigger={['5c', '5b']} openAt={B5_WINDOW} beat={bandProps(B5, 'L', '5c', '5b', v, featuredId, undefined, <MobileTicket />)} />
-            <MobileAerialBand trigger={['6h', '7c']} openAt={AERIAL_WINDOW} />
-            <MobileBand trigger={['7c', '7b']} openAt={spikeBandOpen} yieldAt={spikeBandYield} freezeFrom="7b" beat={SPIKE_BAND} />
-          </>
-        ) : null}
-      </div>
-      <ManifestoTape lines={MANIFESTO_LINES} />
+      {/* §9.4, r17 a11y: the story is the page's one <main> — the hero's heading and copy, the
+          cards and the spacer column's sections, in reading order. The nav card (banner), the HUD
+          tapes (complementary), the plies (their own labelled sections) and the footer
+          (contentinfo) stay top-level landmarks beside it. A plain block with no box of its own:
+          every layer in it is fixed or in the spacer's flow, and keeps its z-index order. */}
+      <main className="r-intro-main">
+        <Hero copy={HERO} play={heroPlay} />
+        <CutSlit label={FEEDING} />
 
-      {/* §9.4: the spacer column carries the story as a document, each beat's section in its
-          hold chapter, in reading order. */}
-      <div ref={setLadderEl} className="r-intro-ladder" data-r-ladder="" inert={docHeld}>
-        {ladder.chapters.map((c) => (
-          <div key={c.id} className="r-ch" data-ch={c.id} style={{ [CH_VAR]: +(c.v1 - c.v0).toFixed(4) } as CSSProperties}>
-            <DocSection chapter={c.id} values={v} featuredId={featuredId} onFocusChapter={onFocusChapter} />
-          </div>
-        ))}
-        {/* The last viewport: at V 17 the ladder's bottom meets the viewport's bottom. */}
-        <div className="r-ch" data-ch="tail" style={{ [CH_VAR]: 1 } as CSSProperties} />
-      </div>
+        {/* The scrubbed cards. Their copy is read from the sections in the spacer column below. */}
+        <div ref={visRef} data-r-vis="" aria-hidden="true">
+          <BeatCard {...beatProps(B1, 'R', '1a', '1b', v, featuredId)}>
+            <ComposerCard text={fill(COMPOSER.field, { tp: v.tp, sl: v.sl })} {...COMPOSER_TIMING} anchor="pad" example={composerExample} />
+          </BeatCard>
+          <BeatCard {...beatProps(B2, 'L', '2a', '2b', v, featuredId)} />
+          <BeatCard {...beatProps(B3, 'R', '3a', '3b', v, featuredId)} />
+          <BeatCard {...beatProps(B4, 'L', '4c', '4b', v, featuredId)} result={B4_RESULT_DESKTOP}>
+            <ScorerSlip t31={v.t31} h31={v.h31} tp={v.tp} printP={0.79} stampP={0.86} caption={scorerExampleCaption(v)} />
+          </BeatCard>
+          <BeatCard {...beatProps(B5, 'L', '5c', '5b', v, featuredId)}>
+            <CopyTicket presets={[10, 25, 50, 100]} lev={3} tp={v.tp} sl={v.sl} typeP={[0.05, 0.45]} copyP={0.5} tearP={0.9} example={EXAMPLE_TAG} />
+          </BeatCard>
+          <AerialCaption />
+          <SpikeCard featuredId={featuredId} leanPath={LEDGER_LEAN_PATH} copy={SPIKE_COPY} />
+          {/* ERRATA 2026-12-04 14:55: below 1240 px the beat cards and the proof card do not lay
+              out (no 40-cell panel beside a phone's hole); their copy prints in the bands instead,
+              each open from its beat's approach through its hold. The crane carries no band (it has
+              no copy on desktop either; the hole opens to the foot). The aerial's caption prints in
+              its own band over 6h (ERRATA 2026-12-04 19:45, Mobile bands), and the AerialCaption
+              card stays a desktop card. */}
+          {mode === 'mobile' ? (
+            <>
+              <MobileBand
+                trigger={['1a', '1b', '2a']}
+                openAt={B1_WINDOW}
+                beat={bandProps(B1, 'R', '1a', '1b', v, featuredId, EXAMPLE_TAG, <MobileComposer text={fill(COMPOSER.field, { tp: v.tp, sl: v.sl })} typeIn="1b" />)}
+              />
+              <MobileBand trigger={['2a', '2b', '3a']} openAt={B2_WINDOW} arriveAt={B2_ARRIVE_V} beat={bandProps(B2, 'L', '2a', '2b', v, featuredId)} />
+              <MobileBand trigger={['3a', '3b', '4c']} openAt={B3_WINDOW} arriveAt={B3_ARRIVE_V} beat={bandProps(B3, 'R', '3a', '3b', v, featuredId)} />
+              <MobileBand trigger={['4c', '4b', '5c']} openAt={B4_WINDOW} resultAt={B4_RESULT_MOBILE_V} beat={bandProps(B4, 'L', '4c', '4b', v, featuredId)} />
+              {/* The band's ticket prints the order's amounts, leverage and fee, none of the example's
+                  numbers, so it carries no EXAMPLE caption (ERRATA 04:30 tags what quotes the call). */}
+              <MobileBand trigger={['5c', '5b']} openAt={B5_WINDOW} beat={bandProps(B5, 'L', '5c', '5b', v, featuredId, undefined, <MobileTicket />)} />
+              <MobileAerialBand trigger={['6h', '7c']} openAt={AERIAL_WINDOW} />
+              <MobileBand trigger={['7c', '7b']} openAt={spikeBandOpen} yieldAt={spikeBandYield} freezeFrom="7b" beat={SPIKE_BAND} />
+            </>
+          ) : null}
+        </div>
+        <ManifestoTape lines={MANIFESTO_LINES} />
+
+        {/* §9.4: the spacer column carries the story as a document, each beat's section in its
+            hold chapter, in reading order. */}
+        <div ref={setLadderEl} className="r-intro-ladder" data-r-ladder="" inert={docHeld}>
+          {ladder.chapters.map((c) => (
+            <div key={c.id} className="r-ch" data-ch={c.id} style={{ [CH_VAR]: +(c.v1 - c.v0).toFixed(4) } as CSSProperties}>
+              <DocSection chapter={c.id} values={v} featuredId={featuredId} onFocusChapter={onFocusChapter} />
+            </div>
+          ))}
+          {/* The last viewport: at V 17 the ladder's bottom meets the viewport's bottom. */}
+          <div className="r-ch" data-ch="tail" style={{ [CH_VAR]: 1 } as CSSProperties} />
+        </div>
+      </main>
 
       <div ref={setFlowEl} className="r-intro-flow" data-r-flow="" inert={docHeld}>
         <Plies leaderboard={top5} copy={PLIES_COPY} proofExplorer={proofExplorer} />

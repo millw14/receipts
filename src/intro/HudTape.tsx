@@ -9,12 +9,19 @@
  * NO PER-FRAME REACT STATE (§3.6). Three things change while the reader scrolls, and none of them
  * commits:
  *   - the crosshair (hairlines, dot, T · P tag) is written from `useFrame` straight to the DOM;
- *   - LOCKED (T 24.6 → 37.2) is a `data-locked` attribute written from the frame. The frozen digits
- *     are a burn-settled clone of the live mark, taken when the lock engages; if it engages before
- *     the first poll has landed (a reload mid-beat) the clone waits for the first value instead of
- *     freezing the dashes. Neither path is a React setter (§3.6 forbids one in the frame phase);
+ *   - `data-rest` (no figure rolls at rest, below) is written from the frame;
  *   - the 400 ms slot interpolation pauses while the ladder is moving, and resumes at rest.
  * The 5 s poll does re-render — new digits are new content.
+ *
+ * NO LOCK ON THE TAPE (ERRATA 2026-12-06 21:36, amending DESIGN §4.2 "The LIVE chip" and §4.7's
+ * "the HUD flips LIVE → LOCKED"). The tape used to burn its chip to a yellow LOCKED and freeze a
+ * clone of the live figure through T 24.6 → 37.2. Since the re-pin (ERRATA 2026-12-06 17:00) the
+ * story's entry is the EXAMPLE call's own (src/stage/exampleCall.ts), never today's mark, so a tape
+ * locking on the live figure read as a second entry beside the board's `EXAMPLE · ENTRY MARK` and
+ * the card's ENTRY. The lock of that beat is the example's, and the board already draws it (its
+ * lock brackets). So through those holds the chip stays LIVE (or STALE, or beside the dashes) and
+ * the digits keep following the feed. The LOCKED clone, its chip label, the figure's own tag that
+ * stood in for the chip's word while it was locked, and the dev specimen's `locked` prop are retired.
  *
  * THE SLOT'S TWO KINDS OF CHANGE. A poll is news: its changed digits roll as DotoNum's odometer
  * (§5.6 item 3). The 400 ms interpolation tick between polls is the counter running: it swaps the
@@ -28,15 +35,13 @@
  * LIVE, the last live figure in --r-ink-2 under the STALE chip (`copy.chip.cache`), and DotoNum's
  * absent dashes otherwise — before the first live answer, under any fallback, and under `?shot` —
  * beside a SYNC, FALLBACK or OFFLINE chip, never STALE: a dash is not a stale figure.
- * The crosshair's price band and the LOCKED clone hang off the same value, so neither can print a
- * figure the tape would not.
+ * The crosshair's price band hangs off the same value, so it cannot print a figure the tape would not.
  *
- * THE FIGURE'S OWN TAG (ERRATA 2026-12-04 04:30, 03:57 (3)). A figure on the right tape is a read
- * of Phoenix's mark and always says which kind: LIVE, or STALE for the last live figure held under
- * a cache answer. Unlocked, the chip beside it carries that word. While the chip burns to LOCKED
- * the word would be lost, so the figure keeps its own tag (`.r-hud-tag`) for exactly that span: a
- * cache answer that lands during the lock still reads STALE, and the live mark is never untagged
- * beside the EXAMPLE call's entry on the cards. The dash carries no tag: it is not a figure.
+ * THE FIGURE SAYS WHICH KIND (ERRATA 2026-12-04 04:30, 03:57 (3)). A figure on the right tape is a
+ * read of Phoenix's mark and always says which kind: LIVE, or STALE for the last live figure held
+ * under a cache answer. The chip beside it carries that word at every T (nothing locks it since
+ * ERRATA 2026-12-06 21:36), so the live mark is never untagged beside the EXAMPLE call's entry on
+ * the cards. The dash's chip is SYNC, FALLBACK or OFFLINE: a dash is not a figure.
  *
  * Every number is a `DotoNum`. The crosshair price is the one exception in form, not in source: it
  * changes every frame, so it is written imperatively with DotoNum's own `splitDotoNum` /
@@ -53,9 +58,6 @@ import {
 } from './useIntroData';
 import './intro.css';
 
-/** §4.2: the chip burns to LOCKED at T 24.6 and stays locked through beat 5 (ends T 37.2). */
-export const LOCK_T0 = 24.6;
-export const LOCK_T1 = 37.2;
 /** §4.2: the slot is interpolated at 400 ms per slot between 5 s polls. */
 export const SLOT_MS = 400;
 /** Polls land every 5 s plus the fetch (~6 s in all), which is ~15 slots of chain at 400 ms. */
@@ -136,16 +138,14 @@ export interface HudTapeCopy {
   slot: string;
   /** `SOL-PERP` */
   mark: string;
+  /** Each tape's landmark name (default `slot` / `mark`): what a screen reader says the region is. */
+  slotRegion?: string;
+  markRegion?: string;
   /** Read aloud in place of the dashes, e.g. "Solana slot unavailable" (§7.13). */
   slotAbsent: string;
   markAbsent: string;
   /** The chip's label per feed phase: LIVE, SYNC, STALE (ERRATA 19:10's tag), FALLBACK, OFFLINE. */
   chip: Record<IntroPhase, string>;
-  /** `LOCKED` */
-  locked: string;
-  /** The figure's own tag while the chip says LOCKED. Default `chip.live` / `chip.cache`. */
-  liveTag?: string;
-  staleTag?: string;
   /** The crosshair's two keys, `T` and `P`. */
   time: string;
   price: string;
@@ -161,8 +161,6 @@ export interface HudTapeProps {
   feed?: IntroFeed;
   /** Crosshair readout on the left tape. Defaults on, except under `?shot` and coarse pointers. */
   crosshair?: boolean;
-  /** Pin the chip to LOCKED regardless of T (the dev state matrix). */
-  locked?: boolean;
   /** Static positioning for a specimen: the tape renders in flow instead of hanging in the hole. */
   inline?: boolean;
 }
@@ -175,7 +173,7 @@ function isShot(): boolean {
   return typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('shot');
 }
 
-export function HudTape({ side, copy, feed: pinned, crosshair, locked, inline }: HudTapeProps) {
+export function HudTape({ side, copy, feed: pinned, crosshair, inline }: HudTapeProps) {
   const store = useIntroFeedPassive();
   const feed = pinned ?? store;
   const hasPinned = pinned !== undefined;
@@ -212,9 +210,8 @@ export function HudTape({ side, copy, feed: pinned, crosshair, locked, inline }:
     el.dataset.ping = el.dataset.ping === 'a' ? 'b' : 'a';
   }, [side, phase, feed.okAt]);
 
-  // ---- per-frame: lock, crosshair, motion --------------------------------
+  // ---- per-frame: rest, crosshair -------------------------------------------
   const lastV = useRef(Number.NaN);
-  const lockOn = useRef(false);
   const xh = useRef({ x: Number.NaN, y: Number.NaN, at: 0, on: false, read: false, quiet: false, t: '', p: '' });
   const xRoot = useRef<HTMLDivElement | null>(null);
   const xV = useRef<HTMLDivElement | null>(null);
@@ -223,40 +220,7 @@ export function HudTape({ side, copy, feed: pinned, crosshair, locked, inline }:
   const xT = useRef<HTMLSpanElement | null>(null);
   const xP = useRef<HTMLSpanElement | null>(null);
   const markRef = useRef<number | null>(null);
-  const live = useRef<HTMLSpanElement | null>(null);
-  const frozen = useRef<HTMLSpanElement | null>(null);
-  /** The lock is on but there was no value to freeze yet. */
-  const freezeDue = useRef(false);
   const crossOn = side === 'L' && crosshair !== false && !inline;
-
-  /**
-   * Print what the tape shows into the frozen slot, burn settled. False when that was the dash, not
-   * a value: the lock stays due and freezes on the first live figure. The dash is still cloned, so a
-   * lock with no mark shows the dash beside LOCKED rather than an empty gap (fallback and `?shot`
-   * print the dash since ERRATA 19:10, so this is a state a still can reach).
-   */
-  const freeze = (): boolean => {
-    const from = live.current;
-    const to = frozen.current;
-    if (!from || !to) return false;
-    const clone = from.cloneNode(true) as HTMLElement;
-    clone.querySelectorAll('[data-burn]').forEach((n) => n.setAttribute('data-burn', 'on'));
-    to.replaceChildren(...Array.from(clone.childNodes));
-    return markRef.current !== null;
-  };
-
-  const setLock = (on: boolean) => {
-    const el = root.current;
-    if (!el || lockOn.current === on) return;
-    lockOn.current = on;
-    if (on) {
-      freezeDue.current = !freeze();
-    } else {
-      freezeDue.current = false;
-      frozen.current?.replaceChildren();
-    }
-    el.dataset.locked = on ? '1' : '0';
-  };
 
   const drawCrosshair = (s: FrameState) => {
     const st = xh.current;
@@ -316,7 +280,6 @@ export function HudTape({ side, copy, feed: pinned, crosshair, locked, inline }:
       atRest.current = rest;
       root.current.dataset.rest = rest ? '1' : '0';
     }
-    if (side === 'R' && locked === undefined) setLock(s.T >= LOCK_T0 && s.T < LOCK_T1);
     if (crossOn) drawCrosshair(s);
   });
 
@@ -334,22 +297,9 @@ export function HudTape({ side, copy, feed: pinned, crosshair, locked, inline }:
   // or OFFLINE. A cache answer on a page that has no live mark to hold prints the dash, so its chip
   // says FALLBACK rather than calling nothing stale.
   const chipPhase: IntroPhase = phase === 'cache' && read.state === 'absent' ? 'fallback' : phase;
-  // The printed figure's own tag (shown by intro.css while the chip is LOCKED): never for a dash.
-  const markTag = read.state === 'live' ? (copy.liveTag ?? copy.chip.live)
-    : read.state === 'stale' ? (copy.staleTag ?? copy.chip.cache)
-      : null;
   useEffect(() => {
     markRef.current = mark;
-    // A lock that engaged before any value had landed freezes on the first one that does.
-    if (freezeDue.current && lockOn.current) freezeDue.current = !freeze();
-  });
-
-  // A pinned specimen shows LOCKED by prop, frozen on its own (possibly changing) mark.
-  useEffect(() => {
-    if (locked === undefined) return;
-    setLock(locked);
-    if (locked) freezeDue.current = !freeze();
-  });
+  }, [mark]);
   // SLOTS ON ONE FRAME (ERRATA 2026-12-06 01:55: only the HUD reads the live slot). The example's
   // slot standing in for a poll that was asked and never answered (`?autoplay=1` with /api/intro
   // unreachable, useIntroData `standInFeed`) is not a chain read: the tape prints DotoNum's absent
@@ -370,10 +320,11 @@ export function HudTape({ side, copy, feed: pinned, crosshair, locked, inline }:
       <div
         ref={root}
         className="r-hud"
+        role="complementary"
+        aria-label={side === 'L' ? (copy.slotRegion ?? copy.slot) : (copy.markRegion ?? copy.mark)}
         data-side={side}
         data-phase={phase}
         data-mark={side === 'R' ? read.state : undefined}
-        data-locked="0"
         data-xhair="0"
         style={style}
       >
@@ -396,23 +347,18 @@ export function HudTape({ side, copy, feed: pinned, crosshair, locked, inline }:
             <>
               <span className="r-hud-k">{copy.mark}</span>
               <span className="r-hud-v">
-                <span ref={live} className="r-hud-live">
-                  <DotoNum
-                    value={mark}
-                    frac={2}
-                    absentWhole={3}
-                    size={18}
-                    tone="ink"
-                    label={mark === null ? copy.markAbsent : undefined}
-                  />
-                </span>
-                <span ref={frozen} className="r-hud-frozen" />
+                <DotoNum
+                  value={mark}
+                  frac={2}
+                  absentWhole={3}
+                  size={18}
+                  tone="ink"
+                  label={mark === null ? copy.markAbsent : undefined}
+                />
               </span>
-              {markTag ? <span className="r-hud-tag" data-state={read.state}>{markTag}</span> : null}
               <span ref={chip} className="r-hud-chip" data-phase={chipPhase} role="status">
                 <i className="r-hud-dot" aria-hidden="true" />
-                <span className="r-hud-chip-live">{copy.chip[chipPhase]}</span>
-                <span className="r-hud-chip-lock">{copy.locked}</span>
+                <span className="r-hud-chip-label">{copy.chip[chipPhase]}</span>
               </span>
             </>
           )}

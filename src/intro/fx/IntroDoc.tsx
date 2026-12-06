@@ -18,7 +18,8 @@
  *
  * `SkipLink` is the first tab stop of both: "Skip intro → Open the app" → `#open-app` (§9.4).
  *
- * Every string comes from copy.ts. Nothing here runs per frame.
+ * Every string comes from copy.ts. Nothing here runs per frame, except a focused link's seat on
+ * its card's button (desktop, `seatOnCard`) for as long as it holds keyboard focus.
  */
 import { useEffect, useRef, type CSSProperties, type FocusEvent, type MouseEvent, type ReactNode } from 'react';
 import Link from 'next/link';
@@ -87,14 +88,81 @@ export interface DocSectionProps {
   onFocusChapter?: (ch: ChapterId) => void;
 }
 
+/**
+ * The card's own CTA a section's link stands in for (desktop): the beat card's button, or the proof
+ * card's. Null for a chapter with no card CTA.
+ */
+export function seatOf(chapter: ChapterId): string | null {
+  const b = DOC_BEATS[chapter];
+  if (b) return `[data-r-vis] .r-bc[data-beat="${b.n}"] .r-bc-cta .btn`;
+  if (chapter === '7b') return '[data-r-vis] .r-spike .r-spike-cta';
+  return null;
+}
+/** The seat is the desktop's only: below 1240 the pill clears the band (ERRATA 2026-12-05 01:10). */
+export const SEAT_MQ = '(min-width: 1240px)';
+/** How long a focused link waits, unseen, for its card's button to come on screen (the chapter's blink). */
+export const SEAT_WAIT_MS = 900;
+
+/**
+ * r17 a11y polish: on the desktop a section's focused link sits ON its card's own button, with
+ * that button's box, and shows only the focus ring (DESIGN §9.4: 2 px ink at 2 px), so Tab lands
+ * on the card the reader sees, not on a second "Write a call" chip at the window's bottom-left. It
+ * follows the button each frame while it has focus (the card rides its chapter), waits unseen
+ * through the jump that brings the chapter on screen, and falls back to the chip if the button
+ * never shows. Runs only while a link has focus; nothing here runs per frame otherwise.
+ */
+function seatOnCard(link: HTMLElement, sel: string): () => void {
+  const wide = window.matchMedia(SEAT_MQ);
+  const t0 = performance.now();
+  let raf = 0;
+  let key = '';
+  const set = (state: 'on' | 'wait' | null, r?: DOMRect) => {
+    const next = state === 'on' && r ? `${r.left.toFixed(1)},${r.top.toFixed(1)},${r.width.toFixed(1)},${r.height.toFixed(1)}` : state ?? '';
+    if (next === key) return;
+    key = next;
+    if (state === 'on' && r) {
+      link.style.setProperty('--seat-x', `${r.left.toFixed(1)}px`);
+      link.style.setProperty('--seat-y', `${r.top.toFixed(1)}px`);
+      link.style.setProperty('--seat-w', `${r.width.toFixed(1)}px`);
+      link.style.setProperty('--seat-h', `${r.height.toFixed(1)}px`);
+    }
+    if (state) link.dataset.seat = state; else delete link.dataset.seat;
+  };
+  const tick = () => {
+    raf = window.requestAnimationFrame(tick);
+    if (!wide.matches) { set(null); return; }
+    const btn = document.querySelector<HTMLElement>(sel);
+    const r = btn?.getBoundingClientRect();
+    const shown = !!btn && !!r && r.width > 1 && r.height > 1 && r.top >= 0 && r.left >= 0
+      && r.bottom <= window.innerHeight && r.right <= window.innerWidth && getComputedStyle(btn).visibility === 'visible';
+    if (shown) set('on', r);
+    else set(performance.now() - t0 < SEAT_WAIT_MS ? 'wait' : null);
+  };
+  tick();
+  return () => {
+    window.cancelAnimationFrame(raf);
+    set(null);
+    for (const k of ['--seat-x', '--seat-y', '--seat-w', '--seat-h']) link.style.removeProperty(k);
+  };
+}
+
 /** The section for `chapter`'s spacer, or null when that chapter carries no copy of its own. */
 export function DocSection({ chapter, values, featuredId, onFocusChapter }: DocSectionProps) {
-  const onFocus = onFocusChapter ? (e: FocusEvent<HTMLElement>) => { if (e.target instanceof HTMLAnchorElement) onFocusChapter(chapter); } : undefined;
+  const seated = useRef<(() => void) | null>(null);
+  useEffect(() => () => { seated.current?.(); seated.current = null; }, []);
+  const seatSel = seatOf(chapter);
+  const onFocus = (e: FocusEvent<HTMLElement>) => {
+    if (!(e.target instanceof HTMLAnchorElement)) return;
+    onFocusChapter?.(chapter);
+    seated.current?.();
+    seated.current = seatSel ? seatOnCard(e.target, seatSel) : null;
+  };
+  const onBlur = () => { seated.current?.(); seated.current = null; };
   const b = DOC_BEATS[chapter];
   if (b) {
     const cta = ctaOf(b, featuredId);
     return (
-      <section className="r-doc" aria-labelledby={`beat-${b.n}-title`} onFocus={onFocus}>
+      <section className="r-doc" aria-labelledby={`beat-${b.n}-title`} onFocus={onFocus} onBlur={onBlur}>
         <p className="r-doc-sr">{b.eyebrow}</p>
         <h2 id={`beat-${b.n}-title`} className="r-doc-sr">{b.title.join(' ')}</h2>
         <p className="r-doc-sr">{b.body}</p>
@@ -119,7 +187,7 @@ export function DocSection({ chapter, values, featuredId, onFocusChapter }: DocS
   }
   if (chapter === '7b') {
     return (
-      <section className="r-doc" aria-labelledby="proof-title" onFocus={onFocus}>
+      <section className="r-doc" aria-labelledby="proof-title" onFocus={onFocus} onBlur={onBlur}>
         <p className="r-doc-sr">{SPIKE.eyebrow}</p>
         <h2 id="proof-title" className="r-doc-sr">{SPIKE.title.join(' ')}</h2>
         <p className="r-doc-sr"><Runs s={SPIKE.body} /></p>
@@ -349,6 +417,13 @@ export const DOC_CSS = `
    (--r-band-b, IntroExperience's mobile frame), so through the dive (1a), where a band feeds up
    while the hole's edge has not followed it yet, the ring never lands on the band's type. */
 @media (max-width:1239.98px){.r-doc-cta a:focus-visible{bottom:calc(max(var(--r-win-b, 0px), var(--r-band-b, 0px)) + 12px)}}
+/* r17: on the desktop the focused link sits on its card's own button (seatOnCard) and shows only
+   the ring; unseen while it waits for the chapter's jump to bring the card on screen. */
+@media (min-width:1240px){
+  .r-doc-cta a:focus-visible[data-seat="on"]{left:var(--seat-x);top:var(--seat-y);bottom:auto;width:var(--seat-w);height:var(--seat-h);
+    padding:0;background:transparent;color:transparent;border-color:transparent;box-shadow:none;overflow:hidden}
+  .r-doc-cta a:focus-visible[data-seat="wait"]{opacity:0}
+}
 
 /* ---- the stills path (§9.2) ---- */
 .r-rd-layer{position:fixed;inset:0;z-index:12;pointer-events:none;opacity:0;transition:opacity .15s linear}

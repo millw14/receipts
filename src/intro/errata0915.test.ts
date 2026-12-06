@@ -14,7 +14,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { ChapterId } from '@/stage/types';
 import { createLadder } from '@/stage/timeline/ladder';
-import { LIVE_SOURCE } from '@/stage/kit/example';
+import { EXAMPLE_SOURCE, LIVE_SOURCE } from '@/stage/kit/example';
 import { B1, B2, B3, B4, B5 } from './copy';
 import { BAND_FREEZE_FROM, SPIKE_RETURN_P, spikeBandOpen, spikeBandYield } from './bandSchedule';
 import { MANIFESTO_SCREEN_P } from './ManifestoTape';
@@ -101,15 +101,20 @@ describe('ERRATA 09:15 — B3 Auditor note, example and live', () => {
     const ex = beatProps(B3, 'R', '3a', '3b', exampleValues(312447901, true), null);
     expect(ex.lines[1].value).toBe(EXAMPLE_MARK);
     expect(ex.marginalia?.text).toBe(EX);
-    const live = beatProps(B3, 'R', '3a', '3b', exampleValues(312447901, false), null);
+    // ERRATA 2026-12-06 18:06 (intro10, r17): exampleValues' live branch still prints the example's
+    // mark, so it keeps the EXAMPLE label and note; only a live source prints PHOENIX MARK.
+    const exLive = beatProps(B3, 'R', '3a', '3b', exampleValues(312447901, false), null);
+    expect(exLive.lines[1].value).toBe(EXAMPLE_MARK);
+    expect(exLive.marginalia?.text).toBe(EX);
+    expect(exampleValues(1, false).src).toBe(EXAMPLE_SOURCE);
+    const live = beatProps(B3, 'R', '3a', '3b', { ...exampleValues(312447901, false), src: LIVE_SOURCE }, null);
     expect(live.lines[1].value).toBe('PHOENIX MARK');
     expect(live.marginalia?.text).toBe(LIVE);
-    expect(exampleValues(1, false).src).toBe(LIVE_SOURCE);
   });
   it('a captioned band reads the example note (it has no SOURCE row)', () => {
     const src = read('intro', 'IntroExperience.tsx');
     expect(src).toContain('const note = noteOf(b, caption !== undefined || v.src === EXAMPLE_SOURCE);');
-    expect(read('app', '(dev)', 'dev', '_views', 'domB.tsx')).toContain('marginalia: noteOf(b, src === EXAMPLE_SOURCE),');
+    expect(read('app', '(dev)', 'dev', '_views', 'domB.tsx')).toContain('return beatProps(b, side, chapterIn, chapterHold, src === EXAMPLE_SOURCE ? VALUES : LIVE_VALUES,');
   });
   it('opens the answer with its dash (no dash alone on a line, no dash-led pair kept past the column)', () => {
     expect(wordsOf(EX).map((w) => w.s)).toEqual(['says', 'who?', '\u2014\u00a0Phoenix,', 'on', 'a', 'live', 'call.']);

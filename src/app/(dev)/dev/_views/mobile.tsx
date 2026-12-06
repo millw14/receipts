@@ -31,6 +31,7 @@
 import { Profiler, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { PaperButton } from '@/design/PaperButton';
 import { B1, B2, B3, B4, B5, COMPOSER, NAV_COPY, fill, plainText, type BeatCopy } from '@/intro/copy';
+import { EXAMPLE_TAG, beatProps, exampleValues, noteOf } from '@/intro/fx/introCopy';
 import { configureDirector, disposeDirector, getDirector } from '@/intro/director';
 import {
   createFrameGateMachine, readGate, watchFrameGate, type GateVerdict,
@@ -46,7 +47,7 @@ import { createLoadRegistry } from '@/stage/loadRegistry';
 import { startLoop, stopLoop } from '@/stage/loop';
 import { ARTBOARD_BREAKPOINT } from '@/stage/quality';
 import { disposeStage, getStage } from '@/stage/Stage';
-import { exampleStory } from '@/stage/kit/example';
+import { EXAMPLE_SOURCE, exampleStory } from '@/stage/kit/example';
 import { createStubRoadWorld } from '@/stage/stub';
 import { auditLadder, createLadder, keyAt } from '@/stage/timeline/ladder';
 import { BUS_PRIORITY, INTRO_SHOT } from '@/stage/types';
@@ -61,17 +62,19 @@ import { useSearch } from '../../_lib/useLocation';
 // ---------------------------------------------------------------------------
 
 const STORY = exampleStory(); // the example call's real candles (src/stage/exampleCall.ts)
-const SLOT = INTRO_SHOT.slot.toLocaleString('en-US');
-const p2 = (x: number) => x.toFixed(2);
-const VALUES = { slot: SLOT, mark: p2(STORY.entry), t31: STORY.t31, h31: p2(STORY.h31), tp: p2(STORY.tp), sl: p2(STORY.sl) };
-const COMPOSER_TEXT = fill(COMPOSER.field, VALUES);
+// The values `/` prints (IntroExperience: `exampleValues` on the example's data), so B3's band
+// reads ENTRY under the EXAMPLE tag with EXAMPLE MARK and the example's note, as / does at 3b
+// (r17; it printed the entry with PHOENIX MARK and the live note).
+const VALUES = exampleValues(INTRO_SHOT.slot);
+const COMPOSER_TEXT = fill(COMPOSER.field, { tp: VALUES.tp, sl: VALUES.sl });
 
 /**
- * One band's props from its §4 beat: the same `BeatCardProps` a desktop BeatCard takes. Only
- * the strings come from copy.ts; the routing is this harness's (B2's live receipt resolves
- * through `featuredId`, B3/B5 hand off to `/app`). The band reads its short body from copy.ts
- * itself (ERRATA 2026-12-03 19:03), so nothing here passes one. The Auditor's note drops
- * copy.ts's `*em*` marks because `Hand` prints its text raw.
+ * One band's props, as IntroExperience's `bandProps` builds them on `/`: the desktop card's own
+ * (`beatProps`: lines through `lineValue`, the EXAMPLE tag on every card that quotes the example),
+ * a caption passed for B1 as `/` passes it, and the Auditor's note through `noteOf` as the plain
+ * text `Hand` prints. Only the routing is this harness's (B2's live receipt resolves through
+ * `featuredId`, B3/B5 hand off to `/app`). The band reads its short body from copy.ts itself
+ * (ERRATA 2026-12-03 19:03).
  */
 function band(
   b: BeatCopy,
@@ -80,25 +83,22 @@ function band(
   chapterHold: ChapterId,
   cta: Omit<BeatCardProps['cta'], 'label'>,
   children?: BeatCardProps['children'],
+  example?: string,
 ): BeatCardProps {
-  const [t1, t2] = b.title as readonly string[];
+  const p = beatProps(b, side, chapterIn, chapterHold, VALUES, INTRO_SHOT.featuredId);
+  const caption = p.example ?? example;
+  const note = noteOf(b, caption !== undefined || VALUES.src === EXAMPLE_SOURCE);
   return {
-    n: b.n, side, chapterIn, chapterHold,
-    eyebrow: b.eyebrow,
-    title: [t1, t2],
-    body: b.body,
-    lines: [
-      { label: b.lines[0].label, value: fill(b.lines[0].value, VALUES) },
-      { label: b.lines[1].label, value: fill(b.lines[1].value, VALUES) },
-    ],
+    ...p,
     cta: { ...cta, label: b.cta.label },
-    marginalia: { text: plainText(b.marginalia.text), anchor: b.marginalia.anchor },
+    marginalia: { text: plainText(note.text), anchor: note.anchor },
+    example: caption,
     children,
   };
 }
 
 const BEATS: BeatCardProps[] = [
-  band(B1, 'R', '1a', '1b', { href: B1.cta.href }, <MobileComposer text={COMPOSER_TEXT} />),
+  band(B1, 'R', '1a', '1b', { href: B1.cta.href }, <MobileComposer text={COMPOSER_TEXT} />, EXAMPLE_TAG),
   band(B2, 'L', '2a', '2b', { featuredId: INTRO_SHOT.featuredId, fallback: B2.cta.fallback }),
   band(B3, 'R', '3a', '3b', { href: '/app', handoff: true }),
   band(B4, 'L', '4c', '4b', { href: B4.cta.href }),

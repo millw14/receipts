@@ -35,7 +35,6 @@ const COPY: HudTapeCopy = {
   slotAbsent: 'Solana slot unavailable',
   markAbsent: 'SOL-PERP mark unavailable',
   chip: { loading: 'SYNC', live: 'LIVE', cache: 'STALE', fallback: 'FALLBACK', error: 'OFFLINE' },
-  locked: 'LOCKED',
   time: 'T',
   price: 'P',
 };

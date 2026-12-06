@@ -102,8 +102,10 @@ export const HUD = {
   slot: 'SLOT',
   market: 'SOL-PERP',
   live: 'LIVE',
-  locked: 'LOCKED',
   crosshair: 'T {hh:mm:ss} · P {price}',
+  /** The tapes' landmark names, read aloud before their content (r17 a11y): a bare "SLOT, complementary" said nothing. */
+  slotRegion: 'Live Solana slot',
+  markRegion: 'Live SOL-PERP mark from Phoenix',
   /** The SSR absent state, as DotoNum draws it (§7.13); listed so a diff sees both rows. */
   ssrMark: '———.——',
   ssrSlot: '———,———,———',
@@ -118,7 +120,8 @@ export const HERO = {
   subline: "Trade calls stamped on Solana at Phoenix's mark price. Scored by candles. Copied in one tap.",
   cue: 'FOLLOW ONE CALL ↓',
   annotation: "screenshots don't count.",
-  strap: 'PRICES FROM PHOENIX · SIGNED IN YOUR WALLET · SCORED FROM CHAIN',
+  /** ERRATA 2026-12-06 16:50: scoring reads Phoenix's candles, not the chain; the call is stamped on it. */
+  strap: 'PRICES FROM PHOENIX · SIGNED IN YOUR WALLET · STAMPED ON SOLANA',
   /** ERRATA 2026-12-05 10:40: the stills path's one line on a phone held sideways. */
   turn: 'Turn your phone for the full story.',
 } as const;
@@ -242,7 +245,9 @@ export const COMPOSER = {
   field: 'LONG SOL · TP {tp} · SL {sl} · 24H',
   button: 'Sign',
   signer: 'SIGNER 8xQm…3fRa · 1 SIGNATURE',
-  footer: ['SIGN IN SOLFLARE · PHANTOM · BACKPACK', 'ILLUSTRATIVE CALL · LIVE SLOT & MARK'],
+  /** ERRATA 2026-12-06 16:50: the second line ('ILLUSTRATIVE CALL · LIVE SLOT & MARK') printed nowhere
+   *  (the slip's last line is always the example's own, fx/introCopy composerExampleLine) and is gone. */
+  footer: ['SIGN IN SOLFLARE · PHANTOM · BACKPACK'],
   stamp: 'SIGNED',
   /** P1: rendered only when the heat lens ships (§2.6); never otherwise. */
   lensHint: 'hover: what you actually sign ↘',
@@ -260,7 +265,8 @@ export const BOARD = { rows: ['SOL-PERP {mark}', 'PHOENIX MARK · SLOT {slot}'] 
 
 /** Beat 4's caption and scorer's slip (§4.8). */
 export const SCORER = {
-  caption: 'ILLUSTRATIVE CANDLES · LIVE ENTRY {mark}',
+  // ERRATA 2026-12-06 16:50: the caption ('ILLUSTRATIVE CANDLES · LIVE ENTRY {mark}') printed nowhere;
+  // beat 4 captions the example from fx/introCopy scorerExampleCaption.
   lines: ['BAR {t31} · HIGH {h31}', '≥ TARGET {tp}', '→ +8.00% · FIRST TOUCH'],
   stamp: 'TARGET HIT',
 } as const;

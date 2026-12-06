@@ -146,7 +146,8 @@ describe('beat 3 names its source honestly (ERRATA 18:15, art pass 22:20)', () =
   it('prints EXAMPLE MARK on the example and PHOENIX MARK on live values', () => {
     expect(EXAMPLE_MARK).toBe('EXAMPLE MARK');
     expect(lineValue('PHOENIX MARK', exampleValues(312447901, true))).toBe('EXAMPLE MARK');
-    expect(lineValue('PHOENIX MARK', exampleValues(312447901, false))).toBe('PHOENIX MARK');
+    // ERRATA 2026-12-06 18:06 (intro10): the live branch prints the example's mark, so EXAMPLE MARK too.
+    expect(lineValue('PHOENIX MARK', exampleValues(312447901, false))).toBe('EXAMPLE MARK');
     expect(lineValue('PHOENIX MARK', { src: EXAMPLE_SOURCE })).toBe('EXAMPLE MARK');
     expect(lineValue('PHOENIX MARK', { src: LIVE_SOURCE })).toBe('PHOENIX MARK');
     // nothing else in a value is touched
@@ -225,7 +226,9 @@ describe('the nav gutter never carries text (art pass 22:20)', () => {
 describe('ERRATA 01:10 — the focus pill clears an open band during the dive', () => {
   it('publishes the open band\'s height for the pill to read', () => {
     const ix = read('intro', 'IntroExperience.tsx');
-    expect(ix).toContain("html.style.setProperty('--r-band-b', `${b}px`)");
+    // r17: written on its one reader's host (each section's .r-doc-cta), not on <html>.
+    expect(ix).toContain("for (const h of docCtas()) h.style.setProperty('--r-band-b', `${b}px`);");
+    expect(ix).not.toContain("html.style.setProperty('--r-band-b'");
     expect(read('intro', 'MobileBand.tsx')).toContain('export function readOpenBandHeight(): number');
   });
 });

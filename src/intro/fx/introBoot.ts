@@ -95,6 +95,13 @@ function rejectOnError(p: Promise<void>): Promise<void> {
  * The loader's own 6.0 s ceiling still holds.
  */
 export const AUTOPLAY_LINE_MS = 4500;
+/**
+ * A cold visit's CLOCK and MARK lines wait 2.6 s, not the registry's 2.0 s: the same 2.0 s source
+ * cap means a first answer can land just past 2.0 s, and the loader then printed FALLBACK over a
+ * live answer that arrived 20 ms later (r17, item 4b). The 0.6 s of slack only costs a visit whose
+ * answer is slow; the loader's 6.0 s ceiling still holds. A re-entry keeps the registry's line.
+ */
+export const COLD_LINE_MS = 2600;
 
 function session(): Storage | null {
   try { return window.sessionStorage; } catch { return null; }
@@ -127,7 +134,7 @@ function open(): IntroBoot {
   const registry = short ? createLoadRegistry(shortClock) : createLoadRegistry();
   const poll = rejectOnError(firstPoll());
   const autoplay = !short && new URLSearchParams(search).get('autoplay') === '1';
-  const line = autoplay ? { timeoutMs: AUTOPLAY_LINE_MS } : undefined;
+  const line = autoplay ? { timeoutMs: AUTOPLAY_LINE_MS } : short ? undefined : { timeoutMs: COLD_LINE_MS };
   registry.add('CLOCK', poll, line);
   registry.add('MARK', poll, line);
   close = () => {
