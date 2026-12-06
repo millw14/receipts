@@ -31,7 +31,7 @@ export const SLOT_ABSENT = 'Solana slot unavailable'; // DESIGN §7.13's own exa
 export const MARK_ABSENT = `${COPY.hud.market} mark unavailable`; // PROPOSED
 export const FALLBACK = 'FALLBACK'; // types.ts's term
 export const STALE = 'STALE'; // ERRATA 2026-12-03 19:10
-export const LIVE = COPY.hud.live; // ERRATA 2026-12-04 04:30: the HUD's live mark carries this tag
+export const LIVE = COPY.hud.live; // ERRATA 2026-12-04 04:30: the HUD's live mark says LIVE (its chip, at every T: ERRATA 2026-12-06 21:36)
 export const FEEDING = 'FEEDING PAPER'; // ERRATA 2026-12-04 04:33: the feed cut's slit label
 export const END_OF_ROLL = 'END OF ROLL'; // ERRATA 2026-12-04 04:40 (d): the footer's last band
 
@@ -61,15 +61,12 @@ export const HUD: HudTapeCopy = {
   slotAbsent: SLOT_ABSENT,
   markAbsent: MARK_ABSENT,
   chip: {
-    live: COPY.hud.live,
+    live: LIVE,
     loading: 'SYNC', // PROPOSED
     cache: STALE,
     fallback: FALLBACK,
     error: 'OFFLINE', // PROPOSED
   },
-  locked: COPY.hud.locked,
-  liveTag: LIVE,
-  staleTag: STALE,
   time: CROSSHAIR[0],
   price: CROSSHAIR[3],
 };
@@ -114,7 +111,7 @@ export function beatValues(story: StoryValues, slot: number, mark: number, src: 
 // The intro's one example call is an EXAMPLE and says so. It has its OWN entry and its own day, so
 // its target and its result (+8.00 %) are the example's, never a figure computed against whatever
 // the live mark is on the day a reader arrives (the composer once quoted a target 2.24× the live
-// price). The live mark is the HUD's, under its LIVE tag.
+// price). The live mark is the HUD's, under its LIVE chip.
 //
 // THE EXAMPLE IS REAL HISTORY (ERRATA 2026-12-06 01:55 "The example call next to a live mark";
 // scr/design/REPIN.md). It is a real Phoenix SOL-PERP call: its entry is the close of a real

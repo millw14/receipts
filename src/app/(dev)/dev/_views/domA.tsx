@@ -12,7 +12,8 @@
  *   ?section=data            the HUD's data states side by side
  *   ?section=index           the nav card with the chapter index open
  *   ?ladder=1                scroll-driven: the real ladder drives the window, HUD and hero
- *   ?v=<V>                   pin the ladder at V without scrolling (e.g. v=8.4 → T 25.2, LOCKED)
+ *   ?v=<V>                   pin the ladder at V without scrolling (e.g. v=8.4 → T 25.2: the
+ *                            chip stays LIVE, ERRATA 2026-12-06 21:36)
  *   ?data=live|cache|cache0|fallback|loading|error|shot   force the feed
  *   ?panel=1                 controls: blink, cut, replay
  *
@@ -105,7 +106,6 @@ const HUD: HudTapeCopy = {
     fallback: FALLBACK,
     error: 'OFFLINE', // PROPOSED (not in DESIGN §4)
   },
-  locked: COPY.hud.locked,
   time: CROSSHAIR[0],
   price: CROSSHAIR[3],
 };
@@ -594,9 +594,9 @@ export default function DomAView() {
   );
 }
 
-/** `?section=data`: every feed phase, plus LOCKED, as hung tapes on paper. */
+/** `?section=data`: every feed phase as hung tapes on paper (no LOCKED state: ERRATA 2026-12-06 21:36). */
 function DataMatrix() {
-  const rows: { name: string; feed: IntroFeed; locked?: boolean }[] = [
+  const rows: { name: string; feed: IntroFeed }[] = [
     { name: 'loading — before the first poll (SSR)', feed: INITIAL_FEED },
     { name: 'live', feed: forcedFeed('live')! },
     { name: 'cache — the last live mark, STALE', feed: forcedFeed('cache')! },
@@ -604,8 +604,6 @@ function DataMatrix() {
     { name: 'fallback — no live read / two misses: a dash', feed: forcedFeed('fallback')! },
     { name: 'error — never reached /api/intro', feed: forcedFeed('error')! },
     { name: 'shot — pinned INTRO_SHOT', feed: forcedFeed('shot')! },
-    { name: 'locked — T 24.6 → 37.2', feed: forcedFeed('live')!, locked: true },
-    { name: 'locked — no live mark (?shot at T 25)', feed: forcedFeed('shot')!, locked: true },
   ];
   return (
     <div style={{ minHeight: '100vh', padding: '40px 48px', background: 'var(--r-paper)', backgroundImage: 'radial-gradient(circle, var(--r-dot) 0.9px, transparent 1.1px)', backgroundSize: '12px 12px' }}>
@@ -614,7 +612,7 @@ function DataMatrix() {
           <div key={r.name} style={{ display: 'contents' }}>
             <div style={{ font: '500 12px/1.4 var(--r-ff-mono), monospace', color: 'var(--r-ink-2)', letterSpacing: '.04em' }}>{r.name}</div>
             <HudTape side="L" copy={HUD} feed={r.feed} inline crosshair={false} />
-            <HudTape side="R" copy={HUD} feed={r.feed} inline locked={r.locked ?? false} />
+            <HudTape side="R" copy={HUD} feed={r.feed} inline />
           </div>
         ))}
       </div>

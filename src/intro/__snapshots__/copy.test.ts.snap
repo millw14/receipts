@@ -269,7 +269,6 @@ exports[`copy.ts — DESIGN §4 verbatim > pins the whole object 1`] = `
   "hud": {
     "crosshair": "T {hh:mm:ss} · P {price}",
     "live": "LIVE",
-    "locked": "LOCKED",
     "markRegion": "Live SOL-PERP mark from Phoenix",
     "market": "SOL-PERP",
     "slot": "SLOT",

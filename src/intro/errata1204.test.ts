@@ -124,9 +124,9 @@ describe('ERRATA 04:30 — the example call', () => {
     const rows = [B2, B3, B4].flatMap((b) => beatProps(b, 'R', '1a', '1b', v, null).lines.map((l) => l.value)).join(' | ');
     expect(rows).not.toMatch(/\{[a-z0-9]+\}/i);
   });
-  it("gives the HUD's live mark a LIVE tag and a cache answer a STALE one", () => {
-    expect(HUD.liveTag).toBe('LIVE');
-    expect(HUD.staleTag).toBe('STALE');
+  it("says LIVE beside the HUD's live mark and STALE beside a cache answer's (the chip, at every T: ERRATA 2026-12-06 21:36)", () => {
+    expect(HUD.chip.live).toBe('LIVE');
+    expect(HUD.chip.cache).toBe('STALE');
   });
 });
 

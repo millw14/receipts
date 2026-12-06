@@ -38,7 +38,6 @@ const COPY: HudTapeCopy = {
   slotAbsent: 'Solana slot unavailable',
   markAbsent: 'SOL-PERP mark unavailable',
   chip: { loading: 'SYNC', live: 'LIVE', cache: 'CACHED', fallback: 'FALLBACK', error: 'OFFLINE' },
-  locked: 'LOCKED',
   time: 'T',
   price: 'P',
 };
@@ -99,7 +98,7 @@ describe('HudTape: only a live answer prints a SOL mark (ERRATA 19:10)', () => {
     expect(html).not.toContain('CACHED');
   });
 
-  it('a cache answer prints the page\'s LAST LIVE mark with the STALE tag, never the payload\'s', () => {
+  it('a cache answer prints the page\'s LAST LIVE mark under the STALE chip, never the payload\'s', () => {
     const html = r({ data: CACHE_PAYLOAD, phase: 'cache', okAt: 1, failures: 0, polls: 2, liveMark: 68.71 });
     expect(dashes(html)).toBe(0);
     expect(digits(html, '68')).toBe(true);

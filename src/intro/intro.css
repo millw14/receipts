@@ -349,7 +349,7 @@ html[data-r-win="covered"] .r-hud { opacity: 0; }
   white-space: nowrap;
   line-height: 1;
   /* One width for every label (FALLBACK is the longest), so the right-anchored tape does not
-     change length as the chip goes SYNC → LIVE → CACHED → LOCKED. */
+     change length as the chip goes SYNC → LIVE → STALE → FALLBACK. */
   min-width: 8.9em;
   justify-content: center;
 }
@@ -394,25 +394,8 @@ html[data-r-win="covered"] .r-hud { opacity: 0; }
   box-shadow: 0 0 0 1px var(--r-ink-3);
 }
 
-/* LOCKED (T 24.6 → 37.2): the chip burns to --r-hi under multiply, the label swaps, the disc
-   drops. Set imperatively from the frame (`data-locked`), so the lock costs no commit. */
-.r-hud-chip-lock { display: none; }
-.r-hud-chip::before {
-  content: "";
-  position: absolute;
-  inset: -1px;
-  z-index: -1;
-  background: var(--r-hi);
-  mix-blend-mode: multiply;
-  transform-origin: 0 50%;
-  transform: scaleX(0);
-  transition: transform 0.35s var(--r-ease-pen);
-}
-.r-hud[data-locked="1"] .r-hud-chip { color: var(--r-hi-ink); border-color: var(--r-ink); }
-.r-hud[data-locked="1"] .r-hud-chip::before { transform: scaleX(1); }
-.r-hud[data-locked="1"] .r-hud-chip-live,
-.r-hud[data-locked="1"] .r-hud-dot { display: none; }
-.r-hud[data-locked="1"] .r-hud-chip-lock { display: inline; }
+/* No LOCKED state (ERRATA 2026-12-06 21:36): the chip keeps its feed's word through T 24.6 → 37.2;
+   the lock of that beat is the example's, drawn on the board. */
 
 /* ========================================================================== *
  * FEED-CUT SLIT (§3.5, ERRATA 2026-12-04 04:33)
@@ -518,43 +501,6 @@ html[data-r-cut] .r-slit[data-on="1"] { display: flex; }
     top: max(calc(100% - var(--r-win-b) + 14 * var(--u)), calc(var(--r-win-t) + 46px));
   }
 }
-
-/* THE FIGURE'S OWN TAG (ERRATA 2026-12-04 04:30 and 03:57 (3)). The mark on this tape is a read of
-   Phoenix and always says which kind. Unlocked, the chip beside it carries the word (LIVE, or
-   STALE for a figure held under a cache answer). While the chip says LOCKED the figure keeps the
-   word itself, so the live mark is never untagged and a cache answer that lands during the lock
-   still reads STALE. HudTape renders no tag beside a dash. */
-.r-hud-tag {
-  display: none;
-  align-items: center;
-  font-family: var(--r-ff-mono), ui-monospace, monospace;
-  font-variation-settings: "wdth" 100;
-  font-weight: 600;
-  font-size: max(calc(11 * var(--u)), 11px);
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-  line-height: 1;
-  white-space: nowrap;
-  color: var(--r-violet);
-}
-.r-hud-tag[data-state="stale"] { color: var(--r-ink-2); }
-/* LIVE beside a LOCKED chip read as two states of one thing. The word is the figure's and the chip
-   is the tape's, so the tag is drawn in to its figure (half the tape's gap) and a hairline the
-   height of the chip stands between the two: `SOL-PERP 142.31 LIVE | LOCKED`. */
-.r-hud[data-locked="1"] .r-hud-tag { display: inline-flex; margin-left: calc(var(--r-hud-gap) / -2); }
-.r-hud-tag::after {
-  content: "";
-  flex: none;
-  width: max(1px, calc(1 * var(--u)));
-  height: 1.9em;
-  margin-left: var(--r-hud-gap);
-  background: var(--r-ink-3);
-  opacity: 0.6;
-}
-/* LOCKED freezes the figure as printed: the live number hides, its clone stands in. */
-.r-hud-frozen { display: none; }
-.r-hud[data-locked="1"] .r-hud-live { display: none; }
-.r-hud[data-locked="1"] .r-hud-frozen { display: inline-flex; align-items: baseline; }
 
 /* The crosshair readout (§4.2): hairlines across the hole at 15 % ink, a 3u centre dot, and a
    T · P tag in the left tape's shadow. Desktop only; off under ?shot. */

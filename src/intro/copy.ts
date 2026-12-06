@@ -102,7 +102,6 @@ export const HUD = {
   slot: 'SLOT',
   market: 'SOL-PERP',
   live: 'LIVE',
-  locked: 'LOCKED',
   crosshair: 'T {hh:mm:ss} · P {price}',
   /** The tapes' landmark names, read aloud before their content (r17 a11y): a bare "SLOT, complementary" said nothing. */
   slotRegion: 'Live Solana slot',
