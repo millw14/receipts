@@ -357,6 +357,57 @@ describe('the settle (a weight shift from the frame the clock stops)', () => {
     const t0 = 51 * DT;
     expect(settleAt(t0 + 1.6, r, run) - settleAt(t0 + 0.6, r, run)).toBeLessThan(0.9 * r);
   });
+
+  it('a hold opens at its own camera\'s pace: a shift timed for another camera, or easing out, gives way to the onset', () => {
+    expect(SETTLE.retime).toEqual([0.8, 1.25]);
+    const r = 1.5;
+    /** The least 1 s travel over a 1.6 s pause's windows (starts 0 … 0.6 s), at `rate`. */
+    const pause = (idle: ReturnType<typeof createIdle>) => {
+      const l: number[] = [];
+      for (let i = 0; i < 100; i += 1) { idle.advance(DT, true, () => r); l.push(idle.state().lean); }
+      let min = Infinity;
+      for (let k = 0; k <= 36; k += 1) min = Math.min(min, Math.abs(l[k + 60] - l[k]));
+      return { min, settling: l.length ? idle.state().settling : null };
+    };
+    /** Parked under this camera; one still frame mid-scroll under `still`'s; `scrollS` more of scroll. */
+    const mk = (who: 'caller' | 'auditor', still: number | null, scrollS: number) => {
+      const idle = createIdle(IDLE[who]);
+      for (let i = 0; i < 600; i += 1) idle.advance(DT, false, () => r);
+      idle.advance(DT, true, () => still);
+      for (let i = 0; i < Math.round(scrollS / DT); i += 1) idle.advance(DT, false, () => r);
+      return idle;
+    };
+    for (const who of ['caller', 'auditor'] as const) {
+      const [lo, hi] = IDLE[who].settle.rate;
+      // 1. the still frame saw the figure out of view (the band's floor): scene9p r3, the 390 5b
+      //    Auditor opened his pause on a 0.3°/s shift, 1.6 px over the pause's first second
+      const a = mk(who, null, 1.5);
+      expect(a.state().settling).toBe(lo);
+      const pa = pause(a);
+      expect(pa.min, `${who} floor`).toBeGreaterThanOrEqual(0.9 * r);
+      // 2. ... a far camera (the band's top): the hold slows it to its own pace
+      const b = mk(who, 1e6, 0.5);
+      expect(b.state().settling).toBe(hi);
+      expect(pause(b).min, `${who} top`).toBeGreaterThanOrEqual(0.9 * r);
+      // 3. this camera, but easing out to turn as the hold starts
+      const c = mk(who, r, 2.2);
+      const sc = c.state().settling;
+      expect(sc).not.toBeNull();
+      expect(pause(c).min, `${who} easing out`).toBeGreaterThanOrEqual(0.9 * r);
+      // each opened a shift of its own at the hold's camera, inside the cap
+      for (const x of [a, b, c]) {
+        expect(Math.abs(x.state().lean)).toBeLessThanOrEqual(SETTLE.maxLean * IDLE[who].settle.maxLean + 1e-9);
+      }
+    }
+    // POSITIVE CONTROL: with the band opened, the floor's shift runs on into the hold at its own pace
+    const keep = SETTLE.retime;
+    (SETTLE as unknown as { retime: readonly [number, number] }).retime = [0, Infinity];
+    try {
+      expect(pause(mk('auditor', null, 1.5)).min).toBeLessThan(0.5 * r);
+    } finally {
+      (SETTLE as unknown as { retime: readonly [number, number] }).retime = keep;
+    }
+  });
 });
 
 describe('the figure wears it (ERRATA 2026-12-05 15:40)', () => {

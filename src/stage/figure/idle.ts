@@ -34,7 +34,12 @@
  *     ruled 2 px is a FLOOR, not a median). The speed is set at the hold's start from the CAMERA:
  *     SETTLE.pxPerS of crown travel on screen (`rate()`, the figure's own projection of one degree
  *     of lean), clamped to the figure's calm band — so a far figure leans a little more and a near
- *     one a little less, and the motion reads the same at every pause.
+ *     one a little less, and the motion reads the same at every pause. A hold that finds a shift
+ *     under way (a still frame mid-scroll started it) keeps it only if it runs at THIS camera's
+ *     pace, at full speed, with the room to cover the hold; otherwise the hold starts its own from
+ *     where the figure stands (`SETTLE.retime`), so no pause opens on a shift that was timed for
+ *     another camera (one that started out of view runs at the band's floor: scene9p r3, the 390
+ *     5b Auditor at 1.6 px) or on one that is slowing to turn.
  *   - THE CHAIN: a hold that outlasts its settle (a reader resting on a beat: "every held frame")
  *     goes on shifting — the next link starts 0.05 – 0.3 s after the last ends, back the other
  *     way, to a re-rolled far side at a re-rolled pace (`SETTLE.chain`), eased in over 0.4 s, so
@@ -97,6 +102,13 @@ export const SETTLE = {
    * way when it starts (a still frame in the scroll's last 0.3 s ramp) runs on to cover it.
    */
   coverS: 1.6,
+  /**
+   * A shift under way at a hold's onset runs on only if its pace is inside this band × the camera's
+   * rate now (it was timed for the camera of the still frame that started it: out of view, that is
+   * the band's floor); outside it, still easing out, or short of the room to cover the hold, the
+   * hold starts its own onset from where the figure stands.
+   */
+  retime: [0.8, 1.25],
   /**
    * THE CHAIN. A hold that outlasts its settle (a reader resting on a beat) never parks: the next
    * shift starts `gapS` after the last ends, back the other way, so the figure keeps living through
@@ -225,8 +237,8 @@ export interface Idle {
   /**
    * Advance the wall clock. `held`: the path clock did not move since the last call (a pause, a
    * still scroll). `rate`: the settle's speed for this figure at the current camera, deg/s (null
-   * when the figure is out of view: the band's floor), asked for only when no settle is under way
-   * (a settle's start and the park between settles use it).
+   * when the figure is out of view: the band's floor), asked for only where it is used: a shift's
+   * start, a hold's onset (to judge a shift already under way) and the park between holds.
    */
   advance(dtWall: number, held?: boolean, rate?: () => number | null): void;
   /** The current offsets: degrees per bone (Euler XYZ, additive) and the turn on the ankles. */
@@ -255,8 +267,6 @@ export function createIdle(spec: IdleSpec): Idle {
   let settle: Settle | null = null;
   let wasHeld = false;
   let wait = 0;
-  /** A hold began while a settle was slowing: the next starts the moment it ends. */
-  let owed = false;
   let settles = 0;
   const [lo, hi] = spec.settle.rate;
   const bones = [...new Set([
@@ -313,38 +323,45 @@ export function createIdle(spec: IdleSpec): Idle {
       const onset = held && !wasHeld;
       wasHeld = held;
       asked = rateFn;
+      let ended = false;
       if (settle) {
         settle.t += dt;
         lean = settle.from + settle.dir * settleAt(settle.t, settle.rate, settle.run, settle.a, settle.b);
         if (settle.t >= settle.dur) {
           settle = null;
-          // (an owed shift is the onset's, at once: `owed` stays set until the next frame takes it)
-          wait = owed ? 0 : roll(SETTLE.chain.gapS);
-        } else if (onset && settle.t + SETTLE.coverS > settle.a + settle.run) {
-          // A hold that finds a settle under way (a still frame mid-scroll started it). At full
-          // speed it runs on, the same way, so the hold's first SETTLE.coverS stay at that speed
-          // (as far as the cap allows); already slowing, the next one is owed the moment it ends.
-          if (settle.t < settle.a + settle.run) {
-            const room = Math.abs(settle.dir * cap - settle.from) / settle.rate - (settle.a + settle.b) / 2;
-            settle.run = Math.max(settle.run, Math.min(settle.t + SETTLE.coverS - settle.a, room));
-            settle.dur = settle.a + settle.run + settle.b;
+          ended = true;
+          wait = roll(SETTLE.chain.gapS);
+        } else if (onset) {
+          // A hold that finds a shift under way (a still frame mid-scroll started it). At this
+          // camera's pace and at full speed it runs on, the same way, so the hold's first
+          // SETTLE.coverS stay at that speed. Timed for another camera, already easing out, or
+          // short of the room to cover the hold, it gives way to the hold's own onset from here:
+          // on the way it goes if the stance has the room (or more of it ahead than behind), else
+          // back across.
+          const s = settle;
+          const r = rateNow();
+          const want = s.t + SETTLE.coverS - s.a;
+          const room = Math.abs(s.dir * cap - s.from) / s.rate - (s.a + s.b) / 2;
+          if (s.t < s.a + s.run && s.rate >= SETTLE.retime[0] * r && s.rate <= SETTLE.retime[1] * r && room >= want) {
+            s.run = Math.max(s.run, want);
+            s.dur = s.a + s.run + s.b;
           } else {
-            owed = true;
+            const ahead = cap - s.dir * lean;
+            start(r, ahead >= settleTravel(r) || ahead >= cap + s.dir * lean ? s.dir : -s.dir);
           }
         }
-      } else if (held && onset) {
-        owed = false;
+        if (settle) return;
+      }
+      if (held && onset) {
+        // THE ONSET (or a shift that ended on the hold's first frame: the onset follows at once)
         start(rateNow(), lean === 0 ? side : -Math.sign(lean));
+      } else if (ended) {
+        // the shift ended this frame: the chain's wait (or the park) starts on the next
       } else if (held) {
         // THE CHAIN: the hold outlasted the last shift; after its short wait (the lean holds, the
         // breath goes on) the next goes back the other way.
-        if ((wait -= dt) <= 0) {
-          const dir = lean === 0 ? side : -Math.sign(lean);
-          if (owed) start(rateNow(), dir); else link(rateNow(), dir);
-          owed = false;
-        }
+        if ((wait -= dt) <= 0) link(rateNow(), lean === 0 ? side : -Math.sign(lean));
       } else {
-        owed = false;
         // PARKED: half a settle's travel out, on the side it stands — at THIS camera, so the next
         // hold's settle crosses the stance at full speed from its first frame (`start`'s need).
         const park = (lean === 0 ? side : Math.sign(lean)) * Math.min(settleTravel(rateNow()) / 2, cap);
