@@ -28,6 +28,7 @@ import type { ChapterId } from '@/stage/types';
 import { AERIAL, B1, B2, B3, B4, B5, HERO, LOADER, SPIKE, fill, inlineRuns, plainText, type BeatCopy } from '@/intro/copy';
 import { ExampleTag } from '@/intro/ExampleTag';
 import { EXAMPLE_TAG, lineValue, quotesExample, type BeatValues } from '@/intro/fx/introCopy';
+import { EXAMPLE_SOURCE } from '@/stage/kit/example';
 import { SHORT_LANDSCAPE_MQ } from '@/intro/gate';
 
 // ---------------------------------------------------------------------------
@@ -97,7 +98,7 @@ export function DocSection({ chapter, values, featuredId, onFocusChapter }: DocS
         <p className="r-doc-sr">{b.eyebrow}</p>
         <h2 id={`beat-${b.n}-title`} className="r-doc-sr">{b.title.join(' ')}</h2>
         <p className="r-doc-sr">{b.body}</p>
-        {quotesExample(b) ? <p className="r-doc-sr">{EXAMPLE_TAG}</p> : null}
+        {quotesExample(b, values.src === EXAMPLE_SOURCE) ? <p className="r-doc-sr">{EXAMPLE_TAG}</p> : null}
         <ul className="r-doc-sr">
           {b.lines.map((l) => <li key={l.label}>{`${l.label}: ${lineValue(l.value, values)}`}</li>)}
         </ul>
@@ -281,7 +282,7 @@ export function StillLayer({ chapter, values, featuredId, live, onFocusChapter, 
       <StillCard
         side={SIDE[chapter] ?? 'L'} eyebrow={b.eyebrow} title={b.title} titleId={`beat-${b.n}-title`} body={b.body}
         lines={b.lines.map((l) => ({ label: l.label, value: lineValue(l.value, values) }))} cta={ctaOf(b, featuredId)}
-        example={quotesExample(b) ? EXAMPLE_TAG : undefined}
+        example={quotesExample(b, values.src === EXAMPLE_SOURCE) ? EXAMPLE_TAG : undefined}
       />
     );
   } else if (chapter === '6h') inner = <StillAerial />;
@@ -312,7 +313,7 @@ export function StillLayer({ chapter, values, featuredId, live, onFocusChapter, 
 export function stillsDocText(values: BeatValues): string[] {
   const out: string[] = [HERO.title, HERO.line2, HERO.subline];
   for (const b of [B1, B2, B3, B4, B5]) {
-    out.push(b.eyebrow, b.title.join(' '), b.body, ...(quotesExample(b) ? [EXAMPLE_TAG] : []), ...b.lines.map((l) => `${l.label} ${lineValue(l.value, values)}`));
+    out.push(b.eyebrow, b.title.join(' '), b.body, ...(quotesExample(b, values.src === EXAMPLE_SOURCE) ? [EXAMPLE_TAG] : []), ...b.lines.map((l) => `${l.label} ${lineValue(l.value, values)}`));
   }
   out.push(AERIAL.line1, AERIAL.line3, SPIKE.title.join(' '), plainText(SPIKE.body));
   return out;

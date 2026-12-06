@@ -184,4 +184,12 @@ const STILLS_CSS = `
   height: 100%;
 }
 .sf img { object-fit: cover; object-position: 50% 50%; }
+/* A short portrait phone (360 x 640, 375 x 667) crops ~140 px of the 780 x 1688 still. Centred,
+   M3's board numerals and M5's RECEIPTS header rode up under the HUD chips (art pass 2026-12-05
+   22:45 (c)): those two crop from the foot instead. \`data-still\` is re-pointed at the blink's dark
+   instant, so the framing changes with the still, never on screen. */
+@media (orientation: portrait) and (max-height: 700px) {
+  .sf[data-still="K3"] img { object-position: 50% 0%; }
+  .sf[data-still="K5"] img { object-position: 50% 20%; }
+}
 `;

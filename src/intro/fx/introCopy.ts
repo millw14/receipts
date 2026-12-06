@@ -83,6 +83,7 @@ export const LOADER: LoaderCopy = {
   markAbsent: MARK_ABSENT,
   slotAbsent: SLOT_ABSENT,
   stale: STALE,
+  example: 'EXAMPLE', // ERRATA 2026-12-06 01:55: a pinned slot is the example's
 };
 
 // ---- beats ------------------------------------------------------------------------------------
@@ -112,11 +113,24 @@ export function beatValues(story: StoryValues, slot: number, mark: number, src: 
 // day — the pinned 142.31 of 2026-12-02 — so its target (153.69) and its result (+8.00 %) are
 // the example's, never a figure computed against whatever the live mark is on the day a reader
 // arrives (the composer once quoted a target 2.24× the live price). The live mark is the HUD's,
-// under its LIVE tag; the only live value a card prints is the Solana slot.
+// under its LIVE tag.
+//
+// SLOTS ON ONE FRAME (ERRATA 2026-12-06 01:55, amends 2026-12-05 15:40 "Autoplay data"). The
+// example's slot is the example's too: the gate counter (RoadWorld `counterSlot`, …901), the 2b
+// card's SLOT row and the loader's SLOT line when it prints a pinned value all print
+// `EXAMPLE_CALL.slot` and carry the EXAMPLE tag; only the HUD reads the live slot. Before this the
+// 2b card printed the live slot beside the counter's …901 and the HUD's own, later, live slot:
+// three slots in one frame, the pinned one in full ink under "CLOCK · SOLANA SYSVAR".
 
 export const EXAMPLE = 'EXAMPLE';
-/** The example's entry and clock: §9.6's pinned dataset, which every acceptance still already shows. */
-export const EXAMPLE_CALL = { mark: INTRO_SHOT.solMark, at: INTRO_SHOT.at } as const;
+/**
+ * The example's entry, clock and slot: §9.6's pinned dataset, which every acceptance still already
+ * shows, and the slot the scene's gate counter prints on the example's data (`counterSlot`).
+ */
+export const EXAMPLE_CALL = { mark: INTRO_SHOT.solMark, at: INTRO_SHOT.at, slot: INTRO_SHOT.slot } as const;
+
+/** True when `slot` is the example's own (a pinned stand-in or `?shot`), never a live chain read. */
+export const isExampleSlot = (slot: number): boolean => slot === EXAMPLE_CALL.slot;
 /** `2026-12-02`, the example's day (UTC), as the cards print it. */
 export const EXAMPLE_DATE = EXAMPLE_CALL.at.slice(0, 10);
 /** What the composer and every card that quotes the example carry. */
@@ -135,12 +149,14 @@ export function exampleData(d: IntroData): IntroData {
 }
 
 /**
- * The values the DOM cards print: the example's numbers beside the one live read, the slot.
- * `onExample`: the world runs on `exampleData` (`isExampleData` of the data the stage was booted
- * with); then a card names the EXAMPLE as its price's source, never PHOENIX (`lineValue`).
+ * The values the DOM cards print: the example's numbers. `onExample`: the world runs on
+ * `exampleData` (`isExampleData` of the data the stage was booted with); then a card names the
+ * EXAMPLE as its price's source, never PHOENIX (`lineValue`), and its SLOT row prints the example's
+ * own slot (ERRATA 2026-12-06 01:55), the gate counter's, under the EXAMPLE tag (`quotesExample`).
+ * `liveSlot` is printed only by a card on live values (no intro path builds one today).
  */
-export function exampleValues(slot: number, onExample = true): BeatValues {
-  return beatValues(exampleStory(), slot, EXAMPLE_CALL.mark, onExample ? EXAMPLE_SOURCE : LIVE_SOURCE);
+export function exampleValues(liveSlot: number, onExample = true): BeatValues {
+  return beatValues(exampleStory(), onExample ? EXAMPLE_CALL.slot : liveSlot, EXAMPLE_CALL.mark, onExample ? EXAMPLE_SOURCE : LIVE_SOURCE);
 }
 
 /**
@@ -157,9 +173,14 @@ export function lineValue(value: string, v: Readonly<Partial<BeatValues>>): stri
   return v.src === EXAMPLE_SOURCE ? s.replace(/\bPHOENIX MARK\b/g, EXAMPLE_MARK) : s;
 }
 
-/** True when a beat's receipt rows quote a number of the example (its entry, bar, high or result). */
-export function quotesExample(b: BeatCopy): boolean {
-  return b.lines.some((l) => /\{(mark|tp|sl|t31|h31)\}|\d%/.test(l.value));
+/**
+ * True when a beat's receipt rows quote a number of the example (its entry, bar, high or result),
+ * or its slot when the slot printed is the example's (`slotToo`, the default: every intro path
+ * prints the example's slot, ERRATA 2026-12-06 01:55).
+ */
+export function quotesExample(b: BeatCopy, slotToo = true): boolean {
+  const re = slotToo ? /\{(mark|tp|sl|t31|h31|slot)\}|\d%/ : /\{(mark|tp|sl|t31|h31)\}|\d%/;
+  return b.lines.some((l) => re.test(l.value));
 }
 
 /**
@@ -207,7 +228,7 @@ export function beatProps(
     cta: { ...b.cta, featuredId: b.cta.fallback ? featuredId : undefined },
     // SOURCE reads EXAMPLE MARK exactly when `v.src` is the example's (`lineValue`).
     marginalia: noteOf(b, v.src === EXAMPLE_SOURCE),
-    example: quotesExample(b) ? EXAMPLE_TAG : undefined,
+    example: quotesExample(b, v.src === EXAMPLE_SOURCE) ? EXAMPLE_TAG : undefined,
   };
 }
 

@@ -37,7 +37,7 @@ import { DotoNum } from '@/design/DotoNum';
 import { PaperLink } from '@/design/PaperLink';
 import { Burn } from '@/design/Burn';
 import { DUR } from '@/design/tokens';
-import type { LoadLine, LoadRegistry } from '@/stage/types';
+import { INTRO_SHOT, type LoadLine, type LoadRegistry } from '@/stage/types';
 import { easeOf } from './eases';
 import type { PaperWindowEngine } from './paperWindow';
 import { CLOSED_Y } from './paperWindow';
@@ -75,6 +75,12 @@ export interface LoaderCopy {
   slotAbsent: string;
   /** The tag after a held (cache) mark: `STALE` (ERRATA 19:10). */
   stale: string;
+  /**
+   * The tag after a pinned slot (ERRATA 2026-12-06 01:55): `EXAMPLE`. The slot the feed stands in
+   * with (`INTRO_SHOT.slot`, under `?autoplay=1` with /api/intro unreachable, or `?shot`) is the
+   * example call's, never a Solana read, so it prints dimmed and says so. Optional: absent, `EXAMPLE`.
+   */
+  example?: string;
 }
 
 export interface LoaderProps {
@@ -303,6 +309,8 @@ export function Loader({
 
   const last = rows.length - 1;
   const slot = feed.data.slot > 0 ? feed.data.slot : null;
+  // The pinned stand-in is the example's slot (introCopy `EXAMPLE_CALL.slot`), not a chain read.
+  const pinned = slot !== null && slot === INTRO_SHOT.slot;
 
   return (
     <div
@@ -340,11 +348,12 @@ export function Loader({
                 if (r.k === 'rule') return <div key={keyOf(r)} className="r-loader-rule" aria-hidden="true" />;
                 if (r.k === 'foot') {
                   return (
-                    <div key="foot" className="r-loader-row r-loader-foot" data-printing={printing}>
+                    <div key="foot" className="r-loader-row r-loader-foot" data-printing={printing} data-pinned={pinned ? '' : undefined}>
                       <span className="r-loader-k">{copy.slot}</span>
                       <span className="r-loader-v">
-                        <DotoNum value={slot} group absentWhole={9} size={12} tone="ink" label={slot === null ? copy.slotAbsent : undefined} />
+                        <DotoNum value={slot} group absentWhole={9} size={12} tone={pinned ? 'ink-3' : 'ink'} label={slot === null ? copy.slotAbsent : undefined} />
                       </span>
+                      {pinned ? <span className="r-loader-ex">{copy.example ?? 'EXAMPLE'}</span> : null}
                     </div>
                   );
                 }

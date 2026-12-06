@@ -316,6 +316,9 @@ html[data-r-win="covered"] .r-hud { opacity: 0; }
 .r-hud .r-num .sr-only { left: 0; top: 0; width: 100%; margin: 0; white-space: normal; }
 /* An interpolation tick (HudTape `data-tick`) swaps the digit in place; only a poll rolls. */
 .r-hud .r-hud-v[data-tick="1"] .r-num .r-num-roll > .r-num-g { transform: none; transition: none; }
+/* ...and nothing rolls while the page is at rest (HudTape `data-rest`, ERRATA 2026-12-06 01:55 (b)):
+   no pause or still frame catches the slot mid-roll. */
+.r-hud[data-rest="1"] .r-hud-v .r-num .r-num-roll > .r-num-g { transform: none; transition: none; }
 /* Figures that are not fresh are not printed in the fresh ink: one missed poll (cache) fades a
    step, the fallback column and a never-reached server fade two. The chip says why. */
 .r-hud[data-phase="cache"] .r-hud-v .r-num { --r-num-tone: var(--r-ink-2) !important; }
@@ -1347,6 +1350,8 @@ button.r-link[aria-expanded="true"] .r-navcard-chev { transform: rotate(180deg);
 .r-loader-v[data-ok="0"] .r-num { --r-num-tone: var(--r-ink-2) !important; }
 /* A held (cache) mark is tagged, never passed off as the live one (ERRATA 19:10). */
 .r-loader-stale { margin-left: 0.6em; color: var(--r-ink-3); letter-spacing: 0.08em; }
+/* A pinned slot is the example's (ERRATA 2026-12-06 01:55): dimmed, and tagged at the line's end. */
+.r-loader-ex { margin-left: auto; padding-left: 0.6em; color: var(--r-ink-3); letter-spacing: 0.08em; }
 .r-loader .r-num { --r-fs: var(--r-fs-label) !important; }
 .r-loader-head-row { margin-bottom: calc(6 * var(--u)); }
 .r-loader-title { font-size: var(--r-fs-caption); line-height: var(--r-bl-doto); display: inline-block; padding-top: 0.25em; }

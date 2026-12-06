@@ -257,10 +257,20 @@ export function HudTape({ side, copy, feed: pinned, crosshair, locked, inline }:
     }
   };
 
+  // At rest the slot never rolls (ERRATA 2026-12-06 01:55 (b)): a poll landing while the page is
+  // still (an autoplay pause, a reader on a card) swaps its digits in place, as a tick does, so no
+  // still frame holds the odometer mid-roll; a roll already running when the page stops lands on
+  // that frame. Written on change only, from the frame (no React state).
+  const atRest = useRef<boolean | null>(null);
   useFrame((s: FrameState) => {
-    if (s.V !== lastV.current) {
+    const rest = s.V === lastV.current;
+    if (!rest) {
       lastV.current = s.V;
       movedAt.current = performance.now();
+    }
+    if (side === 'L' && rest !== atRest.current && root.current) {
+      atRest.current = rest;
+      root.current.dataset.rest = rest ? '1' : '0';
     }
     if (side === 'R' && locked === undefined) setLock(s.T >= LOCK_T0 && s.T < LOCK_T1);
     if (crossOn) drawCrosshair(s);

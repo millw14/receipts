@@ -262,7 +262,11 @@ function Leaderboard({ rows, copy }: { rows: LeaderRow[] | null; copy: PliesCopy
           a blank seal and three empty stamp frames, as many as a seeded caller's row prints. It
           takes the height the rows will: on a default read the first sheet is the example rule's
           own words set blank (`ExampleRule blank`, so it wraps as the rule does at every width),
-          then four rows; below 1240 a row's stamp line keeps the DEMO tag's 20 px. */}
+          then four rows; below 1240 a row's stamp line keeps the DEMO tag's 20 px. From 1240, where
+          the header row prints, the bar sits on the first sheet just under the header's rule, clear
+          of the labels: hugging CALLS / WIN RATE on the entering sheet's 2° it read as a diagonal
+          strike through the header (ERRATA 2026-12-06 01:55 (a)). And it shows only once the sheet
+          is within 0.5° of square (`--ply-seat`, the feed's settle), so it never prints at a tilt. */}
       <style href="rcpt-ply-example" precedence="medium">{`
 .r-ply-exr{display:block;padding:calc(22 * var(--p-u)) 0 calc(10 * var(--p-u));border-bottom:1px dashed var(--r-rule)}
 .r-ply-exr>[role="cell"]{display:block}
@@ -273,7 +277,8 @@ function Leaderboard({ rows, copy }: { rows: LeaderRow[] | null; copy: PliesCopy
 .r-ply-c5>.r-ply-demo{display:none}
 @media (max-width:1239.98px){.r-ply-c1>.r-ply-demo{display:none}.r-ply-c5>.r-ply-demo{display:inline-block;margin-left:10px}}
 .r-ply-skbody{position:relative}
-.r-ply-skslot{position:absolute;z-index:1;left:0;right:0;top:-6px;pointer-events:none}
+.r-ply-skslot{position:absolute;z-index:1;left:0;right:0;top:-6px;pointer-events:none;opacity:clamp(0,calc(var(--ply-seat,1) * 4 - 3),1)}
+@media (min-width:1240px){.r-ply-skslot{top:max(calc(3 * var(--p-u)),2px)}}
 .r-ply-skb{display:block;flex:none;height:8px;background:var(--r-paper-lo)}
 .r-ply-skb[data-w="rank"]{width:max(calc(26 * var(--p-u)),14px);height:12px}
 .r-ply-skb[data-w="addr"]{flex:0 1 auto;min-width:0;width:max(calc(132 * var(--p-u)),84px)}
@@ -509,7 +514,9 @@ export function Plies({ leaderboard, copy, proofExplorer, sheetHost }: PliesProp
         },
       });
       tl.fromTo(form, { yPercent: 100 }, { yPercent: 0, duration: 1, ease: feedEase(8), immediateRender: true }, 0)
-        .fromTo(form, { rotation: 2 }, { rotation: 0, duration: 0.15, ease: 'none', immediateRender: true }, 0.85);
+        // `--ply-seat` (0 → 1 with the settle): the LEADERBOARD skeleton's slot bar shows only
+        // once the sheet is all but square, so it never prints diagonally (ERRATA 2026-12-06 01:55 (a)).
+        .fromTo(form, { rotation: 2, '--ply-seat': 0 }, { rotation: 0, '--ply-seat': 1, duration: 0.15, ease: 'none', immediateRender: true }, 0.85);
       return tl;
     });
 
