@@ -106,14 +106,19 @@ export function MarketPicker({
 
   useEffect(() => {
     if (!open) return;
-    const t = setTimeout(() => inputRef.current?.focus(), 10);
-    const onDown = (e: MouseEvent) => {
+    // A fine pointer gets the search focused; a touch screen does not, so opening the drawer does
+    // not throw the keyboard over the list it opened to show (WK-04).
+    const fine = window.matchMedia("(pointer: fine)").matches;
+    const t = fine ? setTimeout(() => inputRef.current?.focus(), 10) : undefined;
+    // pointerdown, not mousedown: iOS sends a tap's mouse events only to clickable nodes, so a tap
+    // on the page around the drawer never closed it (WK-12)
+    const onDown = (e: PointerEvent) => {
       if (boxRef.current && !boxRef.current.contains(e.target as Node)) setOpen(false);
     };
-    window.addEventListener("mousedown", onDown);
+    window.addEventListener("pointerdown", onDown);
     return () => {
       clearTimeout(t);
-      window.removeEventListener("mousedown", onDown);
+      window.removeEventListener("pointerdown", onDown);
     };
   }, [open]);
 

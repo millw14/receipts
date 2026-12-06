@@ -55,6 +55,27 @@ export interface PaperData {
   exitPrice: number | null;
   markPrice: number | null;
   returnPct: number | null;
+  /** A seeded demo row: the card makes no chain claim and no "live" claim for it (app10). */
+  demo?: boolean;
+}
+
+/**
+ * The card's words, for a stamped row and for a seeded demo row (app10, HON-02 / ART-01). A
+ * seeded row was never on Solana and nothing about it is live, so its card says what the page
+ * says (ERRATA 2026-12-05 15:40 "Seeded slips and Phoenix"): no "STAMPED ON SOLANA", no slot,
+ * no "ON RECORD", no "@ MARK", no "LIVE", and the band names it a seeded demo.
+ */
+export function cardWords(d: { demo?: boolean; status: PaperData["status"] }) {
+  const demo = d.demo === true;
+  const settled = isSettled(d.status);
+  return {
+    band: demo ? "RECEIPTS · SEEDED DEMO · NOT ON CHAIN" : "RECEIPTS · STAMPED ON SOLANA · PRICED BY PHOENIX",
+    slipHead: demo ? "TRADE CALL · SEEDED DEMO" : "TRADE CALL · STAMPED ON SOLANA",
+    slipEntry: demo ? "ENTRY · SEEDED" : "ENTRY @ MARK",
+    levelEntry: demo ? "ENTRY · SEEDED" : "ENTRY · MARK",
+    state: settled ? "FINAL" : d.status === "pending" ? "PRICING" : demo ? "OPEN" : "LIVE",
+    showSlot: !demo,
+  };
 }
 
 /* ── formatting ─────────────────────────────────────────────────────────── */
@@ -261,7 +282,7 @@ function Stock() {
 }
 
 /** The 72 px `--r-violet` band (§8.3). */
-function Band() {
+function Band({ text = "RECEIPTS · STAMPED ON SOLANA · PRICED BY PHOENIX" }: { text?: string }) {
   return (
     <div
       style={{
@@ -281,17 +302,17 @@ function Band() {
         letterSpacing: 2.6,
       }}
     >
-      RECEIPTS · STAMPED ON SOLANA · PRICED BY PHOENIX
+      {text}
     </div>
   );
 }
 
-function Frame({ children, band = true }: { children: ReactNode; band?: boolean }) {
+function Frame({ children, band = true, bandText }: { children: ReactNode; band?: boolean; bandText?: string }) {
   return (
     <div style={{ width: 1200, height: 630, display: "flex", position: "relative", color: T.ink, fontFamily: OG_FACE.mono }}>
       <Stock />
       {children}
-      {band ? <Band /> : null}
+      {band ? <Band text={bandText} /> : null}
     </div>
   );
 }
@@ -320,12 +341,20 @@ function LogoGlyph({ size = 24, color = T.print }: { size?: number; color?: stri
 
 /* ── stamps ──────────────────────────────────────────────────────────────── */
 
+/**
+ * The open stamp of a seeded demo row: `receipt/Stamp.tsx`'s SEEDED_STAMP text, in the card's caps.
+ * Written out, not imported: Stamp.tsx is a client module, and an OG route would import a client
+ * reference instead of the string (a test pins the two together).
+ */
+export const SEEDED_STAMP_TEXT = "SEEDED DEMO";
+
 /** `receipt/Stamp.tsx`'s map, in ink: target → long, stopped → short, closed → void, open → violet. */
-function stampOf(s: PaperData["status"]): { text: string; ink: string } | null {
+export function stampOf(s: PaperData["status"], demo = false): { text: string; ink: string } | null {
   if (s === "target") return { text: "TARGET HIT", ink: T.long };
   if (s === "stopped") return { text: "STOPPED OUT", ink: T.short };
   if (s === "closed") return { text: "EXPIRED", ink: T.void };
-  if (s === "open") return { text: "ON RECORD", ink: T.violet };
+  // a seeded open row was never put on record: the page's own open stamp (receipt/Stamp SEEDED_STAMP)
+  if (s === "open") return demo ? { text: SEEDED_STAMP_TEXT, ink: T.violet } : { text: "ON RECORD", ink: T.violet };
   return null;
 }
 
@@ -511,6 +540,7 @@ function SideTag({ dir, size = 14 }: { dir: Dir; size?: number }) {
 /** The thermal slip, as `receipt/Receipt.tsx` prints it, at OG scale. */
 function Paper({ d, host, overprint, w = 372, h = 600 }: { d: PaperData; host: string; overprint?: string; w?: number; h?: number }) {
   const settled = isSettled(d.status);
+  const words = cardWords(d);
   const at = settled ? d.exitPrice : d.markPrice;
   const retRuns = pctRuns(d.returnPct, RETURN_PX);
   const room = w - 56 - runsWidth(retRuns, RETURN_PX);
@@ -538,7 +568,7 @@ function Paper({ d, host, overprint, w = 372, h = 600 }: { d: PaperData; host: s
             RECEIPTS
           </span>
           <span style={{ marginTop: 4, fontSize: 11.5, letterSpacing: 2, color: T.ink2 }}>
-            TRADE CALL · STAMPED ON SOLANA
+            {words.slipHead}
           </span>
         </div>
         <Rule double />
@@ -549,7 +579,7 @@ function Paper({ d, host, overprint, w = 372, h = 600 }: { d: PaperData; host: s
           <span>{d.caller ? short(d.caller, 5) : "—"}</span>
         </Row>
         <Row k="SLOT">
-          <Num runs={intRuns(d.slot)} size={15} color={T.print} />
+          {words.showSlot ? <Num runs={intRuns(d.slot)} size={15} color={T.print} /> : <span>—</span>}
         </Row>
         <Rule />
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
@@ -559,7 +589,7 @@ function Paper({ d, host, overprint, w = 372, h = 600 }: { d: PaperData; host: s
           <SideTag dir={d.dir} size={13} />
         </div>
         <Rule />
-        <Row k="ENTRY @ MARK">
+        <Row k={words.slipEntry}>
           <Num runs={priceRuns(d.entry, 15)} size={15} color={T.print} />
         </Row>
         <Row k="TARGET">
@@ -573,7 +603,7 @@ function Paper({ d, host, overprint, w = 372, h = 600 }: { d: PaperData; host: s
         </Row>
         <Rule />
         <span style={{ fontSize: 12, letterSpacing: 2, color: T.ink3 }}>
-          {`RETURN · UNLEVERED · ${settled ? "FINAL" : "LIVE"}`}
+          {`RETURN · UNLEVERED · ${words.state}`}
         </span>
         <div style={{ position: "relative", display: "flex", marginTop: 8 }}>
           <Num runs={retRuns} size={RETURN_PX} color={outcome(d.returnPct)} />
@@ -721,14 +751,14 @@ export function returnSize(ret: number | null, stamp: { text: string; rotate: nu
 
 /** Call card: the receipt at −2° on the left; market, side, PnL and stamp on the right; the violet band. */
 export function ReceiptCard({ call, caller, host }: { call: CallView; caller: CallerStats | null; host: string }) {
-  const settled = isSettled(call.status);
   const ret = call.returnPct;
-  const stamp = stampOf(call.status);
+  const stamp = stampOf(call.status, call.demo === true);
+  const words = cardWords(call);
   const mkt = `${call.market}-PERP`;
   // Doto's advance is 0.6 em: keep the market inside the 620 px column.
   const mktSize = Math.min(92, Math.floor(620 / (mkt.length * 0.6)));
   const levels = [
-    ["ENTRY · MARK", call.entry],
+    [words.levelEntry, call.entry],
     ["TARGET", call.tp],
     ["STOP", call.sl],
   ] as const;
@@ -737,7 +767,7 @@ export function ReceiptCard({ call, caller, host }: { call: CallView; caller: Ca
   const retSize = returnSize(ret, stamp ? { text: stamp.text, rotate: stampTurn } : null);
 
   return (
-    <Frame>
+    <Frame bandText={words.band}>
       <div style={{ position: "absolute", left: 52, top: 30, display: "flex", transform: "rotate(-2deg)" }}>
         <Paper d={call} host={host} overprint={call.demo ? "DEMO" : undefined} />
       </div>
@@ -752,7 +782,7 @@ export function ReceiptCard({ call, caller, host }: { call: CallView; caller: Ca
         <div style={{ display: "flex", alignItems: "flex-end", justifyContent: "space-between", marginTop: 34 }}>
           <div style={{ display: "flex", flexDirection: "column" }}>
             <span style={{ fontSize: 14, letterSpacing: 2, color: T.ink3 }}>
-              {`${settled ? "FINAL" : call.status === "pending" ? "PRICING" : "LIVE"} · UNLEVERED`}
+              {`${words.state} · UNLEVERED`}
             </span>
             <div style={{ display: "flex", marginTop: 10 }}>
               <Num runs={pctRuns(ret, retSize)} size={retSize} color={outcome(ret)} />

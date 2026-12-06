@@ -80,7 +80,9 @@ export function ReturnsChart({ calls, loading = false }: { calls: CallView[]; lo
       <svg
         width={w}
         height={H}
-        role="img"
+        // a group, not an img: role=img makes its children presentational, and the bars below
+        // are focus stops with names of their own (A11Y-05, axe aria-prohibited-attr)
+        role="group"
         aria-label={
           clipped > 0
             ? `Returns of the last ${shown.length} of ${rows.length} settled calls`
@@ -113,6 +115,7 @@ export function ReturnsChart({ calls, loading = false }: { calls: CallView[]; lo
                 onFocus={() => setHover(i)}
                 onBlur={() => setHover(null)}
                 tabIndex={0}
+                role="img"
                 aria-label={`${marketLabel(c.market)} ${c.dir}: ${fmtPct(v)}`}
                 className={s.barHit}
               />

@@ -44,13 +44,15 @@ export function ConnectButton({
 
   useEffect(() => {
     if (!menu) return;
-    const onDown = (e: MouseEvent) => {
+    // pointerdown, not mousedown: iOS sends a tap's mouse events only to clickable nodes, so a tap
+    // outside the open address menu never closed it (WK-12)
+    const onDown = (e: PointerEvent) => {
       if (ref.current && !ref.current.contains(e.target as Node)) setMenu(false);
     };
-    window.addEventListener("mousedown", onDown);
+    window.addEventListener("pointerdown", onDown);
     // The first item takes focus, as a menu button's menu should.
     ref.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
-    return () => window.removeEventListener("mousedown", onDown);
+    return () => window.removeEventListener("pointerdown", onDown);
   }, [menu]);
 
   const wrap = `r-conn ${block ? "r-conn-block" : ""} ${className}`.trim();

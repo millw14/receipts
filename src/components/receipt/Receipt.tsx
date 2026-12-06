@@ -18,6 +18,7 @@ import { useNow } from "@/lib/client/useApi";
 import { Barcode } from "./Barcode";
 import { isSettled, type ReceiptData } from "./model";
 import { IntNum, PctNum, PriceNum } from "./nums";
+import { siteUrl } from "@/lib/site";
 import { QR } from "./QR";
 import { Stamp, stampFor } from "./Stamp";
 import "./receipt.css";
@@ -57,7 +58,8 @@ export const SEEDED_ENTRY_KEY = "Entry · seeded";
 export const SEEDED_SCAN_LINE = "Seeded demo data, not on chain.";
 
 function useOrigin() {
-  const [o, setO] = useState(process.env.NEXT_PUBLIC_SITE_URL ?? "https://receipts.trade");
+  // the deploy's origin (lib/site: NEXT_PUBLIC_SITE_URL, then Vercel's), never a guessed domain (HON-04)
+  const [o, setO] = useState(siteUrl);
   useEffect(() => {
     const t = setTimeout(() => setO(window.location.origin), 0);
     return () => clearTimeout(t);
@@ -214,7 +216,10 @@ export function Receipt({
           {settled && stamp ? (
             // §7.12: on a settled feed card the stamp REPLACES the status text.
             <span className="rc-c-stamp">
-              <Stamp spec={{ ...stamp, sub: undefined }} size={17} rotate={angle} delay={stampDelay} />
+              {/* The stamp is the picture of the status; the sr-only line is its one reading (A11Y-16). */}
+              <span className="block" aria-hidden="true">
+                <Stamp spec={{ ...stamp, sub: undefined }} size={17} rotate={angle} delay={stampDelay} />
+              </span>
               <span className="sr-only">{status}</span>
             </span>
           ) : (
@@ -433,7 +438,18 @@ export function Receipt({
             <QR value={url} size={72} className="shrink-0" />
             <div className="rc-verify-t">
               <strong>{r.demo ? "SCAN TO OPEN" : "SCAN TO VERIFY"}</strong>
-              <div className="rc-url">{url.replace(/^https?:\/\//, "")}</div>
+              {/* The id never breaks (ART-17): the line may break only before it, at <wbr>. */}
+              <div className="rc-url">
+                {r.id ? (
+                  <>
+                    {origin.replace(/^https?:\/\//, "").replace(/\/$/, "")}/c/
+                    <wbr />
+                    <span className="rc-url-id">{r.id}</span>
+                  </>
+                ) : (
+                  url.replace(/^https?:\/\//, "")
+                )}
+              </div>
               <div
                 className="rc-label"
                 // balanced, so the seeded line never leaves "CHAIN." alone on its second line

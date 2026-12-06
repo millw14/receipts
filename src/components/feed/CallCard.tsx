@@ -32,18 +32,16 @@ function tilt(id: string) {
 export function CallCard({ call, now }: { call: CallView; now: number | null }) {
   return (
     <article className="cc">
-      <Link
-        href={`/c/${call.id}`}
-        className="cc-link"
-        aria-label={`${call.dir} ${call.market} call by ${shortAddr(call.caller)}`}
-      >
+      {/* No aria-label: the printed slip names the link, so a screen reader hears what the eye
+          reads, DEMO, the stamp and the return included (A11Y-03, WCAG 2.5.3 Label in Name). */}
+      <Link href={`/c/${call.id}`} className="cc-link">
         <div className="cc-paper" style={{ "--cc-tilt": `${tilt(call.id)}deg` } as CSSProperties}>
           <span className="cc-ply" aria-hidden="true" />
           <Receipt data={fromCall(call)} variant="compact" />
         </div>
       </Link>
       <div className="cc-foot">
-        <Link href={`/u/${call.caller}`} className="cc-who">
+        <Link href={`/u/${call.caller}`} className="cc-who r-hit">
           <Glyph seed={call.caller} size={18} />
           <span>{shortAddr(call.caller)}</span>
         </Link>
@@ -64,7 +62,7 @@ export function CallRow({ call: c, now }: { call: CallView; now: number | null }
     <tr className="fl-row" data-status={c.status}>
       <td className="fl-time">{now ? timeAgo(c.createdAt, now) : ""}</td>
       <td>
-        <Link href={`/u/${c.caller}`} className="fl-who">
+        <Link href={`/u/${c.caller}`} className="fl-who r-hit">
           <Glyph seed={c.caller} size={18} />
           <span>{shortAddr(c.caller)}</span>
         </Link>
@@ -80,7 +78,12 @@ export function CallRow({ call: c, now }: { call: CallView; now: number | null }
         )}
       </td>
       <td>
-        <Link href={`/c/${c.id}`} className="fl-mkt" aria-label={`${c.dir} ${c.market} call by ${shortAddr(c.caller)}`}>
+        <Link
+          href={`/c/${c.id}`}
+          className="fl-mkt"
+          // starts with the words it shows (WCAG 2.5.3), then says whose call it is (A11Y-03)
+          aria-label={`${marketLabel(c.market)} · ${c.dir} call by ${shortAddr(c.caller)}`}
+        >
           <span className="fl-doto-mkt">{marketLabel(c.market)}</span>
         </Link>
       </td>

@@ -128,9 +128,20 @@ function Tags({ s }: { s: CallerStats }) {
   );
 }
 
+/**
+ * The table's spoken title (HON-14). "The field, from rank N" only over ranked rows: over a block of
+ * seeded examples it says they are examples, so a screen reader never hears a rank over a row
+ * that is announced "Example, not ranked". `ex` is exampleStart's answer (-1: no examples).
+ */
+export function fieldCaption(offset: number, ex: number): string {
+  if (ex >= 0 && ex <= offset) return "Examples, not ranked: seeded demo callers";
+  const head = offset ? `The field, from rank ${offset + 1}` : "Callers ranked by settled, unlevered returns";
+  return ex > offset ? `${head}, then examples, not ranked` : head;
+}
+
 function Who({ s, seal = 26 }: { s: CallerStats; seal?: number }) {
   return (
-    <Link href={`/u/${s.wallet}`} className="lb-who">
+    <Link href={`/u/${s.wallet}`} className="lb-who r-hit">
       <Glyph seed={s.wallet} size={seal} />
       <span>{shortAddr(s.wallet, 5)}</span>
     </Link>
@@ -339,9 +350,7 @@ export function LeaderTable({ limit, showSorts = true, minSettled = 0 }: { limit
           <div className="lb-sheet">
             <div className="lb-scroll scroll-thin">
               <table className="lb-table">
-                <caption className="sr-only">
-                  {offset ? `The field, from rank ${offset + 1}` : "Callers ranked by settled, unlevered returns"}
-                </caption>
+                <caption className="sr-only">{fieldCaption(offset, ex)}</caption>
                 <thead>
                   <tr>
                     {HEADS.map((h, i) => (

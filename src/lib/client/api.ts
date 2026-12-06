@@ -43,6 +43,12 @@ const withQs = (path: string, qs: URLSearchParams) => (qs.size ? `${path}?${qs}`
 
 async function req<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, {
+    // The API's Cache-Control is written for the CDN (s-maxage + stale-while-revalidate). A
+    // browser applied that SWR too and answered every poll from its disk cache with the PREVIOUS
+    // response, so the marks rail, the ticket's estimate and /new's mark check were one poll
+    // older than they looked (app10, perf audit). useApi keeps its own cache; reads skip the
+    // browser's. The CDN still caches.
+    cache: "no-store",
     ...init,
     headers: { "content-type": "application/json", ...(init?.headers ?? {}) },
   });

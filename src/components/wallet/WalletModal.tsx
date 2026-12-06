@@ -15,7 +15,7 @@ import { useWallet } from "@solana/wallet-adapter-react";
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Glyph } from "@/design/glyphs/Glyph";
 import { Sheet } from "@/design/Sheet";
-import { phantomBrowse, solflareBrowse } from "@/lib/client/links";
+import { isMobileUa, phantomBrowse, solflareBrowse } from "@/lib/client/links";
 import "./wallet.css";
 
 const Ctx = createContext<{ open: () => void; close: () => void; isOpen: boolean } | null>(null);
@@ -35,7 +35,7 @@ const INSTALL = [
 
 function isMobile() {
   if (typeof navigator === "undefined") return false;
-  return /android|iphone|ipad|ipod/i.test(navigator.userAgent);
+  return isMobileUa(navigator.userAgent, navigator.maxTouchPoints ?? 0);
 }
 
 export function WalletModalProvider({ children }: { children: ReactNode }) {
@@ -46,7 +46,7 @@ export function WalletModalProvider({ children }: { children: ReactNode }) {
   return (
     <Ctx.Provider value={value}>
       {children}
-      <Sheet open={isOpen} onClose={close} title="Connect a wallet" hideTitle size="sm" className="r-wallet-sheet">
+      <Sheet open={isOpen} onClose={close} title="Connect a wallet" hideTitle size="sm" lockScroll className="r-wallet-sheet">
         <WalletPicker onDone={close} />
       </Sheet>
     </Ctx.Provider>

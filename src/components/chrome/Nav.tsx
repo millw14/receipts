@@ -25,8 +25,9 @@ import { Glyph } from "@/design/glyphs/Glyph";
 import { GLYPH_PATHS } from "@/design/glyphs/paths";
 import { PaperButton } from "@/design/PaperButton";
 import { NAV } from "@/design/tokens";
-import { useApi } from "@/lib/client/useApi";
+import { useApi, useNow } from "@/lib/client/useApi";
 import { DemoTab } from "./DemoPill";
+import { HUD_POLL_MS, hudView, type HudData } from "./hudState";
 import { Wordmark } from "./Logo";
 import "./chrome.css";
 
@@ -76,12 +77,6 @@ interface IntroWire {
   source: "live" | "cache" | "fallback";
 }
 
-/** What the strip prints. `mark` is only ever a number some `live` answer carried. */
-interface HudData {
-  slot: number | null;
-  mark: number | null;
-  state: "live" | "stale" | "absent";
-}
 
 /**
  * The last mark a `live` answer carried. Module-scoped (one per tab, shared by
@@ -126,8 +121,10 @@ async function fetchHud(): Promise<HudData> {
  * nothing real to print): `DotoNum`'s dash row.
  */
 function useHud(): HudData {
-  const { data } = useApi<HudData>("hud:intro", fetchHud, { refreshMs: 5_000, maxAgeMs: 4_000 });
-  return data ?? { slot: null, mark: null, state: "absent" };
+  const r = useApi<HudData>("hud:intro", fetchHud, { refreshMs: HUD_POLL_MS, maxAgeMs: 4_000 });
+  // The clock that lets an answer age into STALE between polls (`hudView`).
+  const now = useNow(1_000);
+  return hudView(r, now);
 }
 
 function HudSlot({ slot, state }: { slot: number | null; state: string }) {
@@ -334,10 +331,13 @@ function MenuPanel({
 
   return (
     <>
+      {/* A tap on the dimmed page closes the menu, on iOS too (app10, WK-03): `onClick` makes
+          React give this div a native onclick, which iOS needs before it sends a tap's events to
+          it; `onMouseDown` alone never reached it on an iPhone. */}
       <div
         className="r-menu-backdrop"
         data-leaving={leaving ? "1" : undefined}
-        onMouseDown={() => requestClose(true)}
+        onClick={() => requestClose(true)}
         aria-hidden="true"
       />
       <div className="r-menu-slot" aria-hidden="true" />

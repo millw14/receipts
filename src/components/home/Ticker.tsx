@@ -2,7 +2,7 @@
 
 import { PctNum, PriceNum } from "@/components/receipt/nums";
 import { fetchMarkets } from "@/lib/client/api";
-import { useApi } from "@/lib/client/useApi";
+import { isFresh, useApi, useNow } from "@/lib/client/useApi";
 import type { MarketView } from "@/lib/types";
 import "./home.css";
 
@@ -37,20 +37,30 @@ function Logo({ m }: { m: MarketView }) {
   );
 }
 
+const MARKETS_POLL_MS = 30_000;
+
 export function Ticker({ variant }: { variant?: "rail" } = {}) {
-  const { data } = useApi("markets", fetchMarkets, { refreshMs: 30_000 });
+  const markets = useApi("markets", fetchMarkets, { refreshMs: MARKETS_POLL_MS });
+  const { data } = markets;
   const items = data ? order(data) : [];
+  // "Live" only while the marks are (app10, HON-05/06): a failed refresh or an answer older than
+  // two polls drops the LED and says STALE over the held marks; no answer at all says so.
+  const now = useNow(10_000);
+  const live = now == null ? !!data && !markets.error : isFresh(markets, now, MARKETS_POLL_MS);
+  const down = !data && !!markets.error;
 
   if (variant === "rail") {
     const rows = items.slice(0, RAIL_ROWS);
     return (
-      <section className="tk-rail" aria-label="Live Phoenix marks">
+      <section className="tk-rail" aria-label={live ? "Live Phoenix marks" : "Phoenix marks"} data-stale={(!live && !!data) || undefined}>
         <header className="tk-rail-hd">
-          <span className="live-dot" />
-          <span className="label">Live marks</span>
+          {live ? <span className="live-dot" aria-hidden="true" /> : null}
+          <span className="label">{live ? "Live marks" : down ? "Marks unavailable" : data ? "Marks · stale" : "Marks"}</span>
           <span className="label tk-rail-src">Phoenix · 24h</span>
         </header>
-        {rows.length ? (
+        {down ? (
+          <p className="tk-rail-down">Phoenix didn’t answer. The marks come back on the next poll.</p>
+        ) : rows.length ? (
           <ul className="tk-rail-list">
             {rows.map((m) => (
               <li key={m.symbol}>

@@ -11,7 +11,7 @@ import { fmtUtc, horizonWords } from "@/lib/client/format";
 import { explorerTx, solscanTx } from "@/lib/client/links";
 import { useApi } from "@/lib/client/useApi";
 import type { Bar, BarTimeframe, CallView } from "@/lib/types";
-import { entryCandle, entryInCandle, needsStampFetch, stampMinute } from "./entryCheck";
+import { entryCandle, entryInCandle, firstTouch, needsStampFetch, stampMinute, type Touch } from "./entryCheck";
 import { NumText, Price } from "./NumText";
 import { s } from "./styles";
 
@@ -22,6 +22,8 @@ import { s } from "./styles";
 
 /** What a check on a SEEDED demo row says in place of a verdict it cannot give (app8). */
 export const SEEDED_STATE = "Seeded demo row · not on chain";
+/** The edit check is the design, not a computed pass (honesty audit): it says so, with no tick. */
+export const NOTE_STATE = "By design · not a test";
 
 function Check({
   ok,
@@ -29,19 +31,22 @@ function Check({
   bodyRef,
   children,
 }: {
-  /** `"seeded"`: the check is about the chain, and a seeded demo row was never on it. */
-  ok: boolean | null | "seeded";
+  /**
+   * `"seeded"`: the check is about the chain, and a seeded demo row was never on it. `"note"`: how
+   * Receipts works, not a test this page ran, so it gets the footnote mark and no pass.
+   */
+  ok: boolean | null | "seeded" | "note";
   title: string;
   /** Set when the sentence can be handed focus (see `useRetryFocus`). */
   bodyRef?: Ref<HTMLDivElement>;
   children: ReactNode;
 }) {
-  const k = ok === "seeded" ? "d" : ok == null ? "-" : ok ? "1" : "0";
-  const word = ok === "seeded" ? SEEDED_STATE : ok == null ? "pending" : ok ? "passes" : "fails";
+  const k = ok === "seeded" || ok === "note" ? "d" : ok == null ? "-" : ok ? "1" : "0";
+  const word = ok === "seeded" ? SEEDED_STATE : ok === "note" ? NOTE_STATE : ok == null ? "pending" : ok ? "passes" : "fails";
   return (
     <li className={s.check}>
       <span className={s.hole} data-ok={k} aria-label={word} role="img">
-        {ok === "seeded" ? (
+        {ok === "seeded" || ok === "note" ? (
           <Glyph name="asterisk" size={14} />
         ) : ok == null ? (
           <Glyph name="ring" size={14} />
@@ -151,6 +156,37 @@ function useRetryFocus(landed: boolean) {
   return { retryRef, bodyRef, markRetry };
 }
 
+/**
+ * The first touch, on ONE-MINUTE candles whatever the detail's bar width (app10, HON-03). The
+ * detail serves 5- or 15-minute bars for a call that ran longer than a day, and the panel used to
+ * cite one of those as "the first candle to reach the target": the wrong minute, with another
+ * bar's high and low, beside a settle() that scored the call on one-minute candles. The coarse
+ * bars find the bucket (`firstTouch`'s note); that bucket's one-minute candles are read from the
+ * candles route, and the touch is taken from them. A touch is cited only from one-minute bars.
+ */
+function useFirstTouch(call: CallView, sorted: Bar[], timeframe: BarTimeframe | undefined, t0: number) {
+  const settledByTouch = call.status === "target" || call.status === "stopped";
+  const from = minute(t0);
+  const coarse = settledByTouch ? firstTouch(sorted, call, from) : null;
+  const step = stepOf(sorted, timeframe) ?? 60_000;
+  const refine = coarse != null && step > 60_000;
+  const bucket = coarse?.bar.t ?? 0;
+  const fine = useApi<Bar[]>(
+    refine ? `candle1m:${call.market}:${bucket}:${step}` : null,
+    () => fetchCandles(call.market, bucket, bucket + step),
+    { maxAgeMs: 10 * 60_000 },
+  );
+  let touch: Touch<Bar> | null = null;
+  if (!refine) touch = coarse;
+  else if (fine.data) touch = firstTouch([...fine.data].sort((a, b) => a.t - b.t), call, from);
+  return {
+    touch,
+    /** The bucket being read, while it is. */
+    reading: refine && !fine.data && !fine.error ? bucket : null,
+    unread: refine && (!!fine.error || (!!fine.data && touch == null)),
+  };
+}
+
 export function VerifyPanel({
   call,
   bars,
@@ -174,23 +210,8 @@ export function VerifyPanel({
   const { retryRef, bodyRef, markRetry } = useRetryFocus(entryBar != null);
   const entryInBar = call.entry != null && entryBar ? entryInCandle(call.entry, entryBar) : null;
 
-  let touch: { bar: Bar; level: number; kind: "target" | "stop" } | null = null;
-  if (call.status === "target" || call.status === "stopped") {
-    const up = call.dir === "long";
-    for (const b of sorted) {
-      if (b.t < minute(t0)) continue;
-      const hitTp = call.tp != null && (up ? b.h >= call.tp : b.l <= call.tp);
-      const hitSl = call.sl != null && (up ? b.l <= call.sl : b.h >= call.sl);
-      if (hitSl) {
-        touch = { bar: b, level: call.sl!, kind: "stop" };
-        break;
-      }
-      if (hitTp) {
-        touch = { bar: b, level: call.tp!, kind: "target" };
-        break;
-      }
-    }
-  }
+  const touchState = useFirstTouch(call, sorted, timeframe, t0);
+  const touch = touchState.touch;
   const touchMatches = touch ? touch.kind === call.status.replace("stopped", "stop") : null;
 
   return (
@@ -297,9 +318,15 @@ export function VerifyPanel({
           </>
         ) : touch ? (
           <>
-            The <NumText text={hhmm(touch.bar.t)} size={12.5} /> UTC candle (high <P v={touch.bar.h} />, low{" "}
+            The <NumText text={hhmm(touch.bar.t)} size={12.5} /> UTC one-minute candle (high <P v={touch.bar.h} />, low{" "}
             <P v={touch.bar.l} />) is the first to reach the {touch.kind} at <P v={touch.level} />.
           </>
+        ) : touchState.reading ? (
+          <>
+            Reading the one-minute candles from <NumText text={hhmm(touchState.reading)} size={12.5} /> UTC…
+          </>
+        ) : touchState.unread ? (
+          "Couldn’t read Phoenix’s one-minute candles for the touch. Reload to try again."
         ) : (
           "Candle data for the touch isn’t loaded yet."
         )}
@@ -313,7 +340,7 @@ export function VerifyPanel({
           . A seeded row has no history behind it: it lives only in this site’s database.
         </Check>
       ) : (
-        <Check ok={true} title="Can’t be edited or deleted">
+        <Check ok="note" title="Can’t be edited or deleted">
           Receipts only reads the chain. Every call by this wallet is rebuilt from its own transaction history on the{" "}
           <PaperLink href={`/u/${call.caller}`} onClick={toCaller}>
             caller’s scorecard

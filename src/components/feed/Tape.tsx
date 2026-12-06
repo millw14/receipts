@@ -10,7 +10,7 @@ import { SectionHead } from "@/components/ui/SectionHead";
 import { Glyph as Icon } from "@/design/glyphs/Glyph";
 import { Hand } from "@/design/Hand";
 import { fetchFeed } from "@/lib/client/api";
-import { useApi, useNow } from "@/lib/client/useApi";
+import { isFresh, useApi, useNow } from "@/lib/client/useApi";
 import type { CallView } from "@/lib/types";
 import { CallCard, CallRow } from "./CallCard";
 import "./feed.css";
@@ -57,12 +57,17 @@ function pass(c: CallView, f: FilterKey) {
   }
 }
 
+/** The tape refreshes every 20 s. */
+const FEED_POLL_MS = 20_000;
+
 export function Tape({ idx = "{T}", caller, title = "The tape" }: { idx?: string; caller?: string; title?: string }) {
   const key = caller ? `feed:${caller}` : "feed:latest";
-  const { data, error, loading, refresh } = useApi(key, () => fetchFeed({ limit: 24, caller }), { refreshMs: 20_000 });
+  const feed = useApi(key, () => fetchFeed({ limit: 24, caller }), { refreshMs: FEED_POLL_MS });
+  const { data, error, loading, refresh } = feed;
   const [f, setF] = useState<FilterKey>("all");
   const [view, setView] = useState<ViewKey>("receipts");
   const now = useNow(30_000);
+  const live = !!data && (now == null ? !error : isFresh(feed, now, FEED_POLL_MS));
   const calls = (data?.calls ?? []).filter((c) => pass(c, f));
   // The first example row (the API put every one after every live row), or -1.
   const ex = exampleStart(calls, data?.fill ?? false);
@@ -176,10 +181,16 @@ export function Tape({ idx = "{T}", caller, title = "The tape" }: { idx?: string
         title={title}
         className="feed-shead"
         right={
-          <>
-            <span className="live-dot" />
-            <span>Updates live</span>
-          </>
+          // "Updates live" only while it does (app10, HON-05): a failed refresh keeps the last
+          // tape on screen, and the chip says when that tape was read instead.
+          live ? (
+            <>
+              <span className="live-dot" aria-hidden="true" />
+              <span>Updates live</span>
+            </>
+          ) : data && feed.okAt ? (
+            <span>Not updating · as of {new Date(feed.okAt).toISOString().slice(11, 16)} UTC</span>
+          ) : null
         }
       />
       <div className="feed-controls">

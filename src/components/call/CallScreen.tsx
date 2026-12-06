@@ -13,17 +13,19 @@ import { ExampleRule } from "@/components/ui/ExampleRule";
 import { couldntLoad } from "@/components/ui/errorCopy";
 import { Glyph } from "@/components/ui/Glyph";
 import { SectionHead } from "@/components/ui/SectionHead";
+import { copyAnnouncement, useCopy } from "@/components/ui/useCopy";
 import { DotoNum } from "@/design/DotoNum";
 import { Hand } from "@/design/Hand";
-import { PaperLink } from "@/design/PaperLink";
+import { PaperLink, PaperLinkButton } from "@/design/PaperLink";
 import { StampMark } from "@/design/StampMark";
 import { fetchCall, fetchMarkets, type CallDetail } from "@/lib/client/api";
 import { fmtHorizon, fmtPct, fmtPrice, fmtUsd, shortAddr, timeAgo } from "@/lib/client/format";
 import { siteOrigin, xIntent } from "@/lib/client/links";
-import { useApi, useNow } from "@/lib/client/useApi";
+import { isFresh, useApi, useNow } from "@/lib/client/useApi";
 import type { CallView } from "@/lib/types";
 import { CallChart, CallChartTable } from "./CallChart";
 import { CallLoading } from "./CallLoading";
+import { candleWords, tfStepMs } from "./entryCheck";
 import { Duration, NumText, Price, dotoEm, durationEm } from "./NumText";
 import { callImagePath, isCallId } from "./shareImage";
 import { TakePanel } from "./TakePanel";
@@ -32,6 +34,15 @@ import { s } from "./styles";
 
 /** The example rule's line over a seeded receipt met outside demo mode (the rule's word: EXAMPLE). */
 export const EXAMPLE_RECEIPT_LINE = "Seeded demo receipt. Not a real call, not on chain.";
+
+/** The receipt's poll: also the clock its "live" chips are measured against. */
+const CALL_POLL_MS = 15_000;
+/**
+ * A settled receipt's figures are final; only its "Copied by" list can still grow, so it is read
+ * once a minute, not every 15 s (perf audit: a settled /c re-read its whole detail four times a minute).
+ */
+const SETTLED_POLL_MS = 60_000;
+const isSettled = (st: string | undefined) => st === "target" || st === "stopped" || st === "closed";
 
 /** Receipt ids this tab has already printed: the Printer feeds once per id, on first view (§8.2). */
 const printedIds = new Set<string>();
@@ -55,40 +66,43 @@ function statusWord(c: CallView, left: number | null) {
   }
 }
 
-function shareText(c: CallView) {
+/** What the X intent says. A seeded receipt says so first, so a seeded result is never posted as a track record (HON-07). */
+export function shareText(c: CallView) {
   const side = c.dir === "long" ? "LONG" : "SHORT";
   const levels = [c.tp != null ? `target ${fmtPrice(c.tp)}` : null, c.sl != null ? `stop ${fmtPrice(c.sl)}` : null]
     .filter(Boolean)
     .join(" / ");
+  const demo = c.demo ? "DEMO (seeded example, not a real call): " : "";
   if (c.status === "target" || c.status === "stopped" || c.status === "closed") {
     const how = c.status === "target" ? "target hit" : c.status === "stopped" ? "stopped out" : "closed at expiry";
-    return `Called ${side} $${c.market} at ${fmtPrice(c.entry)}: ${how}, ${fmtPct(c.returnPct)}. The receipt:`;
+    return `${demo}Called ${side} $${c.market} at ${fmtPrice(c.entry)}: ${how}, ${fmtPct(c.returnPct)}. The receipt:`;
   }
-  return `${side} $${c.market} at ${fmtPrice(c.entry)}${levels ? `, ${levels}` : ""}, ${fmtHorizon(c.horizonSecs)}. On the record:`;
+  return `${demo}${side} $${c.market} at ${fmtPrice(c.entry)}${levels ? `, ${levels}` : ""}, ${fmtHorizon(c.horizonSecs)}. On the record:`;
 }
 
+/**
+ * Copy link · Post on X · Receipt image. Copy link is an action, so it is a button in the link's
+ * ink (Space works, a screen reader hears a button), and how it went is said in a polite live
+ * region that is on the page, empty, from the first paint (A11Y-04, WK-14). `r-hit` grows each
+ * control's hit area to 44 x 44 without moving the type (ERRATA 2026-12-03 19:14).
+ */
 function ShareRow({ call, className = "" }: { call: CallView; className?: string }) {
-  const [copied, setCopied] = useState(false);
+  const [state, copy] = useCopy();
   const url = `${siteOrigin()}/c/${call.id}`;
   return (
     <div className={`${s.share} ${className}`}>
-      <PaperLink
-        href={`/c/${call.id}`}
-        onClick={async (e) => {
-          e.preventDefault();
-          await navigator.clipboard.writeText(url);
-          setCopied(true);
-          setTimeout(() => setCopied(false), 1400);
-        }}
-      >
-        {copied ? "Link copied ✓" : "Copy link"}
-      </PaperLink>
-      <PaperLink href={xIntent(shareText(call), url)} external>
+      <PaperLinkButton className="r-hit" onClick={() => void copy(url)}>
+        {state === "copied" ? "Link copied ✓" : state === "failed" ? "Couldn’t copy" : "Copy link"}
+      </PaperLinkButton>
+      <PaperLink className="r-hit" href={xIntent(shareText(call), url)} external>
         Post on X
       </PaperLink>
-      <PaperLink href={callImagePath(call.id)} external>
+      <PaperLink className="r-hit" href={callImagePath(call.id)} external>
         Receipt image
       </PaperLink>
+      <span className="sr-only" aria-live="polite">
+        {copyAnnouncement(state, "Link", `The link is ${url}`)}
+      </span>
     </div>
   );
 }
@@ -151,12 +165,15 @@ function Figures({
   word,
   left,
   now,
+  live,
 }: {
   call: CallView;
   settled: boolean;
   word: string;
   left: number | null;
   now: number | null;
+  /** The detail answered on its last poll and carries a mark: only then is the mark "live" (HON-05/06). */
+  live: boolean;
 }) {
   const [ref, w] = useWidth();
   const cur = settled ? call.exitPrice : call.markPrice;
@@ -203,11 +220,16 @@ function Figures({
           <dd className={s.figSub}>
             {settled ? (
               "final"
-            ) : (
+            ) : call.markPrice == null ? (
+              // Phoenix gave no mark: dashes above, and the line says why (HON-06)
+              "Phoenix mark unavailable"
+            ) : live ? (
               <>
                 <span className="live-dot" aria-hidden="true" />
                 Phoenix mark, live
               </>
+            ) : (
+              "last Phoenix mark, not updating"
             )}
           </dd>
         </div>
@@ -262,10 +284,10 @@ export function MissingReceipt({ id, children }: { id: string; children?: ReactN
     <div className="shell py-16 lg:py-24">
       <div className="mb-10 flex items-center justify-between gap-3 sm:gap-4">
         <p className="label min-w-0 [overflow-wrap:anywhere]">
-          <span className="label-idx">{"{?}"}</span>&nbsp;&nbsp;<span className="max-[399.98px]:sr-only">Receipt </span>
-          {id}
+          <span className="label-idx" aria-hidden="true">{"{?}"}</span>&nbsp;&nbsp;<span className="max-[399.98px]:sr-only">Receipt </span>
+          <span className="normal-case tracking-normal">{id}</span>
         </p>
-        <Link href="/app" className="label shrink-0 whitespace-nowrap hover:text-bone">
+        <Link href="/app" className="label r-hit shrink-0 whitespace-nowrap hover:text-bone">
           ← The tape
         </Link>
       </div>
@@ -274,20 +296,28 @@ export function MissingReceipt({ id, children }: { id: string; children?: ReactN
   );
 }
 
-export function CallScreen({ id }: { id: string }) {
+/**
+ * `initial` is the server's read of this receipt (c/[id]/page.tsx, perf-01): with it the receipt is
+ * in the server's HTML and paints before hydration, where it used to wait for hydration and then
+ * its own /api/calls fetch. Without it (a slow or failed server read) the screen fetches as before.
+ */
+export function CallScreen({ id, initial }: { id: string; initial?: CallDetail }) {
   const params = useSearchParams();
   const fresh = params.get("fresh") === "1";
   const wellFormed = isCallId(id);
   // The id the API has already said does not exist: it is not polled again. A
   // missing receipt stays missing, and re-asking every 15 s logged a 404 each time.
   const [goneId, setGoneId] = useState<string | null>(null);
+  const [finalId, setFinalId] = useState<string | null>(() => (isSettled(initial?.call.status) ? id : null));
   const detail = useApi<CallDetail>(wellFormed ? `call:${id}` : null, () => fetchCall(id), {
-    refreshMs: goneId === id ? undefined : 15_000,
+    refreshMs: goneId === id ? undefined : finalId === id ? SETTLED_POLL_MS : CALL_POLL_MS,
     maxAgeMs: 2_000,
+    initial,
   });
   const failed = !!detail.error && !detail.data;
   const noSuch = !wellFormed || (failed && NO_SUCH.test(detail.error?.message ?? ""));
   if (noSuch && wellFormed && goneId !== id) setGoneId(id);
+  if (isSettled(detail.data?.call.status) && finalId !== id) setFinalId(id);
   const markets = useApi("markets", fetchMarkets, { refreshMs: 30_000 });
   const now = useNow(1000);
   const pin = usePinHeight();
@@ -322,6 +352,9 @@ export function CallScreen({ id }: { id: string }) {
   // the board): the page says what it is in its first frame, under the id row, before the receipt
   // (ERRATA 2026-12-04 22:20). In demo mode the demo note and its header tab already say it.
   const example = call.demo === true && !inDemoMode;
+  // "live" only while the 15 s poll is answering (HON-05): a dropped connection stops the dot.
+  const live = now == null ? !detail.error : isFresh(detail, now, CALL_POLL_MS);
+  const candles = `${candleWords(tfStepMs(detail.data.timeframe))} candles`;
 
   return (
     <div className="shell pt-8 lg:pt-12">
@@ -331,10 +364,11 @@ export function CallScreen({ id }: { id: string }) {
           337 px of 328 with the word, and the id wrapped under the ring. */}
       <div className={`${example ? "mb-4" : "mb-8"} flex items-center justify-between gap-3 sm:gap-4`}>
         <p className="label min-w-0 [overflow-wrap:anywhere]">
-          <span className="label-idx">{"{R}"}</span>&nbsp;&nbsp;<span className="max-[399.98px]:sr-only">Receipt </span>
-          {call.id}
+          <span className="label-idx" aria-hidden="true">{"{R}"}</span>&nbsp;&nbsp;<span className="max-[399.98px]:sr-only">Receipt </span>
+          {/* base58 is case-sensitive: the id keeps its own case under the caps label (ART-03) */}
+          <span className="normal-case tracking-normal">{call.id}</span>
         </p>
-        <Link href="/app" className="label shrink-0 whitespace-nowrap hover:text-bone">
+        <Link href="/app" className="label r-hit shrink-0 whitespace-nowrap hover:text-bone">
           ← The tape
         </Link>
       </div>
@@ -417,21 +451,21 @@ export function CallScreen({ id }: { id: string }) {
           </header>
 
           <section className="space-y-8">
-            <Figures call={call} settled={settled} word={word} left={left} now={now} />
+            <Figures call={call} settled={settled} word={word} left={left} now={now} live={live} />
             <div className={s.sheet}>
               <div className={s.sheetHead}>
-                <span className="label">Phoenix mark · one-minute candles</span>
+                <span className="label">Phoenix mark · {candles}</span>
                 {!settled && (
                   <span className="label flex items-center gap-2 text-r-violet">
-                    <span className="live-dot" aria-hidden="true" />
-                    {word}
+                    {live && <span className="live-dot" aria-hidden="true" />}
+                    {live ? word : "Not updating"}
                   </span>
                 )}
               </div>
               <div className={s.sheetBody}>
-                <CallChart call={call} bars={bars} now={now} />
+                <CallChart call={call} bars={bars} now={now} timeframe={detail.data.timeframe} />
               </div>
-              <CallChartTable call={call} bars={bars} />
+              <CallChartTable call={call} bars={bars} timeframe={detail.data.timeframe} />
             </div>
           </section>
 
@@ -442,7 +476,7 @@ export function CallScreen({ id }: { id: string }) {
           <section>
             <SectionHead
               idx="T"
-              title="Copied by"
+              title={call.demo ? "Copied by (seeded examples)" : "Copied by"}
               right={
                 <NumText
                   text={`${call.takes.toLocaleString("en-US")} ${call.takes === 1 ? "trader" : "traders"} · ${fmtUsd(call.takersVolumeUsd, true)}`}
@@ -459,9 +493,15 @@ export function CallScreen({ id }: { id: string }) {
                 {takes.slice(0, 20).map((t) => (
                   <li key={t.sig} className={s.takeRow}>
                     <Glyph seed={t.taker} size={22} />
-                    <Link href={`/u/${t.taker}`} className="font-mono text-[12px] text-r-ink-2 hover:text-r-violet">
-                      {shortAddr(t.taker)}
-                    </Link>
+                    {call.demo ? (
+                      // a seeded copier is a made-up key with no scorecard: no link to a wallet page
+                      // that would read as a real, empty account (art/missed, HON-10)
+                      <span className="font-mono text-[12px] text-r-ink-2">{shortAddr(t.taker)}</span>
+                    ) : (
+                      <Link href={`/u/${t.taker}`} className="r-hit font-mono text-[12px] text-r-ink-2 hover:text-r-violet">
+                        {shortAddr(t.taker)}
+                      </Link>
+                    )}
                     <span className="r-lead" aria-hidden="true" />
                     <span className="flex items-baseline gap-1 text-r-ink-3">
                       <span className="font-mono text-[13px]">$</span>

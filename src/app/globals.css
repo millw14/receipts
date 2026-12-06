@@ -679,11 +679,21 @@
     opacity: 0.45;
     cursor: not-allowed;
   }
-  @media (pointer: coarse) {
-    .chip::after {
-      content: "";
-      position: absolute;
-      inset: -8px -2px;
+  /* The hit area reaches 44 x 44 at every width and pointer (ERRATA 2026-12-03 19:14, "44 x 44
+     everywhere"; a measured ::after counts). It was -8 px under a coarse pointer only: a 26 px exit
+     chip hit 42, and a fine-pointer phone-width window hit the bare 28 (app10, ART-14). */
+  .chip::after {
+    content: "";
+    position: absolute;
+    inset: min(-8px, calc(50% - 22px)) min(-2px, calc(50% - 22px));
+  }
+  /* Forced colours repaint backgrounds and drop box-shadows, and the pressed state lived only in
+     the ::before's fill: a pressed chip looked like the rest (A11Y-20). An outline survives. */
+  @media (forced-colors: active) {
+    .chip[aria-pressed="true"],
+    .chip[data-on="true"] {
+      outline: 2px solid CanvasText;
+      outline-offset: 1px;
     }
   }
 

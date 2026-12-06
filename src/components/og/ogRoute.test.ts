@@ -8,8 +8,9 @@
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+// The card reads `callCard` (the call and its caller only, app10 perf-06), not the full detail.
 const callDetail = vi.fn();
-vi.mock("@/lib/server/views", () => ({ callDetail: (id: string) => callDetail(id) }));
+vi.mock("@/lib/server/views", () => ({ callCard: (id: string) => callDetail(id) }));
 // `connection()` needs a request scope; the route only awaits it to opt out of prerendering.
 vi.mock("next/server", async (orig) => ({ ...(await orig<typeof import("next/server")>()), connection: async () => {} }));
 

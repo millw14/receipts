@@ -6,10 +6,16 @@
 // error in an `opengraph-image` route is a broken unfurl, so a scheme-less value
 // is read as https and anything unparseable falls back to the dev host.
 
+import { siteUrl } from "@/lib/site";
+
 const DEV_HOST = "localhost:3000";
 
-/** `NEXT_PUBLIC_SITE_URL` reduced to its host: lower case, port kept, nothing else. */
-export function siteHost(raw: string | undefined = process.env.NEXT_PUBLIC_SITE_URL): string {
+/**
+ * The site's public origin reduced to its host: lower case, port kept, nothing else. With no
+ * argument it is `siteUrl()`'s origin: NEXT_PUBLIC_SITE_URL, else the Vercel production domain,
+ * else the deployment's Vercel URL, else the dev host (app10).
+ */
+export function siteHost(raw: string | undefined = siteUrl()): string {
   const s = raw?.trim();
   if (!s) return DEV_HOST;
   try {

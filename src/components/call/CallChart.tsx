@@ -3,7 +3,9 @@
 import { useCallback, useEffect, useMemo, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { DotoNum, groupsFrom1000 } from "@/design/DotoNum";
 import { directionalPct, fmtPct, fmtPrice, priceDecimals } from "@/lib/client/format";
-import type { Bar, CallView } from "@/lib/types";
+import type { Bar, BarTimeframe, CallView } from "@/lib/types";
+import { candleWords, tfStepMs } from "./entryCheck";
+import { railRoom } from "./chartRoom";
 import { NumText, Price } from "./NumText";
 import { s } from "./styles";
 
@@ -154,7 +156,18 @@ function ringPath(cx: number, cy: number, rx: number, ry: number) {
   return pts.join(" ");
 }
 
-export function CallChart({ call, bars, now }: { call: CallView; bars: Bar[]; now: number | null }) {
+export function CallChart({
+  call,
+  bars,
+  now,
+  timeframe,
+}: {
+  call: CallView;
+  bars: Bar[];
+  now: number | null;
+  /** The detail's bar width ("1m", "5m", …): the chart names its candles by it (app10, HON-03). */
+  timeframe?: BarTimeframe;
+}) {
   const [wrap, setWrap] = useState<HTMLDivElement | null>(null);
   const [w, setW] = useState(720);
   const [hover, setHover] = useState<number | null>(null);
@@ -173,7 +186,7 @@ export function CallChart({ call, bars, now }: { call: CallView; bars: Bar[]; no
   }, [wrap]);
 
   const narrow = w < 560;
-  const M = narrow ? { l: 54, r: 82, t: 16 } : { l: 64, r: 110, t: 16 };
+  const M = { l: narrow ? 54 : 64, r: railRoom([call.tp, call.sl], narrow), t: 16 };
   const settled = call.status === "target" || call.status === "stopped" || call.status === "closed";
   const t0 = new Date(call.createdAt).getTime();
   const tExp = new Date(call.expiresAt).getTime();
@@ -505,7 +518,11 @@ export function CallChart({ call, bars, now }: { call: CallView; bars: Bar[]; no
           className="label pointer-events-none absolute"
           style={{ left: M.l, width: plotW, top: M.t + PLOT_H / 2 - 8, textAlign: "center" }}
         >
-          Waiting for the first one-minute candle…
+          {/* No bars two candles after the stamp is no longer "waiting": the detail's bar read
+              failed (Phoenix unreachable), and the chart says so (app10, HON-06). */}
+          {now != null && now - new Date(call.createdAt).getTime() > 2 * tfStepMs(timeframe) + 60_000
+            ? "Phoenix candles unavailable right now"
+            : `Waiting for the first ${candleWords(tfStepMs(timeframe))} candle…`}
         </p>
       )}
 
@@ -536,7 +553,7 @@ export function CallChart({ call, bars, now }: { call: CallView; bars: Bar[]; no
 }
 
 /** Table twin of the chart (accessibility + skimmability). */
-export function CallChartTable({ call, bars }: { call: CallView; bars: Bar[] }) {
+export function CallChartTable({ call, bars, timeframe }: { call: CallView; bars: Bar[]; timeframe?: BarTimeframe }) {
   const t0 = new Date(call.createdAt).getTime();
   const rows = bars.filter((b) => b.t >= t0 - 60_000).sort((a, b) => a.t - b.t);
   if (!rows.length) return null;
@@ -550,7 +567,7 @@ export function CallChartTable({ call, bars }: { call: CallView; bars: Bar[] }) 
         <span className={s.tableChev} aria-hidden="true">
           ›
         </span>
-        <NumText text={`View as table · ${rows.length.toLocaleString("en-US")} one-minute candles`} size={11} />
+        <NumText text={`View as table · ${rows.length.toLocaleString("en-US")} ${candleWords(tfStepMs(timeframe))} candles`} size={11} />
       </summary>
       <div className="mt-2 grid grid-cols-2 gap-x-8 gap-y-1 font-mono text-[12px] text-r-ink-2 sm:grid-cols-4">
         <span>High since entry</span>

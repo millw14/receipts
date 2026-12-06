@@ -94,12 +94,20 @@ export async function refreshOpenCalls(opts: { force?: boolean; max?: number } =
 /** For detail views: make sure one call is freshly scored (≤30 s old) before returning it. */
 export async function freshCall(id: string, mark?: number | null): Promise<CallRow | null> {
   const r = await getCall(id);
-  if (!r) return null;
+  return r ? freshen(r, mark) : null;
+}
+
+/**
+ * `freshCall` for a row the caller already holds (app10, perf-02): callDetail read the row once
+ * and handed it here, where it used to be read a second time before scoring.
+ */
+export async function freshen(r: CallRow, mark?: number | null): Promise<CallRow> {
+  const id = r.id;
   if (r.status === "pending") {
     const entry = await priceFromBars(r).catch(() => null);
     if (entry != null) {
       await setEntry(r.id, entry, null, "bar");
-      return freshCall(id, mark);
+      return (await freshCall(id, mark)) ?? r;
     }
     return r;
   }

@@ -128,8 +128,14 @@ function ToastSlip({
         data-tone={t.tone}
         data-phase={out ? "out" : "in"}
         role="status"
-        onMouseEnter={() => setHeld(true)}
-        onMouseLeave={() => setHeld(false)}
+        // A mouse holds the toast; a touch does not. iOS fires a tap's compatibility mouseover and
+        // no mouseleave until the next tap elsewhere, so a tap on "View" held it forever (app10).
+        onPointerEnter={(e) => {
+          if (e.pointerType === "mouse") setHeld(true);
+        }}
+        onPointerLeave={(e) => {
+          if (e.pointerType === "mouse") setHeld(false);
+        }}
         onFocus={() => setHeld(true)}
         onBlur={() => setHeld(false)}
         onAnimationEnd={(e) => {

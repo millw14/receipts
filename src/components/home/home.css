@@ -47,6 +47,18 @@
   margin-left: auto;
   color: var(--r-ink-3);
 }
+/* Held marks after a failed refresh print in the stale ink, never as live (app10, HON-05). */
+.tk-rail[data-stale] .tk-px,
+.tk-rail[data-stale] .tk-chg {
+  opacity: 0.5;
+  filter: grayscale(1);
+}
+.tk-rail-down {
+  margin: 14px 0 4px;
+  font-size: 13px;
+  line-height: 19px;
+  color: var(--r-ink-3);
+}
 .tk-rail-list {
   margin: 0;
   padding: 0;
@@ -90,6 +102,11 @@ a.tk-rail-row:focus-visible {
   border-radius: 999px;
   background: var(--r-paper-lo);
   box-shadow: inset 0 0 0 1px var(--r-hair);
+}
+/* Logos in the paper's one ink, never a brand red or green beside a % (app10, ART-05). */
+img.tk-logo {
+  filter: grayscale(1) contrast(1.15);
+  mix-blend-mode: multiply;
 }
 .tk-sym {
   font-family: var(--r-ff-mono), ui-monospace, monospace;

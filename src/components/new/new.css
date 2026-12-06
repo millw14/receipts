@@ -220,9 +220,14 @@
   width: 40px;
   height: 40px;
 }
+/* Market logos print in the paper's one ink: a third-party red, green or orange beside a
+   green +% read as an outcome colour, and green and red are outcome-only (ERRATA 2026-12-04 03:54;
+   app10, ART-05). */
 .rn-logo {
   display: block;
   border-radius: 999px;
+  filter: grayscale(1) contrast(1.15);
+  mix-blend-mode: multiply;
 }
 .rn-logoNone {
   display: grid;
@@ -310,6 +315,13 @@
   height: 44px;
   padding-left: 38px;
   font-size: 13px;
+}
+/* iOS zooms into any focused field under 16 px and stays zoomed after blur (WK-04): on a touch
+   screen the search prints at 16. */
+@media (pointer: coarse) {
+  .rn-search .field {
+    font-size: 16px;
+  }
 }
 .rn-searchIco {
   position: absolute;
@@ -473,13 +485,14 @@
   font-size: 44px;
   border-width: 5px;
 }
-/* un-inked: the rubber face, dry */
+/* un-inked: the rubber face, dry, in graphite rather than direction ink. 0.72 holds the 44 px word
+   at 3.1:1 on paper-hi, the large-text floor; at 0.24 it was 1.4:1 (a11y audit). */
 .rn-side[aria-pressed="false"] .rn-sideStamp .stamp {
   color: var(--r-ink-3);
-  opacity: 0.24;
+  opacity: 0.72;
 }
 .rn-side[aria-pressed="false"]:hover .rn-sideStamp .stamp {
-  opacity: 0.45;
+  opacity: 0.86;
 }
 /* inked: the press comes down. Re-runs every time the attribute flips. */
 .rn-side[aria-pressed="true"] .rn-sideStamp {
@@ -535,7 +548,7 @@
   }
   .rn-sideSub {
     gap: 5px;
-    font-size: 10px;
+    font-size: 11px;
     letter-spacing: 0.02em;
     white-space: nowrap;
   }
@@ -588,9 +601,10 @@
   font-weight: 500;
   letter-spacing: -0.01em;
 }
-/* a suggestion, not a value: at 28 px the stock ink-3 placeholder read as typed */
+/* a suggestion, not a value: at 28 px the stock ink-3 placeholder read as typed. 80 % holds it
+   lighter than a typed value and still 3.2:1 on the well, the large-text floor (A11Y-21). */
 .rn-exitField.field::placeholder {
-  color: color-mix(in srgb, var(--r-ink-3) 45%, transparent);
+  color: color-mix(in srgb, var(--r-ink-3) 80%, transparent);
 }
 .rn-steps {
   display: flex;
@@ -662,7 +676,8 @@
   white-space: nowrap;
   translate: -50% 0;
   font-family: var(--r-ff-mono), ui-monospace, monospace;
-  font-size: 10px;
+  /* 11 px: the type floor (DESIGN §9.4, BUILD-PLAN Wave 4); tracking trimmed to hold the width (app10, A11Y-07) */
+  font-size: 11px;
   line-height: 12px;
   color: var(--r-ink-3);
 }
@@ -943,4 +958,11 @@ html:has(.rn-tear) {
   letter-spacing: 0.08em;
   text-transform: uppercase;
   color: var(--r-ink-2);
+}
+
+/* A VOID slip on the pad is paper-hi on paper-hi: the drop shadow drew only its right and bottom
+   edges (ART-16). A second shadow up and left lays a hairline along the slip's own outline, its
+   perforation included, so it reads as a slip resting on the pad. */
+.rn-pad .r-void-sheet {
+  filter: drop-shadow(-1px -1px 0 var(--r-hair-2)) drop-shadow(4px 4px 0 rgb(34 29 43 / 0.1));
 }
