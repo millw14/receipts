@@ -2,7 +2,9 @@
 
 **Trade calls, stamped on Solana at Phoenix's mark price. Receipts, or it didn't happen.**
 
-A caller signs one Solana transaction that says what they are calling. Receipts prices it at Phoenix's mark for that slot, scores it on Phoenix's own candles, and gives it a link and a share card nobody can edit; anyone who reads it can copy the trade on Phoenix perps in one tap.
+A caller signs one Solana transaction, in Solflare or any Solana wallet, that says what they are calling. Receipts prices it at Phoenix's mark price when it lands, scores it on Phoenix's one-minute candles, and gives it a link and a share card nobody can edit. Anyone who reads it can copy the trade on Phoenix perps, target and stop attached, and a caller who registers a Phoenix Flight builder code earns the builder fee on each copy.
+
+![A still from the Receipts intro: a paper tape printed RECEIPTS, TRADE CALL](public/intro/stills/K5-d.webp)
 
 Built on [Phoenix](https://phoenix.trade) perps for the Solana Foundation's Perps & Prediction Markets hackathon (December 2026).
 
@@ -13,36 +15,60 @@ Built on [Phoenix](https://phoenix.trade) perps for the Solana Foundation's Perp
 | [pullreceipts.trade](https://pullreceipts.trade) | The intro: a scroll-driven 3D paper world that follows one example call from signature to score to copy |
 | [pullreceipts.trade/?autoplay=1](https://pullreceipts.trade/?autoplay=1) | The same intro as a hands-free tour of about 75 s. Scrolling, clicking or pressing a key takes over |
 | [pullreceipts.trade/app](https://pullreceipts.trade/app) | The product: the tape of calls, newest first |
-| [pullreceipts.trade/leaderboard](https://pullreceipts.trade/leaderboard) | Callers ranked by return, win rate, followers or number of calls |
+| [pullreceipts.trade/leaderboard](https://pullreceipts.trade/leaderboard) | Callers ranked by total return, win rate, average per call or volume copied onto Phoenix |
 
-To make a call, open `/new` with a Solana wallet that holds a little SOL for the fee. Each receipt lives at `/c/<id>` and each caller's scorecard at `/u/<wallet>`. While the live tape holds fewer than six calls, seeded example rows follow the live ones, overprinted DEMO (see [the honesty model](#the-honesty-model)).
+To make a call, open `/new` with Solflare or any Solana wallet holding a little SOL for the fee. Each receipt lives at `/c/<id>` and each caller's scorecard at `/u/<wallet>`. While the live tape holds fewer than six calls, seeded example rows follow the live ones, overprinted DEMO (see [the honesty model](#the-honesty-model)).
+
+### For the judges
+
+| Judge | Where to look | What is claimed |
+|---|---|---|
+| Phoenix | A receipt's **Copy on Phoenix** ticket and a scorecard's **Earn from your calls** card | Entries and scores come from Phoenix's mark; a copy is a Phoenix isolated order, routed through a Flight builder code when one is registered |
+| Solflare | The wallet sheet, on desktop or a phone | Every call, copy and builder registration is signed in your own wallet; on a phone, **Open in Solflare** reopens the page inside Solflare |
+| World | The intro FAQ "Can't someone just use ten wallets?" | Roadmap only; no World code ships |
+
+## Status
+
+<!-- FREEZE: status, update at submission -->
+- **Built, against live Phoenix data and Solana mainnet:** calls, receipts, scoring, scorecards, the leaderboard, share cards, verification, Copy with attached triggers and builder registration. [`scripts/simulate.ts`](scripts/simulate.ts) builds and simulates each transaction type on mainnet. The intro is built too, with still frames for reduced motion and a `?autoplay=1` tour.
+- **Not yet run with real funds:** Copy and builder registration. No platform builder is registered yet, so a copy of a caller who isn't a builder carries no builder fee.
+- **Built and tested, not deployed:** the Lean ledger (LiteSVM tests and a local-validator run). Calls on the public site are memo-only.
+- **Roadmap:** World ID ([below](#world)).
 
 ## How Phoenix is used
 
-Phoenix is the price, the score and the venue. The server talks to Phoenix's perps REST API (`PHOENIX_API_URL`, default `https://perp-api.phoenix.trade`) and to the Rise SDK (`@ellipsis-labs/rise`).
+Phoenix is the price, the score and the venue, and Receipts sends it traders: every shared receipt ends in **Copy on Phoenix**, and a first-time trader is onboarded inside the ticket. The server talks to Phoenix's perps REST API (`https://perp-api.phoenix.trade` by default) and uses the Rise SDK (`@ellipsis-labs/rise`) for deposits and Flight builder lookups.
 
-- **Mark price at the call's slot.** When a call is indexed, the server polls Phoenix's mark price (`/v1/market/<symbol>/mark-price`, which reports the slot it was read at) for a reading at or after the call transaction's slot. That reading is the entry, and the receipt prints its slot. If no such reading comes back within a few seconds, or the call is indexed more than 90 seconds after its block time, the entry is the close of Phoenix's one-minute mark candle for that minute. See `priceEntry` in [`receipts.ts`](src/lib/server/receipts.ts) and [`phoenix.ts`](src/lib/server/phoenix.ts).
-- **One-minute mark candles for the score.** Calls settle on Phoenix's one-minute mark-price candles (`/v1/candles_v2`) and nothing else. The scorer, [`score.ts`](src/lib/server/score.ts), is a pure function, so anyone can rerun it on the same candles. The receipt page reads the candle of the stamp minute again and shows the entry inside its high and low.
-- **Copy on Phoenix perps, with the target and stop attached.** Copy builds one Phoenix isolated-margin market order (`/v1/ix/place-isolated-market-order-enhanced`). The call's target and stop ride on it as full-position trigger orders, with worst-case slippage `TAKE_TRIGGER_SLIPPAGE_PCT` (1 % by default), and an `RCPT1` take memo makes the copy traceable on-chain. A first-time trader first gets Phoenix account registration and a USDC deposit through the Rise SDK, one wallet prompt each. See [`take.ts`](src/lib/server/take.ts).
-- **Flight builder codes and the builder fee.** Each copy is routed through a Phoenix Flight builder:
-  - the caller's own builder, if they registered one (one click on their scorecard, [`builders.ts`](src/lib/server/builders.ts));
+- **Entry: Phoenix's mark when the call lands.** When a call is indexed, normally seconds after it confirms, the server reads Phoenix's mark price (`/v1/market/<symbol>/mark-price`) up to six times, 0.7 s apart, and takes the first reading whose update slot is at or after the call transaction's slot. That reading is the entry, and the receipt prints its slot. With no such reading, or when the call is indexed more than 90 s after its block time, the entry is the close of Phoenix's one-minute mark candle for the call's minute. See `priceEntry` in [`receipts.ts`](src/lib/server/receipts.ts).
+- **Score: Phoenix's one-minute mark candles.** Calls settle on Phoenix's one-minute candles (`/v1/candles_v2`), read from their mark-price fields (the trade fields only when a candle has no mark fields). The scorer, [`score.ts`](src/lib/server/score.ts), is a pure function, so anyone can rerun it on the same candles.
+- **Copy: one Phoenix isolated order, target and stop attached.** Copy builds a Phoenix isolated-margin market order (`/v1/ix/place-isolated-market-order-enhanced`). The call's target and stop ride on it as full-position trigger orders with 1 % worst-case slippage by default, and an `RCPT1` take memo makes the copy traceable on-chain. See [`take.ts`](src/lib/server/take.ts).
+- **New traders are onboarded in the ticket.** For a first-time Phoenix trader, one wallet approval signs Phoenix's account registration (built by `/v1/exchange/build-register-ixs`; Phoenix's onboarder co-signs when `/api/send` hands it to `/v1/exchange/send-register-ixs`) together with the USDC margin deposit (Rise SDK). A second approval places the order. An existing trader short of collateral approves a deposit, then the order.
+- **The ticket is priced from Phoenix.** The estimated entry walks Phoenix's order book (`/v1/view/orderbook`) for the size, maximum leverage comes from the market's leverage tiers, and the taker fee uses the trader's own fee multiplier (`/v1/trader/state`). The Phoenix fee and the builder fee print on separate lines. Once the order is built, the liquidation estimate is the one Phoenix returns with it.
+- **Flight builder codes.** Each copy is routed through a Phoenix Flight builder:
+  - the caller's own builder, if they registered one from their scorecard ([`builders.ts`](src/lib/server/builders.ts));
   - otherwise the platform builder in `PHOENIX_BUILDER_AUTHORITY`, if it is set and active;
   - otherwise none, and the order carries no builder fee.
 
   The ticket shows the builder fee before you sign (5 bps of notional by default; registration refuses a fee above Flight's on-chain cap) and says when it goes to the caller. See [`flight.ts`](src/lib/server/flight.ts) and [`TakePanel.tsx`](src/components/call/TakePanel.tsx).
-- **Markets.** The composer lists Phoenix's markets with their live marks, and the receipt page shows the live mark beside an open call (`/v1/view/exchange/markets`, `/v1/markets/stats/latest`).
+- **Copies are counted.** A copy is indexed only if its transaction calls Phoenix or Flight and carries the take memo, signed by its fee payer. The receipt lists who copied it, and the leaderboard can rank callers by copied volume (Flight's logged amount for a routed copy, else the ticket's margin × leverage). After a copy, **Manage on Phoenix** opens the market in Phoenix's own app.
+- **Markets.** The composer lists Phoenix's markets with live marks (`/v1/view/exchange/markets`, `/v1/markets/stats/latest`).
 
 ## How Solflare is used
 
-Receipts never holds a key. The server builds and simulates every call, copy and builder registration, the user signs it in their own wallet, and `/api/send` relays it. Solflare is reached through standard Solana wallet plumbing; there is no Solflare-specific SDK.
+Every call, copy and builder registration is a transaction you sign in your own wallet; Receipts never holds a key. The server builds each one and simulates it (all but the deposit bundled with Phoenix onboarding), the wallet signs it, and `/api/send` relays it. Solflare connects through the Wallet Standard, so no Solflare-specific SDK is needed.
 
-- **Wallet adapter.** [`Providers.tsx`](src/components/Providers.tsx) mounts `@solana/wallet-adapter-react`'s `WalletProvider` with no adapter list: Solflare, Phantom and Backpack register themselves through the Wallet Standard. [`tx.ts`](src/lib/client/tx.ts) signs with the adapter's `signTransaction` and `signAllTransactions`.
-- **Deep link into Solflare's in-app browser.** On a phone with no wallet in the browser, the wallet sheet ([`WalletModal.tsx`](src/components/wallet/WalletModal.tsx)) offers "Open in Solflare". It reopens the current page inside Solflare through `https://solflare.com/ul/v1/browse/<url>?ref=<origin>` (`solflareBrowse` in [`links.ts`](src/lib/client/links.ts)). Where no wallet is installed on desktop, the sheet links to Solflare's download page.
-- **Sign-in copy.** The intro names Solflare first. Its hero strap reads `PRICES FROM PHOENIX · SIGNED IN YOUR WALLET · SCORED FROM CHAIN`, the composer card's footer prints `SIGN IN SOLFLARE · PHANTOM · BACKPACK`, and the FAQ answer to "Do you hold my funds?" ends "Works in Solflare's in-app browser on mobile." See [`copy.ts`](src/intro/copy.ts).
+- **From a shared link to a signed copy.** A receipt shared on X usually opens in X's in-app browser, where no wallet lives. **Connect wallet to copy** opens the wallet sheet ([`WalletModal.tsx`](src/components/wallet/WalletModal.tsx)), which offers **Open in Solflare** beside Open in Phantom. It reopens that same receipt inside Solflare's in-app browser (`https://solflare.com/ul/v1/browse/<url>?ref=<origin>`, `solflareBrowse` in [`links.ts`](src/lib/client/links.ts)), ready to sign. The sheet offers this on iPhone and in in-app browsers; in Android Chrome the wallet adapter offers Mobile Wallet Adapter instead.
+- **One approval for Phoenix setup.** A first-time trader's Phoenix registration and USDC deposit reach the wallet as one `signAllTransactions` request ([`tx.ts`](src/lib/client/tx.ts)); the order is the second approval.
+- **Wallet adapter.** [`Providers.tsx`](src/components/Providers.tsx) mounts `WalletProvider` with no adapter list, so Solflare, Phantom and Backpack register themselves through the Wallet Standard. With no wallet on desktop, the sheet links to each one's download page.
+- **Named in the intro.** The composer card in the intro's first beat prints `SIGN IN SOLFLARE · PHANTOM · BACKPACK`, and the FAQ answer to "Do you hold my funds?" ends "Works in Solflare's in-app browser on mobile." See [`copy.ts`](src/intro/copy.ts).
 
 ## World
 
-Roadmap, not integration: no World code ships. Each wallet's record is complete, losers included; tying wallets to one human is the next step, and World ID is the way we'd do it. It isn't built yet.
+Roadmap, not integration: no World code ships.
+
+The gap: each wallet's record is complete, losers included, but one person can run many wallets and promote the lucky one. Ten wallets making four coin-flip calls each have about a 48 % chance that at least one shows a perfect 4-for-4.
+
+How we'd close it (not built): a caller verifies with World ID on their scorecard. World ID gives the same nullifier each time one person verifies for the same app and action, so Receipts could accept one verified scorecard per human and add a verified-humans filter to the leaderboard. A wallet without World ID would work as it does today.
 
 ## The honesty model
 
@@ -52,27 +78,27 @@ Receipts counts only what it can show.
   ```
   RCPT1 {"m":"SOL","d":"long","tp":180,"sl":140,"h":86400,"n":"breakout retest"}
   ```
-  The server indexes a call by reading its transaction back from the chain, so what gets indexed is what was signed, and the time and slot are Solana's.
-- **Entry rules.** The caller never types an entry. It is Phoenix's mark at or after the call's slot, as described above. When the call is built, a target or stop must sit on the correct side of the mark and at least 0.25 % away from it (`MIN_LEVEL_DISTANCE_PCT`).
-- **Voids.** If the entry lands beyond the call's own target or stop (a call confirmed late into a fast move, say), the call closes at once, flat at 0 %, and counts as a non-win.
+  The server indexes a call by reading its transaction back from the chain and keeping only an `RCPT1` memo signed by the fee payer, so what gets indexed is what was signed, and the time and slot are Solana's.
+- **Entry rules.** The caller never types an entry. It is Phoenix's mark, as described above. When Receipts builds the call, a target or stop must sit on the correct side of the mark and at least 0.25 % away from it (`MIN_LEVEL_DISTANCE_PCT`).
+- **Voids.** If the entry read at confirmation already lies beyond the call's own target or stop (a call confirmed late into a fast move, say), the call closes at once, flat at 0 %, and counts as a non-win.
 - **No look-back scoring.** Only candles that open at or after the call's block time and close by its expiry count; a candle that straddles the receipt is skipped.
   - The first candle to touch the target or the stop settles the call. If one candle touches both, the stop wins.
   - A stop that gaps exits at the candle's open. A target exits exactly at the target.
-  - If nothing is touched by expiry, the call closes at the last candle's close.
+  - If nothing is touched by expiry, the call closes at the last candle's close. With no candle data at all for the horizon, it closes flat.
   - Returns are unlevered: `(exit − entry) / entry` for a long, the reverse for a short.
 - **EXAMPLE and DEMO tags.**
-  - The intro's story follows an example call, tagged EXAMPLE wherever its numbers print; the slot and mark beside it are live.
+  - The intro's story follows an example call, tagged EXAMPLE wherever its numbers print; the HUD's slot and SOL mark are the live ones.
   - Seeded demo rows ([`seed-demo.ts`](scripts/seed-demo.ts): fake wallets and signatures, entries and outcomes from real Phoenix candles) are overprinted DEMO wherever they appear.
-  - With no flag, they show only while the live tape holds fewer than six calls, after every live row, under a rule that reads "Seeded rows, overprinted DEMO. Not real calls." They never rank, sort or count with a live call. `?demo=0` hides them; `?demo=1` mixes them in by time.
+  - By default they show only while the live tape holds fewer than six calls, after every live row, under a rule that reads "Seeded rows, overprinted DEMO. Not real calls." They never rank, sort or count with a live call. `?demo=0` hides them. `?demo=1`, or `SHOW_DEMO=1` on the server (which also overrides `?demo=0`), mixes them in by time, and demo callers then rank beside live ones.
   - On a demo row, the checks that need the chain say "Seeded demo row · not on chain" instead of passing.
 - **Verify from chain.**
-  - Every receipt shows its checks: signed by the caller on Solana (with Solscan and Explorer links), the entry inside Phoenix's one-minute mark candle for that minute, the candle that touched first, and where the record is rebuilt from.
-  - Every live scorecard has a **Verify from chain** button. `GET /api/verify/<wallet>` scans up to 5,000 of the wallet's recent signatures (`VERIFY_MAX_PAGES`) for `RCPT1` call memos the wallet paid for and signed, and reads its ledger pages when the ledger is on. It compares them with the index and lists missing, extra and mismatched calls. `POST` indexes what is missing.
-  - The database is only a cache; the chain is the record.
+  - Every receipt shows its checks: signed by the caller on Solana (with Solscan and Explorer links), the entry against the high and low of Phoenix's one-minute candle for the stamp minute, the candle that touched first, and where the record is rebuilt from.
+  - Every live scorecard has a **Verify from chain** button. `GET /api/verify/<wallet>` scans up to 5,000 of the wallet's recent signatures (`VERIFY_MAX_PAGES`) for `RCPT1` call memos the wallet paid for and signed, and reads its ledger pages when the ledger is on. It compares each call's signed fields (market, side, target, stop, horizon, note) with the index and lists missing, extra and mismatched calls; `POST` indexes what is missing. It does not recompute entries or outcomes.
+  - The signed calls are on the chain. The database holds them, plus the entries and scores computed from Phoenix.
 
 ## The ledger: Lean 4, with proofs
 
-Memos prove what was said and when. The ledger goes further. Each caller owns an append-only account, written by a Solana program in Lean 4. The program is compiled to sBPF v3 with toly's [lean-svm](https://github.com/aeyakovenko/lean-svm). It carries 25 machine-checked theorems with no `sorry`, and [`scripts/check-axioms.sh`](programs/receipts-ledger/scripts/check-axioms.sh) shows each one rests only on Lean's three standard axioms. Among them:
+Memos prove what was said and when. The ledger goes further. Each caller owns an append-only account, written by a Solana program in Lean 4. The program is compiled to sBPF v3 with toly's [lean-svm](https://github.com/aeyakovenko/lean-svm). [Ledger.lean](programs/receipts-ledger/Receipts/Ledger.lean) proves 41 theorems, 25 of them the headline statements listed in [`scripts/Axioms.lean`](programs/receipts-ledger/scripts/Axioms.lean), and the source has no `sorry`, `axiom` or `native_decide`. [`scripts/check-axioms.sh`](programs/receipts-ledger/scripts/check-axioms.sh) shows each of the 25 rests only on Lean's three standard axioms. Among them:
 
 | Theorem | What it guarantees |
 |---|---|
@@ -81,14 +107,35 @@ Memos prove what was said and when. The ledger goes further. Each caller owns an
 | `post_stamps_clock`, `post_rejects_fake_clock` | The time and slot come from Solana's Clock sysvar. A forged clock account makes the post fail. |
 | `post_rejects_not_authority` | Only the ledger's owner can post to it. |
 | `init_rejects_reinit` | A ledger can't be wiped and started over. |
-| `entrypoint_ok` | Every transaction the program accepts is one of its two instructions, so the theorems cover the whole program. |
+| `entrypoint_ok` | Every successful run of the program is one of its two instructions, so the theorems cover the whole program. |
 
-[programs/receipts-ledger/README.md](programs/receipts-ledger/README.md) has the account layout, every theorem, the trust base, the tests and the deploy steps. The intro's proof section reads these statements straight out of [Ledger.lean](programs/receipts-ledger/Receipts/Ledger.lean) at build time, so it always shows the code that ships.
+[programs/receipts-ledger/README.md](programs/receipts-ledger/README.md) has the account layout, every theorem, the trust base, the tests and the deploy steps. The intro's proof section reads these statements straight out of Ledger.lean at build time, so it always shows the code that ships.
 
-The ledger is optional:
+The ledger is optional, and not deployed yet:
 - **`NEXT_PUBLIC_RECEIPTS_PROGRAM_ID` unset:** calls are memo-only.
-- **Set:** a caller's first call also opens their ledger page. That costs about 0.0296 SOL of rent on mainnet, locked for good because no instruction can close a ledger. The composer shows this cost before the wallet prompt.
-- **Page unusable** (full, or pre-funded by someone to block it): the call still goes out memo-only.
+- **Set:** a caller's first call also opens their first ledger page, which holds 64 calls; calls 65, 129 and 193 each open the next page. Each page costs about 0.0296 SOL of rent on mainnet, locked for good because no instruction can close a ledger. The composer shows the rent before the wallet prompt.
+- **No usable page:** the server checks four pages and skips one that is full or blocked (pre-funded by someone else). When none of the four is usable, the call goes out memo-only.
+
+## What you trust, and what you don't
+
+You don't have to trust Receipts for:
+- **What was called, and when.** The caller signed it, and the slot and block time come from Solana.
+- **The score's arithmetic.** It is a pure function of the entry and Phoenix's candles, so anyone can rerun it.
+- **Which calls exist.** `/api/verify` checks the index against the wallet's signed memos on chain, losers included.
+
+You do trust:
+- **Phoenix's mark price and candles.** They are the reference price for entries and outcomes.
+- **Receipts' entry reading.** A live-mark entry is the server's reading of Phoenix's mark at index time. The receipt can check it only against the range of the stamp minute's candle, and verify doesn't recompute it.
+- **lean-svm's lowering and memory model**, for the ledger. See the ledger's [trust base](programs/receipts-ledger/README.md#what-the-proofs-do-not-cover-trust-base).
+- **Unaudited code.** Nothing here has been audited.
+
+Known limits:
+- **One wallet per scorecard.** Someone can spread calls across many wallets and promote only the winners. Receipts makes each wallet's record complete, but it can't tie wallets to a person; that is the [World ID roadmap item](#world).
+- **The level rule binds only calls Receipts builds.** The 0.25 % check runs when `/api/calls/build` builds a call. A hand-made `RCPT1` memo signed outside the composer is still indexed, close levels and all.
+- **Late-priced calls skip the void check.** A call left pending at indexing (its minute still open, or Phoenix unreachable) is priced later from the minute candle without it, so it can settle as target or stopped with a return that contradicts the label.
+- **The receipt's entry check can misfire.** A live-mark entry read after the stamp minute closed (up to 90 s after block time) can fall outside that minute's candle, and the check then prints "fails" on a genuine call.
+- **Unlevered scores.** They ignore fees and funding, so they measure the call, not anyone's account.
+- **Region.** Phoenix isn't available to persons in the US or other restricted regions.
 
 ## Architecture
 
@@ -113,7 +160,7 @@ The ledger is optional:
 | `POST /api/calls/build` | Build and simulate a call transaction |
 | `POST /api/calls/confirm` | Index a landed call by its signature |
 | `GET /api/callers/[wallet]` | A scorecard: stats and calls |
-| `GET /api/leaderboard` | Callers ranked by `?sort=return\|winrate\|followers\|calls` |
+| `GET /api/leaderboard` | Callers ranked by `?sort=return\|winrate\|followers\|calls` (`return` is the sum of returns; `followers` is copied volume) |
 | `GET /api/candles/[symbol]` | Phoenix mark-price candles |
 | `GET /api/intro` | The intro's one payload: live mark and slot, the board, the featured receipt |
 | `POST /api/takes/quote` | Quote a copy |
@@ -129,9 +176,12 @@ The ledger is optional:
 
 </details>
 
-## Run it locally
+## Run, deploy and test
 
-You need Node 20.9 or newer and pnpm. Install, optionally copy the example environment, and start the dev server:
+<details>
+<summary>Run it locally</summary>
+
+You need Node 22.12 or newer (Vitest 5 needs `^22.12 || ^24 || >=26`) and pnpm. Install, optionally copy the example environment, and start the dev server:
 
 ```bash
 pnpm install
@@ -169,15 +219,18 @@ pnpm tsx scripts/simulate.ts call --wallet <a pubkey holding some SOL>
 sh programs/receipts-ledger/scripts/build.sh
 ```
 
-## Deploy
+</details>
+
+<details>
+<summary>Deploy</summary>
 
 1. **Database.** Create a Postgres database and set `DATABASE_URL`. A transaction-pooler URL works, because the app turns prepared statements off.
 2. **App.** Deploy the Next.js app to any Node host, then set:
    - `NEXT_PUBLIC_SITE_URL=https://pullreceipts.trade`, the public origin that share links, share cards and `og:` tags use. `NEXT_PUBLIC_*` values are baked in at build time, so set it before building; a production build warns when it is missing or local.
    - `SOLANA_RPC_URL` to a dedicated mainnet RPC.
 
-   The same deployment can serve two hosts. The apex shows the intro at `/`; a host that begins `app.` shows the product at `/`. On the `app.` host, set `NEXT_PUBLIC_INTRO_URL` to the apex origin so the nav's intro links go back there.
-3. **Settlement.** Calls settle when they are read. To keep scores current when nobody is browsing, call `GET /api/settle` once a minute; [`vercel.json`](vercel.json) schedules exactly that on Vercel.
+   The same deployment can serve two hosts. The apex shows the intro at `/`; a host that begins `app.` shows the product at `/`. Set `NEXT_PUBLIC_INTRO_URL` to the apex origin so the nav's intro links on the `app.` host go back there; it is baked in at build time, and on the apex it simply points at itself.
+3. **Settlement.** Calls settle when they are read. To keep scores current when nobody is browsing, call `GET /api/settle` once a minute. [`vercel.json`](vercel.json) schedules exactly that on Vercel, on a plan that allows per-minute cron jobs.
 4. **Platform builder (optional).** Copies of callers who aren't builders route through the platform's Flight builder. Generate its key:
    ```bash
    pnpm tsx scripts/gen-keys.ts
@@ -200,9 +253,13 @@ sh programs/receipts-ledger/scripts/build.sh
    pnpm tsx scripts/seed-demo.ts --check --allow-database-url && pnpm start
    ```
 
-## Tests
+</details>
 
-The suite is <!-- FREEZE: test count --> Vitest unit tests. They cover the memo format, entry pricing and voids, scoring, verification, the relay, copy-ticket maths, the leaderboard's example rows, share cards, the demo seed, the ledger client and the intro.
+<details>
+<summary>Tests</summary>
+
+<!-- FREEZE: test count, recount at submission with `pnpm exec vitest run` -->
+The suite is 1,467 Vitest unit tests in 80 files. They cover the memo format, entry pricing and voids, scoring, verification, the relay, copy-ticket maths, the leaderboard's example rows, share cards, the demo seed, the ledger client and the intro.
 
 Type-check, test and lint:
 
@@ -226,31 +283,4 @@ pnpm build && node scripts/check-boundary.mjs
 
 The ledger has its own LiteSVM suite and an end-to-end run on a local validator; see [its tests](programs/receipts-ledger/README.md#tests).
 
-## What you trust, and what you don't
-
-You don't have to trust Receipts for:
-- **What was called, and when.** The caller signed it, and the slot and block time come from Solana.
-- **The score.** It is a pure function of the call and Phoenix's candles, so anyone can rerun it.
-- **Completeness.** A scorecard is every call the wallet has made, losers included, and `/api/verify` rebuilds it from the chain.
-
-You do trust:
-- **Phoenix's mark price and candles.** They are the reference price for entries and outcomes.
-- **The index, between verifications.** It is a cache of the chain; `/api/verify` checks it.
-- **lean-svm's lowering and memory model**, for the ledger. See the ledger's [trust base](programs/receipts-ledger/README.md#what-the-proofs-do-not-cover-trust-base).
-- **Unaudited code.** Nothing here has been audited.
-
-Known limits:
-- **One wallet per scorecard.** Someone can spread calls across many wallets and promote only the winners. Receipts makes each wallet's record complete, but it can't tie wallets to a person; that is the World ID roadmap item above.
-- **Unlevered scores.** They ignore fees and funding, so they measure the call, not anyone's account.
-- **Region.** Phoenix isn't available to persons in the US or other restricted regions.
-
-## Status
-
-<!-- FREEZE: status, update at submission -->
-- **Built:** calls, receipts, scoring, scorecards, the leaderboard, share cards, Copy with attached triggers, builder registration and verification, against live Phoenix data and Solana mainnet. `scripts/simulate.ts` builds and simulates each transaction type on mainnet.
-- **Built:** the intro, a scroll-driven three.js scene with still frames for reduced motion and a `?autoplay=1` tour.
-- **Built:** the Lean ledger, with 25 theorems, LiteSVM tests and an end-to-end run on a local validator.
-- **Not yet:**
-  - Copy and builder registration have not run end to end with real funds.
-  - The ledger program is not deployed, so calls on the public site are memo-only.
-  - Until a platform builder is registered and `PHOENIX_BUILDER_AUTHORITY` is set, copies of callers who are not builders themselves carry no builder fee.
+</details>
