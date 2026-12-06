@@ -16,8 +16,9 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createMats } from '../materials/InkPaperMaterial';
 import { INTRO_SHOT, type IntroData } from '../types';
 import { exampleData } from '@/intro/fx/introCopy';
+import { exampleStory } from './example';
 import { ROW2_PITCH_GLYPHS, TYPE_W, createBoard } from './board';
-import { createDeskKit } from './desk';
+import { PAD_CAP, PAD_LINES_V, PAD_LINE_LEN, PAD_L, PAD_PX_H, PAD_PX_W, PAD_W, createDeskKit } from './desk';
 import { EXAMPLE_MARK_LINE, EXAMPLE_SOURCE, LIVE_SOURCE, isExampleData } from './example';
 import { createGate, fadingPaperLineMaterial, paperLineMaterial } from './gate';
 import { ABSENT_SLOT, imprintLine } from './printBlocks';
@@ -28,12 +29,15 @@ const LIVE: IntroData = { ...INTRO_SHOT, slot: 312_501_118, solMark: 61.2, at: '
 
 /** Every string a canvas of the fake document was asked to print, in order. */
 const printed: string[] = [];
+/** Every `rect(x, y, w, h)` a canvas of the fake document was asked to path (the pad's clips). */
+const rects: number[][] = [];
 
 function fakeDocument() {
   const ctx = new Proxy({} as Record<string, unknown>, {
     get(t, k) {
       if (k in t) return t[k as string];
       if (k === 'fillText') return (s: unknown) => { printed.push(String(s)); };
+      if (k === 'rect') return (...a: number[]) => { rects.push(a); };
       if (k === 'measureText') return (s: string) => ({ width: 10 * String(s).length, actualBoundingBoxAscent: 7 });
       if (k === 'getImageData') return () => ({ data: new Uint8ClampedArray(4) });
       return () => undefined;
@@ -74,7 +78,7 @@ describe('ERRATA 18:15 — the example says it is the example', () => {
     board.setData(exampleData(LIVE));
     const ex = board.metrics();
     expect(board.example).toBe(true);
-    expect(ex.row1).toBe('SOL-PERP  142.31');
+    expect(ex.row1).toBe(`SOL-PERP  ${INTRO_SHOT.solMark.toFixed(2)}`);
     expect(ex.row2).toBe(EXAMPLE_MARK_LINE);
     expect(ex.row2).not.toMatch(/PHOENIX|SLOT|\d/);
     // Every glyph of the new row is in the 5 × 7 table (the Y was added for it).
@@ -82,7 +86,7 @@ describe('ERRATA 18:15 — the example says it is the example', () => {
     // The row still fits the type width it is fitted to.
     expect(ex.row2Width).toBeLessThanOrEqual(8.6 + 1e-9);
     // The frozen setText keeps the example's row while the data is the example's.
-    board.setText('142.31', String(LIVE.slot));
+    board.setText(INTRO_SHOT.solMark.toFixed(2), String(LIVE.slot));
     expect(board.metrics().row2).toBe(EXAMPLE_MARK_LINE);
     // Positive control: live data prints §1.3's row with the live slot under the live mark.
     board.setData(LIVE);
@@ -94,28 +98,29 @@ describe('ERRATA 18:15 — the example says it is the example', () => {
 
   it('the desk phone\'s screen: EXAMPLE under the example\'s mark, PHOENIX under a live one (kit5 polish)', () => {
     const desk = createDeskKit(createMats());
+    const EX = exampleStory();
     // Road passes isExampleData(ctx.data); the example's frozen call and the ?shot=1 payload both say so.
     printed.length = 0;
-    desk.setStory(153.69, 136.62, exampleData(LIVE).solMark, isExampleData(exampleData(LIVE)));
-    expect(desk.screenRows()).toEqual(['SOL-PERP', '142.31', EXAMPLE_SOURCE]);
+    desk.setStory(EX.tp, EX.sl, exampleData(LIVE).solMark, isExampleData(exampleData(LIVE)));
+    expect(desk.screenRows()).toEqual(['SOL-PERP', INTRO_SHOT.solMark.toFixed(2), EXAMPLE_SOURCE]);
     expect(printed).toContain(EXAMPLE_SOURCE);
     expect(printed).not.toContain(LIVE_SOURCE);
-    // A caller that passes only the mark (the dev worlds before this round) still gets EXAMPLE under 142.31.
-    desk.setStory(153.69, 136.62, 0);
+    // A caller that passes only the mark (the dev worlds before this round) still gets EXAMPLE under the example's mark.
+    desk.setStory(EX.tp, EX.sl, 0);
     printed.length = 0;
-    desk.setStory(153.69, 136.62, INTRO_SHOT.solMark);
+    desk.setStory(EX.tp, EX.sl, INTRO_SHOT.solMark);
     expect(desk.screenRows()[2]).toBe(EXAMPLE_SOURCE);
     expect(printed).toContain(EXAMPLE_SOURCE);
     // POSITIVE CONTROL: a live read prints the venue, and the flag alone re-draws the screen
     // (a live read that shares the example's price is still live).
     printed.length = 0;
-    desk.setStory(153.69, 136.62, LIVE.solMark, isExampleData(LIVE));
+    desk.setStory(EX.tp, EX.sl, LIVE.solMark, isExampleData(LIVE));
     expect(desk.screenRows()).toEqual(['SOL-PERP', '61.20', LIVE_SOURCE]);
     expect(printed).toContain(LIVE_SOURCE);
     expect(printed).not.toContain(EXAMPLE_SOURCE);
     printed.length = 0;
-    desk.setStory(153.69, 136.62, INTRO_SHOT.solMark, isExampleData({ ...LIVE, solMark: INTRO_SHOT.solMark }));
-    expect(desk.screenRows()).toEqual(['SOL-PERP', '142.31', LIVE_SOURCE]);
+    desk.setStory(EX.tp, EX.sl, INTRO_SHOT.solMark, isExampleData({ ...LIVE, solMark: INTRO_SHOT.solMark }));
+    expect(desk.screenRows()).toEqual(['SOL-PERP', INTRO_SHOT.solMark.toFixed(2), LIVE_SOURCE]);
     expect(printed).toContain(LIVE_SOURCE);
     desk.dispose();
   });
@@ -154,6 +159,49 @@ describe('ERRATA 18:15 — the example says it is the example', () => {
     expect(imprintLine(INTRO_SHOT)).toBe(EXAMPLE_MARK_LINE);
     expect(imprintLine(LIVE)).toBe(`SLOT ${LIVE.slot}`);
     expect(imprintLine({ ...LIVE, slot: 0 })).toBe(`SLOT ${ABSENT_SLOT}`);
+  });
+});
+
+describe('ERRATA 2026-12-06 17:00 — the pad\'s line 1 writes fully and stops at its last glyph (REPIN F9)', () => {
+  // The pad's page geometry, from desk.ts's exported §2.6 constants (the left margin is 2.5 cm).
+  const PPM_U = PAD_PX_W / PAD_W;
+  const PPM_V = PAD_PX_H / PAD_L;
+  const capPx = PAD_CAP * PPM_V;
+  /** The width of line `line`'s clip on the last redraw, found by its x0 and its baseline. */
+  const clipW = (line: 0 | 1 | 2): number => {
+    const y = Math.round(PAD_LINES_V[line] * PPM_V) - capPx * 1.8;
+    const hit = rects.filter((r) => Math.abs(r[0] - 0.025 * PPM_U) < 1e-6 && Math.abs(r[1] - y) < 1e-6);
+    expect(hit.length).toBeGreaterThan(0);
+    return hit[hit.length - 1][2];
+  };
+  const revealAll = (desk: ReturnType<typeof createDeskKit>, u: number) => {
+    for (const l of [0, 1, 2] as const) { rects.length = 0; desk.pad.reveal(l, u); }
+  };
+
+  it('clips line 1 to its own ink, so u 1 is its last digit; lines 0 and 2 keep their stroke', () => {
+    const desk = createDeskKit(createMats());
+    const EX = exampleStory();
+    desk.setStory(EX.tp, EX.sl, INTRO_SHOT.solMark, true);
+    revealAll(desk, 1);
+    const full = clipW(1);
+    // shorter than §2.6's 7.5 cm stroke: the example's ink, not the stroke
+    expect(full).toBeLessThan(PAD_LINE_LEN[1] * PPM_U - 1);
+    expect(clipW(0)).toBeCloseTo(PAD_LINE_LEN[0] * PPM_U, 9);
+    expect(clipW(2)).toBeCloseTo(PAD_LINE_LEN[2] * PPM_U, 9);
+    // linear in u, so the reveal still follows the pen's progress
+    rects.length = 0;
+    desk.pad.reveal(1, 0.5);
+    expect(clipW(1)).toBeCloseTo(full / 2, 9);
+    // every glyph of the levels is set under that clip
+    printed.length = 0;
+    desk.pad.reveal(1, 1);
+    expect(printed.join('')).toContain(EX.tp.toFixed(2).replace('.', ''));
+    // POSITIVE CONTROL: longer levels give a longer clip, by exactly their two extra figures'
+    // advance (the fake canvas measures 10 px a glyph), so the clip reads the ink, not a constant.
+    rects.length = 0;
+    desk.setStory(153.69, 136.62, INTRO_SHOT.solMark, true); // new levels redraw the page at u 1
+    expect(clipW(1) - full).toBeCloseTo(20, 9);
+    desk.dispose();
   });
 });
 
