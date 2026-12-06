@@ -138,6 +138,16 @@ const FEED_S = 0.56;
 const EYEBROW_AT_S = 0.5;
 /** The receipt line types on from here, at §5.5's typed-glyph stagger. */
 const RCPT_AT_S = 0.6;
+/**
+ * A band whose picture ARRIVES (`arriveAt`: B2's and B3's boards) prints its receipt line as the
+ * paper feeds, from the feed's first advance, and is done by RCPT_ARRIVE_END_S. At a steady
+ * 0.38 V/s the band opens at 3a p 0.6 (V 6.82 on the mobile ladder) and the board reads 142.31
+ * by V 6.95: from 0.6 s the line typed only its label before the arrival printed it whole (V 7.1),
+ * so the type-on never played at reading pace (introQ checker r1). Done 0.47 s after the open is
+ * V 7.0 at that pace; `data-arrived` stays the backstop for a faster reader.
+ */
+const RCPT_ARRIVE_AT_S = FEED_S / 8;
+const RCPT_ARRIVE_END_S = 0.47;
 
 /*
  * The Auditor's note writes after the reveal, at §6's 0.06 s per glyph. The desktop
@@ -584,7 +594,11 @@ export function MobileBand({ beat, trigger, openAt, yieldAt, resultAt, freezeFro
     // §6's 0.06 s per glyph, capped so the Caller's eyebrow is written inside the 1.4 s reveal.
     '--mb-eb-dur': `${Math.min(ebGlyphs * 0.06, MOBILE_BAND_REVEAL_S - EYEBROW_AT_S - 0.05).toFixed(2)}s`,
     '--mb-rcpt-n': `${rcptGlyphs}`,
-    '--mb-rcpt-dur': `${Math.min(rcptGlyphs * STAGGER.typedGlyph, MOBILE_BAND_REVEAL_S - RCPT_AT_S).toFixed(2)}s`,
+    '--mb-rcpt-at': `${(arriveAt !== undefined ? RCPT_ARRIVE_AT_S : RCPT_AT_S).toFixed(2)}s`,
+    '--mb-rcpt-dur': `${Math.min(
+      rcptGlyphs * STAGGER.typedGlyph,
+      arriveAt !== undefined ? RCPT_ARRIVE_END_S - RCPT_ARRIVE_AT_S : MOBILE_BAND_REVEAL_S - RCPT_AT_S,
+    ).toFixed(2)}s`,
     '--mb-hand-ms': `${(handMs / 1000).toFixed(2)}s`,
     // The value's own type-on once a held result is released (`resultAt`): §5.5's 0.03 s a glyph.
     '--mb-val-n': `${valGlyphs}`,
@@ -1365,10 +1379,10 @@ const BAND_CSS = `
 .mb[data-open="1"] .mb-body { color: var(--r-ink-2); transition: color 0s linear 0s; }
 .mb[data-open="1"] .mb-cta { opacity: 1; transition: opacity 0s linear 0s; }
 /* the caption prints with the receipt line it qualifies */
-.mb[data-open="1"] .mb-ex { opacity: 1; transition: opacity 0.2s linear ${RCPT_AT_S}s; }
+.mb[data-open="1"] .mb-ex { opacity: 1; transition: opacity 0.2s linear var(--mb-rcpt-at, ${RCPT_AT_S}s); }
 .mb[data-open="1"] .mb-rcpt {
   clip-path: inset(-2px 0 -2px 0);
-  transition: clip-path var(--mb-rcpt-dur) steps(var(--mb-rcpt-n), end) ${RCPT_AT_S}s;
+  transition: clip-path var(--mb-rcpt-dur) steps(var(--mb-rcpt-n), end) var(--mb-rcpt-at, ${RCPT_AT_S}s);
 }
 /* The picture has arrived (MobileBand arriveAt): the line is printed with the paper, its caption
    with it, and a type-on still running is finished on this frame (dropping the transition ends it

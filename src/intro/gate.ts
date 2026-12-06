@@ -41,16 +41,20 @@ export interface GateVerdict {
 const WEBGL: GateVerdict = { path: 'webgl', mode: null, reason: null };
 
 /**
- * A phone held sideways (ERRATA 2026-12-05 10:40, "Short landscape viewports"): at most 500 px tall
- * and wide, landscape. The ruling's example is 844 × 390 (2.16 : 1) and it names 1.8 : 1; the
- * test is 16 : 9 so the 16 : 9 phones held sideways (667 × 375 is 1.779 : 1, 640 × 360 1.778) are
- * served the same way: none of them frames the live scene (at 844 × 390 the M3 board and the M7
- * spike sat 57 and 66 px outside the hole, art pass r8). The height carries the split from the
- * tablets, which keep the live scene: a landscape tablet is never 500 px tall (1366 × 768 has the
- * same 1.779 aspect). A media query, so the stills' CSS and the gate read the same test, and a
- * rotation is one `change` event (IntroRoot renews the visit on it).
+ * A phone held sideways (ERRATA 2026-12-05 10:40, "Short landscape viewports"): landscape, at most
+ * 500 px tall, on the mobile artboard (< 1240 px wide), and at least 16 : 10. The ruling's example
+ * is 844 × 390 (2.16 : 1) and it names 1.8 : 1; the aspect test is looser so every phone held
+ * sideways is served the same way, the 16 : 9 ones (667 × 375 is 1.779 : 1, 640 × 360 1.778) and
+ * the first iPhone SE (568 × 320, 1.775): none of them frames the live scene (at 844 × 390 the M3
+ * board and the M7 spike sat 57 and 66 px outside the hole, art pass r8). The HEIGHT carries the
+ * split from the tablets, which keep the live scene: a landscape tablet is never 500 px tall
+ * (1366 × 768 has the same 1.779 aspect). The WIDTH keeps a short desktop window (devtools docked
+ * at the bottom: 1280 × 480, 1440 × 450) on the desktop artboard's live scene, where the hint's
+ * "Turn your phone" would be wrong; it is the artboard breakpoint (tokens.css), so a sideways
+ * phone is always on the mobile type scale. A media query, so the stills' CSS and the gate read
+ * the same test, and a rotation is one `change` event (IntroRoot renews the visit on it).
  */
-export const SHORT_LANDSCAPE_MQ = '(orientation: landscape) and (max-height: 500px) and (min-aspect-ratio: 16/9)';
+export const SHORT_LANDSCAPE_MQ = '(orientation: landscape) and (max-height: 500px) and (max-width: 1239.98px) and (min-aspect-ratio: 16/10)';
 
 /** True on a short landscape viewport (SHORT_LANDSCAPE_MQ). */
 export function isShortLandscape(): boolean {

@@ -408,7 +408,9 @@ export const DOC_CSS = `
    line 2 on the left, the subline beside them, and on the band's last line the Caller's margin
    note (the hint, his hand and ink, the eyebrows' voice) with the cue at the right, the window's
    caption. The cards are MobileBand's landscape sheet: the eyebrow and title on the left, the
-   receipt lines and the CTA on the right; the body goes (the document keeps it for a reader). */
+   receipt lines and the CTA on the right. The body leaves the sheet but not the page: it is
+   clipped to nothing the way .sr-only is, so a screen reader still reads it (this path has no
+   other copy of it; display:none would take it out of the accessibility tree). */
 .r-rd-turn{display:flex;align-items:center;gap:.3em;margin:0;font-family:var(--r-ff-hand),cursive;font-size:var(--r-fs-eyebrow);
   line-height:1;color:var(--r-violet);white-space:nowrap;rotate:-2deg;transform-origin:0 60%}
 .r-rd-turn-ico{flex:none;width:1.1em;height:1.1em;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
@@ -429,7 +431,7 @@ export const DOC_CSS = `
     grid-template-areas:"eb ln" "ti ln" "ti ct";grid-template-rows:auto auto 1fr;column-gap:clamp(24px,5vw,48px);align-items:start}
   .r-rd-eyebrow{grid-area:eb}
   .r-rd-h2{grid-area:ti;margin-top:8px}
-  .r-rd-body{display:none}
+  .r-rd-body{position:absolute;width:1px;height:1px;margin:-1px;padding:0;border:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
   .r-rd-lines{grid-area:ln;margin-top:0}
   .r-rd-paper:has(.r-rd-ex){grid-template-areas:"eb ex" "ti ln" "ti ct"}
   .r-rd-ex{grid-area:ex;margin-top:0;align-self:end}

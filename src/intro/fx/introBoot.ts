@@ -117,12 +117,16 @@ function open(): IntroBoot {
     history.scrollRestoration = prev;
   };
   visits += 1;
+  // The gate first: only the WebGL path reads the stage's mode (IntroExperience). `detectMode`
+  // probes WebGL2 through `lowEndGate`, a throwaway context, and a stills path creates none
+  // (ERRATA 2026-12-05 10:40: a phone held sideways gets no canvas and no WebGL context).
+  const gate = readGate(search);
   return {
     id: visits,
-    gate: readGate(search),
+    gate,
     start: {
-      entry, shot: flags.shot, mode: detectMode(search), reduced: prefersReducedMotion(), search, rvh,
-      registry, stageGate: deferred(),
+      entry, shot: flags.shot, mode: gate.path === 'webgl' ? detectMode(search) : 'reduced',
+      reduced: prefersReducedMotion(), search, rvh, registry, stageGate: deferred(),
     },
   };
 }

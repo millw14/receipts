@@ -71,14 +71,14 @@ export const MOBILE_TOP_PX = NAV.hCompact + 16;
 /** §3.1 `mobileHero`: top = 42 % of the viewport height. */
 export const MOBILE_HERO_TOP = 0.42;
 /**
- * A phone held sideways (gate.ts SHORT_LANDSCAPE_MQ: ≤ 500 px tall, ≥ 16 : 9) is served the stills
+ * A phone held sideways (gate.ts SHORT_LANDSCAPE_MQ: ≤ 500 px tall, < 1240 wide, ≥ 16 : 10) is served the stills
  * (ERRATA 2026-12-05 10:40). Its hero sets title and subline side by side, and 42 % of 360–430 px
  * leaves the band 103–133 px under the 48 px nav: the hole opens at 52 % instead (the stills'
  * hero ride, IntroDoc DOC_CSS, is the same `52% - 48px`).
  */
 export const MOBILE_HERO_TOP_SHORT = 0.52;
 /** The same test as SHORT_LANDSCAPE_MQ, on a measured size. Pure. */
-export const shortLandscapeSize = (w: number, h: number): boolean => h <= 500 && w * 9 >= h * 16;
+export const shortLandscapeSize = (w: number, h: number): boolean => h <= 500 && w <= 1239.98 && w * 10 >= h * 16;
 /** Before a `MobileBand` reports its height, the mobile hole's bottom sits at 40 % (the tile's `--hb`). */
 export const MOBILE_BAND_DEFAULT = 0.4;
 /** §4.0 P1: the dot grid and the hole row feed at half the scroll speed, period 16u. */

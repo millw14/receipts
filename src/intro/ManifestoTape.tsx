@@ -785,7 +785,7 @@ const CSS = String.raw`
    screen's foot. Sideways it is a wide ticket in two columns, the header and its three lines on
    the left stub, the five signatures and the sign-off on the right, at a till's 1.4 leading:
    12 rows, the right stub's, are the tape's height. */
-@media ${SHORT_LANDSCAPE_MQ} and (max-width: 1239.98px) {
+@media ${SHORT_LANDSCAPE_MQ} {
   .r-mf { --m-row: calc(var(--r-fs-receipt) * 1.4); }
   .r-mf-col { --m-cw: min(calc(100vw - 48px), 720px); }
   .r-mf-tape { height: auto; }

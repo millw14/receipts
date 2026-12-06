@@ -22,19 +22,47 @@ import { MOBILE_HERO_TOP, MOBILE_HERO_TOP_SHORT, shortLandscapeSize } from './pa
 import { B2_ARRIVE_V, B3_ARRIVE_V, MOBILE_LADDER, arriveV } from './bandSchedule';
 import { MANIFESTO_SPLIT } from './ManifestoTape';
 import { DOC_CSS } from './fx/IntroDoc';
+import { FLOW_ANCHORS } from './fx/scroll';
 
 const read = (...p: string[]): string => readFileSync(join(process.cwd(), 'src', ...p), 'utf8');
 
 describe('ERRATA 10:40 — short landscape viewports take the stills', () => {
   afterEach(() => { vi.unstubAllGlobals(); });
 
-  it('the size test: the four phones held sideways are in, the four tablets and a portrait phone are out', () => {
-    for (const [w, h] of [[844, 390], [932, 430], [667, 375], [740, 360]]) expect(shortLandscapeSize(w, h), `${w}x${h}`).toBe(true);
+  it('the size test: the phones held sideways are in, the four tablets and a portrait phone are out', () => {
+    for (const [w, h] of [[844, 390], [932, 430], [667, 375], [740, 360], [568, 320]]) expect(shortLandscapeSize(w, h), `${w}x${h}`).toBe(true);
     for (const [w, h] of [[1024, 768], [1133, 744], [1180, 820], [1366, 768], [390, 844], [600, 450]]) expect(shortLandscapeSize(w, h), `${w}x${h}`).toBe(false);
   });
 
-  it('the media query is the same test (landscape, ≤ 500 px tall, ≥ 16 : 9)', () => {
-    expect(SHORT_LANDSCAPE_MQ).toBe('(orientation: landscape) and (max-height: 500px) and (min-aspect-ratio: 16/9)');
+  it('a short DESKTOP window (devtools docked at the bottom) keeps the live scene', () => {
+    for (const [w, h] of [[1280, 480], [1440, 450], [1536, 500], [1920, 500]]) expect(shortLandscapeSize(w, h), `${w}x${h}`).toBe(false);
+    // positive control: the same heights on the mobile artboard are in
+    expect(shortLandscapeSize(1239, 480)).toBe(true);
+  });
+
+  it('the media query is the same test (landscape, ≤ 500 px tall, < 1240 px wide, ≥ 16 : 10)', () => {
+    expect(SHORT_LANDSCAPE_MQ).toBe('(orientation: landscape) and (max-height: 500px) and (max-width: 1239.98px) and (min-aspect-ratio: 16/10)');
+  });
+
+  it('the stills path creates no WebGL context: the visit reads the gate before the stage mode', () => {
+    const boot = read('intro', 'fx', 'introBoot.ts');
+    // detectMode probes WebGL2 (quality.lowEndGate); only the WebGL path reads it
+    expect(boot).toContain("mode: gate.path === 'webgl' ? detectMode(search) : 'reduced',");
+    expect(boot.indexOf('const gate = readGate(search);')).toBeLessThan(boot.indexOf('detectMode(search)'));
+    expect(boot).not.toMatch(/mode: detectMode\(search\),/);
+  });
+
+  it('sideways the cards\' body is clipped from sight, not from the accessibility tree', () => {
+    expect(DOC_CSS).not.toContain('.r-rd-body{display:none}');
+    expect(DOC_CSS).toContain('.r-rd-body{position:absolute;width:1px;height:1px;margin:-1px;padding:0;border:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}');
+  });
+
+  it('a turn past the ladder comes back at the flow anchor the reader was reading', () => {
+    const root = read('intro', 'IntroRoot.tsx');
+    expect(root).toContain("if (last && anchor) return { kind: 'hash', hash: anchor };");
+    expect(root).toContain("const PLY_ANCHORS = ['#leaderboard', '#faq'] as const;");
+    // each is a known flow anchor, so the hash entry resolves on both paths
+    for (const h of ['#leaderboard', '#faq']) expect(FLOW_ANCHORS[h], h).toMatch(/^\.r-ply\[data-ply="\d"\]$/);
   });
 
   it('readGate sends a matching viewport to the stills in their motion form, reason short-landscape', () => {
@@ -67,7 +95,7 @@ describe('ERRATA 10:40 — short landscape viewports take the stills', () => {
 
   it('a turn renews the visit (WebGL ⇄ stills), the old tree unmounting whole', () => {
     const root = read('intro', 'IntroRoot.tsx');
-    expect(root).toContain('renewIntroBoot(turnEntry(short ? \'stills\' : \'webgl\'))');
+    expect(root).toContain('renewIntroBoot(turnEntry(short ? \'stills\' : \'webgl\', anchor))');
     const boot = read('intro', 'fx', 'introBoot.ts');
     expect(boot).toMatch(/export function renewIntroBoot\(entry: Entry\): void \{\n {2}if \(!current\) return;\n {2}close\?\.\(\);/);
   });
@@ -87,6 +115,18 @@ describe('ERRATA 10:40 — the tablet band types its value inside the arrival', 
     // 3a is V 6.1–7.3 on the mobile ladder; its hold-out (the settle) is V 7.1–7.3
     expect(B3_ARRIVE_V).toBeCloseTo(7.1, 6);
     expect(arriveV('nope' as never)).toBe(Infinity);
+  });
+
+  it('an arriving band types its line as the paper feeds, done 0.47 s after the open (V 7.0 at 0.38 V/s)', () => {
+    const band = read('intro', 'MobileBand.tsx');
+    expect(band).toContain('const RCPT_ARRIVE_AT_S = FEED_S / 8;');
+    expect(band).toContain('const RCPT_ARRIVE_END_S = 0.47;');
+    expect(band).toContain("'--mb-rcpt-at': `${(arriveAt !== undefined ? RCPT_ARRIVE_AT_S : RCPT_AT_S).toFixed(2)}s`,");
+    expect(band).toContain('steps(var(--mb-rcpt-n), end) var(--mb-rcpt-at, ${RCPT_AT_S}s);');
+    // 3a opens its band at p 0.6 and arrives 0.2 V before its end: 0.28 V, 0.74 s at 0.38 V/s
+    const c3a = MOBILE_LADDER.chapters.find((c) => c.id === '3a');
+    const open = (c3a?.v0 ?? 0) + 0.6 * ((c3a?.v1 ?? 0) - (c3a?.v0 ?? 0));
+    expect(open + 0.47 * 0.38).toBeLessThan(B3_ARRIVE_V);
   });
 
   it('past the arrival an open band prints its receipt line whole (no stepped wipe left to run)', () => {
