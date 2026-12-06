@@ -727,6 +727,35 @@ export function createDeskKit(m: Mats): DeskKit {
   let padTp = 0;
   let padSl = 0;
 
+  /** Line 1's runs from `x0` on baseline `y`, at the hand's `fontPx`; returns their advance (px). */
+  const line1Runs = (ctx: CanvasRenderingContext2D, x0: number, y: number, fontPx: number, draw: boolean): number => {
+    let x = x0;
+    x += drawRuns(ctx, splitDotoNum(padTp, { frac: 2 }), x, y, fontPx * 0.78, draw);
+    x += drawRuns(ctx, [{ t: 'mono', s: '/' }], x, y, fontPx * 0.78, draw);
+    x += drawRuns(ctx, splitDotoNum(padSl, { frac: 2 }), x, y, fontPx * 0.78, draw);
+    return x - x0;
+  };
+  /**
+   * REPIN Critic F9 (scene10): where line 1's ink ENDS, metres from the pad's left edge — the
+   * pen's `u` (figure/pen.ts `padToWorld`: u 0 at the pad's left edge, the canvas's x 0). It is
+   * the advance `drawPad` clips line 1's reveal to, measured on the sheet's own context with the
+   * story's levels, so the nib's contact (RoadWorld passes it to `callerMoves`) ends on the last
+   * glyph whatever the levels and the face's metrics are. Cached per (tp, sl): `measureText` is
+   * not free, and the pen reads it on every frame of its stroke.
+   */
+  let inkEndMemo: { tp: number; sl: number; u: number } | null = null;
+  const line1InkEndU = (): number => {
+    if (inkEndMemo && inkEndMemo.tp === padTp && inkEndMemo.sl === padSl) return inkEndMemo.u;
+    const fontPx = Math.round((PAD_CAP * PPM_V) / 0.72);
+    sheetCtx.save();
+    const adv = line1Runs(sheetCtx, 0, 0, fontPx, false);
+    sheetCtx.restore();
+    const w = PAD_LINE_LEN[1] * PPM_U;
+    const span = adv > 0 && Number.isFinite(adv) ? Math.min(adv, w) : w;
+    inkEndMemo = { tp: padTp, sl: padSl, u: PAD_X0 + span / PPM_U };
+    return inkEndMemo.u;
+  };
+
   /** ERRATA 04:41 on the pad: binding, score line, torn stubs and the cut page's hairline. */
   const drawPadHead = (ctx: CanvasRenderingContext2D) => {
     const W = PAD_PX_W;
@@ -816,13 +845,7 @@ export function createDeskKit(m: Mats): DeskKit {
     ctx.textBaseline = 'alphabetic';
     // §5.10: line 1's numbers go through `splitDotoNum`, not a raw Doto string, and `/` is a
     // Martian Mono symbol run. The hand face carries the words; the figures do not.
-    const line1 = (x0: number, y: number, draw: boolean): number => {
-      let x = x0;
-      x += drawRuns(ctx, splitDotoNum(padTp, { frac: 2 }), x, y, fontPx * 0.78, draw);
-      x += drawRuns(ctx, [{ t: 'mono', s: '/' }], x, y, fontPx * 0.78, draw);
-      x += drawRuns(ctx, splitDotoNum(padSl, { frac: 2 }), x, y, fontPx * 0.78, draw);
-      return x - x0;
-    };
+    const line1 = (x0: number, y: number, draw: boolean): number => line1Runs(ctx, x0, y, fontPx, draw);
     for (let i = 0; i < 3; i += 1) {
       const u = reveals[i];
       if (u <= 0) continue;
@@ -994,6 +1017,9 @@ export function createDeskKit(m: Mats): DeskKit {
         if (reveals[line] === v) return;
         reveals[line] = v;
         drawPad();
+      },
+      inkEnd(line: 0 | 1 | 2): number {
+        return line === 1 ? line1InkEndU() : PAD_X0 + PAD_LINE_LEN[line];
       },
       setLens(uv: [number, number] | null, r: number) {
         const next = uv ? { uv, r } : null;

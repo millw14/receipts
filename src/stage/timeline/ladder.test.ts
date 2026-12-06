@@ -425,7 +425,11 @@ describe('audit() — DESIGN §3.0, on BOTH artboards', () => {
       [d, '4c', 3.448, 123.62], [d, '5c', 3.621, 112.43], [d, '7c', 1.097, 122.45],
       // cam7 polish r2 (req/m6-c6-*.patch, M6 re-stationed): mobile 7c 3.783302 / 100.6600 (was
       // 3.906 / 94.71).
-      [m, '4c', 1.539, 145.80], [m, '5c', 3.047, 175.15], [m, '7c', 3.783, 100.66],
+      // scene10 (M4 re-aimed so the opening climb and c31's summit read at 390x844; K4 look +0.83 m
+      // so c0 / c39 sit on DESIGN's K4 row), by `cutJump`: mobile 4c 1.442307 / 153.8523 (was
+      // 1.539 / 145.80), 5c 2.950485 / 167.3170 (was 3.047 / 175.15); desktop 4c 3.447183 /
+      // 123.5990 and 5c 3.620330 / 112.4166 stay inside the rows above at their tolerance.
+      [m, '4c', 1.442, 153.85], [m, '5c', 2.950, 167.32], [m, '7c', 3.783, 100.66],
     ];
     for (const [l, id, dbl, deg] of spec) {
       const j = cutJump(l, id);

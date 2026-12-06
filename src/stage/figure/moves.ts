@@ -323,8 +323,9 @@ export const PEN_REST: readonly [number, number, number] = [PEN_REST_X, -28, -5]
 const HEAD_WRITE = CALLER_HEAD_WRITE_X - CALLER_HEAD_REST_X;
 const HEAD_ROAD = CALLER_HEAD_ROAD_X - CALLER_HEAD_REST_X;
 
-export function callerMoves(padMatrix: THREE.Matrix4): Move[] {
-  const lines = padLines();
+export function callerMoves(padMatrix: THREE.Matrix4, inkEndU?: () => number): Move[] {
+  // F9 (scene10): line 1's nib contact ends where the desk measured its ink to end.
+  const lines = padLines(inkEndU);
   const sched = penSchedule(lines, PEN_T0);
   const track = penTrack(lines, PEN_T0, padMatrix);
   const t0 = sched.strokes[0][0];

@@ -51,7 +51,7 @@ import { createBoard } from '@/stage/kit/board';
 import { isExampleData } from '@/stage/kit/example';
 import { createPlumb } from '@/stage/kit/plumb';
 import { POP_T0, createCandles, type KitBCandlesProp } from '@/stage/kit/candles';
-import { createFinishTapes } from '@/stage/kit/finishTapes';
+import { createFinishTapes, lineShownAt } from '@/stage/kit/finishTapes';
 import { SPIKE_SLIP_NAMES, createSpike, type KitBSpikeProp } from '@/stage/kit/spike';
 import { createHorizon } from '@/stage/kit/horizon';
 import { createOldRoads } from '@/stage/kit/oldRoads';
@@ -415,7 +415,8 @@ export function createRoadWorld(opts: RoadWorldOpts = {}): RoadWorld {
   const padMatrix = padToWorld({ ...PAD_C, y: PAD_TOP_Y }, PAD_YAW, PAD_W, PAD_L);
   const caller = createFigure(CALLER, mats) as PaperFigure;
   seatedRest(caller, padMatrix);
-  caller.schedule(callerMoves(padMatrix));
+  // REPIN Critic F9 (scene10): the nib's contact on line 1 ends on the desk's measured last glyph.
+  caller.schedule(callerMoves(padMatrix, () => desk.pad.inkEnd(1)));
   const auditor = createFigure(AUDITOR, mats) as PaperFigure;
   auditor.schedule(auditorMoves());
   const figures = [caller, auditor];
@@ -654,6 +655,8 @@ export function createRoadWorld(opts: RoadWorldOpts = {}): RoadWorld {
     const spent = span(T, SPENT_T[0], SPENT_T[1]);
     candles?.setSpent(spent);
     finish.setSpent(spent);
+    // scene10 (ERRATA 2026-12-06 18:06): the printed target line folds inside the 5c cut's shut window.
+    finish.setLine(lineShownAt(T));
     applyVisibility(T);
     applyPad(T);
     const slotOff = T >= SLOT_STAMP_OFF.t[0] && T < SLOT_STAMP_OFF.t[1];

@@ -12,8 +12,12 @@ import { INSTANCE_INK_ATTRIBUTE } from '../materials/InkPaperMaterial';
 import type { Mats } from '../types';
 import { GREEN, INSTANCE_LINE_ATTRIBUTE, LAW_SHADE_SENTINEL, RED, STAND_IN } from './candles';
 import {
-  FLASH_K, HI_WORLD, POLE_EDGES, POLE_LINE_PX, POLE_LIT, POLE_X, TARGET_Y, Z0, Z1, createFinishTapes, spentFold,
+  FLASH_K, HI_WORLD, LINE_X, LINE_Z0, LINE_Z1, POLE_EDGES, POLE_LINE_PX, POLE_LIT, POLE_X, RIBBON_H, STOP_FADE,
+  STOP_INK, STOP_Y, TARGET_Y, Z0, Z1, createFinishTapes, spentFold, LINE_FOLD_T, lineShownAt,
 } from './finishTapes';
+import { GROUND_LIT } from '../materials/GroundMaterial';
+import { exampleStory } from './example';
+import { candleY, candleZ } from './candles';
 import { WIDTH } from '../materials/EdgeLines';
 import { PRINTER_LIT } from './printer';
 
@@ -36,15 +40,15 @@ const close = (a: THREE.Color, b: THREE.Color) => {
 };
 
 describe('createFinishTapes: one instanced draw (DESIGN 9.3)', () => {
-  it('is one InstancedMesh of 66 and nothing else that draws', () => {
+  it('is one InstancedMesh of 67 and nothing else that draws', () => {
     // 34 until kitB6: + 32 pole edges (ERRATA 2026-12-04 22:20, the poles' 1.5 px outline),
-    // which ride the same draw.
+    // which ride the same draw; + 1 printed target line (scene10, ERRATA 2026-12-06 18:06).
     const t = createFinishTapes(NO_MATS);
     expect(meshesOf(t.root)).toHaveLength(1);
     expect(drawables(t.root)).toHaveLength(1);
     expect(t.outlines).toBeNull();
-    expect(t.state().instances).toBe(34 + 4 * POLE_EDGES);
-    expect(meshesOf(t.root)[0].count).toBe(66);
+    expect(t.state().instances).toBe(34 + 4 * POLE_EDGES + 1);
+    expect(meshesOf(t.root)[0].count).toBe(67);
     t.dispose();
   });
 
@@ -66,7 +70,7 @@ describe('createFinishTapes: one instanced draw (DESIGN 9.3)', () => {
       expect(ink.getX(i)).toBe(LAW_SHADE_SENTINEL);
       expect(flag.getX(i)).toBe(0);
     }
-    const red = new THREE.Color(RED.shade);
+    const red = new THREE.Color(STOP_INK.shade);
     const green = new THREE.Color(GREEN.shade);
     for (let i = 4; i < 10; i += 1) {
       expect(ink.getX(i)).toBeGreaterThanOrEqual(0);
@@ -106,9 +110,12 @@ describe('createFinishTapes: one instanced draw (DESIGN 9.3)', () => {
       mesh.getColorAt(i, got);
       close(got, want);
     }
-    // The stop ribbons never flash: standIn → red by the same 0.5.
+    // The printed target line (the last instance) flashes with the halves.
+    mesh.getColorAt(66, got);
+    close(got, want);
+    // The stop ribbons never flash: standIn → the stop's lighter red by the same 0.5.
     mesh.getColorAt(8, got);
-    close(got, standIn.clone().lerp(new THREE.Color(RED.lit), 0.5));
+    close(got, standIn.clone().lerp(new THREE.Color(STOP_INK.lit), 0.5));
     t.dispose();
   });
 });
@@ -173,6 +180,123 @@ describe('ERRATA 2026-12-04 22:20: the poles are outlined printer stock, and the
     t.setSpent(0);
     expect(t.state().draws).toBe(1);
     expect(t.state().targetY).toBeCloseTo(TARGET_Y, 9);
+    t.dispose();
+  });
+});
+
+/** CIE L* of a THREE.Color (linear rgb, the D65 Y). */
+function lStar(c: THREE.Color): number {
+  const y = 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
+  return y > 216 / 24389 ? 116 * Math.cbrt(y) - 16 : (24389 / 27) * y;
+}
+
+describe('ERRATA 2026-12-06 18:06: the target line at the payoff (scene10)', () => {
+  const box = (mesh: THREE.InstancedMesh, i: number) => {
+    const m = new THREE.Matrix4();
+    mesh.getMatrixAt(i, m);
+    // the unit ink box spans x ±0.5, y 0 → 1, z ±0.5
+    return new THREE.Box3(new THREE.Vector3(-0.5, 0, -0.5), new THREE.Vector3(0.5, 1, 0.5)).applyMatrix4(m);
+  };
+
+  it('prints the target line in the chart\'s plane, y 14.2, candle 0\'s near face to candle 39\'s far face', () => {
+    expect(LINE_X).toBe(0);
+    expect(LINE_Z0).toBeCloseTo(candleZ(0) - 0.5, 9);
+    expect(LINE_Z1).toBeCloseTo(candleZ(39) + 0.5, 9);
+    const t = createFinishTapes(NO_MATS);
+    t.setRaise(1);
+    const mesh = meshesOf(t.root)[0];
+    const b = box(mesh, 66);
+    // float32 instance matrices: 1e-5 m
+    expect(b.min.y).toBeCloseTo(TARGET_Y - RIBBON_H / 2, 4);
+    expect(b.max.y).toBeCloseTo(TARGET_Y + RIBBON_H / 2, 4);
+    expect(b.min.z).toBeCloseTo(LINE_Z0, 4);
+    expect(b.max.z).toBeCloseTo(LINE_Z1, 4);
+    expect(Math.abs(b.min.x - LINE_X)).toBeLessThan(0.02);
+    expect(Math.abs(b.max.x - LINE_X)).toBeLessThan(0.02);
+    t.dispose();
+  });
+
+  it('folds away inside the 5c cut\'s fully shut window, and never before the payoff (POSITIVE CONTROL: on, it is drawn)', () => {
+    // The 5c cut is T 32.4 – 33.6; `cutWindow` shuts over its first 0.45 and opens from 0.55.
+    expect(LINE_FOLD_T).toBeGreaterThan(32.4 + 0.45 * 1.2);
+    expect(LINE_FOLD_T).toBeLessThan(32.4 + 0.55 * 1.2);
+    for (const T of [27.2, 28.0, 31.3, 31.45, 32.2, 32.9]) expect(lineShownAt(T), `T ${T}`).toBe(true);
+    for (const T of [33.0, 33.4, 40.2, 43.3, 45.0, 51]) expect(lineShownAt(T), `T ${T}`).toBe(false);
+    const t = createFinishTapes(NO_MATS);
+    t.setRaise(1);
+    const mesh = meshesOf(t.root)[0];
+    const on = box(mesh, 66);
+    expect(on.max.z - on.min.z).toBeGreaterThan(40);
+    t.setLine(false);
+    const off = box(mesh, 66);
+    expect(off.max.x - off.min.x + off.max.y - off.min.y + off.max.z - off.min.z).toBeLessThan(1e-9);
+    // the ribbons and poles are untouched by it
+    expect(box(mesh, 0).max.y - box(mesh, 0).min.y).toBeGreaterThan(1);
+    t.setLine(true);
+    const back = box(mesh, 66);
+    expect(back.max.z - back.min.z).toBeCloseTo(on.max.z - on.min.z, 6);
+    t.dispose();
+  });
+
+  it('stays put through the touch while the ribbons on the poles still break (21:21)', () => {
+    const t = createFinishTapes(NO_MATS);
+    t.setRaise(1);
+    const mesh = meshesOf(t.root)[0];
+    const before = box(mesh, 66);
+    for (const sn of [0.05, FLASH_K, 0.25, 0.5, 0.8, 1]) {
+      t.setSnap(sn);
+      const b = box(mesh, 66);
+      expect(b.min.distanceTo(before.min)).toBeLessThan(1e-9);
+      expect(b.max.distanceTo(before.max)).toBeLessThan(1e-9);
+    }
+    // positive control: the x ±4.4 halves did move (they recoil to the poles and hang)
+    const halves = t.state().halves;
+    expect(halves.every((h) => h.length < h.fullLength)).toBe(true);
+    expect(halves.every((h) => h.pitchDeg > 80)).toBe(true);
+    // and it folds with the rig at 7c
+    t.setSpent(1);
+    expect(t.state().draws).toBe(0);
+    t.dispose();
+  });
+
+  it('on the real chart, candle 31 is the first body to cross it and every candle before 31 stands clear below it', () => {
+    const story = exampleStory();
+    const pct = (p: number) => ((p - story.entry) / story.entry) * 100;
+    const lo = TARGET_Y - RIBBON_H / 2;
+    const hi = TARGET_Y + RIBBON_H / 2;
+    story.candles.slice(0, 31).forEach((b) => {
+      expect(candleY(pct(b.h))).toBeLessThan(lo);
+    });
+    const c31 = story.candles[31];
+    const bodyLo = candleY(pct(Math.min(c31.o, c31.c)));
+    const bodyHi = candleY(pct(Math.max(c31.o, c31.c)));
+    // the body straddles the whole printed strip: the line goes in on one face and out the other
+    expect(bodyLo).toBeLessThan(lo);
+    expect(bodyHi).toBeGreaterThan(hi);
+  });
+
+  it('the stop ribbons stay red and true but print lighter than the target', () => {
+    expect(STOP_Y).toBe(3.4);
+    expect(STOP_FADE).toBeGreaterThan(0);
+    expect(STOP_FADE).toBeLessThan(1);
+    const stop = new THREE.Color(STOP_INK.lit);
+    const red = new THREE.Color(RED.lit);
+    const green = new THREE.Color(GREEN.lit);
+    const ground = new THREE.Color(GROUND_LIT);
+    // the hex rounds the linear mix to 8 bits a channel
+    const mix = red.clone().lerp(ground, STOP_FADE);
+    for (const c of ['r', 'g', 'b'] as const) expect(Math.abs(stop[c] - mix[c])).toBeLessThan(0.006);
+    // still red: its hue is the outcome red's (r the largest channel), only lighter
+    expect(stop.r).toBeGreaterThan(stop.g);
+    expect(stop.r).toBeGreaterThan(stop.b);
+    // lighter than the target's green and than the full red, against the ground's paper
+    const dGround = (c: THREE.Color) => Math.abs(lStar(ground) - lStar(c));
+    expect(dGround(stop)).toBeLessThan(dGround(green));
+    expect(dGround(stop)).toBeLessThan(dGround(red));
+    // the stop ribbons are still drawn, at y 3.4, both sides
+    const t = createFinishTapes(NO_MATS);
+    t.setRaise(1);
+    expect(t.state().stopY).toBeCloseTo(STOP_Y, 9);
     t.dispose();
   });
 });

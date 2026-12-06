@@ -337,7 +337,11 @@ export type PrintBlocksProp = Prop<'b1'|'b2'|'note'|'barcode'|'imprint'|'entry'|
 export type CreatePrintBlocks = (m: Mats, tape: TapeProp, s: StoryValues, d: IntroData) => PrintBlocksProp;
 
 export type DeskSetProp = Prop<'desk'|'deskFL'|'deskFR'|'pad'|'phone'|'mug'|'chair'> & {
-  pad: { reveal(line: 0|1|2, u: number): void; setLens(uv: [number, number] | null, r: number): void };
+  pad: {
+    reveal(line: 0|1|2, u: number): void; setLens(uv: [number, number] | null, r: number): void;
+    /** Where line `line`'s ink ends, metres from the pad's left edge (pen `u`). scene10, F9. */
+    inkEnd(line: 0|1|2): number;
+  };
 };
 /** `createDeskSet` — kit/desk.ts. Owner `kitA`. */
 export type CreateDeskSet = (m: Mats) => DeskSetProp;
@@ -450,7 +454,14 @@ export type TravelTime = (cm: number) => number;
 export type SolveTwoBone = (
   shoulder: THREE.Vector3, l1: number, l2: number, target: THREE.Vector3, pole: THREE.Vector3,
 ) => { upper: THREE.Quaternion; fore: THREE.Quaternion };
-export interface PadLine { text: string; cm: number; v: number }             // v = metres from pad top
+export interface PadLine {
+  text: string; cm: number; v: number;                                       // v = metres from pad top
+  /**
+   * REPIN Critic F9 (scene10): the nib's CONTACT length in cm, read live (the desk's measured ink
+   * on line 1, from the pen's margin to the last glyph). `cm` keeps the stroke's TIME either way.
+   */
+  ink?: () => number;
+}
 /** `penTrack` — figure/pen.ts. Owner `fig`. */
 export type PenTrack = (
   lines: PadLine[], t0: number, padToWorld: THREE.Matrix4,

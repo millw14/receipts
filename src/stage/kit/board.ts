@@ -179,6 +179,11 @@ export interface KitBBoardProp extends BoardProp {
     row2Pitch: number; row2DotR: number; row2Width: number;
     /** Row 2's left edge, in panel-local x: `-row2Width / 2`, centred (kit5 polish). */
     row2X0: number;
+    /** The lock pair's two uprights, panel-local x: centred on `priceInk` (scene10). */
+    lockSpan: [number, number];
+    /** The price's ink (outermost lit dots' edges) and its glyph-advance span ± 0.10 m. */
+    priceInk: [number, number];
+    priceAdvance: [number, number];
   };
   state(): {
     raise: number; lock: number; flat: boolean; solidVisible: boolean; cardVisible: boolean; hingeDeg: number;
@@ -343,6 +348,9 @@ export const createBoard = ((m: Mats): KitBBoardProp => {
   let r2: RowMetrics = { pitch: 0, dotR: 0, width: 0, x0: 0 };
   /** Row 1's price span, in panel-local x, so the lock bracket knows what to bracket. */
   let priceSpan: [number, number] = [0, 0];
+  /** The price's glyph-advance span (± 0.10 m) and its INK extent (outer dot edges), panel-local x. */
+  let advanceSpan: [number, number] = [0, 0];
+  let priceInk: [number, number] = [0, 0];
 
   const _mat4 = new THREE.Matrix4();
   const _q = new THREE.Quaternion();
@@ -404,10 +412,33 @@ export const createBoard = ((m: Mats): KitBBoardProp => {
     // The price is everything after `SOL-PERP  ` in row 1 — what the lock bracket encloses.
     const priceFrom = row1Text.indexOf('  ') >= 0 ? row1Text.indexOf('  ') + 2 : 0;
     const x0 = -TYPE_W / 2;
-    priceSpan = [
+    advanceSpan = [
       x0 + priceFrom * ADVANCE_UNITS * r1.pitch - 0.10,
       x0 + (row1Text.length * ADVANCE_UNITS - 1) * r1.pitch + 0.10,
     ];
+    // scene10 (POLISH K3): the pair is CENTRED ON THE PRICE'S INK, not its advance. The advance
+    // runs from the first glyph's column 0 to the last glyph's column 4, but a price's ink rarely
+    // fills both: a leading `7` or `4` or a trailing `0` / `1` inks fewer outer columns on one side
+    // than the other, so the old pair stood off-centre by up to a column's pitch. The ink is the
+    // outermost lit dot's EDGE on each side (centre ± dotR), from the same glyph table `layRow`
+    // lights; the pair keeps the advance span's width, so only its centre moves.
+    let inkL = Infinity; let inkR = -Infinity;
+    for (let c = priceFrom; c < row1Text.length; c += 1) {
+      const glyph = FONT[row1Text[c]];
+      if (!glyph) continue;
+      for (let r = 0; r < ROWS; r += 1) {
+        for (let col = 0; col < COLS; col += 1) {
+          if (glyph[r][col] !== '#') continue;
+          const x = x0 + (c * ADVANCE_UNITS + col) * r1.pitch + r1.pitch / 2;
+          inkL = Math.min(inkL, x - r1.dotR);
+          inkR = Math.max(inkR, x + r1.dotR);
+        }
+      }
+    }
+    priceInk = Number.isFinite(inkL) ? [inkL, inkR] : [advanceSpan[0] + 0.10, advanceSpan[1] - 0.10];
+    const half = (advanceSpan[1] - advanceSpan[0]) / 2;
+    const mid = (priceInk[0] + priceInk[1]) / 2;
+    priceSpan = [mid - half, mid + half];
     applyLock();
   }
 
@@ -504,6 +535,7 @@ export const createBoard = ((m: Mats): KitBBoardProp => {
         row1: row1Text, row2: row2Text, dots: dotCount, unknown: [...unknown],
         row1Pitch: r1.pitch, row1DotR: r1.dotR, row1Width: r1.width,
         row2Pitch: r2.pitch, row2DotR: r2.dotR, row2Width: r2.width, row2X0: r2.x0,
+        lockSpan: [priceSpan[0], priceSpan[1]], priceInk: [priceInk[0], priceInk[1]], priceAdvance: [advanceSpan[0], advanceSpan[1]],
       };
     },
     state() {

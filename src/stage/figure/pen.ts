@@ -42,13 +42,30 @@ export const PEN_T0 = 7.4;
 /** The left margin of the writing area, metres from the pad's left edge. */
 export const PAD_MARGIN_U = 0.018;
 
-/** §2.6's three lines, as the contract's `PadLine[]`. `{tp}`/`{sl}` are filled by the pad. */
-export function padLines(): PadLine[] {
+/**
+ * §2.6's three lines, as the contract's `PadLine[]`. `{tp}`/`{sl}` are filled by the pad.
+ *
+ * REPIN Critic F9 (ERRATA 2026-12-06 17:00, scene10): line 1 writes fully and the nib STOPS ON ITS
+ * LAST GLYPH. `inkEndU` is where the desk measured line 1's ink to end (kit/desk.ts
+ * `pad.inkEnd(1)`, metres from the pad's left edge, from the story's own levels and the face's
+ * metrics), so the nib's contact runs from `PAD_MARGIN_U` to there. Before, it ran §2.6's 7.5 cm
+ * and overshot the shorter ink (repinS: 1.69 cm; 0.93 cm on this tree's live levels, scene10). The
+ * stroke's TIME stays on `PAD_LINE_CM`, so §2.6's schedule and the world's reveal windows do not
+ * move: the nib covers the shorter contact in the same 1.275 s.
+ */
+export function padLines(inkEndU?: () => number): PadLine[] {
+  const ink = inkEndU ? () => (inkEndU() - PAD_MARGIN_U) * 100 : undefined;
   return [
     { text: 'SOL ↑ long', cm: PAD_LINE_CM[0], v: PAD_LINES_V[0] },
-    { text: '{tp} / {sl}', cm: PAD_LINE_CM[1], v: PAD_LINES_V[1] },
+    { text: '{tp} / {sl}', cm: PAD_LINE_CM[1], v: PAD_LINES_V[1], ...(ink ? { ink } : {}) },
     { text: '24h', cm: PAD_LINE_CM[2], v: PAD_LINES_V[2] },
   ];
+}
+
+/** The nib's contact length on `line`, cm: its live ink when it has one (finite, > 0), else `cm`. */
+export function contactCm(line: PadLine): number {
+  const k = line.ink ? line.ink() : NaN;
+  return Number.isFinite(k) && k > 0 ? k : line.cm;
 }
 
 export interface PenSchedule {
@@ -109,7 +126,8 @@ export const penTrack: PenTrack = (lines: PadLine[], t0: number, padToWorld: THR
   const target = (T: number): THREE.Vector3 => {
     const p = progress(T);
     const line = lines[Math.min(p.line, lines.length - 1)];
-    const len = line.cm / 100;
+    // The nib's CONTACT length (the ink, F9), not the stroke's timing length.
+    const len = contactCm(line) / 100;
 
     if (p.down) {
       const u = PAD_MARGIN_U + len * p.u;

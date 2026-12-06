@@ -296,3 +296,34 @@ describe('ERRATA 18:10 kitC4 sun — the stale copies read light.ts', () => {
     expect(kitA.sunAt).toBe(light.sunAt);
   });
 });
+
+describe('POLISH K3 (scene10): the lock pair is centred on the price\'s INK, not its advance', () => {
+  it('centres both uprights on the outermost lit dots of the example\'s price, with the old width (POSITIVE CONTROL: the advance span is off-centre)', () => {
+    const board = createBoard(createMats());
+    board.setData(exampleData(LIVE));
+    const m = board.metrics();
+    const inkMid = (m.priceInk[0] + m.priceInk[1]) / 2;
+    const lockMid = (m.lockSpan[0] + m.lockSpan[1]) / 2;
+    expect(Math.abs(lockMid - inkMid)).toBeLessThan(1e-9);
+    // The pair keeps the advance span's width: only its centre moves.
+    expect(m.lockSpan[1] - m.lockSpan[0]).toBeCloseTo(m.priceAdvance[1] - m.priceAdvance[0], 12);
+    // Clear of the ink on both sides by the same margin.
+    expect(m.priceInk[0] - m.lockSpan[0]).toBeCloseTo(m.lockSpan[1] - m.priceInk[1], 12);
+    expect(m.priceInk[0] - m.lockSpan[0]).toBeGreaterThan(0.05);
+    // CONTROL: on this price the ADVANCE span's centre is not the ink's — the old pair stood off it.
+    const advMid = (m.priceAdvance[0] + m.priceAdvance[1]) / 2;
+    expect(Math.abs(advMid - inkMid)).toBeGreaterThan(0.25 * m.row1Pitch);
+    // Every lit dot of the price lies inside the ink extent (the extent is the dots' own edges).
+    expect(m.priceInk[0]).toBeGreaterThan(m.priceAdvance[0]);
+    expect(m.priceInk[1]).toBeLessThan(m.priceAdvance[1]);
+    board.dispose();
+  });
+
+  it('follows a live price too: the pair re-centres on whatever ink the new figures light', () => {
+    const board = createBoard(createMats());
+    board.setData(LIVE);
+    const m = board.metrics();
+    expect(Math.abs((m.lockSpan[0] + m.lockSpan[1]) / 2 - (m.priceInk[0] + m.priceInk[1]) / 2)).toBeLessThan(1e-9);
+    board.dispose();
+  });
+});
