@@ -108,7 +108,8 @@ export interface RoadRow {
  * streak into the hero hole at CSS x 0–80. This table was found by a seeded search against
  * every rule below at once and is graded by `horizon.test.ts`:
  *
- *   - every pair >= 2 m apart (measured: >= 3.25 m), every road >= 14 m from the hero edge;
+ *   - every pair >= 2 m apart (measured: >= 3.03 m, rows 3/5 since scene9 3d), every road >= 14 m
+ *     from the hero edge;
  *   - |yaw| <= 12.5°, length inside 40–90;
  *   - at K0, at 1280 × 800, 1366 × 768, 1440 × 900 and 1920 × 1080, at the key and at the
  *     ×0.97 hold dolly, every footprint lies WHOLLY OUTSIDE the frustum with >= 2° to spare
@@ -138,14 +139,24 @@ export interface RoadRow {
  * cap is unchanged (STOPPED OUT on 45 m still sets it). M6 now frames ON RECORD, STOPPED OUT and
  * TARGET HIT — three of the 6h legend's four, where it framed two. `oldRoads.test.ts` grades the
  * 4b frame through the shipped rig, with the r8 table as its positive control.
+ *
+ * ROWS 3 AND 5 MOVED (scene9 3d, ERRATA "K6h HUD safe zone"): at 6h row 5's STOPPED OUT stamp sat
+ * under the top-right 280 x 40 CSS HUD zone (30-44 px into it at 1440 / 1920 / 1366 / 1280). Row 5
+ * now lies at x 36.4, z 100.3, yaw 3.7 and row 3 at x 25.2, z 98.0, yaw 3.7 (row 3 makes room); the
+ * stamp box now clears the zone by 28 / 27 / 7 / 20 px at those widths, measured in page at V 14.7
+ * (scene9 t/k6s.js). Every rule above still passes in horizon.test.ts and oldRoads.test.ts.
+ * Row 3 then stood 2.50 m off row 5, the closest pair in the table by a metre, and at 6h, where
+ * both tapes and both stamps share the top right at 1366 / 1920, the two read as one crowded strip
+ * (r1 checker POLISH). Row 3 now runs PARALLEL to row 5, 3.03 m off it along its whole length
+ * (`polyGap`), its hero clearance 15.30 m (>= 14); `oldRoads.test.ts` pins the pair at >= 3 m.
  */
 const TABLE: ReadonlyArray<{ x: number; z: number; len: number; yawDeg: number; label: OutcomeLabel }> = [
   { x: -25.9, z: 33.2, len: 44, yawDeg: 8.2, label: 'ON RECORD' },
   { x: 40.7, z: 22.2, len: 45, yawDeg: -10.5, label: 'STOPPED OUT' },
   { x: -27.2, z: 98.5, len: 75, yawDeg: -5.9, label: 'TARGET HIT' },
-  { x: 27.1, z: 98.0, len: 50, yawDeg: 6.7, label: 'EXPIRED' },
+  { x: 25.2, z: 98.0, len: 50, yawDeg: 3.7, label: 'EXPIRED' },
   { x: 34.7, z: -14.4, len: 89, yawDeg: -8.8, label: 'TARGET HIT' },
-  { x: 42.8, z: 100.3, len: 65, yawDeg: 3.7, label: 'STOPPED OUT' },
+  { x: 36.4, z: 100.3, len: 65, yawDeg: 3.7, label: 'STOPPED OUT' },
 ];
 
 /** The serrated tear at each end of every road: the hero tape's own (§1.3, "16 teeth, depth 0.35"). */
@@ -409,7 +420,10 @@ export function drawImprintAtlas(
 ): AtlasCell[] {
   canvas.width = ATLAS_W;
   canvas.height = ATLAS_H;
-  const ctx = canvas.getContext('2d');
+  // ERRATA 2026-12-05 15:40 ("Canvas read-back warning"): the speckle reads the atlas back with
+  // getImageData (`speckleAlpha`), on every redraw (`setRows`), so the context is created
+  // `willReadFrequently` — a CPU-backed canvas, which also keeps the console on / clean.
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
   if (!ctx) throw new Error('oldRoads: no 2d context for the imprint atlas');
   ctx.clearRect(0, 0, ATLAS_W, ATLAS_H);
   const cw = ATLAS_W / ATLAS_COLS;
@@ -690,8 +704,8 @@ export function patchRoadShader(vertexShader: string, fragmentShader: string): {
     }
     return out;
   };
-  const vary = 'varying vec2 vRoadP;\nvarying vec2 vRoadDim;\nvarying vec4 vRoadCell;\nvarying vec3 vRoadInk;\n';
-  let vs = swap(vertexShader, 'vertexMain', `attribute vec2 aRoad;\nattribute vec4 aCell;\nattribute vec3 aInk;\n${vary}void main() {`);
+  const vary = 'varying vec2 vRoadP;\nvarying vec2 vRoadDim;\nvarying vec4 vRoadCell;\nvarying vec3 vRoadInk;\nvarying float vRoadShow;\n';
+  let vs = swap(vertexShader, 'vertexMain', `attribute vec2 aRoad;\nattribute vec4 aCell;\nattribute vec3 aInk;\nattribute float aShow;\n${vary}void main() {`);
   vs = swap(
     vs,
     'beginVertex',
@@ -701,7 +715,8 @@ export function patchRoadShader(vertexShader: string, fragmentShader: string): {
   vRoadP = transformed.xz;
   vRoadDim = aRoad;
   vRoadCell = aCell;
-  vRoadInk = aInk;`,
+  vRoadInk = aInk;
+  vRoadShow = aShow;`,
   );
   const decl = `uniform sampler2D uRoadMap;\nuniform vec3 uRoadStandIn;\nuniform float uRoadOutcome;\nuniform vec3 uRoadLine;\n${vary}float gRoadEdge = 0.0;\n`;
   let fs = swap(fragmentShader, 'fragmentDecl', `${decl}${ROAD_PATCH_ANCHORS.fragmentDecl}`);
@@ -716,7 +731,7 @@ export function patchRoadShader(vertexShader: string, fragmentShader: string): {
     float inStamp = step(0.0, q.x) * step(q.x, 1.0) * step(0.0, q.y) * step(q.y, 1.0);
     float ia = texture2D(uRoadMap, mix(vRoadCell.xy, vRoadCell.zw, clamp(q, 0.0, 1.0))).a;
     float aw = clamp(fwidth(ia) * 0.75, 0.03, 0.45);
-    float stamp = inStamp * smoothstep(0.5 - aw, 0.5 + aw, ia);
+    float stamp = inStamp * smoothstep(0.5 - aw, 0.5 + aw, ia) * vRoadShow;
 
     // --- the score lines: a fold every SCORE_PITCH m from the near end ---
     float along = vRoadP.y + 0.5 * vRoadDim.x;
@@ -796,6 +811,14 @@ export interface KitCOldRoadsProp extends OldRoadsProp {
   rows(): RoadRow[];
   /** The colour each stamp ink is drawn in RIGHT NOW, as sRGB hex, one per ink in table order. */
   inkNow(): string[];
+  /**
+   * ERRATA 2026-12-05 22:45 ("K4 slot"): print road `i`'s stamp (1) or leave its tape blank (0),
+   * the tape, its folds and its cut edge unchanged. RoadWorld lifts roads 1 and 5's STOPPED OUT
+   * for all of K4, cut to cut (`SLOT_STAMP_OFF`), where 5c's widening slot would show them.
+   */
+  setStampShown(i: number, shown: boolean): void;
+  /** Which stamps are printed, table order. */
+  stampsShown(): boolean[];
   state(): {
     outcomeInk: number; roads: number; draws: number; foothillDraws: number; triangles: number; minClearance: number;
     layout: StampLayout; capM: number[]; stampHalfL: number[];
@@ -839,6 +862,8 @@ export const createOldRoads = ((m: Mats, seed: number, opts: OldRoadsOpts = {}):
   const aRoad = new THREE.InstancedBufferAttribute(new Float32Array(ROAD_COUNT * 2), 2);
   const aCell = new THREE.InstancedBufferAttribute(new Float32Array(ROAD_COUNT * 4), 4);
   const aInk = new THREE.InstancedBufferAttribute(new Float32Array(ROAD_COUNT * 3), 3);
+  // ERRATA 2026-12-05 22:45: a stamp can be lifted off its tape (`setStampShown`); 1 = printed.
+  const aShow = new THREE.InstancedBufferAttribute(new Float32Array(ROAD_COUNT).fill(1), 1);
   {
     const mx = new THREE.Matrix4();
     const c = new THREE.Color();
@@ -865,6 +890,7 @@ export const createOldRoads = ((m: Mats, seed: number, opts: OldRoadsOpts = {}):
   geo.setAttribute('aRoad', aRoad);
   geo.setAttribute('aCell', aCell);
   geo.setAttribute('aInk', aInk);
+  geo.setAttribute('aShow', aShow);
   roads.computeBoundingSphere();
   root.add(roads);
 
@@ -910,6 +936,13 @@ export const createOldRoads = ((m: Mats, seed: number, opts: OldRoadsOpts = {}):
     setOutcomeInk,
     setArtboard,
     rows: () => rows.map((r) => ({ ...r })),
+    setStampShown(i: number, shown: boolean) {
+      const v = shown ? 1 : 0;
+      if (i < 0 || i >= ROAD_COUNT || aShow.getX(i) === v) return;
+      aShow.setX(i, v);
+      aShow.needsUpdate = true;
+    },
+    stampsShown: () => rows.map((r) => aShow.getX(r.i) === 1),
     inkNow: () => inks.map((ink) => `#${violet.clone().lerp(new THREE.Color(ink), outcomeInk).getHexString().toUpperCase()}`),
     state: () => ({
       outcomeInk,

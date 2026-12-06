@@ -136,6 +136,8 @@ interface Fit {
   spans: boolean;
   /** The hill's crest under the spur's, min over the hole, CSS px. */
   under: number;
+  /** The same per column (aligned with `strip` / `az`). */
+  unders: number[];
   /** Plain showing between the hill's foot and the rail (0 where the foot is under the rail), max, CSS px. */
   plainUnderFoot: number;
   /** Flat `groundFar` between the skirt's first step and the hill's crest (0 where the crest is over the step), per column. */
@@ -150,18 +152,47 @@ function fitIn(c: THREE.PerspectiveCamera, w: number, h: number, hill: HillLines
   const F = frameLines(c, w, h);
   // A column's azimuth about the hill's centre, read off the crest's own projection.
   const azs = hill.top.map((p) => [toScreen(c, w, h, [p])[0][0], Math.atan2(p.z - FOOTHILL.cz, p.x - FOOTHILL.cx) / D2R]).sort((p, q) => p[0] - q[0]);
-  let under = Infinity; let plainUnderFoot = -Infinity; let spans = true; const strip: number[] = []; const az: number[] = [];
+  let under = Infinity; let plainUnderFoot = -Infinity; let spans = true; const strip: number[] = []; const az: number[] = []; const unders: number[] = [];
   for (let x = Math.ceil(H.x); x <= H.x + H.w; x += 2) {
     const t = yAt(top, x); const f = yAt(foot, x); const sp = yAt(F.spur, x); const st = yAt(F.step, x); const r = yAt(F.ribbon, x);
     if (t === null || f === null || sp === null || st === null) { spans = false; continue; }
     under = Math.min(under, t - sp);
     if (r !== null) plainUnderFoot = Math.max(plainUnderFoot, r - f);
     strip.push(Math.max(0, t - st));
+    unders.push(t - sp);
     az.push(yAt(azs, x) ?? NaN);
   }
-  return { spans, under, plainUnderFoot: Math.max(0, plainUnderFoot), strip, az };
+  return { spans, under, unders, plainUnderFoot: Math.max(0, plainUnderFoot), strip, az };
 }
 const fracAtMost = (xs: number[], v: number) => xs.filter((s) => s <= v).length / xs.length;
+
+/**
+ * ERRATA 2026-12-05 22:45, "K4 foothill pockets": a 6 px margin under the spur's notches. Where the
+ * spur's crest falls to its own first step (its two valleys in K4's hole, closes 7 and 13, θ 67.3° /
+ * 77.9°, and a third, close 17, θ 85°, just past the hole's left edge that the parallax brings in) the
+ * hill's crest may stand within NOTCH_MARGIN_PX of the spur's — no closer — instead of r10's 20 px,
+ * which left a pocket of far plain under each notch. NOTCHES are the azimuths (about the hill's
+ * centre) where the crest comes within 20 px; POCKETS those where the strip under the skirt still
+ * exceeds 6 px at rest or a parallax corner. Both are pinned to what the shipped crest does.
+ */
+const NOTCH_MARGIN_PX = 6;
+const NOTCHES: Array<[number, number]> = [[1.5, 2.0], [4.75, 7.5], [11.5, 15.25]];
+const POCKETS: Array<[number, number]> = [[1.5, 2.5], [5.5, 8.0], [11.5, 15.0]];
+const inNotch = (deg: number) => NOTCHES.some(([a, b]) => deg >= a && deg <= b);
+const inPocket = (deg: number) => POCKETS.some(([a, b]) => deg >= a && deg <= b);
+/** CONTROL: r10's crest (e5a70d8), 20 px under the spur at every column. */
+const R10_CREST: ReadonlyArray<readonly [number, number]> = [
+  [-4, 4.6], [-1, 4.4], [1.75, 4.12], [2.4, 4.95], [3.5, 5.75], [4.75, 5.2], [5.25, 4.1], [5.75, 3.0], [6.25, 2.36],
+  [6.75, 3.4], [7.25, 4.35], [7.75, 4.95], [9.6, 5.6], [11.25, 4.95], [11.75, 4.35], [12.25, 3.6],
+  [12.75, 2.55], [13.4, 1.32], [14.25, 2.9], [14.75, 4.1], [15.25, 4.75], [15.75, 5.4], [17.2, 6.0],
+  [18.25, 5.38], [21, 5.0], [24, 4.8],
+];
+/** The shipped hill's lines with another crest table (the same closes, taper and feet). */
+function crestHill(table: ReadonlyArray<readonly [number, number]>): HillLines {
+  const shipped = FOOTHILL.crest;
+  (FOOTHILL as { crest: ReadonlyArray<readonly [number, number]> }).crest = table;
+  try { return shippedHill(); } finally { (FOOTHILL as { crest: ReadonlyArray<readonly [number, number]> }).crest = shipped; }
+}
 
 describe('horizon: the K4 foothill (ERRATA 2026-12-05 10:40)', () => {
   const { paper, shade, hatch, ink } = foothillColors();
@@ -330,20 +361,23 @@ describe('horizon: the K4 foothill (ERRATA 2026-12-05 10:40)', () => {
       ticks.push({ az: azHead, tHead, tTail, row: Math.round((tHead - tMin) / R.step), lean });
     }
     // ... fanning: "/" up a hump's left flank, "\" down its right flank, converging into each dip
-    // (the dips at 6.25° and 13.4°: "\" on the half-degree before, "/" on the half-degree after) ...
+    // (the dip at 13.5°: "\" on the half-degree before, "/" on the half-degree after; the first dip,
+    // at 6.25°, is filled to within 0.25 m of its humps since the 6 px notch margin, ERRATA 22:45,
+    // so its ticks lean with the pen there) ...
     const meanLean = (set: typeof ticks, a: number, b: number) => {
       const l = set.filter((t) => t.az >= a && t.az < b).map((t) => t.lean);
       return l.reduce((s, v) => s + v, 0) / l.length;
     };
-    for (const dip of [6.25, 13.4]) {
+    for (const dip of [13.5]) {
       expect(meanLean(ticks, dip - 0.75, dip - 0.1)).toBeLessThan(-0.2);
       expect(meanLean(ticks, dip + 0.1, dip + 0.75)).toBeGreaterThan(0.5);
     }
-    expect(ticks.filter((t) => t.lean < 0).length / ticks.length).toBeGreaterThan(0.15);
+    // (14 % of the ticks lean "\" since the 6 px notch margin filled the first dip; 15 %+ before)
+    expect(ticks.filter((t) => t.lean < 0).length / ticks.length).toBeGreaterThan(0.1);
     // POSITIVE CONTROL: the same ticks with the fan taken out (the r8 pen: one "/" for every tick)
     // lean "/" into each dip from the left too, and the check fails there.
     const unfanned = ticks.map((t) => ({ ...t, lean: t.lean - Math.max(-FOOTHILL.fanMax, Math.min(FOOTHILL.fanMax, FOOTHILL.fan * climb(t.az))) }));
-    for (const dip of [6.25, 13.4]) expect(meanLean(unfanned, dip - 0.75, dip - 0.1)).toBeGreaterThan(0);
+    for (const dip of [13.5]) expect(meanLean(unfanned, dip - 0.75, dip - 0.1)).toBeGreaterThan(0);
     expect(unfanned.every((t) => t.lean > 0)).toBe(true);
     // ... and every half-degree of the hole (2° – 18°) hatched from under the crest to the foot, the
     // dips included: >= 3 rows, the deepest tick past 0.9 of the fall line (r8 verifier: the dips at
@@ -375,24 +409,32 @@ describe('horizon: the K4 foothill (ERRATA 2026-12-05 10:40)', () => {
     expect(sorted[sorted.length - 1] / sorted[0]).toBeGreaterThan(1.5);
     // ... reaching the foot under the humps ...
     expect(deepest).toBeGreaterThan(0.9);
-    // ... and gathered under the humps: per degree, the hump at 9.6° carries > 1.5× the ticks and
-    // the ink of the dip at 13.4°, and between the two end rows (which every close keeps, so the dip
-    // reads down to its foot) > 3× the ticks: the dip's middle is hatched sparsely.
+    // ... and gathered under the humps: per degree, the hump at 9.6° carries > 1.3× the ticks and
+    // the ink of the dip at 13.5°, and between the two end rows (which every close keeps, so the dip
+    // reads down to its foot) > 1.8× the ticks: the dip's middle is hatched sparsely. (r10's dip
+    // stood 1.32 m high and took 1.5× / 1.5× / 3×; the 6 px notch margin, ERRATA 2026-12-05 22:45,
+    // raises it to 3.36 m, so its slope takes more rows: 35 / 25 ticks, 3.72 / 2.61 ink, 22 / 11.)
     const humpDeg = 9; const dipDeg = 13;
-    expect(crestAt(humpDeg + 0.5)).toBeGreaterThan(crestAt(dipDeg + 0.5) + 3);
+    expect(crestAt(humpDeg + 0.5)).toBeGreaterThan(crestAt(dipDeg + 0.5) + 2);
     const middle = (deg: number) => ticks.filter((t) => Math.floor(t.az) === deg && t.row > 0 && t.row < R.count - 1).length;
     console.log(`ticks per degree: hump ${perDeg.get(humpDeg)} dip ${perDeg.get(dipDeg)} (middle rows ${middle(humpDeg)} / ${middle(dipDeg)}); fall line inked: hump ${inkDeg.get(humpDeg)?.toFixed(2)} dip ${inkDeg.get(dipDeg)?.toFixed(2)}`);
-    expect(perDeg.get(humpDeg) ?? 0).toBeGreaterThan(1.5 * (perDeg.get(dipDeg) ?? 0));
-    expect(inkDeg.get(humpDeg) ?? 0).toBeGreaterThan(1.5 * (inkDeg.get(dipDeg) ?? 0));
-    expect(middle(humpDeg)).toBeGreaterThan(3 * middle(dipDeg));
+    expect(perDeg.get(humpDeg) ?? 0).toBeGreaterThan(1.3 * (perDeg.get(dipDeg) ?? 0));
+    expect(inkDeg.get(humpDeg) ?? 0).toBeGreaterThan(1.3 * (inkDeg.get(dipDeg) ?? 0));
+    expect(middle(humpDeg)).toBeGreaterThan(1.8 * middle(dipDeg));
   });
 
-  it('sits in K4\'s band at 1440, 1920, 1366 and 1280: under the spur by >= 20 px, its foot under the rail (<= 8 px of plain at every parallax corner), parked, at every parallax extreme and through the 4b hold (POSITIVE CONTROL: the first cut)', () => {
+  it('sits in K4\'s band at 1440, 1920, 1366 and 1280: under the spur by >= 20 px, >= 6 px at its notches, its foot under the rail (<= 8 px of plain at every parallax corner), parked, at every parallax extreme and through the 4b hold (POSITIVE CONTROL: the first cut)', () => {
+    const lows: string[] = [];
     for (const [w, h] of DESKTOP) {
       for (const { tag, c } of k4Cams(w, h)) {
         const f = fitIn(c, w, h);
         expect(f.spans, `${w} ${tag}`).toBe(true);                      // the hill runs the whole hole width
-        expect(f.under, `${w} ${tag}`).toBeGreaterThanOrEqual(20);      // "lower": every point of its crest under the spur's
+        // "lower": every point of its crest under the spur's — by NOTCH_MARGIN_PX at the notches, 20 px elsewhere
+        expect(f.under, `${w} ${tag}`).toBeGreaterThanOrEqual(NOTCH_MARGIN_PX);
+        f.unders.forEach((u, i) => {
+          if (u < 20) lows.push(`${w} ${tag} ${f.az[i].toFixed(2)}`);
+          if (!inNotch(f.az[i])) expect(u, `${w} ${tag} az ${f.az[i].toFixed(2)}`).toBeGreaterThanOrEqual(20);
+        });
         if (tag === 'rest' || tag.startsWith('p')) expect(f.plainUnderFoot, `${w} ${tag}`).toBeLessThanOrEqual(8);
       }
       // At rest the foot is 5 – 8 px under the rail across the hole, so the chart stands in front of it.
@@ -401,31 +443,39 @@ describe('horizon: the K4 foothill (ERRATA 2026-12-05 10:40)', () => {
       // CONTROL: the first cut's foot left 29 – 40 px of plain over the rail at rest (the verifier's scans).
       expect(fitIn(k4(w, h), w, h, firstCutHill()).plainUnderFoot).toBeGreaterThan(25);
     }
+    const azs = lows.map((l) => +l.split(' ').pop()!);
+    if (process.env.FOOTHILL_DBG) console.log(`under < 20 px: az ${Math.min(...azs).toFixed(2)} – ${Math.max(...azs).toFixed(2)}`, [...new Set(azs.map((a) => Math.floor(a * 4) / 4))].join(' '));
+    // Positive control: the margin is what binds at the notches (the crest comes within 20 px there).
+    expect(lows.length).toBeGreaterThan(0);
   });
 
-  it('closes the strip under the skirt: <= 6 px over >= 60 % of the hole at rest (>= 50 % at the parallax corners), the rest in two pockets under the spur\'s notches, where the 20 px rule binds (POSITIVE CONTROL: the first cut)', () => {
-    // The spur's crest falls to its own first step at its notches (closes 7 and 13, θ 67.3° / 77.9°): there
-    // a crest 20 px under the spur cannot also be within 6 px of the step. The pockets are pinned to them.
-    // The third notch (close 17, θ 85°) stands just past the hole's left edge and enters it at the parallax corners.
-    const POCKETS: Array<[number, number]> = [[1.5, 2.75], [4.5, 8.3], [11.25, 16.0]];
-    const inPocket = (deg: number) => POCKETS.some(([a, b]) => deg >= a && deg <= b);
+  it('closes the strip under the skirt: <= 6 px over >= 89 % of the hole at rest (>= 60 % at the parallax corners), the rest in pockets under the spur\'s notches, where the 6 px margin binds (POSITIVE CONTROL: the first cut and the r10 crest)', () => {
     const report: string[] = [];
+    const over: number[] = [];
     for (const [w, h] of DESKTOP) {
       const base = k4(w, h);
       const cams = [base];
       for (const a of [-1, 1]) for (const b of [-1, 1]) cams.push(orbit(base, a * SPUR_EYE.yaw, b * SPUR_EYE.pitch));
       cams.forEach((c, ci) => {
         const f = fitIn(c, w, h);
-        expect(fracAtMost(f.strip, 6), `${w} cam ${ci}`).toBeGreaterThanOrEqual(ci === 0 ? 0.6 : 0.5);
-        report.push(`${w} cam ${ci}: <= 6 px ${(100 * fracAtMost(f.strip, 6)).toFixed(0)} %, max ${Math.max(...f.strip).toFixed(1)}`);
-        f.strip.forEach((s, i) => { if (s > 6) expect(inPocket(f.az[i]), `${w} cam ${ci} az ${f.az[i].toFixed(2)} strip ${s.toFixed(1)}`).toBe(true); });
-        expect(Math.max(...f.strip)).toBeLessThanOrEqual(w === 1920 ? 37 : 30);
+        expect(fracAtMost(f.strip, 6), `${w} cam ${ci}`).toBeGreaterThanOrEqual(ci === 0 ? 0.89 : 0.6);
+        report.push(`${w} cam ${ci}: <= 6 px ${(100 * fracAtMost(f.strip, 6)).toFixed(1)} %, max ${Math.max(...f.strip).toFixed(1)}`);
+        f.strip.forEach((s, i) => {
+          if (s > 6) over.push(f.az[i]);
+          if (s > 6) expect(inPocket(f.az[i]), `${w} cam ${ci} az ${f.az[i].toFixed(2)} strip ${s.toFixed(1)}`).toBe(true);
+        });
+        expect(Math.max(...f.strip)).toBeLessThanOrEqual(w === 1920 ? 17 : 14);
       });
       // CONTROL: the first cut left a strip under the skirt over most of the hole (23 – 27 px in the verifier's columns).
       const ctl = fitIn(base, w, h, firstCutHill());
       expect(fracAtMost(ctl.strip, 6)).toBeLessThan(0.35);
-      report.push(`${w} CONTROL first cut: <= 6 px ${(100 * fracAtMost(ctl.strip, 6)).toFixed(0)} %`);
+      // CONTROL: the r10 crest (20 px under the spur everywhere) left 61 – 66 % at rest and pockets of 23 – 33 px.
+      const r10 = fitIn(base, w, h, crestHill(R10_CREST));
+      expect(fracAtMost(r10.strip, 6)).toBeLessThan(0.7);
+      expect(Math.max(...r10.strip)).toBeGreaterThan(20);
+      report.push(`${w} CONTROL first cut: <= 6 px ${(100 * fracAtMost(ctl.strip, 6)).toFixed(0)} %; r10 crest ${(100 * fracAtMost(r10.strip, 6)).toFixed(1)} %, max ${Math.max(...r10.strip).toFixed(1)}`);
     }
+    if (process.env.FOOTHILL_DBG) console.log('strip > 6 px at az', [...new Set(over.map((a) => Math.floor(a * 4) / 4))].sort((a, b) => a - b).join(' '));
     console.log(report.join('\n'));
   });
 

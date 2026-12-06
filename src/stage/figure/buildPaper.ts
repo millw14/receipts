@@ -46,7 +46,7 @@ import { GRAIN, WORLD_INK_LINEAR } from '../materials/InkPaperMaterial';
 import { silhouetteFor } from '../materials/Silhouette';
 import { WIDTH } from '../materials/EdgeLines';
 import type {
-  BoneName, CreateFigure, Figure, FigureSpec, Mats, Move, Pose, SocketName,
+  BoneName, CreateFigure, Figure, FigureSpec, Mats, Move, Pose, SocketName, Vec3,
 } from '../types';
 import {
   AUDITOR_RING_SCALE, CALLER_RINGS, SLOT_BITE, SLOT_SHADE, type Slot, radiusAt, restFor,
@@ -69,7 +69,61 @@ import {
 } from './ik';
 import { HOVER_H, padLines, penTrack } from './pen';
 import { createDoll } from './dolls';
+import { IDLE, SETTLE, createIdle, type IdleState } from './idle';
 import { PARTS_LAYER, mergeBody, vertexInkMaterial, type BodyPart, type MergedBody } from './body';
+
+const _ankleL = new THREE.Vector3();
+const _ankleR = new THREE.Vector3();
+const _axis = new THREE.Vector3();
+const _qTurn = new THREE.Quaternion();
+const _qPar = new THREE.Quaternion();
+const _qFoot = new THREE.Quaternion();
+const _top = new THREE.Vector3();
+const _piv = new THREE.Vector3();
+const _dir = new THREE.Vector3();
+const _arm = new THREE.Vector3();
+const _disp = new THREE.Vector3();
+const _tip = new THREE.Vector3();
+const _qAx = new THREE.Quaternion();
+
+/** A point in the world → CSS px on the drawing camera, or null when it is behind it or far off. */
+export type FigureView = (p: THREE.Vector3) => readonly [number, number] | null;
+
+/**
+ * The breathing idle's standing sway (idle.ts): the whole body turns by `angle` (radians) about the
+ * line through both ankles (the foot bones' origins), the one rigid turn that leaves both ankles
+ * where they stand, and then each foot takes the turn back, so it keeps its world orientation: both
+ * soles stay exactly where the authored pose put them, flat on the paper, at every instant of the
+ * sway. Everything above the ankles (arms, hands, phone) rides the same turn, so nothing moves
+ * against anything. The matrices must be current; the root's and the feet's are refreshed here.
+ */
+function swayOnAnkles(bones: Record<BoneName, THREE.Object3D>, angle: number): void {
+  const root = bones.root;
+  const parent = root.parent;
+  bones.footL.getWorldPosition(_ankleL);
+  bones.footR.getWorldPosition(_ankleR);
+  if (parent) { parent.worldToLocal(_ankleL); parent.worldToLocal(_ankleR); }
+  _axis.subVectors(_ankleL, _ankleR);
+  if (_axis.lengthSq() < 1e-8) return;
+  _qTurn.setFromAxisAngle(_axis.normalize(), angle);
+  // The root, in its parent's space: p' = R (p − ankleR) + ankleR, q' = R q.
+  root.position.sub(_ankleR).applyQuaternion(_qTurn).add(_ankleR);
+  root.quaternion.premultiply(_qTurn);
+  root.updateMatrixWorld(true);
+  // The same turn in world, undone at each foot: foot' = (Pw R Pw⁻¹)⁻¹ foot, as a world turn.
+  if (parent) {
+    parent.getWorldQuaternion(_qPar);
+    _qTurn.premultiply(_qPar).multiply(_qPar.invert());
+  }
+  _qTurn.invert();
+  for (const name of ['footL', 'footR'] as const) {
+    const foot = bones[name];
+    foot.getWorldQuaternion(_qFoot).premultiply(_qTurn);
+    foot.parent!.getWorldQuaternion(_qPar);
+    foot.quaternion.copy(_qPar.invert().multiply(_qFoot));
+    foot.updateMatrixWorld(true);
+  }
+}
 
 /** §2.4 rule 7: the drift's rate band, its bound, and its return. */
 export const DRIFT = { minDegPerS: 0.3, maxDegPerS: 1.0, boundDeg: 2.0, returnS: 0.6, guardS: 0.5 } as const;
@@ -108,6 +162,30 @@ export interface PaperFigure extends Figure {
   readonly parts: readonly BodyPart[];
   /** Head drift's current offset, degrees [yaw, pitch]. 0 under `setDrift(false)`. */
   driftOffset(): [number, number];
+  /**
+   * ERRATA 2026-12-05 15:40 (§2.4 rule 7 amended): `update()` only advances the wall clocks (the
+   * drift and the breathing idle, `idle.ts`) and marks the pose stale; `flush()` writes it, once,
+   * on a frame that is drawn (RoadWorld's `render`). True when it wrote a pose.
+   */
+  flush(): boolean;
+  /** The breathing idle's clock and channels (for the probe). */
+  idleState(): IdleState;
+  /**
+   * The drawing camera, as a projector (RoadWorld): the settle (idle.ts) asks it, when a hold
+   * starts, how many px one degree of its lean moves the crown, and sets its speed from that.
+   */
+  setView(view: FigureView | null): void;
+  /**
+   * A settle (idle.ts) is under way on a figure the camera sees: the world draws it more often than
+   * the idle floor. A figure whose crown is out of the view (its last `settleRate` ask) settles
+   * unseen and asks for no frames, so a hold with no figure in view keeps the loop's floor.
+   */
+  settling(): boolean;
+  /**
+   * Builds the L2 doll now, hidden, instead of on the frame the figure first goes far (a mid-scroll
+   * 8 ms solve at 4c / 7c): RoadWorld calls it at build, so Stage's pre-warm uploads it with the rest.
+   */
+  prepareDoll(): void;
   /** min and max measured dihedral on the hex tubes, degrees. §1.7's 60° crease. */
   creaseRange(): [number, number];
   /**
@@ -826,6 +904,19 @@ export const createFigure: CreateFigure = (spec: FigureSpec, m: Mats): Figure =>
   let driftRate = [0, 0] as [number, number];
   let returning = 0;
   const rand = mulberry32(spec.id === 'caller' ? 0x2171 : 0x5b55);
+  // ERRATA 2026-12-05 15:40: the breathing idle (idle.ts), and the pose it leaves stale until a
+  // drawn frame flushes it.
+  const idle = createIdle(IDLE[spec.id]);
+  let stale = false;
+  /** `setTime` wrote the pose this frame: the frame's `update` need not mark it stale again. */
+  let timed = false;
+  /** The path clock moved since the last `update` (the settle starts when it stops). */
+  let moved = false;
+  let view: FigureView | null = null;
+  /** The crown was out of the view when last looked at (`settling()` then asks no frames). */
+  let offView = false;
+  /** The path clock (and so the camera) moved since `offView` was looked at. */
+  let offViewStale = true;
   let lod: 0 | 1 | 2 = 0;
   let doll: ReturnType<typeof createDoll> | null = null;
   let ikResidual = 0;
@@ -850,6 +941,7 @@ export const createFigure: CreateFigure = (spec: FigureSpec, m: Mats): Figure =>
   const poseEulers = (ev: ReturnType<typeof evalPose>, drift: boolean) => {
     rig.bones.root.position.set(rest.rootPos[0], rest.rootPos[1], rest.rootPos[2]);
     rig.bones.root.rotation.set(0, ev.rootYaw * DEG, 0);
+    const idleNow = drift && driftOn ? idle.offsets() : null;
 
     // Clear, then write: a bone a move stopped driving must return to rest.
     for (const b of Object.keys(rig.bones) as BoneName[]) {
@@ -864,8 +956,17 @@ export const createFigure: CreateFigure = (spec: FigureSpec, m: Mats): Figure =>
       h.rotation.y += driftYaw * DEG;
       h.rotation.x += driftPitch * DEG;
     }
+    // ...and the breathing idle on top of both, at every T (idle.ts): additive Euler degrees.
+    if (idleNow) {
+      for (const [b, x, y, z] of idleNow.bones) {
+        const r = rig.bones[b].rotation;
+        r.set(r.x + x * DEG, r.y + y * DEG, r.z + z * DEG);
+      }
+    }
 
     root.updateMatrixWorld(true);
+    // The standing sway: the whole body turns on its ankles, the feet stay flat (idle.ts).
+    if (idleNow && idleNow.ankle !== 0) swayOnAnkles(rig.bones, idleNow.ankle * DEG);
   };
 
   /** The held resting left arm (fig2 + fig4): wrist on its target, elbow floor, palm down. */
@@ -986,6 +1087,51 @@ export const createFigure: CreateFigure = (spec: FigureSpec, m: Mats): Figure =>
     score.refresh(rig);
   };
 
+  /**
+   * The settle's speed at the drawing camera (idle.ts, asked on every update with no settle under
+   * way: a settle starts at it and the lean parks by it between holds): SETTLE.pxPerS over the crown's px per
+   * degree of this figure's lean — the turn on the ankles (about the line through both, as
+   * `swayOnAnkles` turns him) and the settle's bones (an X weight turns about the parent's X, the
+   * way an Euler's first axis composes; Y and Z about the bone's own). Null without a view or with
+   * the crown out of it: idle.ts then takes its band's floor.
+   */
+  const settleRate = (): number | null => {
+    if (!view) return null;
+    const st = IDLE[spec.id].settle;
+    // getWorldPosition refreshes each chain from the root: the pose last applied, no new solve.
+    rig.sockets['head.top'].getWorldPosition(_top);
+    _disp.set(0, 0, 0);
+    if (st.ankle !== 0) {
+      rig.bones.footL.getWorldPosition(_dir);
+      rig.bones.footR.getWorldPosition(_piv);
+      _dir.sub(_piv);
+      if (_dir.lengthSq() > 1e-8) {
+        _dir.normalize().cross(_arm.subVectors(_top, _piv));
+        _disp.addScaledVector(_dir, st.ankle);
+      }
+    }
+    for (const [name, w] of Object.entries(st.bones) as Array<[BoneName, Vec3]>) {
+      const b = rig.bones[name];
+      b.getWorldPosition(_piv);
+      _arm.subVectors(_top, _piv);
+      for (let k = 0; k < 3; k += 1) {
+        if (w[k] === 0) continue;
+        if (k === 0 && b.parent) b.parent.getWorldQuaternion(_qAx); else b.getWorldQuaternion(_qAx);
+        _dir.set(k === 0 ? 1 : 0, k === 1 ? 1 : 0, k === 2 ? 1 : 0).applyQuaternion(_qAx).cross(_arm);
+        _disp.addScaledVector(_dir, w[k]);
+      }
+    }
+    // 10° of lean, linear, measured on screen and divided back: px per degree.
+    _tip.copy(_top).addScaledVector(_disp, 10 * DEG);
+    const a = view(_top);
+    const b = view(_tip);
+    offView = !a;
+    offViewStale = false;
+    if (!a || !b) return null;
+    const pxPerDeg = Math.hypot(b[0] - a[0], b[1] - a[1]) / 10;
+    return pxPerDeg > 1e-6 ? SETTLE.pxPerS / pxPerDeg : null;
+  };
+
   const figure: PaperFigure = {
     spec,
     root,
@@ -1041,7 +1187,10 @@ export const createFigure: CreateFigure = (spec: FigureSpec, m: Mats): Figure =>
       apply();
     },
 
-    setTime(t) { T = t; apply(); },
+    setTime(t) {
+      if (t !== T) moved = true;
+      T = t; apply(); stale = false; timed = true;
+    },
 
     /**
      * §2.4 rule 7, wall clock: "During holds only (no authored move active on that figure
@@ -1050,8 +1199,14 @@ export const createFigure: CreateFigure = (spec: FigureSpec, m: Mats): Figure =>
      */
     update(dtWall) {
       if (!driftOn) return false;
+      // The breathing idle runs at every T; the pose is written by `flush()` on a drawn frame. On a
+      // frame whose `setTime` already wrote it (a scroll), that pose stands: it is one frame of the
+      // idle behind, and the figure is not solved twice.
+      if (moved) offViewStale = true;
+      idle.advance(dtWall, !moved, settleRate);
+      moved = false;
+      if (timed) timed = false; else stale = true;
       const hold = scheduled.every((mv) => T < mv.t0 - DRIFT.guardS || T > mv.t1 + DRIFT.guardS);
-      const before = [driftYaw, driftPitch] as const;
       if (hold) {
         returning = 0;
         for (const i of [0, 1] as const) {
@@ -1070,17 +1225,44 @@ export const createFigure: CreateFigure = (spec: FigureSpec, m: Mats): Figure =>
         driftPitch *= 1 - k;
         if (k >= 1) { driftYaw = 0; driftPitch = 0; }
       }
-      const moved = driftYaw !== before[0] || driftPitch !== before[1];
-      if (moved) apply();
-      return moved;
+      return true;
+    },
+
+    flush() {
+      if (!stale) return false;
+      stale = false;
+      apply();
+      return true;
+    },
+
+    idleState() { return idle.state(); },
+
+    setView(v) { view = v; offView = false; offViewStale = true; },
+
+    settling() {
+      if (!driftOn || !idle.settling()) return false;
+      if (offViewStale && view) {
+        // a scroll moved the camera since the settle last asked: look again (one projection)
+        rig.sockets['head.top'].getWorldPosition(_top);
+        offView = !view(_top);
+        offViewStale = false;
+      }
+      return !offView;
     },
 
     setDrift(on) {
       driftOn = on;
-      if (!on) { driftYaw = 0; driftPitch = 0; driftRate = [0, 0]; apply(); }
+      if (!on) { driftYaw = 0; driftPitch = 0; driftRate = [0, 0]; stale = false; apply(); }
     },
 
     /** §2.3's LOD: L1 drops the score lines and the hull, L2 swaps to the doll cut-out. */
+    prepareDoll() {
+      if (doll) return;
+      doll = createDoll(spec.id === 'caller' ? 'A' : 'B', m);
+      rig.bones.root.add(doll.root);
+      doll.root.visible = lod === 2;
+    },
+
     setLod(level) {
       lod = level;
       score.object.visible = level < 1;

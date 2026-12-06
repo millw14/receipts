@@ -1188,15 +1188,18 @@ export function mergeRingAndSpur(ring: THREE.BufferGeometry, spur: THREE.BufferG
  * - THE CREST HUGS THE SKIRT, UNDER THE SPUR. Its heights are `crest`, control points drawn
  *   through by a monotone cubic (`pchip`): no overshoot, flat at every hump and dip, so the crest
  *   is a run of ROUNDED humps of unequal width, not a second line chart under the spur's. The humps
- *   ride at or just over the skirt's first step (`spurBands` tops[0]), so over 61 – 66 % of the
- *   hole at rest (50 – 71 % at the parallax corners; 1440 / 1920 / 1366 / 1280) the strip of flat
- *   `groundFar` between the skirt and the hill is <= 6 CSS px, and they stop >= 20 CSS px under the
- *   spur's crest at every column, parked, at every parallax extreme and through the 4b hold — the
- *   hill is the LOWER one. Where the spur's crest falls to its own first step (its two valleys in
- *   K4's hole, θ ~67° and ~78°, and a third just past the hole's left edge that the parallax brings
- *   in) those two rules cannot both hold: there the crest dips to keep the 20 px, and a pocket of
- *   the far plain shows under the spur's notch, up to 23 – 33 CSS px deep at rest (POCKETS in
- *   horizon.foothill.test.ts; the ERRATA's <= 6 px everywhere needs the 20 px rule relaxed there).
+ *   ride at or just over the skirt's first step (`spurBands` tops[0]), and they stop >= 20 CSS px
+ *   under the spur's crest, parked, at every parallax extreme and through the 4b hold — the hill is
+ *   the LOWER one. Where the spur's crest falls to its own first step (its two valleys in K4's
+ *   hole, θ ~67° and ~78°, and a third just past the hole's left edge that the parallax brings in)
+ *   both cannot hold, and ERRATA 2026-12-05 22:45 ("K4 foothill pockets") rules a 6 px MARGIN under
+ *   the spur's notches: there the crest is fitted to stand >= 6 CSS px under the spur's crest at
+ *   every column, camera and artboard (`min(the humps, the 6 px height − 0.15 m)` on the 0.25°
+ *   grid, then reduced to these points within 3 cm; scene9 `lab/fit6.mts`), where r10's 20 px left a
+ *   pocket of far plain 23 – 33 CSS px deep under each notch. So the strip of flat `groundFar`
+ *   between the skirt and the hill is <= 6 CSS px over 94.5 / 90.8 / 95.6 / 95.3 % of the hole at
+ *   rest (1440 / 1920 / 1366 / 1280; r10 61 – 66 %; >= 60 % at the parallax corners), the rest in
+ *   pockets of at most 9 – 13 px (NOTCHES and POCKETS in horizon.foothill.test.ts).
  * - `crestX` 250 (430 m from the lens) puts the crest near the spur's distance (~570 m), so the
  *   pointer's parallax moves the two silhouettes against each other by <= 3 px.
  *
@@ -1249,10 +1252,11 @@ export const FOOTHILL = {
   taper: 3,
   /** The crest's control points, [azimuth°, metres], drawn through by `pchip`. */
   crest: [
-    [-4, 4.6], [-1, 4.4], [1.75, 4.12], [2.4, 4.95], [3.5, 5.75], [4.75, 5.2], [5.25, 4.1], [5.75, 3.0], [6.25, 2.36],
-    [6.75, 3.4], [7.25, 4.35], [7.75, 4.95], [9.6, 5.6], [11.25, 4.95], [11.75, 4.35], [12.25, 3.6],
-    [12.75, 2.55], [13.4, 1.32], [14.25, 2.9], [14.75, 4.1], [15.25, 4.75], [15.75, 5.4], [17.2, 6.0],
-    [18.25, 5.38], [21, 5.0], [24, 4.8],
+    [-4, 4.6], [-1, 4.4], [1.75, 4.6], [3.5, 5.75], [4.5, 5.26], [4.75, 5.1], [5.5, 4.86], [5.75, 4.8],
+    [6, 4.58], [6.25, 4.57], [6.5, 4.82], [7, 4.96], [7.25, 5.03], [7.5, 5.03], [8, 5.17], [9.5, 5.6],
+    [9.75, 5.59], [11.25, 4.8], [11.75, 4.65], [12, 4.58], [12.25, 4.67], [12.5, 4.56], [12.75, 4.45],
+    [13, 4.16], [13.25, 3.64], [13.5, 3.36], [13.75, 3.79], [14, 4.41], [14.5, 4.72], [15.5, 5.22],
+    [17.25, 6], [18.25, 5.38], [21, 5], [24, 4.8],
   ] as ReadonlyArray<readonly [number, number]>,
   /**
    * The front slope runs on under the plain for `sink` metres toward K4, so its line meets the
