@@ -175,7 +175,11 @@ export interface PaperFigure extends Figure {
    * starts, how many px one degree of its lean moves the crown, and sets its speed from that.
    */
   setView(view: FigureView | null): void;
-  /** A settle (idle.ts) is under way: the world draws the figure more often than the idle floor. */
+  /**
+   * A settle (idle.ts) is under way on a figure the camera sees: the world draws it more often than
+   * the idle floor. A figure whose crown is out of the view (its last `settleRate` ask) settles
+   * unseen and asks for no frames, so a hold with no figure in view keeps the loop's floor.
+   */
   settling(): boolean;
   /**
    * Builds the L2 doll now, hidden, instead of on the frame the figure first goes far (a mid-scroll
@@ -909,6 +913,10 @@ export const createFigure: CreateFigure = (spec: FigureSpec, m: Mats): Figure =>
   /** The path clock moved since the last `update` (the settle starts when it stops). */
   let moved = false;
   let view: FigureView | null = null;
+  /** The crown was out of the view when last looked at (`settling()` then asks no frames). */
+  let offView = false;
+  /** The path clock (and so the camera) moved since `offView` was looked at. */
+  let offViewStale = true;
   let lod: 0 | 1 | 2 = 0;
   let doll: ReturnType<typeof createDoll> | null = null;
   let ikResidual = 0;
@@ -1117,6 +1125,8 @@ export const createFigure: CreateFigure = (spec: FigureSpec, m: Mats): Figure =>
     _tip.copy(_top).addScaledVector(_disp, 10 * DEG);
     const a = view(_top);
     const b = view(_tip);
+    offView = !a;
+    offViewStale = false;
     if (!a || !b) return null;
     const pxPerDeg = Math.hypot(b[0] - a[0], b[1] - a[1]) / 10;
     return pxPerDeg > 1e-6 ? SETTLE.pxPerS / pxPerDeg : null;
@@ -1192,6 +1202,7 @@ export const createFigure: CreateFigure = (spec: FigureSpec, m: Mats): Figure =>
       // The breathing idle runs at every T; the pose is written by `flush()` on a drawn frame. On a
       // frame whose `setTime` already wrote it (a scroll), that pose stands: it is one frame of the
       // idle behind, and the figure is not solved twice.
+      if (moved) offViewStale = true;
       idle.advance(dtWall, !moved, settleRate);
       moved = false;
       if (timed) timed = false; else stale = true;
@@ -1226,9 +1237,18 @@ export const createFigure: CreateFigure = (spec: FigureSpec, m: Mats): Figure =>
 
     idleState() { return idle.state(); },
 
-    setView(v) { view = v; },
+    setView(v) { view = v; offView = false; offViewStale = true; },
 
-    settling() { return driftOn && idle.settling(); },
+    settling() {
+      if (!driftOn || !idle.settling()) return false;
+      if (offViewStale && view) {
+        // a scroll moved the camera since the settle last asked: look again (one projection)
+        rig.sockets['head.top'].getWorldPosition(_top);
+        offView = !view(_top);
+        offViewStale = false;
+      }
+      return !offView;
+    },
 
     setDrift(on) {
       driftOn = on;

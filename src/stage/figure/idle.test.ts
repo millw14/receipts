@@ -168,9 +168,9 @@ describe('createIdle', () => {
 
 describe('the settle (a weight shift from the frame the clock stops)', () => {
   const run = SETTLE.runS;
-  it('glides: the velocity eases in over 0.15 s, holds, eases out over 1.1 s; C1, and the travel is the law\'s', () => {
+  it('glides: the velocity eases in over 0.15 s, holds, eases out over 0.7 s; C1, and the travel is the law\'s', () => {
     expect(SETTLE.rampIn).toBe(0.15);
-    expect(SETTLE.rampOut).toBe(1.1);
+    expect(SETTLE.rampOut).toBe(0.7);
     const r = 2;
     const end = SETTLE.rampIn + run + SETTLE.rampOut;
     expect(settleAt(0, r, run)).toBe(0);
@@ -214,7 +214,7 @@ describe('the settle (a weight shift from the frame the clock stops)', () => {
     expect(Math.abs(parked)).toBeCloseTo(settleTravel(r) / 2, 6);
     let side = Math.sign(parked);
     for (let k = 0; k < 4; k += 1) {
-      for (let i = 0; i < 4 * 60; i += 1) idle.advance(DT, true, () => r);       // a hold: one settle
+      for (let i = 0; i < 2.5 * 60; i += 1) idle.advance(DT, true, () => r);     // a hold: one settle (it ends in the scroll)
       for (let i = 0; i < 600; i += 1) idle.advance(DT, false, () => r);         // a scroll
       const now = idle.state().lean;
       expect(Math.sign(now)).toBe(-side);
@@ -254,25 +254,78 @@ describe('the settle (a weight shift from the frame the clock stops)', () => {
     }
   });
 
-  it('settles again in a long hold, 2.5–5.5 s after the last, and never during a scroll', () => {
-    expect(SETTLE.gapS).toEqual([2.5, 5.5]);
-    const idle = createIdle(IDLE.caller);
-    for (let i = 0; i < 600; i += 1) idle.advance(DT, false, () => 1);
-    expect(idle.state().settles).toBe(0);
-    const starts: number[] = []; const ends: number[] = [];
-    let was = false;
-    for (let i = 0; i < 60 * 60; i += 1) {
-      idle.advance(DT, true, () => 1);
-      const on = idle.state().settling !== null;
-      if (on && !was) starts.push(i * DT);
-      if (!on && was) ends.push(i * DT);
-      was = on;
+  it('chains in a long hold: the next shift 0.05–0.3 s after the last, back the other way, never on a beat, never in a scroll', () => {
+    expect(SETTLE.chain.gapS).toEqual([0.05, 0.3]);
+    for (const who of ['caller', 'auditor'] as const) {
+      const [, hi] = IDLE[who].settle.rate;
+      for (const r of [0.8, 1.6, 99]) {
+        const idle = createIdle(IDLE[who]);
+        for (let i = 0; i < 600; i += 1) idle.advance(DT, false, () => r);
+        expect(idle.state().settles).toBe(0);
+        const starts: number[] = []; const ends: number[] = []; const sides: number[] = []; const paces: number[] = [];
+        let was = false;
+        for (let i = 0; i < 60 * 60; i += 1) {
+          idle.advance(DT, true, () => r);
+          const st = idle.state();
+          const on = st.settling !== null;
+          if (on && !was) { starts.push(i * DT); paces.push(st.settling!); }
+          if (!on && was) { ends.push(i * DT); sides.push(Math.sign(st.lean)); }
+          was = on;
+        }
+        expect(starts.length, `${who} ${r}`).toBeGreaterThan(16);
+        for (let k = 1; k < starts.length; k += 1) {
+          const gap = starts[k] - ends[k - 1];
+          expect(gap).toBeGreaterThan(0.05 - DT);
+          expect(gap).toBeLessThan(0.3 + 2 * DT);
+        }
+        // from side to side, every link
+        for (let k = 1; k < sides.length; k += 1) expect(sides[k]).toBe(-sides[k - 1]);
+        // inside the calm band, and never a metronome: the links' lengths and paces spread
+        for (const p of paces) expect(p).toBeLessThanOrEqual(hi + 1e-9);
+        const lens = starts.slice(1).map((s0, k) => s0 - starts[k]);
+        expect(Math.max(...lens) - Math.min(...lens), `${who} ${r}`).toBeGreaterThan(0.3);
+        if (r < hi) expect(Math.max(...paces) - Math.min(...paces)).toBeGreaterThan(0.05 * r);
+        // the hold ends: the shift under way finishes, and no new one starts in the scroll
+        const n = idle.state().settles;
+        for (let i = 0; i < 10 * 60; i += 1) idle.advance(DT, false, () => r);
+        expect(idle.state().settles).toBe(n);
+        expect(idle.state().settling).toBeNull();
+      }
     }
-    expect(starts.length).toBeGreaterThan(5);
-    for (let k = 1; k < starts.length; k += 1) {
-      const gap = starts[k] - ends[k - 1];
-      expect(gap).toBeGreaterThan(2.5 - DT);
-      expect(gap).toBeLessThan(5.5 + 2 * DT);
+  });
+
+  it('keeps a long hold moving: every 1 s window over 14 s of hold at ≥ 0.64 of the rate, but at the turns (under 1.25 s of starts)', () => {
+    // 0.64 of the rate is 2 px at the slowest figure, the clamped 2b Auditor (2.4°/s at 1.31 px/°,
+    // 3.1 px/s); every other main figure runs at SETTLE.pxPerS, where 2 px is 0.4 of it.
+    const hold = (who: 'caller' | 'auditor', r: number, pre: number) => {
+      const idle = createIdle(IDLE[who]);
+      for (let i = 0; i < Math.round((pre + 2) / DT); i += 1) idle.advance(DT, false, () => r);
+      const lean: number[] = [];
+      for (let i = 0; i < 14 * 60; i += 1) { idle.advance(DT, true, () => r); lean.push(idle.state().lean); }
+      const d = lean.slice(0, -60).map((l, i) => Math.abs(lean[i + 60] - l) / r);
+      let runS = 0; let worst = 0;
+      for (const x of d) { if (x < 0.64) { runS += DT; worst = Math.max(worst, runS); } else runS = 0; }
+      return { worst, med: [...d].sort((x, y) => x - y)[d.length >> 1] };
+    };
+    for (const who of ['caller', 'auditor'] as const) {
+      const [, hi] = IDLE[who].settle.rate;
+      for (const r of [0.6, 1.2, hi]) {
+        for (const pre of [0, 3.3, 7.9]) {
+          const { worst, med } = hold(who, r, pre);
+          expect(worst, `${who} ${r} +${pre}`).toBeLessThan(1.25);
+          expect(med, `${who} ${r} +${pre}`).toBeGreaterThan(0.75);
+        }
+      }
+    }
+    // POSITIVE CONTROL: the same law with r1's wait between shifts (2.5 – 5.5 s) stands still for seconds
+    const chain = SETTLE.chain as unknown as { gapS: readonly [number, number] };
+    const keep = chain.gapS;
+    chain.gapS = [2.5, 5.5];
+    try {
+      expect(hold('auditor', 1.2, 0).worst).toBeGreaterThan(2.5);
+      expect(hold('caller', 1.2, 3.3).worst).toBeGreaterThan(2.5);
+    } finally {
+      chain.gapS = keep;
     }
   });
 
@@ -352,6 +405,26 @@ describe('the figure wears it (ERRATA 2026-12-05 15:40)', () => {
       }
       f.dispose();
     }
+  });
+
+  it('asks no frames for a settle the camera cannot see: a crown out of the view settles unseen', () => {
+    const f = auditor();
+    let seen = false;                                       // the crown off the screen (RoadWorld's view: null)
+    f.setView((p: THREE.Vector3) => (seen ? [640 + p.x * 40, 400 - p.y * 40] as const : null));
+    f.setTime(25.5);
+    for (let i = 0; i < 150; i += 1) { f.setTime(25.5 + (i % 2) * 1e-6); f.update(DT); f.flush(); }
+    f.setTime(25.5);
+    f.update(DT);
+    f.update(DT); f.flush();                                // the first still frame
+    expect(f.idleState().settling).toBe(IDLE.auditor.settle.rate[0]);   // it settles, at the band's floor
+    for (let i = 0; i < 30; i += 1) { f.update(DT); expect(f.settling()).toBe(false); }   // ...and asks for no frames
+    // POSITIVE CONTROL: the camera moves him into the view mid-settle (one scroll frame): it asks again
+    seen = true;
+    expect(f.settling()).toBe(false);                       // the camera has not moved: no new look
+    f.setTime(25.5 + 1e-6); f.update(DT);
+    expect(f.idleState().settling).not.toBeNull();
+    expect(f.settling()).toBe(true);
+    f.dispose();
   });
 
   it('is off under setDrift(false) (?shot) and before the first update: the authored pose, exactly', () => {
@@ -439,5 +512,35 @@ describe('the figure wears it (ERRATA 2026-12-05 15:40)', () => {
     expect(worstHead).toBeGreaterThan(0.005);
     expect(worstHead).toBeLessThan(0.04);
     f.dispose();
+  });
+
+  it('holds her hands and her chair at the widest lean: a far camera, the band\'s top, the chain at her cap', () => {
+    const f = caller(); const g = caller();
+    g.setDrift(false);
+    f.setView((p: THREE.Vector3) => [640 + p.x * 5, 400 - p.y * 5] as const);   // 5 px/m: the rate clamps at the top
+    f.setTime(10.8); g.setTime(10.8);
+    const pelvis = at(g, 'pelvis'); const handL = at(g, 'handL');
+    g.root.updateMatrixWorld(true);
+    const tip = g.penTip();
+    const cap = SETTLE.maxLean * IDLE.caller.settle.maxLean;
+    let maxLean = 0; let worstPelvis = 0; let worstHand = 0; let worstTip = 0;
+    for (let i = 0; i < 30 * 60; i += 1) {
+      f.update(DT);
+      if (i % 2) continue;
+      f.flush();
+      maxLean = Math.max(maxLean, Math.abs(f.idleState().lean));
+      worstPelvis = Math.max(worstPelvis, at(f, 'pelvis').distanceTo(pelvis));
+      worstHand = Math.max(worstHand, at(f, 'handL').distanceTo(handL));
+      f.root.updateMatrixWorld(true);
+      worstTip = Math.max(worstTip, f.penTip().distanceTo(tip));
+    }
+    expect(f.idleState().settles).toBeGreaterThan(8);
+    expect(maxLean).toBeGreaterThan(0.99 * cap);
+    expect(maxLean).toBeLessThanOrEqual(cap + 1e-9);
+    expect(worstPelvis).toBeLessThan(1e-9);
+    // the hand on the desk and the pen's tip hold (the pen hand's wrist turns about the held tip)
+    expect(worstHand).toBeLessThan(1e-6);
+    expect(worstTip).toBeLessThan(1e-6);
+    f.dispose(); g.dispose();
   });
 });

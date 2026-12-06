@@ -18,7 +18,7 @@
  * cycle the pause landed. Only a path that winds in the PLANE of the screen keeps a floor, and at
  * the pause cameras (elevation 0.4–3°) the plane's second axis is vertical, which a standing body
  * cannot give at 42 px/m (2b: the floor needs ±3 cm of vertical travel at the shoulders). So the
- * idle is three layers, additive on top of rest ∘ moves, at EVERY T:
+ * idle is these layers, additive on top of rest ∘ moves, at EVERY T:
  *
  *   - BREATH: one breath every 3.9 – 5.1 s, each period and depth re-rolled from the figure's own
  *     seed, so no two breaths are the same length (no metronome). An inhale is 42 % of the cycle and
@@ -26,28 +26,34 @@
  *     extend, −X), and both shoulders rise (the clavicles, ±Z: clavL's bone runs +X, clavR's −X).
  *   - SWAY: two slow quasi-periodic channels (three incommensurate sines each, 5.3 – 16.7 s, the
  *     band of a standing body's own sway), small (a few tenths of a degree), so the body is never
- *     still between settles and never repeats.
+ *     still under a scroll and never repeats.
  *   - THE SETTLE: a weight shift that starts the moment the path clock stops (`held`), the way a
  *     body settles when it stops — each hold carries its figure from one side of its stance to the
  *     other. Its velocity eases in over 0.15 s, holds one speed for at least SETTLE.runS, and
- *     eases out over 1.1 s, so every 1 s window inside a 1.6 s pause sees the same travel (the
+ *     eases out over 0.7 s, so every 1 s window inside a 1.6 s pause sees the same travel (the
  *     ruled 2 px is a FLOOR, not a median). The speed is set at the hold's start from the CAMERA:
  *     SETTLE.pxPerS of crown travel on screen (`rate()`, the figure's own projection of one degree
  *     of lean), clamped to the figure's calm band — so a far figure leans a little more and a near
- *     one a little less, and the motion reads the same at every pause. In a long hold the next
- *     shift comes 2.5 – 5.5 s after the last (seeded), back the other way. The STANDING Auditor
- *     settles as a standing body does, an inverted pendulum on his ankles: he turns about the LINE
- *     THROUGH BOTH ANKLES (`ankle`, buildPaper's `swayOnAnkles`), the one rigid turn that keeps
- *     both feet where they stand; each foot takes the turn back, so both soles stay flat on the
- *     paper, exactly, and crossed arms, hands on hips and the phone ride with him (no limb can
- *     pass through the paper). The SEATED Caller settles from the waist, side to side (spine Z):
- *     her root carries the chair-height pelvis and the legs, which stay put; both her arms are
- *     IK'd after the Eulers, so the pen and the hand on the desk hold.
+ *     one a little less, and the motion reads the same at every pause.
+ *   - THE CHAIN: a hold that outlasts its settle (a reader resting on a beat: "every held frame")
+ *     goes on shifting — the next link starts 0.05 – 0.3 s after the last ends, back the other
+ *     way, to a re-rolled far side at a re-rolled pace (`SETTLE.chain`), eased in over 0.4 s, so
+ *     the figure sways from foot to foot for as long as the hold lasts, never on a beat. Only the
+ *     turns dip under 2 px over 1 s (scene9c r2 `t/longhold.mjs`; the law's own sim, scene9p r2
+ *     `t/chainsim.ts`: under 1.2 s of window starts at the slowest, clamped, figure).
  *
- * Calm: no bone turns faster than 5°/s (the shoulders on an inhale), the settle at most 2.4°/s
- * (the Auditor on his ankles at 2b, where he is 42 px/m), the sway's head turn (neck Y) under
- * 1.1°/s and every other sway under 0.2°/s. `idle.test.ts` pins the law; the px at each pause
- * camera are measured in the browser (scene9p `t/sway.mjs`).
+ * The STANDING Auditor settles as a standing body does, an inverted pendulum on his ankles: he
+ * turns about the LINE THROUGH BOTH ANKLES (`ankle`, buildPaper's `swayOnAnkles`), the one rigid
+ * turn that keeps both feet where they stand; each foot takes the turn back, so both soles stay
+ * flat on the paper, exactly, and crossed arms, hands on hips and the phone ride with him (no limb
+ * can pass through the paper). The SEATED Caller settles from the waist, side to side (spine Z):
+ * her root carries the chair-height pelvis and the legs, which stay put; both her arms are IK'd
+ * after the Eulers, so the pen and the hand on the desk hold.
+ *
+ * Calm: no bone turns faster than 5°/s (the shoulders on an inhale), the settle and every link at
+ * most 2.4°/s (the Auditor on his ankles at 2b, where he is 42 px/m), the sway's head turn (neck Y)
+ * under 1.1°/s and every other sway under 0.2°/s. `idle.test.ts` pins the law; the px at each
+ * pause camera are measured in the browser (scene9p `t/sway.mjs`, scene9c `t/longhold.mjs`).
  *
  * Off with `setDrift(false)` — `?shot`, so every still and every stop renders the authored pose.
  */
@@ -75,41 +81,49 @@ export const SWAY = {
 
 /**
  * THE SETTLE's law (above). `pxPerS` is the crown's screen speed it aims for, CSS px at the camera
- * it starts under (ERRATA's 2 px over 1 s, with the margin a 5.45 Hz forced frame and the ease-in
- * cost); `rampIn` / `rampOut` the velocity's eases; `runS` the least time at full speed, so a 1.6 s
- * autoplay pause (and its first 1 s window, which carries the ease-in) never sees it slow;
- * `gapS` the wait between two settles in one long hold.
+ * it starts under: ERRATA's 2 px over 1 s with room for the chain's turns, so a long hold's median
+ * second carries ≥ 4 px at the near figures (the c47ec1a sway's 3.3 – 4.0 px, scene9c r2), still
+ * under the calm band's 2.2 – 2.4°/s; `rampIn` / `rampOut` the velocity's eases; `runS` the least
+ * time at full speed, so a 1.6 s autoplay pause (and its first 1 s window, which carries the
+ * ease-in) never sees it slow.
  */
 export const SETTLE = {
-  pxPerS: 3.0,
+  pxPerS: 5.0,
   rampIn: 0.15,
-  rampOut: 1.1,
+  rampOut: 0.7,
   runS: 1.75,
-  gapS: [2.5, 5.5],
   /**
    * A hold must see this long at full speed (an autoplay pause is 1.6 s): a settle already under
    * way when it starts (a still frame in the scroll's last 0.3 s ramp) runs on to cover it.
    */
   coverS: 1.6,
-  /** Between settles the lean parks at half a settle's travel at the current camera, at this pace. */
+  /**
+   * THE CHAIN. A hold that outlasts its settle (a reader resting on a beat) never parks: the next
+   * shift starts `gapS` after the last ends, back the other way, so the figure keeps living through
+   * every held second (ERRATA 15:40 "every held frame"). Each link re-rolls its wait (`gapS`), its
+   * far side (`reach`, × the onset settle's travel at this camera) and its pace (`pace`, × the
+   * camera's rate), so no two shifts are the same length and the chain never ticks. A link starts
+   * softer than the onset (`rampIn`): a body that has just stopped turns back without a jolt.
+   */
+  chain: { gapS: [0.05, 0.3], reach: [0.42, 0.62], pace: [0.94, 1.08], rampIn: 0.4 },
+  /** Between holds the lean parks at half a settle's travel at the current camera, at this pace. */
   parkDegPerS: 0.6,
   /** The furthest a settle or a park leans, × the figure's own `settle.maxLean`. */
   maxLean: 1,
 } as const;
 
-/** The travel one settle needs at `rate` deg/s: the ease-in, the run and the ease-out. */
+/** The travel one (onset) settle needs at `rate` deg/s: the ease-in, the run and the ease-out. */
 export function settleTravel(rate: number): number {
   return rate * (SETTLE.rampIn / 2 + SETTLE.runS + SETTLE.rampOut / 2);
 }
 
 /**
  * The settle's distance along its path after `t` s, at speed `rate` with a constant run of
- * `run` s: the velocity is a smoothstep up over `rampIn`, flat over `run`, a smoothstep down over
- * `rampOut`. C1 everywhere (the velocity is continuous and starts and ends at 0).
+ * `run` s: the velocity is a smoothstep up over `a` (the onset's `rampIn` unless given), flat over
+ * `run`, a smoothstep down over `b` (`rampOut`). C1 everywhere (the velocity is continuous and
+ * starts and ends at 0).
  */
-export function settleAt(t: number, rate: number, run: number): number {
-  const a = SETTLE.rampIn;
-  const b = SETTLE.rampOut;
+export function settleAt(t: number, rate: number, run: number, a: number = SETTLE.rampIn, b: number = SETTLE.rampOut): number {
   if (t <= 0) return 0;
   if (t < a) { const u = t / a; return rate * a * (u * u * u - (u * u * u * u) / 2); }
   if (t < a + run) return rate * (a / 2 + (t - a));
@@ -222,7 +236,8 @@ export interface Idle {
   settling(): boolean;
 }
 
-interface Settle { from: number; dir: number; rate: number; run: number; t: number; dur: number }
+/** One weight shift: from `from`, in `dir`, at `rate` deg/s, eased in over `a` s and out over `b`. */
+interface Settle { from: number; dir: number; rate: number; run: number; t: number; dur: number; a: number; b: number }
 
 export function createIdle(spec: IdleSpec): Idle {
   const rand = prng(spec.seed);
@@ -234,7 +249,7 @@ export function createIdle(spec: IdleSpec): Idle {
   let depth = roll(BREATH_DEPTH);
   const phA = SWAY.a.periods.map(() => rand() * 2 * Math.PI);
   const phB = SWAY.b.periods.map(() => rand() * 2 * Math.PI);
-  // The settle: the lean now, the settle under way, the wait before the next in a long hold.
+  // The settle: the lean now, the settle under way, the wait before the chain's next link.
   let lean = 0;
   let side = rand() < 0.5 ? -1 : 1;
   let settle: Settle | null = null;
@@ -254,17 +269,28 @@ export function createIdle(spec: IdleSpec): Idle {
   let asked: (() => number | null) | undefined;
   const rateNow = () => rateOf(asked ? asked() : null);
 
-  /** Across the stance from `lean`, in `dir`, at `rate`: at least the travel the law needs. */
-  const start = (rate: number, dir: number) => {
-    const need = settleTravel(rate);
-    const to = dir * Math.min(Math.max(need / 2, need + dir * lean), SETTLE.maxLean * spec.settle.maxLean);
+  const cap = SETTLE.maxLean * spec.settle.maxLean;
+  /** From `lean` to `to`, at `rate`, eased in over `a`: the run that travel needs at that speed. */
+  const shift = (to: number, rate: number, a: number) => {
+    const b = SETTLE.rampOut;
     const travel = Math.abs(to - lean);
-    const run = Math.max(travel / rate - (SETTLE.rampIn + SETTLE.rampOut) / 2, 0);
+    const run = Math.max(travel / rate - (a + b) / 2, 0);
     // a travel shorter than the eases (only from the middle, against the cap) runs slower, never faster
-    const r = run > 0 ? rate : travel / ((SETTLE.rampIn + SETTLE.rampOut) / 2);
-    settle = { from: lean, dir, rate: r, run, t: 0, dur: SETTLE.rampIn + run + SETTLE.rampOut };
+    const r = run > 0 ? rate : travel / ((a + b) / 2);
+    const dir = to >= lean ? 1 : -1;
+    settle = { from: lean, dir, rate: r, run, t: 0, dur: a + run + b, a, b };
     side = dir;
     settles += 1;
+  };
+  /** THE ONSET: across the stance from `lean`, in `dir`, at `rate`: at least the travel the law needs. */
+  const start = (rate: number, dir: number) => {
+    const need = settleTravel(rate);
+    shift(dir * Math.min(Math.max(need / 2, need + dir * lean), cap), rate, SETTLE.rampIn);
+  };
+  /** A LINK of the chain: back across, to a re-rolled far side, at a re-rolled pace. */
+  const link = (rate: number, dir: number) => {
+    const r = Math.min(rate * roll(SETTLE.chain.pace), hi);
+    shift(dir * Math.min(settleTravel(rate) * roll(SETTLE.chain.reach), cap), r, SETTLE.chain.rampIn);
   };
 
   const read = () => {
@@ -289,31 +315,39 @@ export function createIdle(spec: IdleSpec): Idle {
       asked = rateFn;
       if (settle) {
         settle.t += dt;
-        lean = settle.from + settle.dir * settleAt(settle.t, settle.rate, settle.run);
+        lean = settle.from + settle.dir * settleAt(settle.t, settle.rate, settle.run, settle.a, settle.b);
         if (settle.t >= settle.dur) {
           settle = null;
-          wait = owed ? 0 : roll(SETTLE.gapS);
-          owed = false;
-        } else if (onset && settle.t + SETTLE.coverS > SETTLE.rampIn + settle.run) {
+          // (an owed shift is the onset's, at once: `owed` stays set until the next frame takes it)
+          wait = owed ? 0 : roll(SETTLE.chain.gapS);
+        } else if (onset && settle.t + SETTLE.coverS > settle.a + settle.run) {
           // A hold that finds a settle under way (a still frame mid-scroll started it). At full
           // speed it runs on, the same way, so the hold's first SETTLE.coverS stay at that speed
           // (as far as the cap allows); already slowing, the next one is owed the moment it ends.
-          if (settle.t < SETTLE.rampIn + settle.run) {
-            const cap = SETTLE.maxLean * spec.settle.maxLean;
-            const room = Math.abs(settle.dir * cap - settle.from) / settle.rate - (SETTLE.rampIn + SETTLE.rampOut) / 2;
-            settle.run = Math.max(settle.run, Math.min(settle.t + SETTLE.coverS - SETTLE.rampIn, room));
-            settle.dur = SETTLE.rampIn + settle.run + SETTLE.rampOut;
+          if (settle.t < settle.a + settle.run) {
+            const room = Math.abs(settle.dir * cap - settle.from) / settle.rate - (settle.a + settle.b) / 2;
+            settle.run = Math.max(settle.run, Math.min(settle.t + SETTLE.coverS - settle.a, room));
+            settle.dur = settle.a + settle.run + settle.b;
           } else {
             owed = true;
           }
         }
-      } else if (held && (onset || (wait -= dt) <= 0)) {
+      } else if (held && onset) {
         owed = false;
         start(rateNow(), lean === 0 ? side : -Math.sign(lean));
+      } else if (held) {
+        // THE CHAIN: the hold outlasted the last shift; after its short wait (the lean holds, the
+        // breath goes on) the next goes back the other way.
+        if ((wait -= dt) <= 0) {
+          const dir = lean === 0 ? side : -Math.sign(lean);
+          if (owed) start(rateNow(), dir); else link(rateNow(), dir);
+          owed = false;
+        }
       } else {
+        owed = false;
         // PARKED: half a settle's travel out, on the side it stands — at THIS camera, so the next
         // hold's settle crosses the stance at full speed from its first frame (`start`'s need).
-        const park = (lean === 0 ? side : Math.sign(lean)) * Math.min(settleTravel(rateNow()) / 2, SETTLE.maxLean * spec.settle.maxLean);
+        const park = (lean === 0 ? side : Math.sign(lean)) * Math.min(settleTravel(rateNow()) / 2, cap);
         const step = SETTLE.parkDegPerS * dt;
         lean += Math.min(Math.max(park - lean, -step), step);
       }

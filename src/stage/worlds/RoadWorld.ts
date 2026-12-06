@@ -270,8 +270,9 @@ export const PHONE_IN_HAND_T = 32.8;
 /**
  * ERRATA 2026-12-05 15:40 (figures at the pauses): while a settle runs (figure/idle.ts), one frame
  * in this many is drawn — 30 fps at 60 Hz, against the idle floor's 5.45 (loop.ts `SKIP`). A
- * settle lasts ~3 s from a hold's start, and a longer hold repeats it after 2.5 – 5.5 s
- * (`SETTLE.gapS`); between settles the loop keeps its floor.
+ * settle lasts ~2.6 s from a hold's start, and a longer hold chains the next shift 0.05 – 0.3 s
+ * after it ends (`SETTLE.chain`), so a held beat draws at 30 fps; only those short waits and a
+ * scroll's still frames keep the loop's floor.
  */
 export const SETTLE_DRAW_EVERY = 2;
 
@@ -738,9 +739,10 @@ export function createRoadWorld(opts: RoadWorldOpts = {}): RoadWorld {
       // `render`, so the loop's forced frame (every 11th) carries it and an idle hold stays at
       // ≈ 5.5 rendered frames a second — and a skipped frame costs no IK, skinning or line refresh.
       if (!shot) for (const f of figures) f.update(dt);
-      // ...except while a settle carries a figure across its stance (idle.ts, ~3 s each): then every SETTLE_DRAW_EVERY-th frame draws, so the shift reads as a glide
-      // (0.1 px a step at 30 fps), not as 0.55 px steps at the forced frames' 5.45 fps, and a 1 s
-      // window measures 1 s of it (± 33 ms, not ± 183).
+      // ...except while a settle or a link of its chain carries a figure across its stance
+      // (idle.ts, 2 – 3.5 s each): then every SETTLE_DRAW_EVERY-th frame draws, so the shift reads
+      // as a glide (≈ 0.17 px a step at 30 fps), not as 0.9 px steps at the forced frames' 5.45
+      // fps, and a 1 s window measures 1 s of it (± 33 ms, not ± 183).
       if (!shot && (caller.settling() || auditor.settling())) {
         settleTick = (settleTick + 1) % SETTLE_DRAW_EVERY;
         if (settleTick === 0) moved = true;
