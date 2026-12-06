@@ -25,6 +25,7 @@ import type * as THREE from 'three';
 // `gsap.core.Timeline` is a global ambient namespace type that ships with gsap. The empty
 // type-only import pulls gsap's declarations into this file's program and emits nothing.
 import type {} from 'gsap';
+import { EXAMPLE_PIN } from './exampleCall';
 
 export type Vec3 = readonly [number, number, number];
 export type Tier = 'high' | 'mid' | 'low' | 'mobile';
@@ -122,15 +123,21 @@ export const INTRO_FALLBACK: IntroData = {
  * claim about the chain. Rule 2's revert is a runtime double-failure path and does
  * not apply here, because `?shot=1` fetches nothing to fail.
  *
+ * THE VALUES ARE THE EXAMPLE CALL'S (ERRATA 2026-12-06 01:55, scr/design/REPIN.md): `slot`,
+ * `solMark` and `at` read `EXAMPLE_PIN` (src/stage/exampleCall.ts) — its EXAMPLE-tagged slot, its
+ * entry (a real Phoenix one-minute close) and its stamp — so a `?shot=1` frame shows the same
+ * example call the live intro shows, and `isExampleData(INTRO_SHOT)` holds. No number is written
+ * here; re-pinning is exampleCall.ts and its test.
+ *
  * `top5: []` is deliberate: it renders §8.4's designed empty row, a state that has
  * to be verified and the honest one until real calls are posted. `domC` verifies
  * the five-row layout in its own `/dev/_views/domC` harness, with synthetic rows
  * that never ship.
  */
 export const INTRO_SHOT: IntroData = {
-  slot: 312_447_901,
-  solMark: 142.31,
-  at: '2026-12-02T14:40:00.000Z',   // §9.6's fixed clock
+  slot: EXAMPLE_PIN.slot,               // the example's EXAMPLE-tagged slot (ERRATA 2026-12-06 01:55)
+  solMark: EXAMPLE_PIN.stampCandle.c,   // the example's entry, a real Phoenix close (REPIN.md)
+  at: EXAMPLE_PIN.stamp,                // §9.6's fixed clock = the example's stamp
   source: 'fallback',
   featuredId: null,
   top5: [],

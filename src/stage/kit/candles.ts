@@ -538,7 +538,10 @@ export const createCandles = ((m: Mats, s: StoryValues): KitBCandlesProp => {
   const at = (i: number) => rows.find((r) => r.i === i);
   const c0 = anchorAt('c0', [0, at(0)?.highY ?? candleY(0), candleZ(0)]);
   const c20 = anchorAt('c20', [0, at(20)?.highY ?? candleY(0), candleZ(20)]);
-  /** DESIGN §4.8: candle 31's high is forced to +8.04 %, and this is the marginalia's ring. */
+  /**
+   * Candle 31 is the touch candle and its high is the marginalia's ring: the example's real high
+   * (storyFromBars, exampleCall.ts); storyFrom, the seeded generator, forces +8.04 % (DESIGN §4.8).
+   */
   const c31top = anchorAt('c31top', [0, candleY(pct(s.h31)), candleZ(FIRST_TOUCH)]);
   const c39 = anchorAt('c39', [0, at(39)?.highY ?? candleY(0), candleZ(39)]);
 
