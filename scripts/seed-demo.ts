@@ -242,14 +242,21 @@ export async function planDemo(deps: SeedDeps): Promise<DemoRow[]> {
       demo: true,
     };
     const takes: NewTake[] = [];
-    const n = Math.floor(rand() * 4);
+    const n = Math.floor(rand() * 4); // at most 3, under the 6 followers, so every take finds its own
+    const onCall = new Set<number>();
     for (let k = 0; k < n; k++) {
       const margin = [10, 25, 50, 100][Math.floor(rand() * 4)];
       const lev = [2, 3, 5][Math.floor(rand() * 3)];
+      const takeSig = fakeSig();
+      // The same draws in the same order as every earlier seed (so every id holds), but a follower
+      // already on this call moves to the next one who is not: COPIED BY never lists a wallet twice.
+      let f = Math.floor(rand() * followers.length);
+      while (onCall.has(f)) f = (f + 1) % followers.length;
+      onCall.add(f);
       takes.push({
-        sig: fakeSig(),
+        sig: takeSig,
         callId: call.id,
-        taker: followers[Math.floor(rand() * followers.length)],
+        taker: followers[f],
         marginUsd: margin,
         leverage: lev,
         notionalUsd: margin * lev,

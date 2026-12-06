@@ -78,7 +78,8 @@ function deps(over: Partial<SeedDeps> = {}) {
       return true;
     }),
     now: () => NOW,
-    wallet: () => `Wallet${String(++w).padStart(38, "1")}`,
+    // padded with a letter no counter prints, so every wallet is its own (a "1" pad made the 1st and the 11th the same)
+    wallet: () => `Wallet${String(++w).padStart(38, "z")}`,
     log: (l) => lines.push(l),
     error: (l) => errors.push(l),
     ...over,
@@ -235,6 +236,19 @@ describe("seed-demo: five example callers (the plan)", () => {
     const wallets = [...new Set(calls.map((c) => c.caller))];
     expect(wallets).toHaveLength(DEMO_CALLERS);
     for (const w of wallets) expect(calls.filter((c) => c.caller === w && c.status !== "open").length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("never lists one wallet twice under a call's COPIED BY: every take on a call is a different follower", async () => {
+    const { d, calls, takes } = deps();
+    expect(await runSeed([], {}, d)).toBe(0);
+    const byCall = new Map<string, string[]>();
+    for (const t of takes) byCall.set(t.callId, [...(byCall.get(t.callId) ?? []), t.taker]);
+    expect(byCall.size).toBeGreaterThan(0);
+    for (const [id, takers] of byCall) expect(new Set(takers).size, `call ${id}: ${takers.join(", ")}`).toBe(takers.length);
+    // and every taker is one of the six example followers, never a caller (a caller never copies itself)
+    const callers = new Set(calls.map((c) => c.caller));
+    expect(new Set(takes.map((t) => t.taker)).size).toBeLessThanOrEqual(6);
+    expect(takes.some((t) => callers.has(t.taker))).toBe(false);
   });
 
   it("--check says how many example callers the board has, and still passes on its open calls alone", async () => {
