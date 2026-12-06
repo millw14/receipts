@@ -14,6 +14,9 @@
  *                         tape is a named complementary landmark.
  *   1b (item 4c)          the Sign button settles to the spent look after SIGNED; the wallet line
  *                         has 6-8 px under the dashed rule.
+ *   polish r1             one <main> on both paths; the HUD tapes' landmark names; a focused doc
+ *                         CTA seats on its card's own button (desktop); --r-band-b on its hosts;
+ *                         the --r-win-* reader scan covers .ts modules too.
  *
  * It reads source text and runs no DOM.
  */
@@ -21,6 +24,8 @@ import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { SPENT_OPACITY } from './ComposerCard';
+import { COPY } from './copy';
+import { DOC_CSS, SEAT_MQ, SEAT_WAIT_MS, seatOf } from './fx/IntroDoc';
 import { shortWallet } from './Plies';
 import { WIN_HANDOFF_ATTR, WIN_HOSTS, WIN_HOSTS_HANDOFF } from './paperWindow';
 
@@ -31,7 +36,7 @@ function files(dir: string): string[] {
   return readdirSync(dir).flatMap((n) => {
     const f = join(dir, n);
     if (statSync(f).isDirectory()) return files(f);
-    return /\.(css|tsx)$/.test(n) && !n.includes('.test.') ? [f] : [];
+    return /\.(css|tsx?)$/.test(n) && !n.includes('.test.') ? [f] : [];
   });
 }
 
@@ -39,7 +44,11 @@ function files(dir: string): string[] {
 function readers(): string[] {
   const out = new Set<string>();
   for (const f of files(SRC)) {
-    const s = readFileSync(f, 'utf8');
+    // A .ts module can carry CSS in a template string too (r17 polish: the scan read .css and .tsx
+    // only, so such a reader would have fallen back to :root's static default unseen). Its block
+    // comments are dropped first: they name the variables (paperWindow.ts) without reading them.
+    const raw = readFileSync(f, 'utf8');
+    const s = f.endsWith('.ts') ? raw.replace(/\/\*[\s\S]*?\*\//g, '') : raw;
     for (const m of s.matchAll(/var\(--r-win-/g)) {
       const i = m.index ?? 0;
       const open = s.lastIndexOf('{', i);
@@ -183,7 +192,7 @@ describe('intro a11y (r17 item 5)', () => {
     expect(p).toMatch(/role="columnheader" className="r-ply-c r-ply-c5"><span className="sr-only">[^<]+<\/span>/);
     const hud = read('intro', 'HudTape.tsx');
     expect(hud).toContain('role="complementary"');
-    expect(hud).toContain("aria-label={side === 'L' ? copy.slot : copy.mark}");
+    expect(hud).toContain("aria-label={side === 'L' ? (copy.slotRegion ?? copy.slot) : (copy.markRegion ?? copy.mark)}");
   });
 });
 
@@ -195,5 +204,49 @@ describe('1b: the Sign button settles after SIGNED; the wallet line has air (r17
     const cc = read('intro', 'ComposerCard.tsx');
     expect(cc).toContain("tl.fromTo(btn, { opacity: 1 }, { opacity: SPENT_OPACITY, duration: sch.slamS, ease: 'none' }, sch.sign + sch.slamS);");
     expect(cc).toContain('.r-cc-foot{padding-top:clamp(6px,calc(8 * var(--r-u)),8px)}');
+  });
+});
+
+describe('intro10 polish r1 — landmarks, the focused CTA on its card, the band edge on its host', () => {
+  it('both paths wrap the story in one <main>; the nav card, the HUD, the plies and the footer stay outside it', () => {
+    for (const f of ['IntroExperience.tsx', 'IntroRoot.tsx']) {
+      const tsx = read('intro', f);
+      const open = tsx.indexOf('<main className="r-intro-main">');
+      const close = tsx.indexOf('</main>');
+      expect([f, tsx.match(/<main className=/g)?.length, tsx.match(/<\/main>/g)?.length]).toEqual([f, 1, 1]);
+      expect(open).toBeGreaterThan(tsx.indexOf('<NavCard'));
+      expect(open).toBeGreaterThan(tsx.lastIndexOf('<HudTape'));
+      expect(close).toBeGreaterThan(tsx.indexOf('data-r-ladder=""'));
+      expect(close).toBeLessThan(tsx.indexOf('data-r-flow=""'));
+    }
+    const ix = read('intro', 'IntroExperience.tsx');
+    expect(ix.indexOf('<Hero ')).toBeGreaterThan(ix.indexOf('<main className="r-intro-main">'));
+  });
+
+  it("the HUD tapes' landmark names say what they are", () => {
+    expect(COPY.hud.slotRegion).toBe('Live Solana slot');
+    expect(COPY.hud.markRegion).toBe('Live SOL-PERP mark from Phoenix');
+    expect(read('intro', 'fx', 'introCopy.ts')).toContain('slotRegion: COPY.hud.slotRegion,');
+  });
+
+  it("a section's focused link seats on its card's own button on the desktop, and only there", () => {
+    expect(seatOf('1b')).toBe('[data-r-vis] .r-bc[data-beat="1"] .r-bc-cta .btn');
+    expect(seatOf('5b')).toBe('[data-r-vis] .r-bc[data-beat="5"] .r-bc-cta .btn');
+    expect(seatOf('7b')).toBe('[data-r-vis] .r-spike .r-spike-cta');
+    expect(seatOf('6h')).toBeNull();
+    expect(SEAT_MQ).toBe('(min-width: 1240px)');
+    expect(SEAT_WAIT_MS).toBeLessThanOrEqual(1000);
+    expect(DOC_CSS).toContain('@media (min-width:1240px){');
+    expect(DOC_CSS).toContain('.r-doc-cta a:focus-visible[data-seat="on"]{left:var(--seat-x);top:var(--seat-y);bottom:auto;width:var(--seat-w);height:var(--seat-h);');
+    // the ring itself is the base rule's: 2 px ink at 2 px (DESIGN §9.4), never removed by the seat
+    expect(DOC_CSS).not.toMatch(/data-seat="on"\][^}]*outline/);
+    // below 1240 the ERRATA 01:10 pill rule is untouched
+    expect(DOC_CSS).toContain('@media (max-width:1239.98px){.r-doc-cta a:focus-visible{bottom:calc(max(var(--r-win-b, 0px), var(--r-band-b, 0px)) + 12px)}}');
+  });
+
+  it('--r-band-b is written on the .r-doc-cta hosts, never on <html>', () => {
+    const ix = read('intro', 'IntroExperience.tsx');
+    expect(ix).toContain("document.querySelectorAll<HTMLElement>('[data-r-ladder] .r-doc-cta')");
+    expect(ix).not.toMatch(/documentElement[^;]*--r-band-b|html\.style\.(set|remove)Property\('--r-band-b'/);
   });
 });

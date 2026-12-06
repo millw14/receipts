@@ -226,7 +226,9 @@ describe('the nav gutter never carries text (art pass 22:20)', () => {
 describe('ERRATA 01:10 — the focus pill clears an open band during the dive', () => {
   it('publishes the open band\'s height for the pill to read', () => {
     const ix = read('intro', 'IntroExperience.tsx');
-    expect(ix).toContain("html.style.setProperty('--r-band-b', `${b}px`)");
+    // r17: written on its one reader's host (each section's .r-doc-cta), not on <html>.
+    expect(ix).toContain("for (const h of docCtas()) h.style.setProperty('--r-band-b', `${b}px`);");
+    expect(ix).not.toContain("html.style.setProperty('--r-band-b'");
     expect(read('intro', 'MobileBand.tsx')).toContain('export function readOpenBandHeight(): number');
   });
 });

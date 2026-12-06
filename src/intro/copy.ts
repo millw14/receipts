@@ -104,6 +104,9 @@ export const HUD = {
   live: 'LIVE',
   locked: 'LOCKED',
   crosshair: 'T {hh:mm:ss} · P {price}',
+  /** The tapes' landmark names, read aloud before their content (r17 a11y): a bare "SLOT, complementary" said nothing. */
+  slotRegion: 'Live Solana slot',
+  markRegion: 'Live SOL-PERP mark from Phoenix',
   /** The SSR absent state, as DotoNum draws it (§7.13); listed so a diff sees both rows. */
   ssrMark: '———.——',
   ssrSlot: '———,———,———',

@@ -94,6 +94,8 @@ const STALE = 'STALE'; // ERRATA 2026-12-03 19:10: "the last LIVE mark with a ST
 const HUD: HudTapeCopy = {
   slot: COPY.hud.slot,
   mark: COPY.hud.market,
+  slotRegion: COPY.hud.slotRegion,
+  markRegion: COPY.hud.markRegion,
   slotAbsent: SLOT_ABSENT,
   markAbsent: MARK_ABSENT,
   chip: {

@@ -294,17 +294,23 @@ function IntroStills({ boot, proofExplorer }: { boot: IntroBoot; proofExplorer?:
       <HudTape side="L" copy={HUD} />
       <HudTape side="R" copy={HUD} />
       <NavCard copy={NAV_COPY} chapters={NAV_CHAPTERS} entered onJump={onJump} onOpenApp={openApp} />
-      <ManifestoTape lines={MANIFESTO_LINES} />
 
-      {/* The reduced ladder as a document: each chapter's card in its own spacer, in story order. */}
-      <div className="r-rd-ladder" data-r-ladder="">
-        {reduced.chapters.map((c) => (
-          <div key={c.id} className="r-ch" data-ch={c.id} style={{ height: `calc(${+(c.v1 - c.v0).toFixed(4)} * var(--r-vh, 100vh))` }}>
-            <StillLayer chapter={c.id} values={values} featuredId={featuredId} live="H" onFocusChapter={onFocusChapter} turn={turn} />
-          </div>
-        ))}
-        <div className="r-ch" data-ch="tail" style={{ height: 'var(--r-vh, 100vh)' }} />
-      </div>
+      {/* The page's one <main>, as on the WebGL path (IntroExperience): the hero and the story's
+          cards in reading order; the nav card, the HUD tapes, the plies and the footer stay
+          top-level landmarks beside it. */}
+      <main className="r-intro-main">
+        <ManifestoTape lines={MANIFESTO_LINES} />
+
+        {/* The reduced ladder as a document: each chapter's card in its own spacer, in story order. */}
+        <div className="r-rd-ladder" data-r-ladder="">
+          {reduced.chapters.map((c) => (
+            <div key={c.id} className="r-ch" data-ch={c.id} style={{ height: `calc(${+(c.v1 - c.v0).toFixed(4)} * var(--r-vh, 100vh))` }}>
+              <StillLayer chapter={c.id} values={values} featuredId={featuredId} live="H" onFocusChapter={onFocusChapter} turn={turn} />
+            </div>
+          ))}
+          <div className="r-ch" data-ch="tail" style={{ height: 'var(--r-vh, 100vh)' }} />
+        </div>
+      </main>
 
       <div className="r-intro-flow" data-r-flow="" style={{ position: 'relative', zIndex: 16, background: 'var(--r-paper-lo)' }}>
         <Plies leaderboard={feed.data.top5 ?? []} copy={PLIES_COPY} proofExplorer={proofExplorer} />

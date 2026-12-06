@@ -56,6 +56,8 @@ export const NAV_CHAPTERS: readonly NavChapter[] = COPY.nav.index.map(({ label, 
 export const HUD: HudTapeCopy = {
   slot: COPY.hud.slot,
   mark: COPY.hud.market,
+  slotRegion: COPY.hud.slotRegion,
+  markRegion: COPY.hud.markRegion,
   slotAbsent: SLOT_ABSENT,
   markAbsent: MARK_ABSENT,
   chip: {

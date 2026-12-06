@@ -136,6 +136,9 @@ export interface HudTapeCopy {
   slot: string;
   /** `SOL-PERP` */
   mark: string;
+  /** Each tape's landmark name (default `slot` / `mark`): what a screen reader says the region is. */
+  slotRegion?: string;
+  markRegion?: string;
   /** Read aloud in place of the dashes, e.g. "Solana slot unavailable" (§7.13). */
   slotAbsent: string;
   markAbsent: string;
@@ -371,7 +374,7 @@ export function HudTape({ side, copy, feed: pinned, crosshair, locked, inline }:
         ref={root}
         className="r-hud"
         role="complementary"
-        aria-label={side === 'L' ? copy.slot : copy.mark}
+        aria-label={side === 'L' ? (copy.slotRegion ?? copy.slot) : (copy.markRegion ?? copy.mark)}
         data-side={side}
         data-phase={phase}
         data-mark={side === 'R' ? read.state : undefined}
