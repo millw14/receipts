@@ -38,15 +38,19 @@
  * world StillsFallback stands in for, built exactly as the intro builds it (`stageBoot.ts`:
  * `exampleStory()`, `exampleData(data)`, so the board says EXAMPLE · ENTRY MARK and the tape's
  * time ticks print the example call's clock).
- *   WHY NOT `/dev/stage` (DESIGN §9.2's URL). Two reasons, both measured 2026-12-05:
- *   (1) The 32 files this replaces were Wave 1b block-outs because they were rendered on
+ *   WHY NOT `/dev/stage` (DESIGN §9.2's URL). Two reasons were measured on 2026-12-05; both are
+ *   history now, and the live page stays the source because it is the frame StillsFallback stands in for:
+ *   (1) The 32 files that run replaced were Wave 1b block-outs: they were rendered on
  *       2026-12-03 18:23 (c9c3063), when `_worlds/road.ts` still delegated to the STUB RoadWorld;
  *       the real one landed at 31fe743 (12-04 02:10) and the script was never re-run.
- *   (2) `/dev/stage` builds the world on `storyFrom(142.31, Date.UTC(2026, 11, 3))`, not the
- *       intro's `exampleStory()` (the example's own clock, 2026-12-02 14:40 UTC). At K4 T 32.2 the
- *       two frames differ in 401 px of 2 073 600, every one of them in the printed time ticks.
- *   The live page has no such seam, and anything the intro later changes in how it boots the
- *   world (data, story, dolly) is in the next run of this script for free.
+ *   (2) `/dev/stage` then built its world on `storyFrom(…)`'s seeded walk, not the intro's
+ *       `exampleStory()`, so at K4 T 32.2 the two frames differed in 401 px of 2 073 600, every one
+ *       of them in the printed time ticks. Since the re-pin (REPIN.md, ERRATA 2026-12-06 17:00)
+ *       `/dev/stage` builds on `exampleStory()` too, so both build the same story; the example's numbers
+ *       live in `src/stage/exampleCall.ts` alone, and none is written here (the one-source guard
+ *       in `src/stage/exampleCall.test.ts` scans scripts/).
+ *   Capturing `/` keeps it so: anything the intro later changes in how it boots the world (data,
+ *   story, dolly) is in the next run of this script for free.
  *
  * WHICH FRAME: EACH BEAT'S PAYOFF (ERRATA 2026-12-05 05:15; §9.2 "figures sit in each beat's end
  * pose, baked into the stills"). Path time T advances THROUGH a hold — the camera sits on the
