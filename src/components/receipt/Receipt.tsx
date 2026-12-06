@@ -238,7 +238,7 @@ export function Receipt({
     <div className={`rc rc--full ${className}`} data-variant="full" data-status={r.status}>
       {draft && (
         <div className="rc-over" aria-hidden="true">
-          <span className="rc-over-draft">DRAFT</span>
+          <span className="rc-over-draft" />
         </div>
       )}
 

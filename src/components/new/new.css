@@ -239,6 +239,28 @@
   filter: grayscale(1) brightness(2.2) contrast(1.2);
   mix-blend-mode: normal;
 }
+/* A mark that carries its own ground (TSLA: a disc with a white T, MarketPicker's GROUNDED) can't
+   be pushed light: disc and T both went white and the T read at 2.1:1 inside it. It prints
+   reversed, as a press reverses a roundel: inverted, the disc comes out paper and the T black,
+   and screened onto the chip the black takes the chip's own ink, so the T is a true knockout
+   (measured at 390, 3x: the T's strokes 8.4:1 against the disc, were 2.1:1; the disc 16:1 on
+   the ink; app10 r2). */
+.chip:is([aria-pressed="true"], [data-on="true"]) .rn-logo[data-ground] {
+  filter: grayscale(1) invert(1) brightness(1.5);
+  mix-blend-mode: screen;
+}
+/* Forced colours paint every chip Canvas, pressed or not, so neither print holds there: a light
+   print vanishes on a light Canvas (the reversed TSLA, and the five light marks before it) and a
+   multiplied one on a dark Canvas. A logo is left the image it is, as forced colours leave
+   images; the pressed chip keeps its outline (app10 r2). */
+@media (forced-colors: active) {
+  .rn-logo,
+  .chip:is([aria-pressed="true"], [data-on="true"]) .rn-logo,
+  .chip:is([aria-pressed="true"], [data-on="true"]) .rn-logo[data-ground] {
+    filter: none;
+    mix-blend-mode: normal;
+  }
+}
 .rn-logoNone {
   display: grid;
   place-items: center;

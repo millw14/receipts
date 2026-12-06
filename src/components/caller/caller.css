@@ -298,7 +298,11 @@
   column-gap: 8px;
   align-items: baseline;
 }
+/* Each line is a link to its receipt. Stacked at 20 px they were 2.5.8 misses at a desk (axe
+   target-size, x4 on /u at 1440): 24 px is the floor, and the print stays centred in it (app10 r2). */
 .ru-line {
+  min-height: 24px;
+  align-content: center;
   padding-block: 2px;
   color: var(--r-print-ink);
 }

@@ -36,7 +36,6 @@ const INSTALL = [
   { name: "Backpack", code: "BP", href: "https://backpack.app/download" },
 ];
 
-
 function isMobile() {
   if (typeof navigator === "undefined") return false;
   return isMobileUa(navigator.userAgent, navigator.maxTouchPoints ?? 0);

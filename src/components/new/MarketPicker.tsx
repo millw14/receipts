@@ -18,6 +18,15 @@ type ClassKey = (typeof CLASSES)[number]["key"];
 
 export const POPULAR = ["SOL", "BTC", "ETH", "NVDA", "TSLA", "HYPE"];
 
+/**
+ * Popular marks that carry their own ground: a filled disc with the mark set in white inside it
+ * (TSLA's roundel and its T). Brightened onto a pressed (ink) chip, the disc and the T both went
+ * light and the T read at 2.1:1 inside it, so a grounded mark prints reversed there instead:
+ * disc in paper, T in the chip's own ink (new.css `.rn-logo[data-ground]`; app10 r2). The other
+ * five are marks on a clear ground and keep the light print.
+ */
+export const GROUNDED = new Set(["TSLA"]);
+
 /** The market's mark, bare. Below 32 px the chips and stubs set it inline. */
 export function MarketLogo({ m, size = 22 }: { m: Pick<MarketView, "logoUri" | "symbol">; size?: number }) {
   const [broken, setBroken] = useState(false);
@@ -37,6 +46,7 @@ export function MarketLogo({ m, size = 22 }: { m: Pick<MarketView, "logoUri" | "
       height={size}
       onError={() => setBroken(true)}
       className={s.logo}
+      data-ground={GROUNDED.has(m.symbol.toUpperCase()) || undefined}
       style={{ width: size, height: size }}
     />
   );
