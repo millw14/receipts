@@ -53,7 +53,7 @@ const STEPS = [
     art: (
       <div className="space-y-2">
         <div className="flex items-center justify-between border border-hair bg-ink-2 px-3.5 py-3 font-mono text-[11px] text-bone-2">
-          <span className="truncate">receipts.trade/c/5xKq9fA2bT1c</span>
+          <span className="truncate">pullreceipts.trade/c/5xKq9fA2bT1c</span>
           <span className="text-bone-4">⧉</span>
         </div>
         <div className="flex items-center justify-between bg-hi px-3.5 py-3 font-mono text-[11px] uppercase tracking-[0.06em] text-hi-ink">

@@ -13,7 +13,10 @@ import { PHASE_PRODUCTION_BUILD } from "next/constants";
  */
 function warnIfSiteUrlIsLocal() {
   if (process.env.RECEIPTS_SITE_URL_WARNED) return;
-  const raw = process.env.NEXT_PUBLIC_SITE_URL;
+  // src/lib/site.ts's order (app10, HON-04): NEXT_PUBLIC_SITE_URL, then Vercel's production domain,
+  // then the deployment's own URL. On Vercel an unset NEXT_PUBLIC_SITE_URL is no longer localhost.
+  const vercel = process.env.VERCEL_PROJECT_PRODUCTION_URL || process.env.VERCEL_URL;
+  const raw = process.env.NEXT_PUBLIC_SITE_URL || (vercel ? `https://${vercel}` : undefined);
   let host = "";
   try {
     host = raw ? new URL(raw).hostname : "";
@@ -24,7 +27,7 @@ function warnIfSiteUrlIsLocal() {
   if (!local) return;
   process.env.RECEIPTS_SITE_URL_WARNED = "1";
   console.warn(
-    `\n ⚠ NEXT_PUBLIC_SITE_URL ${raw ? `is "${raw}"` : "is not set"}: share cards, copied links and og: tags in this build ` +
+    `\n ⚠ NEXT_PUBLIC_SITE_URL ${raw ? `resolves to "${raw}"` : "is not set (and no VERCEL_PROJECT_PRODUCTION_URL or VERCEL_URL)"}: share cards, copied links and og: tags in this build ` +
       `will say ${host || "localhost:3000"}. Set it to the public origin (https://…) in the deploy environment before building.\n`,
   );
 }

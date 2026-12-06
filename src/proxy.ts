@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
-import { zCallId } from "@/lib/server/http";
+import { zCallId, zPubkey } from "@/lib/server/http";
 import { getCall } from "@/lib/server/store";
 
 /**
@@ -24,6 +24,7 @@ import { getCall } from "@/lib/server/store";
  * nav's `#how` and `#proof` links back to the apex from here (§8.2).
  */
 const RECEIPT = /^\/c\/([^/]+)\/?$/;
+const SCORECARD = /^\/u\/([^/]+)\/?$/;
 const RENDERING_MISSING = "x-receipts-missing";
 
 /** Whether /c/<raw> has no receipt: a malformed id, or a well-formed one with no call. */
@@ -43,6 +44,15 @@ async function receiptMissing(raw: string): Promise<boolean> {
   }
 }
 
+/** Whether /u/<raw> is not a Solana address (A11Y-23 / HON-11 / ART-10): a shape test, no store read. */
+function walletMalformed(raw: string): boolean {
+  try {
+    return !zPubkey.safeParse(decodeURIComponent(raw)).success;
+  } catch {
+    return true;
+  }
+}
+
 export async function proxy(request: NextRequest) {
   // /c/<id> with no receipt answers 404 (ERRATA 2026-12-04 19:45). The page already draws the
   // torn NO SUCH RECEIPT sheet with "No such receipt" metadata and noindex for an id the server
@@ -53,13 +63,16 @@ export async function proxy(request: NextRequest) {
   // to fix, and a 404 there would turn the soft navigation into a full reload. Proxy never sees
   // the RSC headers (Next strips them before it runs), so the browser's own Sec-Fetch-Dest tells
   // them apart; a client that sends none (curl, a link unfurler) is treated as a document.
+  // /u/<not an address> answers 404 the same way: the page draws NO SUCH SCORECARD with noindex
+  // (app10), and only the status needs the proxy.
   const receipt = RECEIPT.exec(request.nextUrl.pathname);
-  if (receipt) {
+  const card = receipt ? null : SCORECARD.exec(request.nextUrl.pathname);
+  if (receipt || card) {
     if (
       request.method !== "GET" ||
       request.headers.has(RENDERING_MISSING) ||
       (request.headers.get("sec-fetch-dest") ?? "document") !== "document" ||
-      !(await receiptMissing(receipt[1]))
+      !(receipt ? await receiptMissing(receipt[1]) : walletMalformed(card![1]))
     )
       return NextResponse.next();
     const headers = new Headers(request.headers);
