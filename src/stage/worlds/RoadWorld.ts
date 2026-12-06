@@ -267,6 +267,14 @@ export function auditorRestAt(k: number): Pose {
 /** §2.5's phone: out of the waistcoat pocket mid-move (31.4 → 35.34), in the palm from 32.8. */
 export const PHONE_IN_HAND_T = 32.8;
 
+/**
+ * ERRATA 2026-12-05 15:40 (figures at the pauses): while a settle runs (figure/idle.ts), one frame
+ * in this many is drawn — 30 fps at 60 Hz, against the idle floor's 5.45 (loop.ts `SKIP`). A
+ * settle lasts ~3 s from a hold's start, and a longer hold repeats it after 2.5 – 5.5 s
+ * (`SETTLE.gapS`); between settles the loop keeps its floor.
+ */
+export const SETTLE_DRAW_EVERY = 2;
+
 /** DESIGN §9.3 mechanism 8: LOD by camera distance to the figure, L0 < 40 m, L1 to 140 m, L2 beyond. */
 export function lodFor(distance: number): 0 | 1 | 2 {
   return distance < 40 ? 0 : distance < 140 ? 1 : 2;
@@ -462,6 +470,16 @@ export function createRoadWorld(opts: RoadWorldOpts = {}): RoadWorld {
   let offRaf: (() => void) | null = null;
   let offPointer: (() => void) | null = null;
   let onDown: ((e: PointerEvent) => void) | null = null;
+  /** Frames since the last drawn settle frame (`SETTLE_DRAW_EVERY`). */
+  let settleTick = 0;
+  // The settle (figure/idle.ts) sets its speed from the drawing camera: a point → CSS px.
+  const viewV = new THREE.Vector3();
+  const view = (p: THREE.Vector3): readonly [number, number] | null => {
+    viewV.copy(p).project(camera);
+    if (!(viewV.z < 1) || Math.abs(viewV.x) > 1.5 || Math.abs(viewV.y) > 1.5) return null;
+    return [((viewV.x + 1) / 2) * cssW, ((1 - viewV.y) / 2) * cssH];
+  };
+  for (const f of figures) f.setView(shot ? null : view);
   const debug: RoadWorld['debug'] = { T: 0, printFront: 0, fade: { ...FADE }, visible: {}, flatFade: { gate: 0, board: 0 } };
 
   const k0 = KEYS.K0;
@@ -720,6 +738,15 @@ export function createRoadWorld(opts: RoadWorldOpts = {}): RoadWorld {
       // `render`, so the loop's forced frame (every 11th) carries it and an idle hold stays at
       // ≈ 5.5 rendered frames a second — and a skipped frame costs no IK, skinning or line refresh.
       if (!shot) for (const f of figures) f.update(dt);
+      // ...except while a settle carries a figure across its stance (idle.ts, ~3 s each): then every SETTLE_DRAW_EVERY-th frame draws, so the shift reads as a glide
+      // (0.1 px a step at 30 fps), not as 0.55 px steps at the forced frames' 5.45 fps, and a 1 s
+      // window measures 1 s of it (± 33 ms, not ± 183).
+      if (!shot && (caller.settling() || auditor.settling())) {
+        settleTick = (settleTick + 1) % SETTLE_DRAW_EVERY;
+        if (settleTick === 0) moved = true;
+      } else {
+        settleTick = 0;
+      }
       if (rig.update(norm, parallax ? pointer : null)) {
         applyDolly();
         aimImprint();

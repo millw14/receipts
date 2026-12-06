@@ -389,17 +389,21 @@ function swivelForHandFloor(
   const none = { deg: 0, rot: new THREE.Quaternion(), short: 0 };
   if (axis.lengthSq() < 1e-12) return none;
   axis.normalize();
-  // Rows: [a, b, c, floor] per constrained point, the wrist first.
-  const rows: number[][] = [];
+  // Rows: [a, b, c, floor] per constrained point, the wrist first — FLAT, four numbers a row.
+  // ERRATA 2026-12-05 15:40 ("Frame pacing"): `slack` runs up to ~730 times a solve, on every
+  // setTime of the Caller, and destructuring a row per call allocated 228 KB a call in page (11.8
+  // of the autoplay's 17.6 MB/s), so the GC paused inside world.setTime (14–18 ms at V 4.6 / 9.1).
+  // Same sums in the same order: the pose over the whole script hashes bit-identical (scene9p).
+  const rows: number[] = [];
   const add = (p: THREE.Vector3, minY: number) => {
     const d = p.clone().sub(shoulder);
     const along = d.dot(axis);
-    rows.push([
+    rows.push(
       shoulder.y + along * axis.y,
       d.clone().sub(axis.clone().multiplyScalar(along)).y,
       new THREE.Vector3().crossVectors(axis, d).y,
       minY,
-    ]);
+    );
   };
   if (Number.isFinite(minWristY)) add(new THREE.Vector3().setFromMatrixPosition(hm), minWristY);
   for (const p of floor.points) add(p.clone().applyMatrix4(hm), floor.y);
@@ -410,14 +414,15 @@ function swivelForHandFloor(
   const slack = (deg: number): number => {
     const t = deg * DEG; const c = Math.cos(t); const s = Math.sin(t);
     let m = Infinity;
-    for (const [a, b, cc, f] of rows) m = Math.min(m, a + b * c + cc * s - f);
+    for (let i = 0; i < rows.length; i += 4) m = Math.min(m, rows[i] + rows[i + 1] * c + rows[i + 2] * s - rows[i + 3]);
     return m;
   };
   if (slack(0) >= 0) return none;
 
   let best = 0; let bestSlack = slack(0); let found: number | null = null; let prev = 0;
   for (let d = HAND_FLOOR_SCAN_DEG; d <= 180 && found === null; d += HAND_FLOOR_SCAN_DEG) {
-    for (const deg of [-d, d]) {
+    for (let k = 0; k < 2; k += 1) {
+      const deg = k === 0 ? -d : d;
       const sl = slack(deg);
       if (sl > bestSlack) { bestSlack = sl; best = deg; }
       if (sl >= 0) { found = deg; prev = deg - Math.sign(deg) * HAND_FLOOR_SCAN_DEG; break; }

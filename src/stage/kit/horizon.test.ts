@@ -1444,6 +1444,19 @@ describe('oldRoads: the fixed seed table', () => {
     }
   });
 
+  // r1 checker POLISH (scene9): rows 3 and 5 share the top right at 6h; at 2.5 m they read as one
+  // crowded strip. They now run parallel, about 3 m apart.
+  it('stands rows 3 (EXPIRED) and 5 (STOPPED OUT) >= 3 m apart, the 6h top-right pair', () => {
+    const rows = roadRows();
+    expect(polyGap(rect(rows[3]), rect(rows[5]))).toBeGreaterThanOrEqual(3);
+  });
+
+  it('POSITIVE CONTROL: the scene9 3d row 3 (x 25.6, yaw 4.0) stood 2.5 m off row 5', () => {
+    const g = polyGap(rect({ x: 25.6, z: 98.0, len: 50, yawDeg: 4.0 }), rect(roadRows()[5]));
+    expect(g).toBeGreaterThan(2);
+    expect(g).toBeLessThan(2.6);
+  });
+
   it('POSITIVE CONTROL: the 1b-b rows 0 and 2 overlapped', () => {
     expect(polyGap(rect({ x: -27, z: 38, len: 62, yawDeg: -7 }), rect({ x: -34, z: 71, len: 86, yawDeg: 11 }))).toBe(-1);
   });

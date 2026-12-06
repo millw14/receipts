@@ -1,9 +1,9 @@
 /**
- * src/stage/figure/idle.ts — THE BREATHING IDLE. Owner `fig` (scene9). ERRATA 2026-12-05 15:40,
- * "Figures at the pauses (§2.4 rule 7 amended)": "during every autoplay pause and every held frame
- * the foreground figures visibly live: head and shoulder sway ≥ 2 px at 1440 dpr 1 over 1 s (a slow
- * breathing idle), never a freeze-frame, still drawn on the loop's forced frames; ?shot keeps drift
- * off".
+ * src/stage/figure/idle.ts — THE BREATHING IDLE AND THE SETTLE. Owner `fig` (scene9). ERRATA
+ * 2026-12-05 15:40, "Figures at the pauses (§2.4 rule 7 amended)": "during every autoplay pause and
+ * every held frame the foreground figures visibly live: head and shoulder sway ≥ 2 px at 1440 dpr 1
+ * over 1 s (a slow breathing idle), never a freeze-frame, still drawn on the loop's forced frames;
+ * ?shot keeps drift off".
  *
  * WHY RULE 7 ALONE WAS A FREEZE-FRAME. §2.4 rule 7's head drift runs only in a HOLD — no authored
  * move on that figure within ±0.5 s — and at five of the six autoplay pauses the paused T sits
@@ -12,32 +12,42 @@
  * thumb tap, 35.4). A paused T is a frozen pose, so the r9 checker measured 0 changed px on the
  * figures over 1 s. Where it did run, ±2° of head yaw moves a crown 4 mm: 0.02 px at 3b.
  *
- * WHAT THIS ADDS. A wall-clock layer, additive on top of rest ∘ moves, that runs at EVERY T (inside
- * a move as much as in a hold), so a held frame is never a still:
+ * WHY A SWAY ALONE CANNOT KEEP THE RULE (scene9 r11 checker). A bounded motion on one screen axis
+ * turns round, and a 1 s window centred on the turn moves 0 px: the first sway (sums of sines)
+ * gave 1-s travels from 0.9 to 6.6 px at the same pause in two runs, depending on where in its
+ * cycle the pause landed. Only a path that winds in the PLANE of the screen keeps a floor, and at
+ * the pause cameras (elevation 0.4–3°) the plane's second axis is vertical, which a standing body
+ * cannot give at 42 px/m (2b: the floor needs ±3 cm of vertical travel at the shoulders). So the
+ * idle is three layers, additive on top of rest ∘ moves, at EVERY T:
  *
  *   - BREATH: one breath every 3.9 – 5.1 s, each period and depth re-rolled from the figure's own
  *     seed, so no two breaths are the same length (no metronome). An inhale is 42 % of the cycle and
  *     the exhale the rest, eased at both ends (`breathCurve`): the chest opens (spine and chest
  *     extend, −X), and both shoulders rise (the clavicles, ±Z: clavL's bone runs +X, clavR's −X).
  *   - SWAY: two slow quasi-periodic channels (three incommensurate sines each, 5.3 – 16.7 s, the
- *     band of a standing body's own sway), so the body is never still and never repeats. The
- *     STANDING Auditor sways as a standing body does, an inverted pendulum on his ankles: channel A
- *     turns his whole body about the LINE THROUGH BOTH ANKLES (`ankle`, buildPaper's `swayOnAnkles`),
- *     the one rigid turn that keeps both feet where they stand; each foot then takes the turn back,
- *     so both soles stay flat on the paper, exactly, and nothing else moves against anything:
- *     crossed arms, hands on hips and the phone ride with him, so no limb can pass through the
- *     paper. Channel B bends him a little at the waist (spine), across that line. The SEATED
- *     Caller sways from the waist (spine X / Z): her root carries the chair-height pelvis and the
- *     legs, which stay put; both her arms are IK'd after the Eulers (the pen hand and the hand on
- *     the desk), so the hands hold their targets while the torso lives.
+ *     band of a standing body's own sway), small (a few tenths of a degree), so the body is never
+ *     still between settles and never repeats.
+ *   - THE SETTLE: a weight shift that starts the moment the path clock stops (`held`), the way a
+ *     body settles when it stops — each hold carries its figure from one side of its stance to the
+ *     other. Its velocity eases in over 0.15 s, holds one speed for at least SETTLE.runS, and
+ *     eases out over 1.1 s, so every 1 s window inside a 1.6 s pause sees the same travel (the
+ *     ruled 2 px is a FLOOR, not a median). The speed is set at the hold's start from the CAMERA:
+ *     SETTLE.pxPerS of crown travel on screen (`rate()`, the figure's own projection of one degree
+ *     of lean), clamped to the figure's calm band — so a far figure leans a little more and a near
+ *     one a little less, and the motion reads the same at every pause. In a long hold the next
+ *     shift comes 2.5 – 5.5 s after the last (seeded), back the other way. The STANDING Auditor
+ *     settles as a standing body does, an inverted pendulum on his ankles: he turns about the LINE
+ *     THROUGH BOTH ANKLES (`ankle`, buildPaper's `swayOnAnkles`), the one rigid turn that keeps
+ *     both feet where they stand; each foot takes the turn back, so both soles stay flat on the
+ *     paper, exactly, and crossed arms, hands on hips and the phone ride with him (no limb can
+ *     pass through the paper). The SEATED Caller settles from the waist, side to side (spine Z):
+ *     her root carries the chair-height pelvis and the legs, which stay put; both her arms are
+ *     IK'd after the Eulers, so the pen and the hand on the desk hold.
  *
- * Amplitudes are sized to the framings and kept calm: no bone turns faster than 5°/s (the shoulders
- * on an inhale), the sway under 1.6°/s, and the crown never leaves the authored pose by more than a
- * few centimetres. Measured at the 1440 pause cameras over a minute of idle (scene9 `t/idlesim.js`,
- * the median 1 s travel of the head or shoulders): 1b Caller 2.6 px, 3b Auditor 1.5 px, 5b Auditor
- * 2.8 px; 2b (Auditor 1.0 px), 4b and 6h, where the figures are a few px tall, move less than 2 px
- * but are never a still. The most a forced frame (5.45 fps) carries is 1.5 px, so the motion reads
- * as motion, not as stepping. `idle.test.ts` pins the law.
+ * Calm: no bone turns faster than 5°/s (the shoulders on an inhale), the settle at most 2.4°/s
+ * (the Auditor on his ankles at 2b, where he is 42 px/m), the sway's head turn (neck Y) under
+ * 1.1°/s and every other sway under 0.2°/s. `idle.test.ts` pins the law; the px at each pause
+ * camera are measured in the browser (scene9p `t/sway.mjs`).
  *
  * Off with `setDrift(false)` — `?shot`, so every still and every stop renders the authored pose.
  */
@@ -64,33 +74,87 @@ export const SWAY = {
 } as const;
 
 /**
+ * THE SETTLE's law (above). `pxPerS` is the crown's screen speed it aims for, CSS px at the camera
+ * it starts under (ERRATA's 2 px over 1 s, with the margin a 5.45 Hz forced frame and the ease-in
+ * cost); `rampIn` / `rampOut` the velocity's eases; `runS` the least time at full speed, so a 1.6 s
+ * autoplay pause (and its first 1 s window, which carries the ease-in) never sees it slow;
+ * `gapS` the wait between two settles in one long hold.
+ */
+export const SETTLE = {
+  pxPerS: 3.0,
+  rampIn: 0.15,
+  rampOut: 1.1,
+  runS: 1.75,
+  gapS: [2.5, 5.5],
+  /**
+   * A hold must see this long at full speed (an autoplay pause is 1.6 s): a settle already under
+   * way when it starts (a still frame in the scroll's last 0.3 s ramp) runs on to cover it.
+   */
+  coverS: 1.6,
+  /** Between settles the lean parks at half a settle's travel at the current camera, at this pace. */
+  parkDegPerS: 0.6,
+  /** The furthest a settle or a park leans, × the figure's own `settle.maxLean`. */
+  maxLean: 1,
+} as const;
+
+/** The travel one settle needs at `rate` deg/s: the ease-in, the run and the ease-out. */
+export function settleTravel(rate: number): number {
+  return rate * (SETTLE.rampIn / 2 + SETTLE.runS + SETTLE.rampOut / 2);
+}
+
+/**
+ * The settle's distance along its path after `t` s, at speed `rate` with a constant run of
+ * `run` s: the velocity is a smoothstep up over `rampIn`, flat over `run`, a smoothstep down over
+ * `rampOut`. C1 everywhere (the velocity is continuous and starts and ends at 0).
+ */
+export function settleAt(t: number, rate: number, run: number): number {
+  const a = SETTLE.rampIn;
+  const b = SETTLE.rampOut;
+  if (t <= 0) return 0;
+  if (t < a) { const u = t / a; return rate * a * (u * u * u - (u * u * u * u) / 2); }
+  if (t < a + run) return rate * (a / 2 + (t - a));
+  const v = Math.min((t - a - run) / b, 1);
+  return rate * (a / 2 + run + b * (v - v * v * v + (v * v * v * v) / 2));
+}
+
+/**
  * Per figure: degrees at a full breath (`breath`) and at a full sway (`swayA`, `swayB`) per bone,
  * Euler XYZ, ADDED to the authored pose; `ankle`, degrees at a full sway A, of the whole body's turn
- * about the line through both ankles (0 for the seated Caller).
+ * about the line through both ankles (0 for the seated Caller); `settle`, the weight shift: its
+ * weights per degree of lean (`bones`, Euler XYZ; `ankle`, the turn on the ankles) and its calm
+ * band of speeds, deg/s.
  */
 export interface IdleSpec {
   breath: Partial<Record<BoneName, Vec3>>;
   swayA: Partial<Record<BoneName, Vec3>>;
   swayB: Partial<Record<BoneName, Vec3>>;
   ankle: number;
+  settle: { bones: Partial<Record<BoneName, Vec3>>; ankle: number; rate: readonly [number, number]; maxLean: number };
   seed: number;
 }
 
 export const IDLE: Record<'caller' | 'auditor', IdleSpec> = {
-  // Seated: the waist sways, the chest breathes, the shoulders rise; the legs and both hands stay.
+  // Seated: the waist settles side to side, the chest breathes, the shoulders rise; the legs and
+  // both hands stay.
   caller: {
-    breath: { spine: [-0.9, 0, 0], chest: [-0.7, 0, 0], clavL: [0, 0, 3], clavR: [0, 0, -3], neck: [0.4, 0, 0] },
-    swayA: { spine: [1, 0, 0], neck: [0, 1.4, 0] },
-    swayB: { spine: [0, 0.6, 1.4] },
+    // (Her breath is in the shoulders: at 1b the camera sees her at 45°, where a chest that opens
+    // carries the crown across the screen, against the settle, by up to 2.8 px/s.)
+    breath: { spine: [-0.25, 0, 0], chest: [-0.25, 0, 0], clavL: [0, 0, 3], clavR: [0, 0, -3], neck: [0.15, 0, 0] },
+    swayA: { spine: [0.1, 0, 0], neck: [0, 1.2, 0] },
+    swayB: { spine: [0, 0.15, 0] },
     ankle: 0,
+    settle: { bones: { spine: [0, 0, 1] }, ankle: 0, rate: [0.3, 2.2], maxLean: 2.6 },
     seed: 0x1d1e,
   },
-  // Standing: the whole body sways about the ankles; the chest breathes and the shoulders rise.
+  // Standing: the whole body settles on its ankles; the shoulders rise on the breath (the chest's
+  // own opening kept small: at 2b the camera sees him from the side, where it would carry the
+  // crown along the settle's screen axis).
   auditor: {
-    breath: { spine: [-0.6, 0, 0], chest: [-1.3, 0, 0], clavL: [0, 0, 5], clavR: [0, 0, -5], neck: [0.6, 0, 0] },
-    swayA: { neck: [0, 1.4, 0] },
-    swayB: { spine: [0.6, 0, 2.1], neck: [0.3, 0, -0.5] },
-    ankle: 1.8,
+    breath: { spine: [-0.2, 0, 0], chest: [-0.5, 0, 0], clavL: [0, 0, 4.6], clavR: [0, 0, -4.6], neck: [0.25, 0, 0] },
+    swayA: { neck: [0, 1.2, 0] },
+    swayB: { spine: [0.1, 0, 0.1], neck: [0.1, 0, -0.2] },
+    ankle: 0,
+    settle: { bones: {}, ankle: 1, rate: [0.3, 2.4], maxLean: 3.0 },
     seed: 0xa0d1,
   },
 };
@@ -135,14 +199,30 @@ export interface IdleState {
   readonly breath: number;
   readonly swayA: number;
   readonly swayB: number;
+  /** The settle's lean now, degrees (signed). */
+  readonly lean: number;
+  /** A settle is under way (its speed, deg/s), or null. */
+  readonly settling: number | null;
+  /** Settles started so far. */
+  readonly settles: number;
 }
 
 export interface Idle {
-  advance(dtWall: number): void;
+  /**
+   * Advance the wall clock. `held`: the path clock did not move since the last call (a pause, a
+   * still scroll). `rate`: the settle's speed for this figure at the current camera, deg/s (null
+   * when the figure is out of view: the band's floor), asked for only when no settle is under way
+   * (a settle's start and the park between settles use it).
+   */
+  advance(dtWall: number, held?: boolean, rate?: () => number | null): void;
   /** The current offsets: degrees per bone (Euler XYZ, additive) and the turn on the ankles. */
   offsets(): { bones: Array<[BoneName, number, number, number]>; ankle: number };
   state(): IdleState;
+  /** A settle is under way (`state().settling !== null`, without building the state). */
+  settling(): boolean;
 }
+
+interface Settle { from: number; dir: number; rate: number; run: number; t: number; dur: number }
 
 export function createIdle(spec: IdleSpec): Idle {
   const rand = prng(spec.seed);
@@ -154,8 +234,38 @@ export function createIdle(spec: IdleSpec): Idle {
   let depth = roll(BREATH_DEPTH);
   const phA = SWAY.a.periods.map(() => rand() * 2 * Math.PI);
   const phB = SWAY.b.periods.map(() => rand() * 2 * Math.PI);
-  const bones = [...new Set([...Object.keys(spec.breath), ...Object.keys(spec.swayA), ...Object.keys(spec.swayB)])] as BoneName[];
+  // The settle: the lean now, the settle under way, the wait before the next in a long hold.
+  let lean = 0;
+  let side = rand() < 0.5 ? -1 : 1;
+  let settle: Settle | null = null;
+  let wasHeld = false;
+  let wait = 0;
+  /** A hold began while a settle was slowing: the next starts the moment it ends. */
+  let owed = false;
+  let settles = 0;
+  const [lo, hi] = spec.settle.rate;
+  const bones = [...new Set([
+    ...Object.keys(spec.breath), ...Object.keys(spec.swayA), ...Object.keys(spec.swayB), ...Object.keys(spec.settle.bones),
+  ])] as BoneName[];
   const zero: Vec3 = [0, 0, 0];
+
+  const rateOf = (r: number | null) => Math.min(Math.max(r !== null && Number.isFinite(r) ? r : lo, lo), hi);
+  /** This call's camera rate, asked only where it is used (no settle under way). */
+  let asked: (() => number | null) | undefined;
+  const rateNow = () => rateOf(asked ? asked() : null);
+
+  /** Across the stance from `lean`, in `dir`, at `rate`: at least the travel the law needs. */
+  const start = (rate: number, dir: number) => {
+    const need = settleTravel(rate);
+    const to = dir * Math.min(Math.max(need / 2, need + dir * lean), SETTLE.maxLean * spec.settle.maxLean);
+    const travel = Math.abs(to - lean);
+    const run = Math.max(travel / rate - (SETTLE.rampIn + SETTLE.rampOut) / 2, 0);
+    // a travel shorter than the eases (only from the middle, against the cap) runs slower, never faster
+    const r = run > 0 ? rate : travel / ((SETTLE.rampIn + SETTLE.rampOut) / 2);
+    settle = { from: lean, dir, rate: r, run, t: 0, dur: SETTLE.rampIn + run + SETTLE.rampOut };
+    side = dir;
+    settles += 1;
+  };
 
   const read = () => {
     const b = breathCurve(phi) * depth;
@@ -165,7 +275,7 @@ export function createIdle(spec: IdleSpec): Idle {
   };
 
   return {
-    advance(dt) {
+    advance(dt, held = false, rateFn) {
       if (!(dt > 0)) return;
       t += dt;
       phi += dt / period;
@@ -174,27 +284,67 @@ export function createIdle(spec: IdleSpec): Idle {
         period = roll(BREATH_S);
         depth = roll(BREATH_DEPTH);
       }
+      const onset = held && !wasHeld;
+      wasHeld = held;
+      asked = rateFn;
+      if (settle) {
+        settle.t += dt;
+        lean = settle.from + settle.dir * settleAt(settle.t, settle.rate, settle.run);
+        if (settle.t >= settle.dur) {
+          settle = null;
+          wait = owed ? 0 : roll(SETTLE.gapS);
+          owed = false;
+        } else if (onset && settle.t + SETTLE.coverS > SETTLE.rampIn + settle.run) {
+          // A hold that finds a settle under way (a still frame mid-scroll started it). At full
+          // speed it runs on, the same way, so the hold's first SETTLE.coverS stay at that speed
+          // (as far as the cap allows); already slowing, the next one is owed the moment it ends.
+          if (settle.t < SETTLE.rampIn + settle.run) {
+            const cap = SETTLE.maxLean * spec.settle.maxLean;
+            const room = Math.abs(settle.dir * cap - settle.from) / settle.rate - (SETTLE.rampIn + SETTLE.rampOut) / 2;
+            settle.run = Math.max(settle.run, Math.min(settle.t + SETTLE.coverS - SETTLE.rampIn, room));
+            settle.dur = SETTLE.rampIn + settle.run + SETTLE.rampOut;
+          } else {
+            owed = true;
+          }
+        }
+      } else if (held && (onset || (wait -= dt) <= 0)) {
+        owed = false;
+        start(rateNow(), lean === 0 ? side : -Math.sign(lean));
+      } else {
+        // PARKED: half a settle's travel out, on the side it stands — at THIS camera, so the next
+        // hold's settle crosses the stance at full speed from its first frame (`start`'s need).
+        const park = (lean === 0 ? side : Math.sign(lean)) * Math.min(settleTravel(rateNow()) / 2, SETTLE.maxLean * spec.settle.maxLean);
+        const step = SETTLE.parkDegPerS * dt;
+        lean += Math.min(Math.max(park - lean, -step), step);
+      }
     },
     offsets() {
       const { b, sa, sb } = read();
       const g = fadeIn(t);
-      return scaled(b * g, sa * g, sb * g);
+      return scaled(b * g, sa * g, sb * g, lean * g);
     },
     state() {
       const { b, sa, sb } = read();
-      return { t, breath: b, swayA: sa, swayB: sb };
+      return { t, breath: b, swayA: sa, swayB: sb, lean, settling: settle ? settle.rate : null, settles };
     },
+    settling: () => settle !== null,
   };
 
-  function scaled(b: number, sa: number, sb: number): ReturnType<Idle['offsets']> {
+  function scaled(b: number, sa: number, sb: number, ln: number): ReturnType<Idle['offsets']> {
     const out: Array<[BoneName, number, number, number]> = [];
     for (const name of bones) {
       const br = spec.breath[name] ?? zero;
       const a = spec.swayA[name] ?? zero;
       const c = spec.swayB[name] ?? zero;
-      out.push([name, br[0] * b + a[0] * sa + c[0] * sb, br[1] * b + a[1] * sa + c[1] * sb, br[2] * b + a[2] * sa + c[2] * sb]);
+      const st = spec.settle.bones[name] ?? zero;
+      out.push([
+        name,
+        br[0] * b + a[0] * sa + c[0] * sb + st[0] * ln,
+        br[1] * b + a[1] * sa + c[1] * sb + st[1] * ln,
+        br[2] * b + a[2] * sa + c[2] * sb + st[2] * ln,
+      ]);
     }
-    return { bones: out, ankle: spec.ankle * sa };
+    return { bones: out, ankle: spec.ankle * sa + spec.settle.ankle * ln };
   }
 }
 

@@ -153,8 +153,13 @@ export const ROLL_TURNS = 11;
 export const ROLL_INSET = 0.05;
 /** Note 13: the paper-roll axis (0, 9.700, −12.200) — the spiral's centre on the left panel. */
 export const ROLL_AXIS_Y = 9.7;
-/** The spiral's segments per turn. */
-export const ROLL_PER_TURN = 24;
+/**
+ * The spiral's segments per turn. 48 (scene9 r11 checker POLISH: at 24 the outer turn's facets
+ * showed at 1440 dpr 2, V 5.0, its bottom coming to a point): the outer ring's sagitta is 0.8 cm,
+ * a tenth of a device px there. One instanced draw at every count; every turn takes the same, so a
+ * level stays `instanceCount` (ROLL_LEVELS).
+ */
+export const ROLL_PER_TURN = 48;
 
 /** Cue 6: dots are cylinders r 0.160 standing 0.120 proud; pitch 0.400; advance 2.400. */
 export const DOT_R = 0.16;

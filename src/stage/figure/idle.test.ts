@@ -1,9 +1,10 @@
 /**
- * src/stage/figure/idle.test.ts — the breathing idle (ERRATA 2026-12-05 15:40, "Figures at the
- * pauses (§2.4 rule 7 amended)"). The law in idle.ts, then the figure that wears it: alive under
- * `update` at every T, the authored pose exactly under `setDrift(false)` (?shot) and before its
- * first update, the soles flat on the paper through the sway. The px it buys at each pause camera
- * is measured in the browser (scene9 `t/idlesim.js`), not here.
+ * src/stage/figure/idle.test.ts — the breathing idle and the settle (ERRATA 2026-12-05 15:40,
+ * "Figures at the pauses (§2.4 rule 7 amended)"). The law in idle.ts, then the figure that wears
+ * it: alive under `update` at every T, a settle from the frame the path clock stops, its speed set
+ * from the camera, the authored pose exactly under `setDrift(false)` (?shot) and before its first
+ * update, the soles flat on the paper through the lean. The px it buys at each pause camera are
+ * measured in the browser (scene9p `t/sway.mjs`, `t/settlesim.js`), not here.
  */
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
@@ -14,7 +15,8 @@ import { AUDITOR, CALLER } from './cast';
 import { auditorMoves, callerMoves } from './moves';
 import { padToWorld } from './pen';
 import {
-  BREATH_DEPTH, BREATH_S, FADE_IN_S, IDLE, INHALE, SWAY, breathCurve, createIdle, fadeIn, swayAt,
+  BREATH_DEPTH, BREATH_S, FADE_IN_S, IDLE, INHALE, SETTLE, SWAY, breathCurve, createIdle, fadeIn,
+  settleAt, settleTravel, swayAt,
 } from './idle';
 import type { BoneName } from '../types';
 
@@ -127,36 +129,180 @@ describe('createIdle', () => {
     const o = idle.offsets();
     expect(o.ankle).toBe(0);
     for (const [, x, y, z] of o.bones) expect([x, y, z]).toEqual([0, 0, 0]);
-    idle.advance(0.75);
+    for (let i = 0; i < 45; i += 1) idle.advance(DT, true);
     expect(Math.abs(idle.offsets().ankle)).toBeGreaterThan(0);
   });
 
-  it('is calm: no bone turns faster than 5°/s (the shoulders\' rise on the deepest inhale, 4.8°/s) and the sway under 1.6°/s, inside its amplitudes', () => {
+  it('is calm: no bone turns faster than 5°/s, the settle at most its band\'s top, every offset inside its amplitudes', () => {
     for (const who of ['caller', 'auditor'] as const) {
       const spec = IDLE[who];
       const idle = createIdle(spec);
       idle.advance(FADE_IN_S);
       let prev = idle.offsets();
-      let worstRate = 0; let swayRate = 0;
+      let worstRate = 0; let leanRate = 0;
+      const cap = SETTLE.maxLean * spec.settle.maxLean;
+      // 90 s of holds and scrolls, the camera asking the band's top (a far figure: the widest lean)
       for (let i = 0; i < 90 * 60; i += 1) {
-        idle.advance(DT);
+        idle.advance(DT, (i % 900) < 500, () => 99);
         const o = idle.offsets();
         o.bones.forEach(([b, x, y, z], k) => {
           const p = prev.bones[k];
           worstRate = Math.max(worstRate, Math.abs(x - p[1]) / DT, Math.abs(y - p[2]) / DT, Math.abs(z - p[3]) / DT);
-          const lim = [0, 1, 2].map((j) => Math.abs((spec.breath[b]?.[j] ?? 0) * BREATH_DEPTH[1]) + Math.abs(spec.swayA[b]?.[j] ?? 0) + Math.abs(spec.swayB[b]?.[j] ?? 0));
+          const lim = [0, 1, 2].map((j) => Math.abs((spec.breath[b]?.[j] ?? 0) * BREATH_DEPTH[1]) + Math.abs(spec.swayA[b]?.[j] ?? 0)
+            + Math.abs(spec.swayB[b]?.[j] ?? 0) + Math.abs((spec.settle.bones[b]?.[j] ?? 0) * cap));
           expect(Math.abs(x)).toBeLessThanOrEqual(lim[0] + 1e-9);
           expect(Math.abs(y)).toBeLessThanOrEqual(lim[1] + 1e-9);
           expect(Math.abs(z)).toBeLessThanOrEqual(lim[2] + 1e-9);
         });
-        swayRate = Math.max(swayRate, Math.abs(o.ankle - prev.ankle) / DT);
-        expect(Math.abs(o.ankle)).toBeLessThanOrEqual(spec.ankle + 1e-9);
+        leanRate = Math.max(leanRate, Math.abs(o.ankle - prev.ankle) / DT);
+        expect(Math.abs(o.ankle)).toBeLessThanOrEqual(spec.ankle + spec.settle.ankle * cap + 1e-9);
+        expect(Math.abs(idle.state().lean)).toBeLessThanOrEqual(cap + 1e-9);
         prev = o;
       }
       expect(worstRate, who).toBeLessThan(5);
       expect(worstRate, who).toBeGreaterThan(0.3);
-      expect(swayRate, who).toBeLessThan(1.6);
+      if (spec.settle.ankle) expect(leanRate, who).toBeLessThanOrEqual(spec.settle.rate[1] + 1e-6);
     }
+  });
+});
+
+describe('the settle (a weight shift from the frame the clock stops)', () => {
+  const run = SETTLE.runS;
+  it('glides: the velocity eases in over 0.15 s, holds, eases out over 1.1 s; C1, and the travel is the law\'s', () => {
+    expect(SETTLE.rampIn).toBe(0.15);
+    expect(SETTLE.rampOut).toBe(1.1);
+    const r = 2;
+    const end = SETTLE.rampIn + run + SETTLE.rampOut;
+    expect(settleAt(0, r, run)).toBe(0);
+    expect(settleAt(end, r, run)).toBeCloseTo(settleTravel(r), 9);
+    expect(settleAt(end + 3, r, run)).toBeCloseTo(settleTravel(r), 9);
+    const v = (t: number) => (settleAt(t + 1e-5, r, run) - settleAt(t - 1e-5, r, run)) / 2e-5;
+    expect(v(1e-5)).toBeLessThan(0.01);
+    expect(v(end - 1e-5)).toBeLessThan(0.01);
+    for (let t = SETTLE.rampIn + 0.001; t < SETTLE.rampIn + run; t += 0.05) expect(v(t)).toBeCloseTo(r, 6);
+    for (let t = 0; t < end; t += 0.002) {
+      expect(v(t)).toBeGreaterThanOrEqual(-1e-6);
+      expect(v(t)).toBeLessThanOrEqual(r + 1e-6);
+      expect(Math.abs(v(t + 0.002) - v(t))).toBeLessThan(0.05);   // no velocity step anywhere
+    }
+  });
+
+  it('starts on the first still frame, at the camera\'s rate, and keeps every 1 s window of a 1.6 s pause at ≥ 0.9 of it', () => {
+    for (const who of ['caller', 'auditor'] as const) {
+      const spec = IDLE[who];
+      for (const asked of [0.7, 1.4, 2.2]) {
+        const idle = createIdle(spec);
+        for (let i = 0; i < 600; i += 1) idle.advance(DT, false, () => asked);   // a scroll: parks
+        expect(idle.state().settling).toBeNull();
+        const lean: number[] = [];
+        for (let i = 0; i < 100; i += 1) { idle.advance(DT, true, () => asked); lean.push(idle.state().lean); }
+        expect(idle.state().settling).toBeCloseTo(asked, 9);
+        // window starts 0 … 0.6 s after the onset, ends ≤ 1.6 s
+        for (let a = 0; a <= 36; a += 1) {
+          expect(Math.abs(lean[a + 60] - lean[a]), `${who} ${asked} @${a}`).toBeGreaterThanOrEqual(0.9 * asked);
+        }
+      }
+    }
+  });
+
+  it('crosses the stance and alternates: parked at half its travel, it ends at half on the other side', () => {
+    const spec = IDLE.auditor;
+    const idle = createIdle(spec);
+    const r = 1.2;
+    for (let i = 0; i < 900; i += 1) idle.advance(DT, false, () => r);
+    const parked = idle.state().lean;
+    expect(Math.abs(parked)).toBeCloseTo(settleTravel(r) / 2, 6);
+    let side = Math.sign(parked);
+    for (let k = 0; k < 4; k += 1) {
+      for (let i = 0; i < 4 * 60; i += 1) idle.advance(DT, true, () => r);       // a hold: one settle
+      for (let i = 0; i < 600; i += 1) idle.advance(DT, false, () => r);         // a scroll
+      const now = idle.state().lean;
+      expect(Math.sign(now)).toBe(-side);
+      expect(Math.abs(now)).toBeCloseTo(settleTravel(r) / 2, 6);
+      side = Math.sign(now);
+    }
+  });
+
+  it('parks at the camera\'s half travel, at 0.6°/s, and inside the figure\'s cap', () => {
+    for (const who of ['caller', 'auditor'] as const) {
+      const spec = IDLE[who];
+      const idle = createIdle(spec);
+      let prev = idle.state().lean;
+      for (const r of [0.4, 2.0, 0.8, 99]) {
+        for (let i = 0; i < 12 * 60; i += 1) {
+          idle.advance(DT, false, () => r);
+          const l = idle.state().lean;
+          expect(Math.abs(l - prev) / DT).toBeLessThanOrEqual(SETTLE.parkDegPerS + 1e-9);
+          prev = l;
+        }
+        const want = Math.min(settleTravel(Math.min(r, spec.settle.rate[1])) / 2, spec.settle.maxLean);
+        expect(Math.abs(idle.state().lean), `${who} ${r}`).toBeCloseTo(want, 6);
+      }
+    }
+  });
+
+  it('takes the band: no view is its floor, a far camera its top', () => {
+    for (const who of ['caller', 'auditor'] as const) {
+      const [lo, hi] = IDLE[who].settle.rate;
+      const a = createIdle(IDLE[who]); a.advance(DT, true, () => null);
+      expect(a.state().settling).toBe(lo);
+      const b = createIdle(IDLE[who]); b.advance(DT, true, () => 1e6);
+      expect(b.state().settling).toBe(hi);
+      const c = createIdle(IDLE[who]); c.advance(DT, true);
+      expect(c.state().settling).toBe(lo);
+      expect(hi).toBeLessThanOrEqual(2.6);   // calm: the settle's top, deg/s
+    }
+  });
+
+  it('settles again in a long hold, 2.5–5.5 s after the last, and never during a scroll', () => {
+    expect(SETTLE.gapS).toEqual([2.5, 5.5]);
+    const idle = createIdle(IDLE.caller);
+    for (let i = 0; i < 600; i += 1) idle.advance(DT, false, () => 1);
+    expect(idle.state().settles).toBe(0);
+    const starts: number[] = []; const ends: number[] = [];
+    let was = false;
+    for (let i = 0; i < 60 * 60; i += 1) {
+      idle.advance(DT, true, () => 1);
+      const on = idle.state().settling !== null;
+      if (on && !was) starts.push(i * DT);
+      if (!on && was) ends.push(i * DT);
+      was = on;
+    }
+    expect(starts.length).toBeGreaterThan(5);
+    for (let k = 1; k < starts.length; k += 1) {
+      const gap = starts[k] - ends[k - 1];
+      expect(gap).toBeGreaterThan(2.5 - DT);
+      expect(gap).toBeLessThan(5.5 + 2 * DT);
+    }
+  });
+
+  it('a still frame mid-scroll cannot rob the next hold: a settle under way runs on to cover it', () => {
+    expect(SETTLE.coverS).toBe(1.6);
+    const r = 1.5;
+    const mk = () => {
+      const idle = createIdle(IDLE.auditor);
+      for (let i = 0; i < 600; i += 1) idle.advance(DT, false, () => r);
+      idle.advance(DT, true, () => r);                                  // one still frame: a settle starts
+      return idle;
+    };
+    // a still frame 0.2 s before the hold (the autoplay ramp's last frames): its own run covers it
+    const a = mk();
+    for (let i = 0; i < 12; i += 1) a.advance(DT, false, () => r);
+    const la: number[] = [];
+    for (let i = 0; i < 100; i += 1) { a.advance(DT, true, () => r); la.push(a.state().lean); }
+    expect(a.state().settles).toBe(1);
+    for (let k = 0; k <= 36; k += 1) expect(Math.abs(la[k + 60] - la[k])).toBeGreaterThanOrEqual(0.9 * r);
+    // ... and 0.85 s before: it runs on, the same way, at the same speed
+    const b = mk();
+    for (let i = 0; i < 50; i += 1) b.advance(DT, false, () => r);
+    const lb: number[] = [];
+    for (let i = 0; i < 100; i += 1) { b.advance(DT, true, () => r); lb.push(b.state().lean); }
+    expect(b.state().settles).toBe(1);
+    for (let k = 0; k <= 36; k += 1) expect(Math.abs(lb[k + 60] - lb[k]), `@${k}`).toBeGreaterThanOrEqual(0.9 * r);
+    // POSITIVE CONTROL: the settle's own run, unextended, slows inside that hold's last windows
+    const run = settleTravel(r) / r - (SETTLE.rampIn + SETTLE.rampOut) / 2;
+    const t0 = 51 * DT;
+    expect(settleAt(t0 + 1.6, r, run) - settleAt(t0 + 0.6, r, run)).toBeLessThan(0.9 * r);
   });
 });
 
@@ -176,6 +322,34 @@ describe('the figure wears it (ERRATA 2026-12-05 15:40)', () => {
       // a second's travel of the crown: millimetres, never zero (`idlesim.js` turns it into px)
       expect(moved, `${f.spec.id} @${T}`).toBeGreaterThan(0.004);
       expect(moved, `${f.spec.id} @${T}`).toBeLessThan(0.05);
+      f.dispose();
+    }
+  });
+
+  it('settles from the frame the path clock stops, at SETTLE.pxPerS of crown on the camera it stands under', () => {
+    // an orthographic camera down −Z, K px per metre: the crown's screen speed is the law's
+    for (const [mk, T, K] of [[auditor, 25.5, 40], [auditor, 35.4, 160], [caller, 10.8, 400], [caller, 10.8, 150]] as const) {
+      const f = mk();
+      const view = (p: THREE.Vector3) => [640 + p.x * K, 400 - p.y * K] as const;
+      f.setView(view);
+      f.setTime(T);
+      // a scroll: the clock moves every frame, nothing settles
+      for (let i = 0; i < 150; i += 1) { f.setTime(T + (i % 2) * 1e-6); f.update(DT); f.flush(); }
+      expect(f.settling(), `${f.spec.id} scroll`).toBe(false);
+      f.setTime(T);
+      f.update(DT);                                       // the frame that moved
+      f.update(DT); f.flush();                            // the first still frame
+      expect(f.settling(), `${f.spec.id} onset`).toBe(true);
+      const rate = f.idleState().settling!;
+      const px: Array<readonly [number, number]> = [];
+      for (let i = 0; i < 100; i += 1) { f.update(DT); f.flush(); px.push(view(crown(f))); }
+      const [lo, hi] = IDLE[f.spec.id].settle.rate;
+      const d = Math.hypot(px[90][0] - px[30][0], px[90][1] - px[30][1]);
+      if (rate > lo && rate < hi) {
+        // the breath rides on top: within 25 % of the law's speed
+        expect(d, `${f.spec.id} K ${K}`).toBeGreaterThan(SETTLE.pxPerS * 0.75);
+        expect(d, `${f.spec.id} K ${K}`).toBeLessThan(SETTLE.pxPerS * 1.25);
+      }
       f.dispose();
     }
   });
@@ -218,8 +392,10 @@ describe('the figure wears it (ERRATA 2026-12-05 15:40)', () => {
     f.dispose();
   });
 
-  it('plants his soles: the sway turns him on his ankles, the feet stay flat on y 0 (no toe through the paper)', () => {
+  it('plants his soles: the settle turns him on his ankles, the feet stay flat on y 0 (no toe through the paper)', () => {
     const f = auditor();
+    // a far camera (20 px/m): the settle takes its band's top, the widest lean
+    f.setView((p) => [640 + p.x * 20, 400 - p.y * 20] as const);
     const g0 = auditor();
     g0.setDrift(false);
     let lo = Infinity; let hi = -Infinity; let crownTravel = 0;
@@ -233,7 +409,7 @@ describe('the figure wears it (ERRATA 2026-12-05 15:40)', () => {
         for (const leg of ['legL', 'legR'] as const) { const y = legLow(f, leg); lo = Math.min(lo, y); hi = Math.max(hi, y); }
       }
     }
-    expect(crownTravel).toBeGreaterThan(0.025);                         // he did sway (cm at the crown)
+    expect(crownTravel).toBeGreaterThan(0.06);                          // he did settle (cm at the crown)
     expect(lo).toBeGreaterThan(-0.00005);                               // ±0.05 mm, the stance test's own
     expect(hi).toBeLessThan(0.00005);
     // POSITIVE CONTROL: the same angle as a tilt of the root (the soles' centre), the feet riding
@@ -241,7 +417,7 @@ describe('the figure wears it (ERRATA 2026-12-05 15:40)', () => {
     const g = auditor();
     g.setDrift(false);
     g.setTime(25.5);
-    const a = THREE.MathUtils.degToRad(IDLE.auditor.ankle);
+    const a = THREE.MathUtils.degToRad(IDLE.auditor.settle.maxLean);
     g.rig.bones.root.rotation.set(a, g.rig.bones.root.rotation.y, a, 'YXZ');
     expect(Math.min(legLow(g, 'legL'), legLow(g, 'legR'))).toBeLessThan(-0.002);
     f.dispose(); g.dispose(); g0.dispose();

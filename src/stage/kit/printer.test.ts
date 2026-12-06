@@ -430,6 +430,11 @@ describe('printer: the roll end reads on every tier (scene9 3c)', () => {
   it('lies proud of the left panel, every vertex', () => {
     const s = rollEndSpiral(ROLL_PER_TURN, ROLL_TURN_ORDER);
     expect(s.length).toBe(ROLL_TURNS * ROLL_PER_TURN * 6);
+    // round at dpr 2 (r11 checker POLISH): the outer turn's sagitta under a centimetre
+    expect(ROLL_PER_TURN).toBeGreaterThanOrEqual(36);
+    expect(ROLL_R_OUT * (1 - Math.cos(Math.PI / ROLL_PER_TURN))).toBeLessThan(0.01);
+    // POSITIVE CONTROL: the 24 it had left a 3 cm point on the outer ring
+    expect(ROLL_R_OUT * (1 - Math.cos(Math.PI / 24))).toBeGreaterThan(0.03);
     for (let i = 0; i < s.length; i += 3) expect(s[i]).toBeCloseTo(-HALF_W - ROLL_LIFT, 9);
     expect(-HALF_W - ROLL_LIFT).toBeLessThan(-HALF_W);
   });

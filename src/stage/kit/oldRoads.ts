@@ -108,7 +108,7 @@ export interface RoadRow {
  * streak into the hero hole at CSS x 0–80. This table was found by a seeded search against
  * every rule below at once and is graded by `horizon.test.ts`:
  *
- *   - every pair >= 2 m apart (measured: >= 2.50 m, rows 3/5 since scene9 3d), every road >= 14 m
+ *   - every pair >= 2 m apart (measured: >= 3.03 m, rows 3/5 since scene9 3d), every road >= 14 m
  *     from the hero edge;
  *   - |yaw| <= 12.5°, length inside 40–90;
  *   - at K0, at 1280 × 800, 1366 × 768, 1440 × 900 and 1920 × 1080, at the key and at the
@@ -142,16 +142,19 @@ export interface RoadRow {
  *
  * ROWS 3 AND 5 MOVED (scene9 3d, ERRATA "K6h HUD safe zone"): at 6h row 5's STOPPED OUT stamp sat
  * under the top-right 280 x 40 CSS HUD zone (30-44 px into it at 1440 / 1920 / 1366 / 1280). Row 5
- * now lies at x 36.4, z 100.3, yaw 3.7 and row 3 at x 25.6, z 98.0, yaw 4.0 (row 3 makes room: the
- * pair keeps 2.50 m; row 3's hero clearance 15.57 m); the stamp box now clears the zone by 28 / 27 /
- * 7 / 20 px at those widths, measured in page at V 14.7 (scene9 t/k6s.js). Every rule above still
- * passes in horizon.test.ts and oldRoads.test.ts.
+ * now lies at x 36.4, z 100.3, yaw 3.7 and row 3 at x 25.2, z 98.0, yaw 3.7 (row 3 makes room); the
+ * stamp box now clears the zone by 28 / 27 / 7 / 20 px at those widths, measured in page at V 14.7
+ * (scene9 t/k6s.js). Every rule above still passes in horizon.test.ts and oldRoads.test.ts.
+ * Row 3 then stood 2.50 m off row 5, the closest pair in the table by a metre, and at 6h, where
+ * both tapes and both stamps share the top right at 1366 / 1920, the two read as one crowded strip
+ * (r1 checker POLISH). Row 3 now runs PARALLEL to row 5, 3.03 m off it along its whole length
+ * (`polyGap`), its hero clearance 15.30 m (>= 14); `oldRoads.test.ts` pins the pair at >= 3 m.
  */
 const TABLE: ReadonlyArray<{ x: number; z: number; len: number; yawDeg: number; label: OutcomeLabel }> = [
   { x: -25.9, z: 33.2, len: 44, yawDeg: 8.2, label: 'ON RECORD' },
   { x: 40.7, z: 22.2, len: 45, yawDeg: -10.5, label: 'STOPPED OUT' },
   { x: -27.2, z: 98.5, len: 75, yawDeg: -5.9, label: 'TARGET HIT' },
-  { x: 25.6, z: 98.0, len: 50, yawDeg: 4.0, label: 'EXPIRED' },
+  { x: 25.2, z: 98.0, len: 50, yawDeg: 3.7, label: 'EXPIRED' },
   { x: 34.7, z: -14.4, len: 89, yawDeg: -8.8, label: 'TARGET HIT' },
   { x: 36.4, z: 100.3, len: 65, yawDeg: 3.7, label: 'STOPPED OUT' },
 ];

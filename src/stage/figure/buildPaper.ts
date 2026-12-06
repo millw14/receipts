@@ -46,7 +46,7 @@ import { GRAIN, WORLD_INK_LINEAR } from '../materials/InkPaperMaterial';
 import { silhouetteFor } from '../materials/Silhouette';
 import { WIDTH } from '../materials/EdgeLines';
 import type {
-  BoneName, CreateFigure, Figure, FigureSpec, Mats, Move, Pose, SocketName,
+  BoneName, CreateFigure, Figure, FigureSpec, Mats, Move, Pose, SocketName, Vec3,
 } from '../types';
 import {
   AUDITOR_RING_SCALE, CALLER_RINGS, SLOT_BITE, SLOT_SHADE, type Slot, radiusAt, restFor,
@@ -69,7 +69,7 @@ import {
 } from './ik';
 import { HOVER_H, padLines, penTrack } from './pen';
 import { createDoll } from './dolls';
-import { IDLE, createIdle, type IdleState } from './idle';
+import { IDLE, SETTLE, createIdle, type IdleState } from './idle';
 import { PARTS_LAYER, mergeBody, vertexInkMaterial, type BodyPart, type MergedBody } from './body';
 
 const _ankleL = new THREE.Vector3();
@@ -78,6 +78,16 @@ const _axis = new THREE.Vector3();
 const _qTurn = new THREE.Quaternion();
 const _qPar = new THREE.Quaternion();
 const _qFoot = new THREE.Quaternion();
+const _top = new THREE.Vector3();
+const _piv = new THREE.Vector3();
+const _dir = new THREE.Vector3();
+const _arm = new THREE.Vector3();
+const _disp = new THREE.Vector3();
+const _tip = new THREE.Vector3();
+const _qAx = new THREE.Quaternion();
+
+/** A point in the world → CSS px on the drawing camera, or null when it is behind it or far off. */
+export type FigureView = (p: THREE.Vector3) => readonly [number, number] | null;
 
 /**
  * The breathing idle's standing sway (idle.ts): the whole body turns by `angle` (radians) about the
@@ -160,6 +170,13 @@ export interface PaperFigure extends Figure {
   flush(): boolean;
   /** The breathing idle's clock and channels (for the probe). */
   idleState(): IdleState;
+  /**
+   * The drawing camera, as a projector (RoadWorld): the settle (idle.ts) asks it, when a hold
+   * starts, how many px one degree of its lean moves the crown, and sets its speed from that.
+   */
+  setView(view: FigureView | null): void;
+  /** A settle (idle.ts) is under way: the world draws the figure more often than the idle floor. */
+  settling(): boolean;
   /**
    * Builds the L2 doll now, hidden, instead of on the frame the figure first goes far (a mid-scroll
    * 8 ms solve at 4c / 7c): RoadWorld calls it at build, so Stage's pre-warm uploads it with the rest.
@@ -889,6 +906,9 @@ export const createFigure: CreateFigure = (spec: FigureSpec, m: Mats): Figure =>
   let stale = false;
   /** `setTime` wrote the pose this frame: the frame's `update` need not mark it stale again. */
   let timed = false;
+  /** The path clock moved since the last `update` (the settle starts when it stops). */
+  let moved = false;
+  let view: FigureView | null = null;
   let lod: 0 | 1 | 2 = 0;
   let doll: ReturnType<typeof createDoll> | null = null;
   let ikResidual = 0;
@@ -1059,6 +1079,49 @@ export const createFigure: CreateFigure = (spec: FigureSpec, m: Mats): Figure =>
     score.refresh(rig);
   };
 
+  /**
+   * The settle's speed at the drawing camera (idle.ts, asked on every update with no settle under
+   * way: a settle starts at it and the lean parks by it between holds): SETTLE.pxPerS over the crown's px per
+   * degree of this figure's lean — the turn on the ankles (about the line through both, as
+   * `swayOnAnkles` turns him) and the settle's bones (an X weight turns about the parent's X, the
+   * way an Euler's first axis composes; Y and Z about the bone's own). Null without a view or with
+   * the crown out of it: idle.ts then takes its band's floor.
+   */
+  const settleRate = (): number | null => {
+    if (!view) return null;
+    const st = IDLE[spec.id].settle;
+    // getWorldPosition refreshes each chain from the root: the pose last applied, no new solve.
+    rig.sockets['head.top'].getWorldPosition(_top);
+    _disp.set(0, 0, 0);
+    if (st.ankle !== 0) {
+      rig.bones.footL.getWorldPosition(_dir);
+      rig.bones.footR.getWorldPosition(_piv);
+      _dir.sub(_piv);
+      if (_dir.lengthSq() > 1e-8) {
+        _dir.normalize().cross(_arm.subVectors(_top, _piv));
+        _disp.addScaledVector(_dir, st.ankle);
+      }
+    }
+    for (const [name, w] of Object.entries(st.bones) as Array<[BoneName, Vec3]>) {
+      const b = rig.bones[name];
+      b.getWorldPosition(_piv);
+      _arm.subVectors(_top, _piv);
+      for (let k = 0; k < 3; k += 1) {
+        if (w[k] === 0) continue;
+        if (k === 0 && b.parent) b.parent.getWorldQuaternion(_qAx); else b.getWorldQuaternion(_qAx);
+        _dir.set(k === 0 ? 1 : 0, k === 1 ? 1 : 0, k === 2 ? 1 : 0).applyQuaternion(_qAx).cross(_arm);
+        _disp.addScaledVector(_dir, w[k]);
+      }
+    }
+    // 10° of lean, linear, measured on screen and divided back: px per degree.
+    _tip.copy(_top).addScaledVector(_disp, 10 * DEG);
+    const a = view(_top);
+    const b = view(_tip);
+    if (!a || !b) return null;
+    const pxPerDeg = Math.hypot(b[0] - a[0], b[1] - a[1]) / 10;
+    return pxPerDeg > 1e-6 ? SETTLE.pxPerS / pxPerDeg : null;
+  };
+
   const figure: PaperFigure = {
     spec,
     root,
@@ -1114,7 +1177,10 @@ export const createFigure: CreateFigure = (spec: FigureSpec, m: Mats): Figure =>
       apply();
     },
 
-    setTime(t) { T = t; apply(); stale = false; timed = true; },
+    setTime(t) {
+      if (t !== T) moved = true;
+      T = t; apply(); stale = false; timed = true;
+    },
 
     /**
      * §2.4 rule 7, wall clock: "During holds only (no authored move active on that figure
@@ -1126,7 +1192,8 @@ export const createFigure: CreateFigure = (spec: FigureSpec, m: Mats): Figure =>
       // The breathing idle runs at every T; the pose is written by `flush()` on a drawn frame. On a
       // frame whose `setTime` already wrote it (a scroll), that pose stands: it is one frame of the
       // idle behind, and the figure is not solved twice.
-      idle.advance(dtWall);
+      idle.advance(dtWall, !moved, settleRate);
+      moved = false;
       if (timed) timed = false; else stale = true;
       const hold = scheduled.every((mv) => T < mv.t0 - DRIFT.guardS || T > mv.t1 + DRIFT.guardS);
       if (hold) {
@@ -1158,6 +1225,10 @@ export const createFigure: CreateFigure = (spec: FigureSpec, m: Mats): Figure =>
     },
 
     idleState() { return idle.state(); },
+
+    setView(v) { view = v; },
+
+    settling() { return driftOn && idle.settling(); },
 
     setDrift(on) {
       driftOn = on;
