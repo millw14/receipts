@@ -11,9 +11,12 @@
  *          from the pole top with a 3° settle. The whole snap is 0.6 s (SNAP_S, ERRATA
  *          2026-12-04 01:16 (j)). No half ever crosses the candle band
  * Line     the PRINTED TARGET LINE (ERRATA 2026-12-06 18:06): a green strip at y 14.2 in the
- *          chart's own plane (x 0), from candle 0's near face to candle 39's far face. It rises
- *          with the ribbons, flashes with them, and STAYS through the touch and the hold, so
- *          candle 31's body is seen crossing the target at K4 and M4
+ *          chart's own plane (x 0), from candle 0's near face to candle 39's far face. It is
+ *          PRINTED AT THE TOUCH: drawn from the snap's first instant (candle 31, T 31.3), when it
+ *          flashes with the breaking ribbons, and it STAYS through the snap and the hold, so
+ *          candle 31's body is seen crossing the target at K4snap, K4, M4snap and M4. Before the
+ *          touch the two ribbons alone mark the target (scene10 polish: three green rules
+ *          stacked at y 14.2 before the touch muddied the one that matters)
  * Stop     the stop ribbons stay true (y 3.4, both sides, red) but print LIGHTER than the
  *          target (`STOP_INK`, the red cut toward the ground's paper), so the payoff reads
  *          TARGET HIT, not STOP (ERRATA 2026-12-06 18:06)
@@ -202,6 +205,12 @@ export const LINE_X = 0;
 export const LINE_FOLD_T = 33.0;
 /** Whether the printed target line is drawn at story time `T`. */
 export const lineShownAt = (T: number): boolean => T < LINE_FOLD_T;
+/**
+ * Whether the line has been PRINTED at linear snap progress `sn`: from the touch on (sn > 0, the
+ * snap window opening at candle 31, chapters.ts CANDLE_31_T 31.3), never before it. The flash at
+ * sn 0 → FLASH_K is the line's first appearance as well as the ribbons' break.
+ */
+export const linePrintedAt = (sn: number): boolean => sn > 0;
 export const LINE_Z0 = candleZ(0) - 0.5;
 export const LINE_Z1 = candleZ(39) + 0.5;
 /** The ribbon's thickness across the road: a 2 cm paper band seen edge-on. */
@@ -576,12 +585,14 @@ export const createFinishTapes = ((m: Mats): KitBFinishTapesProp => {
       h.capsVisible = h.cap0 >= 0 && (hingeCap || freeCap);
       writePiece(I_HALF0 + j, h.hinge, h.len, h.cap0, hingeCap, freeCap);
     });
-    // The printed target line (18:06): in the chart's plane at y 14.2, risen with the rig; it
-    // never moves with the snap, so it is on screen before, through and after the touch.
-    // It folds away inside the 5c cut's shut window (`setLine`, LINE_FOLD_T): the payoff is
-    // K4's / M4's, and the crane and the aerial after it keep the staircase without a long rule.
+    // The printed target line (18:06): in the chart's plane at y 14.2, risen with the rig. It is
+    // PRINTED AT THE TOUCH (`linePrintedAt`): from the snap's first instant it is drawn, flashes
+    // with the breaking halves and stays put; before the touch the ribbons alone carry the target,
+    // so no third green rule stacks on them (scene10 polish). It folds away inside the 5c cut's
+    // shut window (`setLine`, LINE_FOLD_T): the payoff is K4's / M4's, and the crane and the
+    // aerial after it keep the staircase without a long rule.
     _p.set(LINE_X, TARGET_Y * k - RIBBON_H / 2, (LINE_Z0 + LINE_Z1) / 2);
-    _s.set(RIBBON_T, RIBBON_H, LINE_Z1 - LINE_Z0).multiplyScalar(lineOn);
+    _s.set(RIBBON_T, RIBBON_H, LINE_Z1 - LINE_Z0).multiplyScalar(lineOn * (linePrintedAt(sn) ? 1 : 0));
     mesh.setMatrixAt(I_PRINTED, _mat4.compose(_p, _qId, _s));
     mesh.instanceMatrix.needsUpdate = true;
 

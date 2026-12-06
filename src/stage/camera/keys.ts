@@ -217,13 +217,15 @@ export const KEYS: Keys = {
   // third is the RIDGE's to fill (kitA6, horizon.ts: the silhouette raised above the hole's old
   // horizon to fy <= .30 at 1440 / 1920 / 1366, its skirt in groundFar, no seam at fy .39) —
   // FILED in solve.mjs until it lands. Previous (cam6 r0): pos (−181.8549, 24.4805, 22.3422).
-  // scene10 (r17), 2026-12-06, POLISH K4: the look rises +0.83 m in y (12.4682 -> 13.2982; pos,
-  // f, hole and timing unchanged) so c0 and c39 sit on DESIGN's rows at BOTH desktop gauges
-  // (± .02): 1440×900 c0 (.0888, .5984), c39 (.9669, .4545), c31top (.7907, .4273); 1920×1080
-  // c0 (.0995, .6095), c39 (.9239, .4571), c31top (.7585, .4282). K4snap reads the same pose and
-  // keeps its crossing: c31's body spans 423.1 – 429.1 px at 1440 with the printed target line at
-  // 426.3 (ERRATA 2026-12-06 18:06). horizon.ts's SPUR_EYE follows the look.
-  K4: { id: 'K4', pos: [-180.579, 37.2135, 22.4827], look: [0, 13.2982, 42.3719], f: 85, hole: 'textL', far: 520, shadowBox: [[-1, 0, 28.5], [23, 16, 93]] },
+  // scene10 (r17), 2026-12-06, POLISH K4: the look rises +0.38 m in y (12.4682 -> 12.848; pos,
+  // f, hole and timing unchanged) so c0, c39 AND c31top all sit on DESIGN §3.1's K4 rows (± .02)
+  // at both desktop gauges, with the Auditor on his: 1440×900 c0 (.0889, .5876), c39 (.9669,
+  // .4437), c31top (.7907, .4165), Auditor (.0073, .7107); 1920×1080 c0 (.0995, .5981), c39
+  // (.9240, .4457), c31top (.7585, .4168), Auditor (.0229, .7285). (The build's +0.83 m lift,
+  // 13.2982, put c31top at .427 / .428 and the Auditor at .74 at 1920: scene10 check.) K4snap
+  // reads the same pose and keeps its crossing: c31's body spans 415.9 – 421.9 px at 1440 with the
+  // printed target line at 416.6 – 418.9 (ERRATA 2026-12-06 18:06). horizon.ts's SPUR_EYE follows.
+  K4: { id: 'K4', pos: [-180.579, 37.2135, 22.4827], look: [0, 12.848, 42.3719], f: 85, hole: 'textL', far: 520, shadowBox: [[-1, 0, 28.5], [23, 16, 93]] },
   // K5 RE-SOLVED by `cam3` under ERRATA 21:18 (the printer cropped decisively; the figure and
   // the phone are the subject). Head (.26, .42) exactly at 1440×900 and 1920×1080; figure 463 px
   // tall at 1440×900; apex out of the hole by >= 8 % of its height; RECEIPTS out of frame;
@@ -606,6 +608,12 @@ export function aspectLens(
  * on every landscape tablet); what that costs the VERTICAL field is taken off the hole's bottom, not
  * its top: `shiftY` pins the content at the mobile hole's top edge (`MOBILE_HOLE_TOP_PX`), so the
  * printer's slot keeps its 4 : 3 inset and the Auditor's head moves down the frame.
+ *
+ * M4 (scene10 polish, on the pose ERRATA 2026-12-06 20:45 pins): zoom 1.2, shiftY −0.12. The new
+ * station's identity lens put c31top hard on the 1024 × 768 hole's top (fy .097) and the Auditor's
+ * head on its bottom edge (fy .98); the lens moves the content down and in, so c31top sits at .186
+ * (.185 at 1133 × 744, .160 at 1200 × 700), the chart at fy .18 – .86, all 40 candles inside, and
+ * the Auditor wholly under the hole (fy 1.16 – 1.27). Measured: scr/out/scene10/p1 chart-t2-*.json.
  */
 export interface MobileLandscapeLens { zoom: number; shiftY: number; minZoom?: number }
 /** The page's mobile hole top in CSS px (the 48 px header + 16): what `minZoom`'s pin holds. */
@@ -613,6 +621,7 @@ export const MOBILE_HOLE_TOP_PX = 64;
 export const MOBILE_LANDSCAPE_LENS: Partial<Record<KeyId, MobileLandscapeLens>> = {
   M2: { zoom: 0.75, shiftY: -0.04 },
   M3: { zoom: 0.72, shiftY: 0 },
+  M4: { zoom: 1.2, shiftY: -0.12 },
   M5: { zoom: 0.86, shiftY: 0, minZoom: 0.86 },
   M6: { zoom: 0.86, shiftY: 0 },
   M7: { zoom: 0.8, shiftY: 0 },
@@ -675,9 +684,15 @@ export function mobileLandscapeLens(
  * the tape's far end, which the phones crop too. shiftY = (pinY − 0.5) × (zoom − 1) frame heights.
  *   M6  pinY 0.22: C6's printer top (its roll bulge) on the identity lens at 768 × 1024 is .219 of the
  *       frame — .196 of the hole, against 390 × 844's .187 and 360 × 640's .159 — and stays there.
+ *
+ * M4 (scene10 polish): aspect 0.61, pinY 0.3. On the identity lens the Auditor's head peeked in at
+ * the hole's bottom-left (fy .94 at 768 × 1024). Held to 0.61's horizontal field about frame row
+ * 0.3 (zoom 1.23 at 768 × 1024, 1.12 at 834 × 1194) he is wholly out — (−.041, 1.061) and (−.044,
+ * 1.017) — with c31top at .268 / .291 and the chart at fx .18 – .78. Phones (w / h <= 0.61) untouched.
  */
 export interface MobilePortraitLens { aspect: number; pinY?: number }
 export const MOBILE_PORTRAIT_LENS: Partial<Record<KeyId, MobilePortraitLens>> = {
+  M4: { aspect: 0.61, pinY: 0.3 },
   M6: { aspect: 0.55, pinY: 0.22 },
 };
 /** The portrait aspect from which `mobilePortraitLens` eases back to the identity (3 : 4). */

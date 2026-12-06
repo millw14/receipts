@@ -711,6 +711,8 @@ export function createRoadWorld(opts: RoadWorldOpts = {}): RoadWorld {
       // EXAMPLE, never PHOENIX (18:15). `exampleData` keeps the live slot: `counterSlot` swaps it.
       gate.setSlot(counterSlot(ctx.data));
       gate.setCounter(counterSlot(ctx.data), 1);
+      // ERRATA 2026-12-06 01:55 / 20:45: the example's slot on the plate carries its EXAMPLE label.
+      gate.setExample(isExampleData(ctx.data));
       // The phone's source row says EXAMPLE under the example's mark (ERRATA 2026-12-04 18:15).
       desk.setStory(ctx.story.tp, ctx.story.sl, ctx.data.solMark, isExampleData(ctx.data));
 
@@ -809,6 +811,7 @@ export function createRoadWorld(opts: RoadWorldOpts = {}): RoadWorld {
       // `pushData` reaches the print blocks and the board; the counter's digits follow the slot —
       // the example's own while the board says EXAMPLE (`counterSlot`).
       gate.setSlot(counterSlot(d));
+      gate.setExample(isExampleData(d));
     },
 
     setIntroDolly(p: number) {

@@ -535,6 +535,7 @@ describe('horizon: the K4 spur (ERRATA 2026-12-05 05:15)', () => {
       return false;
     };
     const offKey: string[] = []; const ungated: string[] = []; let atK4 = 0; let wideOff = 0;
+    const m4pos = new THREE.Vector3(...KEYS.M4.pos); let m4Identity = 0; let m4IdentityDrawn = 0;
     for (const [mode, boards] of [['desktop', DESKTOP.slice(0, 3)], ['mobile', MOBILE]] as Array<[Mode, Array<[number, number]>]>) {
       for (const [w, h] of boards) {
         const rig = rigAt(mode, w, h);
@@ -553,17 +554,26 @@ describe('horizon: the K4 spur (ERRATA 2026-12-05 05:15)', () => {
           }
           if (!onK4 && seenAt(c, keyFar, wide)) wideOff += 1;
           if (onK4) expect(drawn).toBe(true);
+          // CONTROL for the gate: M4's hold on the landscape board through the IDENTITY lens (the
+          // frame before scene10's M4 tablet lens) reaches the spur's θ 55° end.
+          if (mode === 'mobile' && w === 1024 && c.position.distanceTo(m4pos) < 1e-3) {
+            c.zoom = 1; c.clearViewOffset(); c.updateProjectionMatrix();
+            if (seenAt(c, keyFar, shipped)) { m4Identity += 1; if (drawn) m4IdentityDrawn += 1; }
+          }
         }
       }
     }
     expect(offKey).toEqual([]);
     expect(atK4).toBeGreaterThan(50);
     expect(wideOff).toBeGreaterThan(0);
-    // CONTROL for the gate (scene10): without it, M4's re-aimed frame on the landscape mobile
-    // board (1024 x 768, 72° across) reaches the spur's θ 55° end through M4's whole hold — 54
-    // samples, T 27.6 – 32.9 — and nowhere else; the desktop boards and the portrait ones never do.
-    expect(new Set(ungated)).toEqual(new Set(['mobile 1024']));
-    expect(ungated.length).toBe(54);
+    // scene10 polish: with M4's landscape tablet lens (keys.ts MOBILE_LANDSCAPE_LENS, zoom 1.2) no
+    // frame off K4 reaches the spur at all, gated or not; the gate stays as belt and braces.
+    expect(ungated).toEqual([]);
+    // CONTROL for the gate (scene10): through the identity lens M4's re-aimed frame on the landscape
+    // mobile board (1024 x 768, 72° across) reaches the spur's θ 55° end through M4's hold (the
+    // build measured 54 samples, T 27.6 – 32.9), and the gate keeps the spur out of every one.
+    expect(m4Identity).toBeGreaterThan(30);
+    expect(m4IdentityDrawn).toBe(0);
   });
   it('the back ring draws the spur for K4\'s camera alone, at every T of both ladders, in the same one draw (scene10; POSITIVE CONTROL: ungated is every index)', () => {
     const stub = { make: () => new THREE.ShaderMaterial() } as unknown as Mats;

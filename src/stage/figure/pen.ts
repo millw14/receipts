@@ -39,8 +39,14 @@ export const WAVE_AMP = 0.0022;
 export const WAVE_PERIOD = 0.0032;
 /** §2.6: the pen starts at T 7.4. */
 export const PEN_T0 = 7.4;
-/** The left margin of the writing area, metres from the pad's left edge. */
-export const PAD_MARGIN_U = 0.018;
+/**
+ * The left margin of the writing area, metres from the pad's left edge — where the nib touches down
+ * on every line AND where the desk's ink starts (kit/desk.ts `PAD_X0` is this constant). It was
+ * 0.018 here against the desk's 0.025, so with the contact ending on the ink's last glyph (F9) the
+ * revealed ink ran up to 0.7 mm ahead of the nib through the stroke, and lines 0 and 2 wrote 7 mm
+ * left of their ink (scene10 polish). One constant: the nib's start and end both sit on the ink.
+ */
+export const PAD_MARGIN_U = 0.025;
 
 /**
  * §2.6's three lines, as the contract's `PadLine[]`. `{tp}`/`{sl}` are filled by the pad.

@@ -49,7 +49,7 @@ import { OUTLINE_HEX, THRESHOLD_PROP_DEG, WIDTH, outlineMaterial } from '../mate
 import type { LineMaterial } from '../materials/lines/LineMaterial';
 import { LineSegments2 } from '../materials/lines/LineSegments2';
 import { LineSegmentsGeometry } from '../materials/lines/LineSegmentsGeometry';
-import { PRINT_INK, ensureCanvasFonts } from '../textures/canvasText';
+import { PRINT_INK, canvasFont, ensureCanvasFonts } from '../textures/canvasText';
 import type { CreateGate, GateProp, Mats } from '../types';
 
 /** DESIGN §1.3: legs 0.7 × 15.0 × 0.7 at x ±6.9; beam 14.8 × 0.9 × 0.9 at y 15.0–15.9. */
@@ -102,6 +102,33 @@ export function counterDigits(slot: number): string {
   if (!Number.isFinite(slot) || slot <= 0) return '---';
   return String(Math.floor(slot)).padStart(3, '0').slice(-3);
 }
+/**
+ * THE PLATE SAYS IT IS THE EXAMPLE'S (ERRATA 2026-12-06 01:55 "Slots on one frame", re-affirmed
+ * 20:45 "The gate plate's slot"). On the example call's data the counter prints the example's own
+ * slot stand-in (…901, `RoadWorld.counterSlot`), while the HUD reads the live slot: so the plate
+ * carries its own EXAMPLE mark, set like the DOM's tag (src/intro/ExampleTag.tsx: one boxed word in
+ * the ballpoint violet on paper). The window becomes a two-row display, as the board is: the dot
+ * digits on top, and under them a paper label with the word and its box KNOCKED OUT of it, so they
+ * read in the window's own violet (lit `printInk` or the shade law's world violet: both violet) on
+ * the paper the dots print in — legible on either side of the terminator, as the dots are. The
+ * label is the plate's, not the flap's: the flip runs above it and never across it. On live data
+ * the window is the one-row display it always was.
+ *
+ * Canvas px (the window at `COUNTER_PX_PER_M`, 264 × 144). The word's cap height is
+ * `EXAMPLE_CAP_M` m: about 11 CSS px at 2b 1440 and 4 at M2 390 (8 device px at dpr 2).
+ */
+export const EXAMPLE_LABEL = 'EXAMPLE';
+export const EXAMPLE_ROWS = {
+  /** The digits' row: dot pitch and the top of the first dot row. */
+  pitch: 9.6, top: 7,
+  /** The paper label: its box in the window, px. */
+  label: { x: 10, y: 84, w: 244, h: 52 },
+  /** The knocked-out box hairline: inset from the label's edge, and its width. */
+  boxInset: 6, boxLine: 3,
+} as const;
+export const EXAMPLE_CAP_M = 0.27;
+/** The word's mono weight (§5.10's `600 48px mono` face). */
+export const EXAMPLE_WEIGHT = 600;
 /**
  * How far the flip carries the digits, in dot rows: 9 clears the 7-row glyph out of the window
  * (its top row starts 2.4 rows down), so mid-flip the window is briefly empty, as a turning flap is.
@@ -578,6 +605,11 @@ export interface KitBGateProp extends GateProp {
   /** The digits the counter holds (the slot's last three, `---` when absent); no flip. */
   setSlot(slot: number): void;
   /**
+   * The plate's EXAMPLE label (ERRATA 2026-12-06 01:55 / 20:45): on while the counter prints the
+   * example's own slot (`RoadWorld.counterSlot` on the example's data), off on a live payload.
+   */
+  setExample(on: boolean): void;
+  /**
    * The counter's presence (`counterFadeAt`): 1 printed, 0 not drawn at all — plate, window, dots
    * and the plate's cut lines dissolve together on one ordered threshold; no flip. The world no
    * longer drives it (ERRATA 2026-12-05 05:15: the counter leaves by motion, `setCounterDrop`).
@@ -590,7 +622,7 @@ export interface KitBGateProp extends GateProp {
   setCounterDrop(k: number): void;
   /** What the counter prints, for the acceptance read-out. `drawn`: any of the plate above the road. */
   counter(): {
-    digits: string; k: number; dotsPatched: boolean | null; platePatched: boolean | null;
+    digits: string; k: number; example: boolean; dotsPatched: boolean | null; platePatched: boolean | null;
     depthPatched: boolean | null; fade: number; drop: number; plateTopY: number; drawn: boolean;
   };
   /** What `setRaise` last applied, for the acceptance read-out. */
@@ -816,6 +848,7 @@ export const createGate = ((m: Mats): KitBGateProp => {
   let digits = '---';
   let counterK = 1;
   let counterFade = 1;
+  let example = false;
 
   /**
    * Three 5 × 7 digits in paper dots, centred in the window. THE FLIP RESTS AT BOTH ENDS: k 0 and
@@ -833,14 +866,40 @@ export const createGate = ((m: Mats): KitBGateProp => {
     ctx.clearRect(0, 0, W, H);
     const n = digits.length;
     const units = n * 6 - 1;                         // 5 columns + 1 space per glyph
-    const pitch = Math.min((W * 0.86) / units, (H * 0.8) / 7);
+    const E = EXAMPLE_ROWS;
+    const pitch = example ? E.pitch : Math.min((W * 0.86) / units, (H * 0.8) / 7);
     const r = pitch * 0.42;
     const x0 = (W - units * pitch) / 2 + pitch / 2;
-    const y0 = (H - 7 * pitch) / 2 + pitch / 2;
+    const y0 = example ? E.top + pitch / 2 : (H - 7 * pitch) / 2 + pitch / 2;
+    /** The flap's own window: the whole window, or the digits' row above the example's label. */
+    const flapBottom = example ? E.label.y - 2 : H;
     const slide = counterSlideRows(counterK) * pitch;
     // Always at full strength: the counter leaves as a whole (`setCounterFade`), never as a window
     // without its digits.
     ctx.fillStyle = '#ffffff';
+    if (example) {
+      // The label: paper, with its box and its word knocked out to the window's violet.
+      const L = E.label;
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.fillRect(L.x, L.y, L.w, L.h);
+      ctx.globalCompositeOperation = 'destination-out';
+      const i0 = E.boxInset;
+      ctx.lineWidth = E.boxLine;
+      ctx.strokeStyle = '#ffffff';
+      ctx.strokeRect(L.x + i0 + E.boxLine / 2, L.y + i0 + E.boxLine / 2, L.w - 2 * i0 - E.boxLine, L.h - 2 * i0 - E.boxLine);
+      // Fit the word: its cap at `EXAMPLE_CAP_M`, then narrowed if its advance would crowd the box.
+      const capPx = EXAMPLE_CAP_M * COUNTER_PX_PER_M;
+      let px = capPx / 0.72;
+      ctx.font = canvasFont('mono', EXAMPLE_WEIGHT, px);
+      const room = L.w - 2 * (i0 + E.boxLine) - 16;
+      const adv = ctx.measureText(EXAMPLE_LABEL).width;
+      if (adv > room && adv > 0) { px *= room / adv; ctx.font = canvasFont('mono', EXAMPLE_WEIGHT, px); }
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(EXAMPLE_LABEL, L.x + L.w / 2, L.y + L.h / 2 + px * 0.04);
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.fillStyle = '#ffffff';
+    }
     for (let g = 0; g < n; g += 1) {
       const rows = DOT_DIGITS[digits[g]];
       if (!rows) continue;
@@ -848,7 +907,9 @@ export const createGate = ((m: Mats): KitBGateProp => {
         for (let cx = 0; cx < 5; cx += 1) {
           if (rows[ry][cx] !== '#') continue;
           const y = y0 + ry * pitch + slide;
-          if (y < -r || y > H + r) continue;
+          // A dot whose disc would cross the flap's bottom is under the label (example) or out
+          // of the window: the flip runs above the label, never across it.
+          if (y < -r || y > flapBottom + (example ? -r : r)) continue;
           ctx.beginPath();
           ctx.arc(x0 + (g * 6 + cx) * pitch, y, r, 0, Math.PI * 2);
           ctx.fill();
@@ -922,6 +983,11 @@ export const createGate = ((m: Mats): KitBGateProp => {
       digits = next;
       drawFlap();
     },
+    setExample(on: boolean) {
+      if (on === example) return;
+      example = on;
+      drawFlap();
+    },
     setCounterFade(k: number) {
       const next = THREE.MathUtils.clamp(Number.isFinite(k) ? k : 1, 0, 1);
       if (next === counterFade) return;
@@ -940,7 +1006,7 @@ export const createGate = ((m: Mats): KitBGateProp => {
     counter() {
       const plateTopY = COUNTER_Y + COUNTER_H / 2 - COUNTER_DROP * counterDrop;
       return {
-        digits, k: counterK, dotsPatched, platePatched, depthPatched, fade: counterFade, drop: counterDrop, plateTopY,
+        digits, k: counterK, example, dotsPatched, platePatched, depthPatched, fade: counterFade, drop: counterDrop, plateTopY,
         drawn: counterFade > 0 && plateTopY > 0,
       };
     },

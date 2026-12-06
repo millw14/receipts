@@ -965,7 +965,7 @@ export const SPUR = {
  */
 export const SPUR_EYE = {
   pos: [-180.579, 37.2135, 22.4827],
-  look: [0, 13.2982, 42.3719],
+  look: [0, 12.848, 42.3719],
   yaw: 0.014,
   pitch: 0.008,
 } as const;

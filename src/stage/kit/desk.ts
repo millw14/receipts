@@ -37,6 +37,7 @@ import type { CreateDeskSet, DeskSetProp, Mats } from '../types';
 // fig's put-down point and grip yaw: the desk stands its mug on them (ERRATA 2026-12-04 18:10).
 // `figure/moves.ts` imports nothing from `kit/`, so this adds no cycle.
 import { MUG_DOWN_AT, MUG_GRIP_YAW_DEG } from '../figure/moves';
+import { PAD_MARGIN_U } from '../figure/pen';
 
 // ---- §1.3's dimensions ----------------------------------------------------
 /** Desk centre (−8.40, 0, 9.00), yaw 0: she faces +Z, her back to the printer. */
@@ -397,12 +398,13 @@ function anchorAt(name: string, x: number, y: number, z: number): THREE.Object3D
 
 /** Set `runs` from `x0` on baseline `y` and return their advance; `draw: false` only measures. */
 function drawRuns(ctx: CanvasRenderingContext2D, runs: readonly DotoRun[], x0: number, y: number, px: number,
-  draw = true): number {
+  draw = true, ink?: { right: number }): number {
   let x = x0;
   for (const run of runs) {
     if (run.t === 'dp') {
       const side = 0.16 * px;
       if (draw) ctx.fillRect(x, y - side, side, side);
+      if (ink) ink.right = Math.max(ink.right, x + side);
       x += side * 1.35;
       continue;
     }
@@ -411,7 +413,11 @@ function drawRuns(ctx: CanvasRenderingContext2D, runs: readonly DotoRun[], x0: n
       : canvasFont('doto', dotoWeight(px), px);
     if (run.t === 'mono') x += 0.08 * px;
     if (draw) ctx.fillText(run.s, x, y);
-    x += ctx.measureText(run.s).width;
+    const m = ctx.measureText(run.s);
+    // The run's INK right edge (its glyphs' bounds, not their advance): a trailing side bearing
+    // is blank paper. A context without the bound reports the advance.
+    if (ink) ink.right = Math.max(ink.right, x + (Number.isFinite(m.actualBoundingBoxRight) ? m.actualBoundingBoxRight : m.width));
+    x += m.width;
   }
   return x - x0;
 }
@@ -712,8 +718,11 @@ export function createDeskKit(m: Mats): DeskKit {
   /** Pixels per metre on the pad canvas. 512 / 0.21 across, 768 / 0.30 along. */
   const PPM_U = PAD_PX_W / PAD_W;
   const PPM_V = PAD_PX_H / PAD_L;
-  /** §2.6's left margin, so line 2's 7.5 cm fits inside the 21 cm page. */
-  const PAD_X0 = 0.025;
+  /**
+   * §2.6's left margin, so line 2's 7.5 cm fits inside the 21 cm page. It is the pen's own
+   * `PAD_MARGIN_U` (figure/pen.ts): the ink starts where the nib touches down (scene10 polish).
+   */
+  const PAD_X0 = PAD_MARGIN_U;
 
   const reveals: [number, number, number] = [0, 0, 0];
   let lens: { uv: [number, number]; r: number } | null = null;
@@ -727,18 +736,26 @@ export function createDeskKit(m: Mats): DeskKit {
   let padTp = 0;
   let padSl = 0;
 
-  /** Line 1's runs from `x0` on baseline `y`, at the hand's `fontPx`; returns their advance (px). */
+  /**
+   * Line 1's runs from `x0` on baseline `y`, at the hand's `fontPx`. Returns the width of its INK
+   * (px from `x0` to the last glyph's right bound, plus one pixel of antialias), not its advance:
+   * the reveal clips to it and the nib's contact ends on it, so both stop on the ink itself and not
+   * on the last digit's trailing side bearing (scene10 polish).
+   */
   const line1Runs = (ctx: CanvasRenderingContext2D, x0: number, y: number, fontPx: number, draw: boolean): number => {
     let x = x0;
-    x += drawRuns(ctx, splitDotoNum(padTp, { frac: 2 }), x, y, fontPx * 0.78, draw);
-    x += drawRuns(ctx, [{ t: 'mono', s: '/' }], x, y, fontPx * 0.78, draw);
-    x += drawRuns(ctx, splitDotoNum(padSl, { frac: 2 }), x, y, fontPx * 0.78, draw);
-    return x - x0;
+    const ink = { right: x0 };
+    x += drawRuns(ctx, splitDotoNum(padTp, { frac: 2 }), x, y, fontPx * 0.78, draw, ink);
+    x += drawRuns(ctx, [{ t: 'mono', s: '/' }], x, y, fontPx * 0.78, draw, ink);
+    x += drawRuns(ctx, splitDotoNum(padSl, { frac: 2 }), x, y, fontPx * 0.78, draw, ink);
+    void x;
+    return ink.right - x0 + 1;
   };
   /**
    * REPIN Critic F9 (scene10): where line 1's ink ENDS, metres from the pad's left edge — the
    * pen's `u` (figure/pen.ts `padToWorld`: u 0 at the pad's left edge, the canvas's x 0). It is
-   * the advance `drawPad` clips line 1's reveal to, measured on the sheet's own context with the
+   * the ink width `drawPad` clips line 1's reveal to (the last glyph's bound, not its advance),
+   * measured on the sheet's own context with the
    * story's levels, so the nib's contact (RoadWorld passes it to `callerMoves`) ends on the last
    * glyph whatever the levels and the face's metrics are. Cached per (tp, sl): `measureText` is
    * not free, and the pen reads it on every frame of its stroke.
@@ -857,7 +874,8 @@ export function createDeskKit(m: Mats): DeskKit {
       // its reveal stops at its LAST GLYPH. The levels are the example's (exampleCall.ts) and their
       // ink is shorter than §2.6's 7.5 cm stroke, so a clip on the stroke length ran on over blank
       // paper for its last quarter (measured 140 of 182.9 px; the old levels inked 170). The clip
-      // now spans the ink's own advance, so u 1 is the last digit; lines 0 and 2 keep the stroke.
+      // now spans the ink's own extent (its last glyph's bound), so u 1 is the last digit; lines 0 and
+      // 2 keep the stroke.
       const inkW = line === 1 ? line1(x0, y, false) : w;
       const span = inkW > 0 && Number.isFinite(inkW) ? Math.min(inkW, w) : w;
       ctx.save();

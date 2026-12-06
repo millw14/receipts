@@ -13,7 +13,7 @@ import type { Mats } from '../types';
 import { GREEN, INSTANCE_LINE_ATTRIBUTE, LAW_SHADE_SENTINEL, RED, STAND_IN } from './candles';
 import {
   FLASH_K, HI_WORLD, LINE_X, LINE_Z0, LINE_Z1, POLE_EDGES, POLE_LINE_PX, POLE_LIT, POLE_X, RIBBON_H, STOP_FADE,
-  STOP_INK, STOP_Y, TARGET_Y, Z0, Z1, createFinishTapes, spentFold, LINE_FOLD_T, lineShownAt,
+  STOP_INK, STOP_Y, TARGET_Y, Z0, Z1, createFinishTapes, spentFold, LINE_FOLD_T, lineShownAt, linePrintedAt,
 } from './finishTapes';
 import { GROUND_LIT } from '../materials/GroundMaterial';
 import { exampleStory } from './example';
@@ -204,6 +204,7 @@ describe('ERRATA 2026-12-06 18:06: the target line at the payoff (scene10)', () 
     expect(LINE_Z1).toBeCloseTo(candleZ(39) + 0.5, 9);
     const t = createFinishTapes(NO_MATS);
     t.setRaise(1);
+    t.setSnap(0.5);
     const mesh = meshesOf(t.root)[0];
     const b = box(mesh, 66);
     // float32 instance matrices: 1e-5 m
@@ -224,6 +225,7 @@ describe('ERRATA 2026-12-06 18:06: the target line at the payoff (scene10)', () 
     for (const T of [33.0, 33.4, 40.2, 43.3, 45.0, 51]) expect(lineShownAt(T), `T ${T}`).toBe(false);
     const t = createFinishTapes(NO_MATS);
     t.setRaise(1);
+    t.setSnap(1);
     const mesh = meshesOf(t.root)[0];
     const on = box(mesh, 66);
     expect(on.max.z - on.min.z).toBeGreaterThan(40);
@@ -238,10 +240,33 @@ describe('ERRATA 2026-12-06 18:06: the target line at the payoff (scene10)', () 
     t.dispose();
   });
 
+  it('is PRINTED AT THE TOUCH: not drawn before the snap, drawn from its first instant (scene10 polish; POSITIVE CONTROL: the ribbons are up before it)', () => {
+    expect(linePrintedAt(0)).toBe(false);
+    expect(linePrintedAt(1e-6)).toBe(true);
+    const t = createFinishTapes(NO_MATS);
+    t.setRaise(1);
+    const mesh = meshesOf(t.root)[0];
+    // Before the touch: the two target halves on each side stand whole at y 14.2 — the line does not.
+    const pre = box(mesh, 66);
+    expect(pre.max.x - pre.min.x + pre.max.y - pre.min.y + pre.max.z - pre.min.z).toBeLessThan(1e-9);
+    expect(t.state().halves.every((h) => Math.abs(h.y - TARGET_Y) < 1e-9 && h.length === h.fullLength)).toBe(true);
+    // The touch: the snap's first instant prints it, in the flash.
+    t.setSnap(1e-4);
+    const at = box(mesh, 66);
+    expect(at.max.z - at.min.z).toBeGreaterThan(40);
+    expect(t.state().flash).toBe(1);
+    // A rewind to before the touch takes it away again (the timeline scrubs both ways).
+    t.setSnap(0);
+    const back = box(mesh, 66);
+    expect(back.max.z - back.min.z).toBeLessThan(1e-9);
+    t.dispose();
+  });
+
   it('stays put through the touch while the ribbons on the poles still break (21:21)', () => {
     const t = createFinishTapes(NO_MATS);
     t.setRaise(1);
     const mesh = meshesOf(t.root)[0];
+    t.setSnap(1e-4);
     const before = box(mesh, 66);
     for (const sn of [0.05, FLASH_K, 0.25, 0.5, 0.8, 1]) {
       t.setSnap(sn);

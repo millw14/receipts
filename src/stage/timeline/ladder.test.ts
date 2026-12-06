@@ -1242,13 +1242,17 @@ describe('PATH_WAYPOINTS — ERRATA 2026-12-05 05:15 (1), the M1 -> M2 gate pass
 
 describe('mobileLandscapeLens — ERRATA 2026-12-05 05:15 (3), the mobile artboard on a landscape tablet (cam7)', () => {
   it('is M2, M3, M5, M6 and M7 (M3 0.72 / M7 0.8 at 4 / 3; polish r2 adds M2 0.75 −0.04, M5 0.86, M6 0.86), eased to the identity at a square; every portrait viewport is untouched', () => {
-    expect(Object.keys(MOBILE_LANDSCAPE_LENS).sort()).toEqual(['M2', 'M3', 'M5', 'M6', 'M7']);
+    expect(Object.keys(MOBILE_LANDSCAPE_LENS).sort()).toEqual(['M2', 'M3', 'M4', 'M5', 'M6', 'M7']);
     const AT43: Record<string, { zoom: number; shiftY: number }> = {
-      M2: { zoom: 0.75, shiftY: -0.04 }, M3: { zoom: 0.72, shiftY: 0 }, M5: { zoom: 0.86, shiftY: 0 }, M6: { zoom: 0.86, shiftY: 0 }, M7: { zoom: 0.8, shiftY: 0 },
+      M2: { zoom: 0.75, shiftY: -0.04 }, M3: { zoom: 0.72, shiftY: 0 }, M4: { zoom: 1.2, shiftY: -0.12 }, M5: { zoom: 0.86, shiftY: 0 }, M6: { zoom: 0.86, shiftY: 0 }, M7: { zoom: 0.8, shiftY: 0 },
     };
     for (const id of MOBILE_KEY_IDS) {
-      // cam8 (10:40 (0)): M6 alone has a portrait-tablet lens (`mobilePortraitLens`, graded below).
-      for (const [w, h] of [[390, 844], [360, 640], [768, 1024], [800, 800]] as const) if (id !== 'M6' || w === 390 || w === 800) expect(aspectLens(id, w, h)).toEqual({ zoom: 1, shiftY: 0 });
+      // cam8 (10:40 (0)): M6 has a portrait-tablet lens (`mobilePortraitLens`, graded below), and
+      // scene10 gives M4 one from 0.61 up (768 × 1024 only, of these four).
+      for (const [w, h] of [[390, 844], [360, 640], [768, 1024], [800, 800]] as const) {
+        const portraitKeyed = id === 'M6' ? !(w === 390 || w === 800) : id === 'M4' ? w === 768 : false;
+        if (!portraitKeyed) expect(aspectLens(id, w, h)).toEqual({ zoom: 1, shiftY: 0 });
+      }
       const L = aspectLens(id, 1024, 768);
       expect(L).toEqual(AT43[id] ?? { zoom: 1, shiftY: 0 });
     }
@@ -1328,7 +1332,7 @@ describe('mobileLandscapeLens — ERRATA 2026-12-05 05:15 (3), the mobile artboa
   });
 
   it('cam8, ERRATA 2026-12-05 10:40 (0): M6 on a portrait tablet holds the horizontal field of w / h 0.55 (the printer >= .25 of the hole at 768 × 1024), phones untouched, eased to the identity at a square', () => {
-    expect(MOBILE_PORTRAIT_LENS).toEqual({ M6: { aspect: 0.55, pinY: 0.22 } });
+    expect(MOBILE_PORTRAIT_LENS).toEqual({ M4: { aspect: 0.61, pinY: 0.3 }, M6: { aspect: 0.55, pinY: 0.22 } });
     expect(MOBILE_PORTRAIT_HOLD_MAX).toBe(0.75);
     // Phones (w / h <= 0.55) are untouched; 360 × 640 (0.5625) takes 2.3 %.
     for (const [w, h] of [[390, 844], [412, 915], [375, 812]] as const) expect(aspectLens('M6', w, h)).toEqual({ zoom: 1, shiftY: 0 });
@@ -1347,8 +1351,8 @@ describe('mobileLandscapeLens — ERRATA 2026-12-05 05:15 (3), the mobile artboa
     expect(aspectLens('M6', 800, 799).zoom).toBeCloseTo(1, 4);
     let prev = Infinity;
     for (let a = 0.75; a <= 0.999; a += 0.01) { const z = mobilePortraitLens('M6', Math.round(1000 * a), 1000).zoom; expect(z).toBeLessThanOrEqual(prev + 1e-12); prev = z; }
-    // Only M6; desktop keys on portrait keep the identity.
-    for (const id of MOBILE_KEY_IDS) if (id !== 'M6') expect(aspectLens(id, 768, 1024)).toEqual({ zoom: 1, shiftY: 0 });
+    // Only M6 and M4 (scene10, graded in its own describe); desktop keys on portrait keep the identity.
+    for (const id of MOBILE_KEY_IDS) if (id !== 'M6' && id !== 'M4') expect(aspectLens(id, 768, 1024)).toEqual({ zoom: 1, shiftY: 0 });
     expect(aspectLens('K3', 768, 1024)).toEqual({ zoom: 1, shiftY: 0 });
     // POSITIVE CONTROL: with an empty table the portrait tablet is the identity — the frame the
     // page measured the printer at .189 of 768 × 1024's hole in (cam8 in situ, V 13.75 / 13.85 / 14.0).
@@ -1401,5 +1405,42 @@ describe('mobileLandscapeLens — ERRATA 2026-12-05 05:15 (3), the mobile artboa
     expect(at(15.05)).toBeCloseTo(0.8, 9);
     expect(lensOnLadder(l, 7.7, 768, 1024).zoom).toBe(1);
     expect(lensOnLadder(l, 5.7, 768, 1024)).toEqual({ zoom: 1, shiftY: 0 });
+  });
+});
+
+describe('M4 on tablets (scene10 polish: the Auditor fully out of the hole, c31top at fy >= .15)', () => {
+  // The re-aimed M4 (ERRATA 2026-12-06 20:45) was solved on 390 × 844. On the tablets the mobile
+  // artboard serves, the identity lens left the Auditor's head on the hole's bottom edge (fy .98 at
+  // 1024 × 768, .94 at 768 × 1024) and c31top hard on its top (fy .097 at 1024 × 768). Two lens-only
+  // terms (no pos, no look: the pinned pose stands), measured on the page (scr/out/scene10/p1,
+  // chart-t2-*.json, T 32.206):
+  //   1024 × 768  c31top .186, c0 (.294, .772), chart fy .184 – .844, Auditor fy 1.25 (out), 40/40 in
+  //   1133 × 744  c31top .185, chart fy .183 – .859, Auditor fy 1.27, 40/40
+  //   1200 × 700  c31top .160, chart fy .159 – .780, Auditor fy 1.16, 40/40
+  //   768 × 1024  c31top .268, chart fx .178 – .782, Auditor (−.041, 1.061) (out), 40/40
+  //   834 × 1194  c31top .291, chart fx .177 – .783, Auditor (−.044, 1.017) (out), 40/40
+  it('zooms 1.2 and moves the content down 12 % of the frame on a 4 : 3 landscape tablet', () => {
+    expect(MOBILE_LANDSCAPE_LENS.M4).toEqual({ zoom: 1.2, shiftY: -0.12 });
+    expect(aspectLens('M4', 1024, 768)).toEqual({ zoom: 1.2, shiftY: -0.12 });
+    // Past 4 : 3 it holds 4 : 3's vertical field, as M2 / M3 / M6 / M7 do.
+    for (const [w, h] of [[1133, 744], [1194, 834], [1200, 700]] as const) {
+      expect(mobileLandscapeLens('M4', w, h).zoom * (w / h)).toBeCloseTo(1.2 * (4 / 3), 12);
+    }
+    // Eased to the identity at a square: no jump when a window crosses it.
+    expect(aspectLens('M4', 801, 800).zoom).toBeCloseTo(1, 4);
+    expect(aspectLens('M4', 801, 800).shiftY).toBeCloseTo(0, 4);
+  });
+
+  it('holds w / h 0.61\'s horizontal field on a portrait tablet about frame row 0.3; every phone keeps the identity (POSITIVE CONTROL: the empty table is the identity at 768)', () => {
+    for (const [w, h] of [[390, 844], [360, 640], [375, 812], [412, 915], [430, 932]] as const) {
+      expect(aspectLens('M4', w, h)).toEqual({ zoom: 1, shiftY: 0 });
+    }
+    for (const [w, h] of [[768, 1024], [810, 1080], [834, 1194], [820, 1180]] as const) {
+      const z = (w / h) / 0.61;
+      expect(aspectLens('M4', w, h).zoom).toBeCloseTo(z, 12);
+      expect(aspectLens('M4', w, h).shiftY).toBeCloseTo((0.3 - 0.5) * (z - 1), 12);
+    }
+    expect(aspectLens('M4', 768, 1024).zoom).toBeCloseTo(1.2295, 4);
+    expect(mobilePortraitLens('M4', 768, 1024, {})).toEqual({ zoom: 1, shiftY: 0 });
   });
 });

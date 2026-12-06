@@ -466,8 +466,13 @@ export const createBoard = ((m: Mats): KitBBoardProp => {
       [priceSpan[1], cy + h / 2],
       [priceSpan[1], cy - h / 2],
     ];
+    // Each arm points INWARD, toward the pair's own centre, so the pair reads `[ price ]`. The
+    // direction is taken against the lock's centre, not panel x 0: the price sits right of the
+    // panel's centre, so both uprights are at x > 0 and a sign-of-x test turned the left arms
+    // outward (`] price ]`, scene10 polish).
+    const cx = (priceSpan[0] + priceSpan[1]) / 2;
     arms.forEach(([x, y], j) => {
-      const dir = x < 0 ? 1 : -1;
+      const dir = x < cx ? 1 : -1;
       writeBar(2 + j, armLen * arm, BR_T, x + (dir * armLen * arm) / 2, y, z);
     });
   }
