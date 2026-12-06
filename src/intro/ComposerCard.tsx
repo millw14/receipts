@@ -38,8 +38,9 @@
  *
  * EXAMPLE (ERRATA 2026-12-04 04:30). The call on the slip is an example and says so: the header
  * carries the EXAMPLE tag and its date, and the last footer line quotes the example's own
- * entry, target and result (`ENTRY 142.31 · TARGET 153.69 · +8.00%`). Both arrive as props from
- * fx/introCopy; nothing here computes against the live mark.
+ * entry, target and result (`ENTRY {mark} · TARGET {tp} · +8.00%`, the real call in
+ * src/stage/exampleCall.ts). Both arrive as props from fx/introCopy; nothing here computes against
+ * the live mark.
  *
  * FRAME. §4.5's rows — header 20u · field 40u · sign 44u — then a footer of THREE 14u lines, not
  * §4.5's two, and one more 14u of paper under the last of them: 160u. The third line is what two
@@ -72,7 +73,7 @@ export interface ComposerCardProps {
   signP: number;
   tearP: [number, number];
   anchor: 'pad';
-  /** ERRATA 04:30: the tag (`EXAMPLE · 2026-12-02`) and the line quoting the example's numbers. */
+  /** ERRATA 04:30: the tag (`EXAMPLE · {date}`) and the line quoting the example's numbers. */
   example?: { tag: string; line: string };
 }
 
@@ -119,7 +120,8 @@ const RING_TILT_MAX = (9 * Math.PI) / 180;
 
 const CSS = `
 /* 520u, floored at 390 px (= 520u at 1440): below 1440 the field's 14 px type floor needs
-   the room, or the 37-glyph call clips its "24H" (measured 27 px over at 1280, 6 at 1366). */
+   the room, or the call clips its "24H" (measured 27 px over at 1280, 6 at 1366 on the earlier
+   38-glyph example; the re-pinned example's field is 36 glyphs, so the floor keeps margin). */
 .r-cc-dock{position:absolute;left:0;top:0;width:max(calc(520 * var(--r-u)),390px);will-change:translate}
 .r-cc{position:relative;transform-origin:0 0;visibility:hidden;
   --r-cc-hh:max(calc(20 * var(--r-u)),calc(1.2 * var(--r-fs-label) + 4 * var(--r-u)));

@@ -37,9 +37,12 @@
  * `liveMark` is the last mark a `live` ANSWER carried. A `cache` answer's own `solMark` is never
  * adopted — the server's word for "cache" is not a live read on this page — and a fallback (two
  * missed polls, or the server's own) forgets it, so a stale figure cannot outlive the break.
- * `INTRO_SHOT` is labelled `fallback`, so `?shot` stills print the dash too; the illustrative beat
- * numbers derive from `markOf(feed).value ?? INTRO_FALLBACK.solMark` and print under
- * "ILLUSTRATIVE CALL", which is the one place a made-up mark is allowed to stand.
+ * `INTRO_SHOT` is labelled `fallback`, so `?shot` stills print the dash too. The beat cards, the
+ * board, the composer and the tape do not read the feed's mark at all: they print the EXAMPLE
+ * call's own numbers under the EXAMPLE tag (ERRATA 2026-12-04 04:30), a real Phoenix call read
+ * from src/stage/exampleCall.ts (ERRATA 2026-12-06 01:55). So no card, board or tape prints the
+ * feed's `solMark`; only the HUD and the loader print the feed's mark, a live answer's, through
+ * `markOf`.
  *
  * TWO CADENCES (§5.8): slot and mark adopt every poll; `featuredId` and `top5` adopt at most
  * every 30 s, so a leaderboard row does not reshuffle under a reader's eye; `ridge` adopts from

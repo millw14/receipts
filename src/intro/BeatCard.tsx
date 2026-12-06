@@ -200,7 +200,7 @@ export interface BeatCardProps {
     fallback?: { label: string; href?: string; handoff?: boolean };
   };
   marginalia?: { text: string; anchor: string };
-  /** `EXAMPLE · 2026-12-02` when the receipt rows quote the example call (ERRATA 04:30). */
+  /** `EXAMPLE · {date}` when the receipt rows quote the example call (ERRATA 04:30). */
   example?: string;
   /**
    * A row whose VALUE waits for the picture (art pass 2026-12-04 22:20: B4's RESULT until candle

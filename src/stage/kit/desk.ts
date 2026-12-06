@@ -395,12 +395,14 @@ function anchorAt(name: string, x: number, y: number, z: number): THREE.Object3D
   return o;
 }
 
-function drawRuns(ctx: CanvasRenderingContext2D, runs: readonly DotoRun[], x0: number, y: number, px: number): number {
+/** Set `runs` from `x0` on baseline `y` and return their advance; `draw: false` only measures. */
+function drawRuns(ctx: CanvasRenderingContext2D, runs: readonly DotoRun[], x0: number, y: number, px: number,
+  draw = true): number {
   let x = x0;
   for (const run of runs) {
     if (run.t === 'dp') {
       const side = 0.16 * px;
-      ctx.fillRect(x, y - side, side, side);
+      if (draw) ctx.fillRect(x, y - side, side, side);
       x += side * 1.35;
       continue;
     }
@@ -408,7 +410,7 @@ function drawRuns(ctx: CanvasRenderingContext2D, runs: readonly DotoRun[], x0: n
       ? canvasFont('mono', 500, Math.round(0.62 * px))
       : canvasFont('doto', dotoWeight(px), px);
     if (run.t === 'mono') x += 0.08 * px;
-    ctx.fillText(run.s, x, y);
+    if (draw) ctx.fillText(run.s, x, y);
     x += ctx.measureText(run.s).width;
   }
   return x - x0;
@@ -599,7 +601,7 @@ export interface DeskKit extends DeskSetProp {
   /**
    * The phone screen's three rows as drawn: `SOL-PERP`, the mark, and its source — `EXAMPLE` when
    * `setStory` was told the mark is the example call's (its 4th argument; by default when the mark
-   * is the pinned example's 142.31), `PHOENIX` otherwise (ERRATA 2026-12-04 18:15).
+   * is the pinned example's entry, exampleCall.ts), `PHOENIX` otherwise (ERRATA 2026-12-04 18:15).
    */
   screenRows(): [string, string, string];
   /** The mug's own group: its mesh and its outline. A child of `root`, placed in world space. */
@@ -812,6 +814,15 @@ export function createDeskKit(m: Mats): DeskKit {
     ctx.fillStyle = INK_SELECT.g;
     ctx.strokeStyle = INK_SELECT.g;
     ctx.textBaseline = 'alphabetic';
+    // §5.10: line 1's numbers go through `splitDotoNum`, not a raw Doto string, and `/` is a
+    // Martian Mono symbol run. The hand face carries the words; the figures do not.
+    const line1 = (x0: number, y: number, draw: boolean): number => {
+      let x = x0;
+      x += drawRuns(ctx, splitDotoNum(padTp, { frac: 2 }), x, y, fontPx * 0.78, draw);
+      x += drawRuns(ctx, [{ t: 'mono', s: '/' }], x, y, fontPx * 0.78, draw);
+      x += drawRuns(ctx, splitDotoNum(padSl, { frac: 2 }), x, y, fontPx * 0.78, draw);
+      return x - x0;
+    };
     for (let i = 0; i < 3; i += 1) {
       const u = reveals[i];
       if (u <= 0) continue;
@@ -819,17 +830,19 @@ export function createDeskKit(m: Mats): DeskKit {
       const x0 = PAD_X0 * PPM_U;
       const w = PAD_LINE_LEN[line] * PPM_U;
       const y = Math.round(PAD_LINES_V[line] * PPM_V);
+      // ERRATA 2026-12-06 17:00 ("The pad's pen reveal", REPIN critic F9): line 1 writes fully and
+      // its reveal stops at its LAST GLYPH. The levels are the example's (exampleCall.ts) and their
+      // ink is shorter than §2.6's 7.5 cm stroke, so a clip on the stroke length ran on over blank
+      // paper for its last quarter (measured 140 of 182.9 px; the old levels inked 170). The clip
+      // now spans the ink's own advance, so u 1 is the last digit; lines 0 and 2 keep the stroke.
+      const inkW = line === 1 ? line1(x0, y, false) : w;
+      const span = inkW > 0 && Number.isFinite(inkW) ? Math.min(inkW, w) : w;
       ctx.save();
       ctx.beginPath();
-      ctx.rect(x0, y - capPx * 1.8, w * Math.min(u, 1), capPx * 2.6);
+      ctx.rect(x0, y - capPx * 1.8, span * Math.min(u, 1), capPx * 2.6);
       ctx.clip();
       if (line === 1) {
-        // §5.10: the numbers go through `splitDotoNum`, not a raw Doto string, and `/` is a
-        // Martian Mono symbol run. The hand face carries the words; the figures do not.
-        let x = x0;
-        x += drawRuns(ctx, splitDotoNum(padTp, { frac: 2 }), x, y, fontPx * 0.78);
-        x += drawRuns(ctx, [{ t: 'mono', s: '/' }], x, y, fontPx * 0.78);
-        drawRuns(ctx, splitDotoNum(padSl, { frac: 2 }), x, y, fontPx * 0.78);
+        line1(x0, y, true);
       } else {
         // §2.6 gives each line BOTH a cap (9 mm) and a length (3.5 / 2.0 cm), and the pen's
         // stroke covers that length. Nanum Pen Script at a 9 mm cap sets 'SOL ↑ long' wider
@@ -862,7 +875,7 @@ export function createDeskKit(m: Mats): DeskKit {
   /**
    * The third row names the price's source: `PHOENIX` under a live mark, `EXAMPLE` under the
    * example call's (ERRATA 2026-12-04 18:15; the intro always builds on `exampleData`, so the
-   * intro's phone says EXAMPLE under 142.31).
+   * intro's phone says EXAMPLE under the example's entry, exampleCall.ts).
    */
   let screenExample = false;
   const screenSource = () => (screenExample ? EXAMPLE_SOURCE : LIVE_SOURCE);

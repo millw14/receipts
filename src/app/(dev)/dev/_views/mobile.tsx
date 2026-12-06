@@ -46,7 +46,7 @@ import { createLoadRegistry } from '@/stage/loadRegistry';
 import { startLoop, stopLoop } from '@/stage/loop';
 import { ARTBOARD_BREAKPOINT } from '@/stage/quality';
 import { disposeStage, getStage } from '@/stage/Stage';
-import { storyFrom } from '@/stage/story';
+import { exampleStory } from '@/stage/kit/example';
 import { createStubRoadWorld } from '@/stage/stub';
 import { auditLadder, createLadder, keyAt } from '@/stage/timeline/ladder';
 import { BUS_PRIORITY, INTRO_SHOT } from '@/stage/types';
@@ -60,7 +60,7 @@ import { useSearch } from '../../_lib/useLocation';
 // from the pinned INTRO_SHOT story
 // ---------------------------------------------------------------------------
 
-const STORY = storyFrom(INTRO_SHOT.solMark, Date.parse(INTRO_SHOT.at));
+const STORY = exampleStory(); // the example call's real candles (src/stage/exampleCall.ts)
 const SLOT = INTRO_SHOT.slot.toLocaleString('en-US');
 const p2 = (x: number) => x.toFixed(2);
 const VALUES = { slot: SLOT, mark: p2(STORY.entry), t31: STORY.t31, h31: p2(STORY.h31), tp: p2(STORY.tp), sl: p2(STORY.sl) };

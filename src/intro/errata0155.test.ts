@@ -16,9 +16,9 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { B2, B3 } from './copy';
+import { B2, B3, COMPOSER, fill } from './copy';
 import { B3_ARRIVE_V, MOBILE_LADDER } from './bandSchedule';
-import { LOADER } from './fx/introCopy';
+import { LOADER, exampleValues } from './fx/introCopy';
 import { TOUCH_MQ, isTouchDevice } from './gate';
 import { HEAD_RING_TURNS, RING_REACH, isHeadAnchor, solveLeader } from './Marginalia';
 import {
@@ -142,11 +142,23 @@ describe('ERRATA 01:55 (e) — an arriving band prints its line after its eyebro
 describe('ERRATA 22:45 (a) — B1\'s note waits for the call', () => {
   it('is held until 0.6 of the call is typed', () => {
     expect(NOTE_AT_TYPED).toBe(0.6);
-    // the composer's 37-glyph call: held through 22 glyphs (0.595), written from 23 (0.622)
-    const n = 37;
+    // The band's call is the example's field (IntroExperience: fill(COMPOSER.field, { tp, sl })),
+    // typed as MobileComposer sets it: two lines split after the middle ' · ', the space at the
+    // break not typed. Its length derives from the example call (src/stage/exampleCall.ts, REPIN
+    // Critic F7): 35 glyphs today, 21 + 14, so the note is held through glyph 20 and writes from
+    // glyph 21, the end of line 1 (0.6 × 35 is exactly 21).
+    const v = exampleValues(0);
+    const groups = fill(COMPOSER.field, { tp: v.tp, sl: v.sl }).split(' · ');
+    const cut = Math.ceil(groups.length / 2);
+    const lines = [`${groups.slice(0, cut).join(' · ')} ·`, groups.slice(cut).join(' · ')];
+    const n = lines.reduce((a, l) => a + [...l].length, 0);
+    const first = Math.ceil(n * NOTE_AT_TYPED); // the first glyph count at which the note writes
     const held = (k: number) => k < n * NOTE_AT_TYPED;
-    expect(held(22)).toBe(true);
-    expect(held(23)).toBe(false);
+    expect(held(first - 1)).toBe(true);
+    expect(held(first)).toBe(false);
+    expect(first).toBeGreaterThan(n / 2); // past half the call, whatever the example's numbers
+    // the band splits the field exactly like this (MobileComposer)
+    expect(read('intro', 'MobileBand.tsx')).toContain("const groups = text.split(' · ');");
     const band = read('intro', 'MobileBand.tsx');
     expect(band).toContain('const h = k < n * NOTE_AT_TYPED;');
     expect(band).toContain('.mb[data-open="1"][data-note-hold] .r-hand.mb-hand .r-hand-wipe { clip-path: inset(-0.3em 100% -0.3em -0.3em);');

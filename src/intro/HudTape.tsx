@@ -36,7 +36,7 @@
  * a cache answer. Unlocked, the chip beside it carries that word. While the chip burns to LOCKED
  * the word would be lost, so the figure keeps its own tag (`.r-hud-tag`) for exactly that span: a
  * cache answer that lands during the lock still reads STALE, and the live mark is never untagged
- * beside the EXAMPLE call's 142.31 on the cards. The dash carries no tag: it is not a figure.
+ * beside the EXAMPLE call's entry on the cards. The dash carries no tag: it is not a figure.
  *
  * Every number is a `DotoNum`. The crosshair price is the one exception in form, not in source: it
  * changes every frame, so it is written imperatively with DotoNum's own `splitDotoNum` /
@@ -44,7 +44,8 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import { DotoNum, joinDotoRuns, splitDotoNum } from '@/design/DotoNum';
-import type { FrameState } from '@/stage/types';
+import { CUT_CLOSE_P } from '@/stage/timeline/ladder';
+import type { ChapterId, FrameState } from '@/stage/types';
 import { useFrame } from './useDirector';
 import { isExampleSlot } from './fx/exampleSlot';
 import {
@@ -96,6 +97,37 @@ export const XHAIR_SPAN_MS = 40 * 60 * 1000;
 export const XHAIR_BAND = 0.03;
 /** The time slot of the readout before the pointer has moved: never on screen, but never blank. */
 const XHAIR_TIME_IDLE = '––:––:––';
+/** The price slot's absent state: DotoNum's dashes, as the tape prints them. */
+const XHAIR_PRICE_IDLE = joinDotoRuns(splitDotoNum(null, { frac: 2, absentWhole: 3 }));
+
+/**
+ * THE CROSSHAIR OVER THE EXAMPLE'S CHART (ERRATA 2026-12-06 17:00, REPIN Critic F6). The readout
+ * labels the hole with the wall clock (now − 40 min → now) and the live mark ± 3 %. While the hole
+ * shows the example's scorer chart — the real one-minute candles of a dated call
+ * (src/stage/exampleCall.ts), with its own minutes on the ticks and its own prices on the slip —
+ * that would put today's clock and today's price on candles that never had them. So from the cut
+ * that opens on the chart (4c) through its hold (4b) and the next cut's close (5c until
+ * `CUT_CLOSE_P`, the chart still in the closing hole), the readout prints nothing and hides; the
+ * hairlines and the dot still follow the pointer, and the right tape's LIVE mark is untouched.
+ */
+export function xhairQuiet(chapter: ChapterId, p: number): boolean {
+  return chapter === '4c' || chapter === '4b' || (chapter === '5c' && p < CUT_CLOSE_P);
+}
+
+/**
+ * The readout's two slots for a pointer at (`fx`, `fy`) of the hole (0..1 each): the wall clock
+ * `nowMs − span × (1 − fx)` and `mark × (1 ± band)`, or the idle dashes while `quiet`. `fmt` is the
+ * clock's formatter (the page's locale, 24 h); a null `mark` prints the price's dashes.
+ */
+export function xhairText(
+  quiet: boolean, fx: number, fy: number, mark: number | null, nowMs: number,
+  fmt: { format(ms: number): string } | null,
+): { t: string; p: string } {
+  if (quiet) return { t: XHAIR_TIME_IDLE, p: XHAIR_PRICE_IDLE };
+  const t = fmt ? fmt.format(nowMs - XHAIR_SPAN_MS * (1 - fx)) : '';
+  const price = mark === null ? null : mark * (1 + XHAIR_BAND * (1 - 2 * fy));
+  return { t, p: joinDotoRuns(splitDotoNum(price, { frac: 2, absentWhole: 3 })) };
+}
 /** The ladder counts as moving for this long after V last changed. */
 const SCROLL_REST_MS = 250;
 
@@ -183,7 +215,7 @@ export function HudTape({ side, copy, feed: pinned, crosshair, locked, inline }:
   // ---- per-frame: lock, crosshair, motion --------------------------------
   const lastV = useRef(Number.NaN);
   const lockOn = useRef(false);
-  const xh = useRef({ x: Number.NaN, y: Number.NaN, at: 0, on: false, t: '', p: '' });
+  const xh = useRef({ x: Number.NaN, y: Number.NaN, at: 0, on: false, read: false, quiet: false, t: '', p: '' });
   const xRoot = useRef<HTMLDivElement | null>(null);
   const xV = useRef<HTMLDivElement | null>(null);
   const xH = useRef<HTMLDivElement | null>(null);
@@ -232,7 +264,9 @@ export function HudTape({ side, copy, feed: pinned, crosshair, locked, inline }:
     const now = performance.now();
     const hole = s.hole;
     const usable = !p.coarse && p.overHole && hole.width > 8 && hole.height > 8;
-    if (usable && (p.x !== st.x || p.y !== st.y)) {
+    const quiet = xhairQuiet(s.chapter, s.p);
+    const moved = usable && (p.x !== st.x || p.y !== st.y);
+    if (moved) {
       st.x = p.x;
       st.y = p.y;
       st.at = now;
@@ -241,20 +275,27 @@ export function HudTape({ side, copy, feed: pinned, crosshair, locked, inline }:
       if (xV.current) xV.current.style.transform = `translate3d(${lx.toFixed(1)}px,0,0)`;
       if (xH.current) xH.current.style.transform = `translate3d(0,${ly.toFixed(1)}px,0)`;
       if (xDot.current) xDot.current.style.transform = `translate3d(${lx.toFixed(1)}px,${ly.toFixed(1)}px,0)`;
-      const fx = Math.min(Math.max(lx / hole.width, 0), 1);
-      const fy = Math.min(Math.max(ly / hole.height, 0), 1);
-      const t = timeFmt ? timeFmt.format(Date.now() - XHAIR_SPAN_MS * (1 - fx)) : '';
-      const mark = markRef.current;
-      const price = mark === null ? null : mark * (1 + XHAIR_BAND * (1 - 2 * fy));
-      const ptxt = joinDotoRuns(splitDotoNum(price, { frac: 2, absentWhole: 3 }));
+    }
+    // The text follows a move, and a change of `quiet` with the pointer still (scrolling onto or
+    // off the example's chart): it is blanked the frame the chart takes the hole, so not even the
+    // readout's fade-out carries a live clock or price over it.
+    if ((moved || quiet !== st.quiet) && Number.isFinite(st.x) && hole.width > 8 && hole.height > 8) {
+      const fx = Math.min(Math.max((st.x - hole.x) / hole.width, 0), 1);
+      const fy = Math.min(Math.max((st.y - hole.y) / hole.height, 0), 1);
+      const { t, p: ptxt } = xhairText(quiet, fx, fy, markRef.current, Date.now(), timeFmt);
       if (t !== st.t && xT.current) { xT.current.textContent = t; st.t = t; }
       if (ptxt !== st.p && xP.current) { xP.current.textContent = ptxt; st.p = ptxt; }
     }
+    st.quiet = quiet;
     const on = usable && now - st.at < XHAIR_IDLE_MS;
     if (on !== st.on) {
       st.on = on;
       if (xRoot.current) xRoot.current.dataset.on = on ? '1' : '0';
-      if (root.current) root.current.dataset.xhair = on ? '1' : '0';
+    }
+    const read = on && !quiet;
+    if (read !== st.read) {
+      st.read = read;
+      if (root.current) root.current.dataset.xhair = read ? '1' : '0';
     }
   };
 
@@ -380,7 +421,7 @@ export function HudTape({ side, copy, feed: pinned, crosshair, locked, inline }:
           <div className="r-xhair-read" aria-hidden="true">
             {copy.time} <span ref={xT}>{XHAIR_TIME_IDLE}</span>
             <span className="r-xhair-sep">·</span>
-            {copy.price} <span ref={xP}>{joinDotoRuns(splitDotoNum(null, { frac: 2, absentWhole: 3 }))}</span>
+            {copy.price} <span ref={xP}>{XHAIR_PRICE_IDLE}</span>
           </div>
         ) : null}
       </div>

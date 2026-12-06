@@ -1,8 +1,19 @@
 /**
- * src/stage/story.ts — the one illustrative call, derived from the live mark. Owner `core`.
+ * src/stage/story.ts — the story values: entry, levels and forty candles. Owner `core`.
  *
- * DESIGN §4.8 "Story values". Pure and tested: the same `(mark, nowMs, seed)` always gives the
- * same forty candles, which is what makes `?shot=1` frames byte-comparable.
+ * TWO builders, one shape (`StoryValues`):
+ *
+ *   storyFromBars(entry, bars)  the intro's EXAMPLE call (ERRATA 2026-12-06 01:55, REPIN.md): the
+ *                               forty REAL one-minute candles after its stamp (exampleCall.ts),
+ *                               verbatim, refused unless they earn `firstTouch: 31` and `ret: 0.08`.
+ *                               `exampleStory()` (kit/example.ts) is its one caller; introCopy
+ *                               re-exports it from REPIN D1, so the intro boots the stage on it.
+ *   storyFrom(mark, nowMs, seed) the seeded generator below, for the tests and the stub: DESIGN
+ *                               §4.8's illustrative walk. REPIN D1 and DV1–DV4 move introCopy and
+ *                               the dev views onto exampleStory(); after them no shipped path uses it.
+ *
+ * storyFrom, DESIGN §4.8 "Story values". Pure and tested: the same `(mark, nowMs, seed)` always
+ * gives the same forty candles.
  *
  *   Target  +8 %   Stop  −4 %   (the composer's TARGET {tp} / STOP {sl}, §4.5)
  *   Anchor curve, % from entry, piecewise linear through
@@ -13,6 +24,7 @@
  *   Candle 31 closes exactly at the target, so the return is +8.00 %.
  *   Labels are (load time − 40 min + i min), UTC.
  */
+import type { ExampleBar } from './exampleCall';
 import type { Candle, StoryFrom, StoryValues } from './types';
 
 /** BUILD-PLAN §1 rule 7's deterministic seed: 'RCPT' as big-endian ASCII. */
@@ -137,3 +149,30 @@ export const storyFrom: StoryFrom = (mark, nowMs, seed = STORY_SEED): StoryValue
     ret: 0.08,
   };
 };
+
+/**
+ * The story from REAL one-minute candles (ERRATA 2026-12-06 01:55, scr/design/REPIN.md): the
+ * forty bars after the stamp minute, verbatim, with the same +8 % / −4 % levels as `storyFrom`.
+ * Throws unless the bars EARN the contract's literals — forty consecutive minutes, the target
+ * untouched before candle 31, the stop untouched through candle 31 (a bar that touches both counts
+ * as the stop, score.ts), candle 31's high at or over the target, and the target's return printing
+ * as +8.00 % — so `firstTouch: 31` and `ret: 0.08` are never a claim the candles do not make.
+ */
+export function storyFromBars(entry: number, bars: readonly ExampleBar[]): StoryValues {
+  const tp = round2(entry * (1 + TARGET_PCT / 100));
+  const sl = round2(entry * (1 + STOP_PCT / 100));
+  const fail = (why: string): never => { throw new Error(`storyFromBars: ${why}`); };
+  if (bars.length !== CANDLE_COUNT) fail(`${bars.length} bars, want ${CANDLE_COUNT}`);
+  bars.forEach((b, i) => {
+    if (b.t !== bars[0].t + i * MINUTE_MS) fail(`bar ${i} is not minute ${i}`);
+    if (!(b.l <= Math.min(b.o, b.c) && b.h >= Math.max(b.o, b.c))) fail(`bar ${i} is not a candle`);
+    if (i <= FIRST_TOUCH && b.l <= sl) fail(`bar ${i} touches the stop`);
+    if (i < FIRST_TOUCH && b.h >= tp) fail(`bar ${i} touches the target before candle ${FIRST_TOUCH}`);
+  });
+  if (!(bars[FIRST_TOUCH].h >= tp)) fail(`candle ${FIRST_TOUCH} does not touch the target`);
+  if ((((tp - entry) / entry) * 100).toFixed(2) !== TARGET_PCT.toFixed(2)) fail(`the target's return does not print +${TARGET_PCT.toFixed(2)}%`);
+
+  const candles: Candle[] = bars.map((b, i) => ({ i, t: hhmm(b.t), o: b.o, h: b.h, l: b.l, c: b.c, post: i > FIRST_TOUCH }));
+  const touch = candles[FIRST_TOUCH];
+  return { entry, tp, sl, candles, firstTouch: FIRST_TOUCH, t31: touch.t, h31: touch.h, ret: 0.08 };
+}

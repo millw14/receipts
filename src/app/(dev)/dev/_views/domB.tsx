@@ -30,7 +30,6 @@ import { ARTBOARD_BREAKPOINT, readFlags } from '@/stage/quality';
 import { disposeStage, getStage } from '@/stage/Stage';
 import { HOLE_CELLS } from '@/stage/camera/keys';
 import { createLoadRegistry } from '@/stage/loadRegistry';
-import { storyFrom } from '@/stage/story';
 import { createLadder } from '@/stage/timeline/ladder';
 import { BUS_PRIORITY, INTRO_SHOT } from '@/stage/types';
 import type {
@@ -43,10 +42,13 @@ import { AerialCaption } from '@/intro/AerialCaption';
 import { BeatCard, type BeatCardProps } from '@/intro/BeatCard';
 import { ComposerCard, COMPOSER_TIMING } from '@/intro/ComposerCard';
 import { CopyTicket } from '@/intro/CopyTicket';
-import { ScorerSlip, scorerCaption } from '@/intro/ScorerSlip';
+import { ScorerSlip } from '@/intro/ScorerSlip';
 import { B1, B2, B3, B4, B5, COMPOSER, fill, type BeatCopy } from '@/intro/copy';
-import { EXAMPLE_TAG, lineValue, noteOf } from '@/intro/fx/introCopy';
-import { EXAMPLE_SOURCE, LIVE_SOURCE } from '@/stage/kit/example';
+import {
+  EXAMPLE_TAG, composerExampleLine, exampleValues, lineValue, noteOf, quotesExample, scorerExampleCaption,
+} from '@/intro/fx/introCopy';
+import { B4_RESULT_DESKTOP } from '@/intro/bandSchedule';
+import { EXAMPLE_SOURCE, LIVE_SOURCE, exampleStory } from '@/stage/kit/example';
 import { useSearch } from '../../_lib/useLocation';
 
 /** §3.1's hole cells for one window state, in px. Mobile states use the mobile cell. */
@@ -152,7 +154,7 @@ class LadderWindow implements PaperWindowApi {
   onChange(): () => void { return () => {}; }
 }
 
-/** `src=live`: print the cards as if on live values (B3's SOURCE reads `PHOENIX MARK`); default the example's. */
+/** `src=live`: print the cards on the page's live-values branch (B3's SOURCE reads `PHOENIX MARK`); default the example's. */
 interface Q { dom: string; T: number | null; hud: boolean; mobile: boolean; src: string }
 function readQuery(search: string): Q {
   const q = new URLSearchParams(search);
@@ -174,14 +176,23 @@ function vOfT(ladder: Ladder, T: number): number {
   return T < ladder.chapters[0].t0 ? 0 : ladder.totalV;
 }
 
-const STORY = storyFrom(INTRO_SHOT.solMark, Date.UTC(2026, 11, 3));
-const MARK = INTRO_SHOT.solMark.toFixed(2);
-const SLOT = INTRO_SHOT.slot.toLocaleString('en-US');
-const TP = STORY.tp.toFixed(2);
-const SL = STORY.sl.toFixed(2);
+// The example call, as the page prints it (ERRATA 2026-12-06 01:55; src/stage/exampleCall.ts): its
+// real candles (`exampleStory`, the world's story) and the values every card reads
+// (`exampleValues`, the slot being the EXAMPLE-tagged stand-in), as IntroExperience builds them on
+// the example's data. `?src=live` takes the page's other branch, `exampleValues(slot, false)`, the
+// one IntroExperience takes when the world does not run on the example. Nothing here writes one of
+// the example's numbers.
+const STORY = exampleStory();
+const VALUES = exampleValues(INTRO_SHOT.slot);
+const LIVE_VALUES = exampleValues(INTRO_SHOT.slot, false);
 
+/**
+ * One BeatCard's props, field for field introCopy's `beatProps` (IntroExperience's cards): the
+ * lines through `lineValue`, the Auditor's note through `noteOf` and the EXAMPLE tag row on every
+ * card that quotes the example (`quotesExample`), on the data this view boots (INTRO_SHOT).
+ */
 function props(b: BeatCopy, side: 'L' | 'R', chapterIn: BeatCardProps['chapterIn'], chapterHold: BeatCardProps['chapterHold'], src: string = EXAMPLE_SOURCE): Omit<BeatCardProps, 'children'> {
-  const v = { slot: SLOT, mark: MARK, t31: STORY.t31, h31: STORY.h31.toFixed(2), src };
+  const v = src === EXAMPLE_SOURCE ? VALUES : LIVE_VALUES;
   return {
     n: b.n,
     side,
@@ -197,6 +208,7 @@ function props(b: BeatCopy, side: 'L' | 'R', chapterIn: BeatCardProps['chapterIn
     cta: { ...b.cta, featuredId: b.cta.fallback ? INTRO_SHOT.featuredId : undefined },
     // ERRATA 2026-12-05 09:15: B3's note reads its example wording while SOURCE reads EXAMPLE MARK.
     marginalia: noteOf(b, src === EXAMPLE_SOURCE),
+    example: quotesExample(b, src === EXAMPLE_SOURCE) ? EXAMPLE_TAG : undefined,
   };
 }
 
@@ -297,6 +309,7 @@ export default function DomBView() {
   });
 
   const show = (k: string) => q.dom === 'all' || q.dom === k;
+  const v = q.src === EXAMPLE_SOURCE ? VALUES : LIVE_VALUES;
 
   return (
     <Profiler id="domB" onRender={noteCommit}>
@@ -312,20 +325,20 @@ export default function DomBView() {
       <div ref={runwayRef} aria-hidden="true" style={{ height: '1800vh' }} />
 
       {show('beat1') ? (
-        <BeatCard {...props(B1, 'R', '1a', '1b')}>
-          <ComposerCard text={fill(COMPOSER.field, { tp: TP, sl: SL })} {...COMPOSER_TIMING} anchor="pad" />
+        <BeatCard {...props(B1, 'R', '1a', '1b', q.src)}>
+          <ComposerCard text={fill(COMPOSER.field, { tp: v.tp, sl: v.sl })} {...COMPOSER_TIMING} anchor="pad" example={{ tag: EXAMPLE_TAG, line: composerExampleLine(v) }} />
         </BeatCard>
       ) : null}
-      {show('beat2') ? <BeatCard {...props(B2, 'L', '2a', '2b')} /> : null}
+      {show('beat2') ? <BeatCard {...props(B2, 'L', '2a', '2b', q.src)} /> : null}
       {show('beat3') ? <BeatCard {...props(B3, 'R', '3a', '3b', q.src)} /> : null}
       {show('beat4') ? (
-        <BeatCard {...props(B4, 'L', '4c', '4b')}>
-          <ScorerSlip t31={STORY.t31} h31={STORY.h31.toFixed(2)} tp={TP} printP={0.79} stampP={0.86} caption={scorerCaption(MARK)} />
+        <BeatCard {...props(B4, 'L', '4c', '4b', q.src)} result={B4_RESULT_DESKTOP}>
+          <ScorerSlip t31={v.t31} h31={v.h31} tp={v.tp} printP={0.79} stampP={0.86} caption={scorerExampleCaption(v)} />
         </BeatCard>
       ) : null}
       {show('beat5') ? (
-        <BeatCard {...props(B5, 'L', '5c', '5b')}>
-          <CopyTicket presets={[10, 25, 50, 100]} lev={3} tp={TP} sl={SL} typeP={[0.05, 0.45]} copyP={0.5} tearP={0.9} example={EXAMPLE_TAG} />
+        <BeatCard {...props(B5, 'L', '5c', '5b', q.src)}>
+          <CopyTicket presets={[10, 25, 50, 100]} lev={3} tp={v.tp} sl={v.sl} typeP={[0.05, 0.45]} copyP={0.5} tearP={0.9} example={EXAMPLE_TAG} />
         </BeatCard>
       ) : null}
       {show('aerial') ? <AerialCaption /> : null}

@@ -11,6 +11,7 @@
 import { describe, expect, it } from 'vitest';
 import { COMPOSER_TIMING, composerSchedule } from './ComposerCard';
 import { AERIAL, B1, B2, B3, B4, B5, BOARD, COMPOSER, COPY, HERO, IMPRINT, SCORER, TICKET, fill, inlineRuns } from './copy';
+import { exampleValues } from './fx/introCopy';
 
 /** True when `s` contains the code point `cp` (written as a number, so no editor can retype it). */
 const hasCp = (s: string, cp: number): boolean => [...s].some((c) => c.codePointAt(0) === cp);
@@ -281,14 +282,17 @@ describe('ComposerCardProps timing (DESIGN §4.5)', () => {
   // composerSchedule), so a change to the timeline's numbers fails here, not only a change to
   // the props object above.
   it('types every glyph of the filled field inside typeP, then signs, then tears', () => {
-    const field = fill(COMPOSER.field, { tp: '153.69', sl: '136.62' });
+    // the field the page types: the example call's levels (src/stage/exampleCall.ts, REPIN)
+    const v = exampleValues(0);
+    const field = fill(COMPOSER.field, { tp: v.tp, sl: v.sl });
     const n = [...field].length;
     const sch = composerSchedule(COMPOSER_TIMING, n);
     expect(sch.glyphAt).toHaveLength(n);
     expect(sch.glyphAt[0]).toBeGreaterThan(COMPOSER_TIMING.typeP[0]);
     expect(sch.glyphAt[n - 1]).toBeCloseTo(COMPOSER_TIMING.typeP[1], 12);
     for (let i = 1; i < n; i += 1) expect(sch.glyphAt[i]).toBeGreaterThan(sch.glyphAt[i - 1]);
-    // ≈ 23 px of scroll per glyph at 1440 × 900 (1.2 V hold = 1080 px; DESIGN §4.5 quotes 37 glyphs).
+    // ≈ 24 px of scroll per glyph at 1440 × 900 (1.2 V hold = 1080 px; the example's field is 36
+    // glyphs since REPIN, DESIGN §4.5 quoted 37). Over 20 px whatever the example's numbers.
     expect(((sch.glyphAt[1] - sch.glyphAt[0]) * 1.2 * 900)).toBeGreaterThan(20);
     expect(sch.sign).toBe(COMPOSER_TIMING.signP);
     expect(sch.glyphAt[n - 1]).toBeLessThan(sch.sign);

@@ -141,7 +141,7 @@ const RCPT_AT_S = 0.6;
 /**
  * A band whose picture ARRIVES (`arriveAt`: B2's and B3's boards) types its receipt line inside the
  * arrival, done by RCPT_ARRIVE_END_S. At a steady 0.38 V/s the band opens at 3a p 0.6 (V 6.82 on
- * the mobile ladder) and the board reads 142.31 by V 6.95: from 0.6 s the line typed only its label
+ * the mobile ladder) and the board reads the example's entry by V 6.95: from 0.6 s the line typed only its label
  * before the arrival printed it whole (V 7.1, 0.74 s after the open), so the type-on never played
  * at reading pace (introQ checker r1). Done 0.68 s after the open is V 7.08 at that pace;
  * `data-arrived` stays the backstop for a faster reader.
@@ -816,7 +816,8 @@ function Serration({ id }: { id: string }) {
  * `--r-ink` border and a 2u radius, a 2u `--r-violet` caret, the call typed over 2.0 s once
  * the band opens, then `SIGNED` (§4.5: Stencil, `--r-stamp-violet`, rot −8°). Pass it as
  * B1's `children`: it takes the receipt line's slot, because the call IS B1's receipt and
- * both cannot fit under 40 % of 812 px. Text e.g. `LONG SOL · TP 153.70 · SL 136.62 · 24H`.
+ * both cannot fit under 40 % of 812 px. Text: `LONG SOL · TP {tp} · SL {sl} · 24H`, filled with the
+ * example call's levels (fx/introCopy `exampleValues`; the numbers live in src/stage/exampleCall.ts).
  */
 export function MobileComposer({ text, typeIn = '1b' }: {
   text: string;
@@ -830,9 +831,10 @@ export function MobileComposer({ text, typeIn = '1b' }: {
 }) {
   const fieldRef = useRef<HTMLDivElement | null>(null);
   const reduced = useReducedMotion();
-  // The field is two lines at every phone width (37 Martian glyphs at 15u_m need ~370 px
-  // and the field has 336): break after the middle separator, never inside a group, so
-  // `TP 153.69` and `SL 136.62` are never split.
+  // The field is two lines at every phone width (the example's call types 35 Martian glyphs,
+  // 21 + 14; at 15u_m that needs ~350 px and the field has 336): break after the middle
+  // separator, never inside a group, so `TP {tp}` and `SL {sl}` are never split. B1's note
+  // (NOTE_AT_TYPED 0.6 of 35 = 21 glyphs) writes as the first line completes.
   const groups = text.split(' · ');
   const cut = Math.ceil(groups.length / 2);
   const lines = [

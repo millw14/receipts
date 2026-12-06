@@ -23,8 +23,7 @@ import {
 import * as THREE from 'three';
 import { createMats } from '../materials/InkPaperMaterial';
 import { TICK_COUNT, TICK_EVERY, TICK_W, TICK_X, TICK_X0, tickLabels } from './printBlocks';
-import { storyFrom } from '../story';
-import { INTRO_SHOT } from '../types';
+import { exampleStory } from './example';
 
 const DEG = 180 / Math.PI;
 /** The exact crease: the lip curl's entry is at z −0.6 on r 0.9 about z 0, so cos th0 = −2/3. */
@@ -151,7 +150,8 @@ describe('tape: §1.4’s authored front tween and its clamp', () => {
  */
 describe('printBlocks: §1.4’s time ticks on the tape', () => {
   it('labels tick i with candles[5i].t — eight different times, not one repeated', () => {
-    const st = storyFrom(INTRO_SHOT.solMark, Date.parse(INTRO_SHOT.at));
+    // The intro's story: the example's forty real one-minute candles (REPIN.md X5).
+    const st = exampleStory();
     const labels = tickLabels(st);
     expect(labels).toHaveLength(TICK_COUNT);
     labels.forEach((t, i) => expect(t).toBe(st.candles[i * TICK_EVERY].t));

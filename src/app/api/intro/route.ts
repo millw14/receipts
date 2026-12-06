@@ -40,7 +40,10 @@ const RIDGE_DAYS = 120;
 /** §4.6: the featured call is drawn from the last 50 settled, newest first. */
 const FEATURED_WINDOW = 50;
 
-/** §5.8: the loader's documented mark fallback, and the value `?shot=1` pins. */
+/**
+ * §5.8: the loader's documented mark fallback (never printed: every intro consumer prints a dash).
+ * `?shot=1` pins INTRO_SHOT, the example call (src/stage/exampleCall.ts), not this.
+ */
 const FALLBACK_MARK = 142.31;
 
 /**

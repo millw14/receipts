@@ -19,8 +19,7 @@ import type { DotoTitleRun, PliesCopy } from '@/intro/Plies';
 import type { SpikeCardCopy } from '@/intro/SpikeCard';
 import type { IntroFooterCopy } from '@/intro/IntroFooter';
 import type { FaqItem } from '@/intro/Faq';
-import { EXAMPLE_SOURCE, LIVE_SOURCE } from '@/stage/kit/example';
-import { storyFrom } from '@/stage/story';
+import { EXAMPLE_SOURCE, LIVE_SOURCE, exampleStory } from '@/stage/kit/example';
 import { INTRO_SHOT, type IntroData, type LoadLine, type StoryValues } from '@/stage/types';
 import { PROOF_ORDER, PROOF_PLAIN } from './proofRows';
 import { EXAMPLE_SLOT, isExampleSlot } from './exampleSlot';
@@ -110,11 +109,19 @@ export function beatValues(story: StoryValues, slot: number, mark: number, src: 
 
 // ---- the example call (ERRATA 2026-12-04 04:30) -------------------------------------------------
 //
-// The intro's one illustrative call is an EXAMPLE and says so. It has its OWN entry and its own
-// day — the pinned 142.31 of 2026-12-02 — so its target (153.69) and its result (+8.00 %) are
-// the example's, never a figure computed against whatever the live mark is on the day a reader
-// arrives (the composer once quoted a target 2.24× the live price). The live mark is the HUD's,
-// under its LIVE tag.
+// The intro's one example call is an EXAMPLE and says so. It has its OWN entry and its own day, so
+// its target and its result (+8.00 %) are the example's, never a figure computed against whatever
+// the live mark is on the day a reader arrives (the composer once quoted a target 2.24× the live
+// price). The live mark is the HUD's, under its LIVE tag.
+//
+// THE EXAMPLE IS REAL HISTORY (ERRATA 2026-12-06 01:55 "The example call next to a live mark";
+// scr/design/REPIN.md). It is a real Phoenix SOL-PERP call: its entry is the close of a real
+// one-minute mark candle on its stamp day, its forty candles are the real one-minute candles after
+// that minute, and its result is what the app's own `settle` scores. Every number lives in ONE
+// file, src/stage/exampleCall.ts (`EXAMPLE_PIN`), read here through `INTRO_SHOT` (the entry and
+// the clock) and `exampleStory` (stage/kit/example.ts: target, stop, BAR, HIGH, the result). No
+// line here writes one of those numbers; the one-source guards (src/stage/exampleCall.test.ts and
+// src/intro/repin.test.ts) fail on a hand-copy.
 //
 // SLOTS ON ONE FRAME (ERRATA 2026-12-06 01:55, amends 2026-12-05 15:40 "Autoplay data"). The
 // example's slot is the example's too: the gate counter (RoadWorld `counterSlot`, …901), the 2b
@@ -125,8 +132,10 @@ export function beatValues(story: StoryValues, slot: number, mark: number, src: 
 
 export const EXAMPLE = 'EXAMPLE';
 /**
- * The example's entry, clock and slot: §9.6's pinned dataset, which every acceptance still already
- * shows, and the slot the scene's gate counter prints on the example's data (`counterSlot`).
+ * The example's entry, clock and slot: §9.6's pinned dataset (`INTRO_SHOT`, which reads
+ * exampleCall.ts), and the slot the scene's gate counter prints on the example's data
+ * (`counterSlot`): the EXAMPLE-tagged stand-in, not the real slot of the stamp (ERRATA 2026-12-06
+ * 17:00 "The slot stand-in").
  */
 export const EXAMPLE_CALL = { mark: INTRO_SHOT.solMark, at: INTRO_SHOT.at, slot: EXAMPLE_SLOT } as const;
 
@@ -136,18 +145,23 @@ export const EXAMPLE_CALL = { mark: INTRO_SHOT.solMark, at: INTRO_SHOT.at, slot:
  * poll was never answered (HudTape). Defined in ./exampleSlot, which those two import directly.
  */
 export { isExampleSlot };
-/** `2026-12-02`, the example's day (UTC), as the cards print it. */
+/** The example's day (UTC, `YYYY-MM-DD`, the stamp's date in exampleCall.ts), as the cards print it. */
 export const EXAMPLE_DATE = EXAMPLE_CALL.at.slice(0, 10);
 /** What the composer and every card that quotes the example carry. */
 export const EXAMPLE_TAG = `${EXAMPLE} · ${EXAMPLE_DATE}`;
 
-/** The example's story: forty candles from its own entry on its own day. Pure. */
-export const exampleStory = (): StoryValues => storyFrom(EXAMPLE_CALL.mark, Date.parse(EXAMPLE_CALL.at));
+/**
+ * The example's story: its forty REAL one-minute candles after the stamp minute, so BAR {t31},
+ * HIGH {h31}, the ticks and the chart are candles anyone can re-read (stage/kit/example.ts, built
+ * by `storyFromBars`, which refuses bars that would not earn the contract's first touch at
+ * candle 31 and +8.00 %). Pure. Re-exported so IntroExperience and the tests keep one import.
+ */
+export { exampleStory };
 
 /**
  * The data the 3D world is built on: today's slot, featured call, top five and ridge, with the
  * mark and the clock replaced by the example's, so the tape and the board print the same call
- * the cards quote (ERRATA 01:11's TARGET 153.69 / ENTRY 142.31 / RESULT +8.00 %).
+ * the cards quote (ERRATA 01:11's TARGET / ENTRY / RESULT lines, with the example's numbers).
  */
 export function exampleData(d: IntroData): IntroData {
   return { ...d, solMark: EXAMPLE_CALL.mark, at: EXAMPLE_CALL.at };
@@ -166,8 +180,8 @@ export function exampleValues(liveSlot: number, onExample = true): BeatValues {
 
 /**
  * ERRATA 2026-12-04 18:15 on the cards (art pass 2026-12-04 22:20): "an example price is never
- * paired with the word PHOENIX". B3's `SOURCE · PHOENIX MARK` sits under the example's ENTRY
- * 142.31, so while the world runs on the example it reads `EXAMPLE MARK`, as the board's and the
+ * paired with the word PHOENIX". B3's `SOURCE · PHOENIX MARK` sits under the example's ENTRY,
+ * so while the world runs on the example it reads `EXAMPLE MARK`, as the board's and the
  * tape's `EXAMPLE · ENTRY MARK` do; with live values it keeps DESIGN's words.
  */
 export const EXAMPLE_MARK = `${EXAMPLE} MARK`;
@@ -202,13 +216,17 @@ export function noteOf(b: BeatCopy, onExample: boolean): { text: string; anchor:
 
 /**
  * The composer's last footer line: the example's own entry, target and result, in ERRATA 04:30's
- * words (`entry`, `target`) and the tape imprint's (01:11: TARGET 153.69 / ENTRY 142.31), not the
- * field's order-ticket shorthand `TP`. The slip's header carries the EXAMPLE tag and its date.
- * 37 glyphs: the row SIGNED is seated above (ComposerCard).
+ * words (`entry`, `target`) and the tape imprint's (01:11's TARGET / ENTRY lines), not the field's
+ * order-ticket shorthand `TP`. The slip's header carries the EXAMPLE tag and its date. 35 glyphs
+ * with the example's numbers: the row SIGNED is seated above (ComposerCard).
  */
 export const composerExampleLine = (v: BeatValues): string => `ENTRY ${v.mark} · TARGET ${v.tp} · ${v.ret}`;
-/** The scorer slip's caption under the hole: the candles are the example's, from its entry. */
-export const scorerExampleCaption = (v: BeatValues): string => `${EXAMPLE_TAG} · ILLUSTRATIVE CANDLES · ENTRY ${v.mark}`;
+/**
+ * The scorer slip's caption under the hole: the candles are the example's REAL Phoenix one-minute
+ * mark candles after its stamp, from its entry (REPIN §2.2; "1-MIN", not "1M", which reads as a
+ * million or a month). The same 58 glyphs the illustrative wording had.
+ */
+export const scorerExampleCaption = (v: BeatValues): string => `${EXAMPLE_TAG} · PHOENIX 1-MIN CANDLES · ENTRY ${v.mark}`;
 
 /** One BeatCard's props from its §4 beat (domB's helper). */
 export function beatProps(

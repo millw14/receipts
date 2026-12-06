@@ -33,12 +33,13 @@
  * `inkPatched()` reads false, the console says so once, and everything prints in printInk —
  * the pre-kitA4 look, never a magenta one. REQUESTS asks `mat` for a native `decal.inks`.
  *
- * THE HERO RECEIPT (ERRATA 01:11): four lines — `TARGET 153.69`, `ENTRY 142.31`,
- * `RESULT +8.00 %` and the round stamp in GREEN. 'ON RECORD', 'FIRST TOUCH' and the venue tail
- * are gone (the DOM cards carry them). Each label/value line is FITTED to the printed column
- * (`fitLine`): label, exactly ONE Martian Mono cell (ERRATA 04:38 (b)), value — so the line is
- * PRINT_W wide and TARGET can never meet its digits. `layout()` reports every line's world
- * cap height, extents and gap in cells, which is how the K4 and K6 cap heights are measured.
+ * THE HERO RECEIPT (ERRATA 01:11): four lines — `TARGET {tp}`, `ENTRY {entry}` (the example's
+ * levels, src/stage/exampleCall.ts), `RESULT +8.00 %` and the round stamp in GREEN. 'ON RECORD',
+ * 'FIRST TOUCH' and the venue tail are gone (the DOM cards carry them). Each label/value line is
+ * FITTED to the printed column (`fitLine`): label, exactly ONE Martian Mono cell (ERRATA 04:38
+ * (b)), value — so the line is PRINT_W wide and TARGET can never meet its digits. `layout()`
+ * reports every line's world cap height, extents and gap in cells, which is how the K4 and K6 cap
+ * heights are measured.
  */
 import * as THREE from 'three';
 import { splitDotoNum, dotoWeight, THIN_SPACE, type DotoRun } from '@/design/DotoNum';
@@ -1107,8 +1108,8 @@ export function createPrintBlocksKit(
    *
    * ON THE EXAMPLE CALL'S DATA (ERRATA 2026-12-04 18:15) the stamp prints `EXAMPLE · ENTRY MARK`
    * instead: this is the tape line that pairs with the board's second row, and the ENTRY it sits
-   * above is the example's 142.31, which must never stand under a live slot. One line, centred in
-   * the same frame, in the same face and weight as the SLOT label.
+   * above is the example's entry (exampleCall.ts), which must never stand under a live slot. One
+   * line, centred in the same frame, in the same face and weight as the SLOT label.
    */
   const drawImprint = (dd: IntroData) => inCell('imprint', (w, h) => {
     const ppm = w / PRINT_W;
