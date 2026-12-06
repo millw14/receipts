@@ -46,6 +46,7 @@ import { useEffect, useRef, useState } from 'react';
 import { DotoNum, joinDotoRuns, splitDotoNum } from '@/design/DotoNum';
 import type { FrameState } from '@/stage/types';
 import { useFrame } from './useDirector';
+import { isExampleSlot } from './fx/exampleSlot';
 import {
   type IntroFeed, type IntroPhase, markOf, startIntroFeed, useIntroFeedPassive,
 } from './useIntroData';
@@ -257,10 +258,12 @@ export function HudTape({ side, copy, feed: pinned, crosshair, locked, inline }:
     }
   };
 
-  // At rest the slot never rolls (ERRATA 2026-12-06 01:55 (b)): a poll landing while the page is
-  // still (an autoplay pause, a reader on a card) swaps its digits in place, as a tick does, so no
-  // still frame holds the odometer mid-roll; a roll already running when the page stops lands on
-  // that frame. Written on change only, from the frame (no React state).
+  // At rest no HUD figure rolls (ERRATA 2026-12-06 01:55 (b)): a poll landing while the page is
+  // still (an autoplay pause, a reader on a card, a stills frame) swaps its digits in place, as a
+  // tick does, so no still frame holds an odometer mid-roll; a roll already running when the page
+  // stops lands on that frame. Both tapes: the slot on the left and the mark on the right (a 667 ×
+  // 375 stills frame caught the mark at '59.1⁄', introR checker r1). Written on change only, from
+  // the frame (no React state).
   const atRest = useRef<boolean | null>(null);
   useFrame((s: FrameState) => {
     const rest = s.V === lastV.current;
@@ -268,7 +271,7 @@ export function HudTape({ side, copy, feed: pinned, crosshair, locked, inline }:
       lastV.current = s.V;
       movedAt.current = performance.now();
     }
-    if (side === 'L' && rest !== atRest.current && root.current) {
+    if (rest !== atRest.current && root.current) {
       atRest.current = rest;
       root.current.dataset.rest = rest ? '1' : '0';
     }
@@ -306,7 +309,16 @@ export function HudTape({ side, copy, feed: pinned, crosshair, locked, inline }:
     setLock(locked);
     if (locked) freezeDue.current = !freeze();
   });
-  const slot = slotShown.v;
+  // SLOTS ON ONE FRAME (ERRATA 2026-12-06 01:55: only the HUD reads the live slot). The example's
+  // slot standing in for a poll that was asked and never answered (`?autoplay=1` with /api/intro
+  // unreachable, useIntroData `standInFeed`) is not a chain read: the tape prints DotoNum's absent
+  // dashes for it, as the mark beside it does and as `/` does in the same outage. The example's
+  // slot prints where it is the example's, under EXAMPLE (the loader's SLOT line, the 2b card).
+  // The test is `standInFeed`'s own: asked (`polls` > 0) and never answered (`okAt` null). `?shot`,
+  // which asks nothing (`polls` 0), keeps the digits: ERRATA 2026-12-03 03:40's acceptance stills
+  // print the pinned nine, dimmed beside FALLBACK.
+  const standIn = feed.okAt === null && feed.polls > 0 && isExampleSlot(slotShown.v);
+  const slot = standIn ? null : slotShown.v;
 
   const style = inline ? { position: 'relative' as const, top: 'auto', left: 'auto', right: 'auto', justifySelf: 'start' as const } : undefined;
 

@@ -29,7 +29,7 @@ import { AERIAL, B1, B2, B3, B4, B5, HERO, LOADER, SPIKE, fill, inlineRuns, plai
 import { ExampleTag } from '@/intro/ExampleTag';
 import { EXAMPLE_TAG, lineValue, quotesExample, type BeatValues } from '@/intro/fx/introCopy';
 import { EXAMPLE_SOURCE } from '@/stage/kit/example';
-import { SHORT_LANDSCAPE_MQ } from '@/intro/gate';
+import { SHORT_LANDSCAPE_MQ, TOUCH_MQ } from '@/intro/gate';
 
 // ---------------------------------------------------------------------------
 // shared
@@ -443,5 +443,17 @@ export const DOC_CSS = `
      --r-um, which a 375 px height bounds to 0.44 px: a 159 px column centred in 667. Sideways
      they are set at the 390 artboard's own scale, its 358 px column. */
   [data-r-stills-path] :is(.r-plies,.r-faq,.r-foot){--r-um:1px}
+}
+/* A short desktop window (ERRATA 2026-12-06 01:55) is served these stills without the hint (a
+   mouse, no phone to turn), so the band's last line holds only the cue, and the headline row sat on
+   top with the hint's ~90 px of bare paper under it at 1200 x 480 (introR checker r1). Without
+   touch the headline row is centred in the band above the cue; on touch it stays at the top, the
+   hint's line under it, as the phone was art-passed. Read from the media, never from the hint's
+   render, which a phone only gets after hydration: no frame of it moves the headline. */
+@media ${SHORT_LANDSCAPE_MQ}{
+  .r-rd-hero .r-hero-ride{grid-template-rows:minmax(0,1fr) auto minmax(0,1fr) auto;grid-template-areas:". ." "b s" ". ." "t c"}
+}
+@media ${SHORT_LANDSCAPE_MQ} and ${TOUCH_MQ}{
+  .r-rd-hero .r-hero-ride{grid-template-rows:minmax(0,1fr) auto;grid-template-areas:"b s" "t c"}
 }
 `;

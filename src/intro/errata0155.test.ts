@@ -54,7 +54,7 @@ describe('ERRATA 01:55 — slots on one frame: a pinned loader slot is the examp
   it('prints the stand-in slot dimmed, tagged EXAMPLE at the line\'s end', () => {
     expect(LOADER.example).toBe('EXAMPLE');
     const loader = read('intro', 'Loader.tsx');
-    expect(loader).toContain('const pinned = slot !== null && slot === INTRO_SHOT.slot;');
+    expect(loader).toContain('const pinned = isExampleSlot(slot);');
     expect(loader).toContain("tone={pinned ? 'ink-3' : 'ink'}");
     expect(loader).toContain("{pinned ? <span className=\"r-loader-ex\">{copy.example ?? 'EXAMPLE'}</span> : null}");
     expect(read('intro', 'intro.css')).toMatch(/\.r-loader-ex \{[^}]*color: var\(--r-ink-3\)/);
@@ -80,11 +80,14 @@ describe('ERRATA 01:55 (a) — the LEADERBOARD skeleton\'s slot bar', () => {
   });
 });
 
-describe('ERRATA 01:55 (b) — the HUD slot never rolls at rest', () => {
-  it('marks the left tape at rest from the frame, and the rest rule drops the roll', () => {
+describe('ERRATA 01:55 (b) — no HUD figure rolls at rest', () => {
+  it('marks both tapes at rest from the frame, and the rest rule drops the roll', () => {
     const hud = read('intro', 'HudTape.tsx');
     expect(hud).toContain('const rest = s.V === lastV.current;');
     expect(hud).toContain("root.current.dataset.rest = rest ? '1' : '0';");
+    // the mark tape too (introR checker r1: a 667 x 375 stills frame caught '59.1⁄' mid-roll)
+    expect(hud).toContain('if (rest !== atRest.current && root.current) {');
+    expect(hud).not.toContain("side === 'L' && rest !== atRest.current");
     expect(read('intro', 'intro.css')).toContain(
       '.r-hud[data-rest="1"] .r-hud-v .r-num .r-num-roll > .r-num-g { transform: none; transition: none; }',
     );

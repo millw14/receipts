@@ -23,6 +23,7 @@ import { EXAMPLE_SOURCE, LIVE_SOURCE } from '@/stage/kit/example';
 import { storyFrom } from '@/stage/story';
 import { INTRO_SHOT, type IntroData, type LoadLine, type StoryValues } from '@/stage/types';
 import { PROOF_ORDER, PROOF_PLAIN } from './proofRows';
+import { EXAMPLE_SLOT, isExampleSlot } from './exampleSlot';
 
 const words = (s: string) => s.split(' ');
 const CROSSHAIR = words(COPY.hud.crosshair);
@@ -127,10 +128,14 @@ export const EXAMPLE = 'EXAMPLE';
  * The example's entry, clock and slot: §9.6's pinned dataset, which every acceptance still already
  * shows, and the slot the scene's gate counter prints on the example's data (`counterSlot`).
  */
-export const EXAMPLE_CALL = { mark: INTRO_SHOT.solMark, at: INTRO_SHOT.at, slot: INTRO_SHOT.slot } as const;
+export const EXAMPLE_CALL = { mark: INTRO_SHOT.solMark, at: INTRO_SHOT.at, slot: EXAMPLE_SLOT } as const;
 
-/** True when `slot` is the example's own (a pinned stand-in or `?shot`), never a live chain read. */
-export const isExampleSlot = (slot: number): boolean => slot === EXAMPLE_CALL.slot;
+/**
+ * True when `slot` is the example's own (a pinned stand-in or `?shot`), never a live chain read.
+ * The loader's SLOT line tags it EXAMPLE; the HUD's slot tape prints the dash for it on a page whose
+ * poll was never answered (HudTape). Defined in ./exampleSlot, which those two import directly.
+ */
+export { isExampleSlot };
 /** `2026-12-02`, the example's day (UTC), as the cards print it. */
 export const EXAMPLE_DATE = EXAMPLE_CALL.at.slice(0, 10);
 /** What the composer and every card that quotes the example carry. */

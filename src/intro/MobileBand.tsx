@@ -150,7 +150,15 @@ const RCPT_AT_S = 0.6;
  * AFTER the eyebrow and the title, never under a title still burning. So an arriving band runs its
  * whole reveal on a short clock (`data-arrive`, BAND_CSS): the title burns 0 – 0.36 s (ARRIVE_BURN_S
  * a glyph on ARRIVE_STAGGER_S, the second line ARRIVE_LINE2_S behind), the numeral draws
- * 0.04 – 0.24 s and the Caller's words 0.08 – ≤ 0.34 s, then the line types 0.38 – 0.68 s.
+ * 0.10 – 0.30 s and the Caller's words 0.12 – ≤ 0.36 s, then the line types 0.38 – 0.68 s.
+ *
+ * THE HAND-OFF (introR checker r1). The arriving band's paper rises over the band it replaces
+ * (B1 → B2, B2 → B3, and back), and the outgoing band's eyebrow, at its top, is the last of it the
+ * new paper covers (~0.45 s into the feed). Left to its own close (un-writing 0.25 – 0.45 s), it sat
+ * over the arriving eyebrow writing just under it: "② no take-backs" over a half-written
+ * "③ no cherry-picked fil…", two chapters' eyebrows on one frame. So on a hand-off to an arriving
+ * band the outgoing eyebrow un-writes at once, 0 – ARRIVE_OUT_S, and the arriving numeral and words
+ * start only once it has; the line's clock, and with it its margin to the arrival, is unchanged.
  */
 export const RCPT_ARRIVE_AT_S = 0.38;
 export const RCPT_ARRIVE_END_S = 0.68;
@@ -159,8 +167,13 @@ export const ARRIVE_STAGGER_S = 0.014;
 export const ARRIVE_LINE2_S = 0.04;
 /** The most title glyphs a line staggers over (B2's `Stamped on` is 10). */
 export const ARRIVE_GLYPHS = 12;
-export const ARRIVE_EB_AT_S = 0.08;
-export const ARRIVE_EB_MAX_S = 0.26;
+/** The outgoing band's eyebrow un-writes in this, from the hand-off's first frame. */
+export const ARRIVE_OUT_S = 0.1;
+/** The arriving numeral draws from here, for ARRIVE_NUM_S. */
+export const ARRIVE_NUM_AT_S = ARRIVE_OUT_S;
+export const ARRIVE_NUM_S = 0.2;
+export const ARRIVE_EB_AT_S = 0.12;
+export const ARRIVE_EB_MAX_S = 0.24;
 
 /*
  * The Auditor's note writes after the reveal, at §6's 0.06 s per glyph. The desktop
@@ -1435,8 +1448,14 @@ const BAND_CSS = `
 ${Array.from({ length: ARRIVE_GLYPHS }, (_, i) => `.mb[data-motion="full"][data-arrive][data-open="1"] .mb-tl .r-burn-g:nth-child(${i + 1}) { transition-delay: ${(i * ARRIVE_STAGGER_S).toFixed(3)}s !important; }
 .mb[data-motion="full"][data-arrive][data-open="1"] .mb-tl + .mb-tl .r-burn-g:nth-child(${i + 1}) { transition-delay: ${(ARRIVE_LINE2_S + i * ARRIVE_STAGGER_S).toFixed(3)}s !important; }`).join('\n')}
 .mb[data-motion="full"][data-arrive][data-open="1"] .mb-tl .r-dp { transition: background-color ${ARRIVE_BURN_S}s var(--r-ease-pen) ${ARRIVE_BURN_S}s; }
-.mb[data-motion="full"][data-arrive][data-open="1"] .mb-num path { transition: stroke-dashoffset 0.2s var(--r-ease-pen) 0.04s; }
+.mb[data-motion="full"][data-arrive][data-open="1"] .mb-num path { transition: stroke-dashoffset ${ARRIVE_NUM_S}s var(--r-ease-pen) ${ARRIVE_NUM_AT_S}s; }
 .mb[data-motion="full"][data-arrive][data-open="1"] .mb-eyebrow-t { transition: clip-path var(--mb-eb-dur) var(--r-ease-pen) ${ARRIVE_EB_AT_S}s; }
+/* The hand-off to an arriving band (ARRIVE_OUT_S above): the band it replaces, before or after it on
+   the ladder, un-writes its eyebrow at once, so one chapter's eyebrow is on the frame at a time. */
+.mb[data-motion="full"][data-open="0"]:has(~ .mb[data-arrive][data-open="1"]) .mb-eyebrow-t,
+.mb[data-arrive][data-open="1"] ~ .mb[data-motion="full"][data-open="0"] .mb-eyebrow-t { transition: clip-path ${ARRIVE_OUT_S}s var(--r-ease-pen) 0s; }
+.mb[data-motion="full"][data-open="0"]:has(~ .mb[data-arrive][data-open="1"]) .mb-num path,
+.mb[data-arrive][data-open="1"] ~ .mb[data-motion="full"][data-open="0"] .mb-num path { transition: stroke-dashoffset ${ARRIVE_OUT_S}s var(--r-ease-pen) 0s; }
 /* ...and on the arrival frame the eyebrow and title are finished with the line, so a fast reader
    never sees the line printed under a title still burning. */
 .mb[data-motion="full"][data-arrive][data-open="1"][data-arrived] .mb-tl .r-burn-g,
