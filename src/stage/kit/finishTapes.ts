@@ -10,8 +10,34 @@
  *          for 0.1 s, then each half recoils to its OWN pole on `--r-ease-slam` and hangs
  *          from the pole top with a 3° settle. The whole snap is 0.6 s (SNAP_S, ERRATA
  *          2026-12-04 01:16 (j)). No half ever crosses the candle band
+ * Line     the PRINTED TARGET LINE (ERRATA 2026-12-06 18:06): a green strip at y 14.2 in the
+ *          chart's own plane (x 0), from candle 0's near face to candle 39's far face. It is
+ *          PRINTED AT THE TOUCH: drawn from the snap's first instant (candle 31, T 31.3), when it
+ *          flashes with the breaking ribbons, and it STAYS through the snap and the hold, so
+ *          candle 31's body is seen crossing the target at K4snap, K4, M4snap and M4. Before the
+ *          touch the two ribbons alone mark the target (scene10 polish: three green rules
+ *          stacked at y 14.2 before the touch muddied the one that matters)
+ * Stop     the stop ribbons stay true (y 3.4, both sides, red) but print LIGHTER than the
+ *          target (`STOP_INK`, the red cut toward the ground's paper), so the payoff reads
+ *          TARGET HIT, not STOP (ERRATA 2026-12-06 18:06)
  * Ink      outcome ink only from beat 4, through `uOutcomeInk`
  * ```
+ *
+ * ---------------------------------------------------------------------------------------
+ * THE PRINTED TARGET LINE (scene10, ERRATA 2026-12-06 18:06 "The target line at the payoff").
+ * After the 21:21 break below, the K4 and M4 holds (and the autoplay 4b pause, which waits past
+ * the touch) showed no target at all: a small ring around candle 31's top and the two red stop
+ * ribbons alone under the chart, so the frame read STOP more than TARGET HIT (repinI check).
+ * Keeping the x ±4.4 ribbons whole does NOT fix it, measured on the real chart at K4 1440: from
+ * the K4 eye (y 37.2, 180.6 m off the road) a ribbon 4.4 m nearer the camera projects as if it
+ * were at y 13.62 in the chart's plane, and the far one as if at y 14.75, so candle 31's body
+ * (14.05 → 14.37) sits BETWEEN them, crossing neither, while candle 30 (high 13.985) appears to
+ * cross the near one first — a false first touch (scr/out/scene10, the whole-ribbon trial). Only
+ * a line in the chart's own plane tells the truth from every camera: this one. It is a 2 cm
+ * strip 0.12 m tall, like the ribbons, at x 0; inside a candle's body it is hidden, so candle
+ * 31's body visibly breaks across it and every candle before 31 (all under 14.0) stands clear
+ * below it. The ribbons on the poles still break and hang (21:21), so the finish tape keeps its
+ * snap and the printed line keeps the target.
  *
  * ---------------------------------------------------------------------------------------
  * THE LAYOUT, READ OUT IN FULL, BECAUSE §1.3's ROW IS AMBIGUOUS AND THE STUB READ IT THE
@@ -73,6 +99,7 @@ import { EASE } from '../../design/tokens';
 import { BITE, GRAIN, setInstanceInk, shadeOf } from '../materials/InkPaperMaterial';
 import { OUTLINE_HEX, WIDTH } from '../materials/EdgeLines';
 import { PRINTER_LIT } from './printer';
+import { GROUND_LIT } from '../materials/GroundMaterial';
 import {
   GREEN, RED, STAND_IN, candleZ, inkLineMaterial, setLawShade, setLineAt, setLineFlag, unitInkBox,
   type OutcomeInk,
@@ -151,6 +178,41 @@ export const LIFT_MAX_DEG = 30;
 export const SETTLE_DEG = 3;
 /** The hinge slides this far off the pole axis as the tail drops, so it hangs BESIDE the post. */
 export const HANG_OFFSET = POLE_R + RIBBON_H / 2;
+/**
+ * THE STOP PRINTS LIGHTER THAN THE TARGET (ERRATA 2026-12-06 18:06: "the stop ribbons stay true
+ * but read lighter than the target at K4, so the payoff reads TARGET HIT, not STOP"). Two red
+ * ribbons 46.5 m long under every candle, at the same ink and weight as the target, outweighed
+ * it at K4 (repinI check). They keep their place (y 3.4, x ±4.4, pole to pole), their width and
+ * their hue; their lit and shade are the outcome red cut STOP_FADE of the way toward the ground's
+ * paper (`GROUND_LIT`), mixed in linear light as the stand-in mix is. The target keeps the green.
+ */
+export const STOP_FADE = 0.5;
+export const STOP_INK: OutcomeInk = {
+  lit: `#${new THREE.Color(RED.lit).lerp(new THREE.Color(GROUND_LIT), STOP_FADE).getHexString()}`,
+  shade: `#${new THREE.Color(RED.shade).lerp(new THREE.Color(GROUND_LIT), STOP_FADE).getHexString()}`,
+};
+/**
+ * The printed target line's span: candle 0's near face to candle 39's far face (z 33.5 → 77.4),
+ * in the chart's plane, x 0. ERRATA 2026-12-06 18:06; see the header.
+ */
+export const LINE_X = 0;
+/**
+ * When the printed line folds away: T 33.0, inside the 5c cut's fully shut window (T 32.94 –
+ * 33.06: `cutWindow` shuts over the cut's first 0.45 and opens from 0.55 of T 32.4 – 33.6), so
+ * no presented frame shows it go. On through K4's / M4's whole hold and the touch (T 31.3) and
+ * the payoff (32.2); off for the crane and the aerial, where the staircase reads on its own.
+ */
+export const LINE_FOLD_T = 33.0;
+/** Whether the printed target line is drawn at story time `T`. */
+export const lineShownAt = (T: number): boolean => T < LINE_FOLD_T;
+/**
+ * Whether the line has been PRINTED at linear snap progress `sn`: from the touch on (sn > 0, the
+ * snap window opening at candle 31, chapters.ts CANDLE_31_T 31.3), never before it. The flash at
+ * sn 0 → FLASH_K is the line's first appearance as well as the ribbons' break.
+ */
+export const linePrintedAt = (sn: number): boolean => sn > 0;
+export const LINE_Z0 = candleZ(0) - 0.5;
+export const LINE_Z1 = candleZ(39) + 0.5;
 /** The ribbon's thickness across the road: a 2 cm paper band seen edge-on. */
 const RIBBON_T = 0.02;
 
@@ -259,6 +321,8 @@ export interface KitBFinishTapesProp extends FinishTapesProp {
   targetHalves(): Array<{ name: string; matrix: THREE.Matrix4 }>;
   /** ERRATA 2026-12-04 22:20: fold the spent rig flat, 0 → 1 (`spentFold`); at 1 nothing draws. */
   setSpent(k: number): void;
+  /** scene10: the printed target line drawn (true) or folded away (false); `lineShownAt(T)`. */
+  setLine(on: boolean): void;
   state(): {
     raise: number; snap: number; spent: number;
     targetY: number; stopY: number;
@@ -278,7 +342,8 @@ const I_HALF0 = 4;             // four target halves: L near, L far, R near, R f
 const I_STOP0 = 8;             // two stop ribbons: L, R
 const I_CAP0 = 10;             // 24 cap edges: L near hinge, L near free, L far hinge, L far free, stop L both
 const I_POLE_LINE0 = I_CAP0 + 24; // 32 pole edges: 8 per pole
-const N_INSTANCES = I_POLE_LINE0 + N_POLES * POLE_EDGES;
+const I_PRINTED = I_POLE_LINE0 + N_POLES * POLE_EDGES; // the printed target line (18:06)
+const N_INSTANCES = I_PRINTED + 1;
 
 /** A pole's square section: the r 0.12 as half-width. */
 const POLE_SIDE = 2 * POLE_R;
@@ -330,7 +395,7 @@ export const createFinishTapes = ((m: Mats): KitBFinishTapesProp => {
   // surface (BITE.highlighter), so a sun-turned face of the flashing tape stays yellow.
   const greenLit = new THREE.Color(GREEN.lit);
   const greenShade = new THREE.Color(GREEN.shade);
-  const redLit = new THREE.Color(RED.lit);
+  const stopLit = new THREE.Color(STOP_INK.lit);
   const hiLit = new THREE.Color(HI_WORLD);
   const hiShade = new THREE.Color().setRGB(...shadeOf({ lit: HI_WORLD, bite: BITE.highlighter }));
   const standIn = new THREE.Color(STAND_IN);
@@ -341,7 +406,7 @@ export const createFinishTapes = ((m: Mats): KitBFinishTapesProp => {
     setLineFlag(mesh, i, false);
   }
   for (let i = I_HALF0; i < I_CAP0; i += 1) {
-    const ink: OutcomeInk = i >= I_STOP0 ? RED : GREEN;
+    const ink: OutcomeInk = i >= I_STOP0 ? STOP_INK : GREEN;
     setInstanceInk(mesh, i, { lit: ink.lit, shade: ink.shade });
     setLineFlag(mesh, i, false);
   }
@@ -349,10 +414,13 @@ export const createFinishTapes = ((m: Mats): KitBFinishTapesProp => {
     setInstanceInk(mesh, i, { lit: OUTLINE_HEX, shade: OUTLINE_HEX });
     setLineFlag(mesh, i, true);
   }
-  for (let i = I_POLE_LINE0; i < N_INSTANCES; i += 1) {
+  for (let i = I_POLE_LINE0; i < I_PRINTED; i += 1) {
     setInstanceInk(mesh, i, { lit: OUTLINE_HEX, shade: OUTLINE_HEX });
     setLineFlag(mesh, i, true, false, POLE_LINE_PX / WIDTH.prop);
   }
+  // The printed target line: a ribbon-section box in the target's green, no outline.
+  setInstanceInk(mesh, I_PRINTED, { lit: GREEN.lit, shade: GREEN.shade });
+  setLineFlag(mesh, I_PRINTED, false);
 
   const POLE_AT: Array<[number, number]> = [[-POLE_X, Z0], [POLE_X, Z0], [-POLE_X, Z1], [POLE_X, Z1]];
 
@@ -425,12 +493,14 @@ export const createFinishTapes = ((m: Mats): KitBFinishTapesProp => {
   let raise = 0;
   let snap = 0;
   let spent = 0;
+  let lineOn = 1;
   let flashNow = -1;
   const _mat4 = new THREE.Matrix4();
   const _piece = new THREE.Matrix4();
   const _len = new THREE.Matrix4();
   // 22.5°: the square's four faces are four of the old 8-sided cylinder's eight facets.
   const _q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI / 8);
+  const _qId = new THREE.Quaternion();
   const _p = new THREE.Vector3();
   const _s = new THREE.Vector3();
   const _a = new THREE.Vector3();
@@ -461,8 +531,9 @@ export const createFinishTapes = ((m: Mats): KitBFinishTapesProp => {
     _shade.copy(greenShade).lerp(hiShade, flash);
     _lit.copy(standIn).lerp(_flashLit.copy(greenLit).lerp(hiLit, flash), outcomeInk);
     for (let i = I_HALF0; i < I_STOP0; i += 1) setInstanceInk(mesh, i, { lit: _lit, shade: _shade });
-    _lit.copy(standIn).lerp(redLit, outcomeInk);
-    for (let i = I_STOP0; i < I_CAP0; i += 1) setInstanceInk(mesh, i, { lit: _lit, shade: RED.shade });
+    setInstanceInk(mesh, I_PRINTED, { lit: _lit, shade: _shade });
+    _lit.copy(standIn).lerp(stopLit, outcomeInk);
+    for (let i = I_STOP0; i < I_CAP0; i += 1) setInstanceInk(mesh, i, { lit: _lit, shade: STOP_INK.shade });
   }
 
   function apply(): void {
@@ -514,9 +585,18 @@ export const createFinishTapes = ((m: Mats): KitBFinishTapesProp => {
       h.capsVisible = h.cap0 >= 0 && (hingeCap || freeCap);
       writePiece(I_HALF0 + j, h.hinge, h.len, h.cap0, hingeCap, freeCap);
     });
+    // The printed target line (18:06): in the chart's plane at y 14.2, risen with the rig. It is
+    // PRINTED AT THE TOUCH (`linePrintedAt`): from the snap's first instant it is drawn, flashes
+    // with the breaking halves and stays put; before the touch the ribbons alone carry the target,
+    // so no third green rule stacks on them (scene10 polish). It folds away inside the 5c cut's
+    // shut window (`setLine`, LINE_FOLD_T): the payoff is K4's / M4's, and the crane and the
+    // aerial after it keep the staircase without a long rule.
+    _p.set(LINE_X, TARGET_Y * k - RIBBON_H / 2, (LINE_Z0 + LINE_Z1) / 2);
+    _s.set(RIBBON_T, RIBBON_H, LINE_Z1 - LINE_Z0).multiplyScalar(lineOn * (linePrintedAt(sn) ? 1 : 0));
+    mesh.setMatrixAt(I_PRINTED, _mat4.compose(_p, _qId, _s));
     mesh.instanceMatrix.needsUpdate = true;
 
-    // The flash repaints the four target halves' instance ink.
+    // The flash repaints the four target halves' and the printed line's instance ink.
     const w = halfPose(sn, 1).flash;
     if (w !== flashNow) {
       flashNow = w;
@@ -542,6 +622,12 @@ export const createFinishTapes = ((m: Mats): KitBFinishTapesProp => {
       const v = THREE.MathUtils.clamp(Number.isFinite(k) ? k : 0, 0, 1);
       if (v === spent) return;
       spent = v;
+      apply();
+    },
+    setLine(on: boolean) {
+      const v = on ? 1 : 0;
+      if (v === lineOn) return;
+      lineOn = v;
       apply();
     },
     /** DESIGN §4.8: "Ribbons show outcome ink only from beat 4". */

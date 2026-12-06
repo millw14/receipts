@@ -965,12 +965,20 @@ export const SPUR = {
  */
 export const SPUR_EYE = {
   pos: [-180.579, 37.2135, 22.4827],
-  look: [0, 12.4682, 42.3719],
+  look: [0, 12.848, 42.3719],
   yaw: 0.014,
   pitch: 0.008,
 } as const;
 /** RoadWorld's ground: GROUND_SIZE 600 about the origin, so its far edges stand at ± 300. */
 export const SPUR_GROUND_HALF = 300;
+/** How near K4's eye a camera must stand for the back ring to draw the spur: the foothill's gate. */
+export const SPUR_GATE = 30;
+
+/** Whether the back ring draws the spur for a camera at `eye` (world): K4's alone (scene10). */
+export function spurDrawsFor(eye: THREE.Vector3): boolean {
+  const [x, y, z] = SPUR_EYE.pos;
+  return (eye.x - x) ** 2 + (eye.y - y) ** 2 + (eye.z - z) ** 2 <= SPUR_GATE ** 2;
+}
 
 /** K4's eye at rest and at the eight extremes of its parallax (yaw, pitch each −, 0, +). */
 export function spurEyes(): THREE.Vector3[] {
@@ -2031,8 +2039,10 @@ export const createHorizon = ((m: Mats, ridge: number[] | null, seed: number): K
     const ring = ridgeRing(RIDGE[id].R, edges[id]);
     // ERRATA 2026-12-05 05:15: the K4 spur rides in the back ring's draw (see SPUR).
     let geo = ring;
+    let ringIndex = 0;
     if (id === 'back') {
       const spur = spurGeometry(unit, hazedRidgeColor('back'));
+      ringIndex = ring.getIndex()?.count ?? 0;
       geo = mergeRingAndSpur(ring, spur);
       spur.dispose();
       ring.dispose();
@@ -2057,6 +2067,19 @@ export const createHorizon = ((m: Mats, ridge: number[] | null, seed: number): K
     mesh.userData.noOutline = true;   // §1.5: horizon objects have no outlines
     // Back ridge under the front one, both under everything else on the bg pass.
     mesh.renderOrder = id === 'back' ? -900 : -890;
+    if (id === 'back') {
+      // K4's alone, as the foothill (scene10): `mergeRingAndSpur` puts the ring's index first, so
+      // for any eye outside `spurDrawsFor` the draw range stops at the ring's end and the spur's
+      // triangles are not drawn — the same one draw, no new call. M4's re-aim (keys.ts, scene10)
+      // looks 8° further across the plain than the old M4, and on the landscape mobile boards
+      // (1024 x 768: 72° across) its frame reached the spur's θ 55° end; the spur is fitted to
+      // K4's eye only (its skirt to K4's ground line), so it is K4's set piece and nobody else's.
+      const all = geo.index ? geo.index.count : 0;
+      const eye = new THREE.Vector3();
+      mesh.onBeforeRender = (_r, _s, camera) => {
+        geo.setDrawRange(0, spurDrawsFor(eye.setFromMatrixPosition(camera.matrixWorld)) ? all : ringIndex);
+      };
+    }
     root.add(mesh);
     ridgeMeshes.push(mesh);
     disposables.push({ dispose: () => geo.dispose() });

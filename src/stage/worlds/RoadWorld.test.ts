@@ -226,7 +226,7 @@ describe('the built world, in node on a recording canvas', () => {
     g.getComputedStyle = keepGCS;
   });
 
-  type Gate = { counter(): { digits: string; fade: number; drop: number; plateTopY: number; drawn: boolean } };
+  type Gate = { counter(): { digits: string; example: boolean; fade: number; drop: number; plateTopY: number; drawn: boolean } };
   type Stamp = { state(): { retract: number; stow: number; fade: number; dieBottomY: number; lowestY: number; draws: number } };
   type Figure = { bones: { root: THREE.Object3D } };
   async function built(data: IntroData) {
@@ -245,11 +245,15 @@ describe('the built world, in node on a recording canvas', () => {
     const w = await built(data);
     const gate = w.parts.gate as Gate;
     expect(gate.counter().digits).toBe('901');
+    // ERRATA 2026-12-06 01:55 / 20:45: the example's slot on the plate carries the EXAMPLE label.
+    expect(gate.counter().example).toBe(true);
     w.setData!({ ...data, slot: 477_548_558 });
     expect(gate.counter().digits).toBe('901');
-    // a live payload (its own mark and read time) prints the live slot
+    expect(gate.counter().example).toBe(true);
+    // a live payload (its own mark and read time) prints the live slot, with no EXAMPLE label
     w.setData!({ ...data, slot: 477_548_600, solMark: 61.2, at: '2026-12-05T00:00:00.000Z' });
     expect(gate.counter().digits).toBe('600');
+    expect(gate.counter().example).toBe(false);
     w.dispose();
   });
 

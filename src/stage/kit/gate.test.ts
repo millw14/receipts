@@ -19,16 +19,20 @@ import { PRINT_INK } from '../textures/canvasText';
 import {
   COUNTER_DOT_HEX, COUNTER_DOT_NEEDLE, COUNTER_DROP, COUNTER_DROP_T, COUNTER_H, COUNTER_W, COUNTER_Y, DOT_DIGITS, LEG_W, LEG_X,
   LINE_GROUP, LINE_GROUP_ATTRIBUTE, counterDigits, counterDropFromBoard, counterFadeAt, counterSlideRows, createGate, inPlateBox, inPlateDepth, paperLineMaterial, patchCounterDots, patchPlateDepth,
-  patchPlateDissolve,
+  patchPlateDissolve, EXAMPLE_LABEL, EXAMPLE_ROWS, COUNTER_WINDOW_W, COUNTER_WINDOW_H, COUNTER_PX_PER_M,
 } from './gate';
 
 const arcs: Array<{ x: number; y: number }> = [];
+const texts: Array<{ s: string; x: number; y: number; op: string }> = [];
+const fills: Array<{ x: number; y: number; w: number; h: number; op: string }> = [];
 const canvases: Array<{ width: number; height: number }> = [];
 function fakeDocument() {
   const ctx = new Proxy({} as Record<string, unknown>, {
     get(t, k) {
       if (k in t) return t[k as string];
       if (k === 'arc') return (x: number, y: number) => { arcs.push({ x, y }); };
+      if (k === 'fillText') return (s: string, x: number, y: number) => { texts.push({ s, x, y, op: String(t.globalCompositeOperation ?? 'source-over') }); };
+      if (k === 'fillRect') return (x: number, y: number, w: number, h: number) => { fills.push({ x, y, w, h, op: String(t.globalCompositeOperation ?? 'source-over') }); };
       if (k === 'measureText') return (s: string) => ({ width: 10 * String(s).length, actualBoundingBoxAscent: 7 });
       return () => undefined;
     },
@@ -367,6 +371,58 @@ describe('the counter leaves by MOTION (ERRATA 2026-12-05 05:15, 3a ghosts: "the
     for (let i = 0; i < P.count; i += 1) expect(P.getY(i)).toBeCloseTo(y0[i], 6);
     for (let i = 0; i < G.count; i += 1) expect(G.getX(i)).toBe(g0[i]);
     expect(ins.length).toBeGreaterThanOrEqual(4);
+    gate.dispose();
+  });
+});
+
+describe('the plate says it is the example\'s (ERRATA 2026-12-06 01:55 "Slots on one frame", 20:45)', () => {
+  const W = Math.round(COUNTER_WINDOW_W * COUNTER_PX_PER_M);
+  const H = Math.round(COUNTER_WINDOW_H * COUNTER_PX_PER_M);
+  const reset = () => { arcs.length = 0; texts.length = 0; fills.length = 0; };
+
+  it('prints a paper EXAMPLE label with the word knocked out under the example\'s digits, and keeps the flip above it', () => {
+    const gate = createGate(createMats());
+    gate.setSlot(INTRO_SHOT.slot);
+    reset();
+    gate.setExample(true);
+    expect(gate.counter().example).toBe(true);
+    expect(gate.counter().digits).toBe('901');
+    // The label: one paper fill inside the window, and the word cut OUT of it (destination-out).
+    const L = EXAMPLE_ROWS.label;
+    const paper = fills.filter((f) => f.op === 'source-over');
+    expect(paper).toEqual([{ x: L.x, y: L.y, w: L.w, h: L.h, op: 'source-over' }]);
+    expect(L.x).toBeGreaterThanOrEqual(0); expect(L.x + L.w).toBeLessThanOrEqual(W);
+    expect(L.y).toBeGreaterThan(0); expect(L.y + L.h).toBeLessThanOrEqual(H);
+    const word = texts.filter((t) => t.s === EXAMPLE_LABEL);
+    expect(word).toHaveLength(1);
+    expect(word[0].op).toBe('destination-out');
+    expect(word[0].y).toBeGreaterThan(L.y); expect(word[0].y).toBeLessThan(L.y + L.h);
+    // Every digit dot is drawn, and every one is above the label.
+    expect(arcs).toHaveLength(dotsIn('901'));
+    expect(Math.max(...arcs.map((a) => a.y)) + EXAMPLE_ROWS.pitch * 0.42).toBeLessThan(L.y);
+    // Mid-flip the digits leave the flap's row; none is drawn over the label.
+    for (const k of [0.1, 0.25, 0.4, 0.49, 0.5, 0.6, 0.75, 0.9]) {
+      reset();
+      gate.setCounter(0, k);
+      for (const a of arcs) expect(a.y + EXAMPLE_ROWS.pitch * 0.42).toBeLessThan(L.y);
+      expect(texts.filter((t) => t.s === EXAMPLE_LABEL)).toHaveLength(1);
+    }
+    gate.dispose();
+  });
+
+  it('prints no label on a live payload — the one-row display it always was (POSITIVE CONTROL: on, then off)', () => {
+    const gate = createGate(createMats());
+    gate.setSlot(312_501_118);
+    gate.setExample(true);
+    reset();
+    gate.setExample(false);
+    expect(gate.counter().example).toBe(false);
+    expect(texts.filter((t) => t.s === EXAMPLE_LABEL)).toHaveLength(0);
+    expect(fills).toHaveLength(0);
+    expect(arcs).toHaveLength(dotsIn('118'));
+    // The live layout centres the digits in the whole window, as before.
+    const ys = arcs.map((a) => a.y);
+    expect((Math.min(...ys) + Math.max(...ys)) / 2).toBeCloseTo(H / 2, 6);
     gate.dispose();
   });
 });

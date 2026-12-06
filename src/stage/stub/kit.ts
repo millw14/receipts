@@ -159,7 +159,7 @@ export const createDeskSet: CreateDeskSet = (m) => {
   );
   const prop: DeskSetProp = {
     ...base,
-    pad: { reveal() {}, setLens() {} },
+    pad: { reveal() {}, setLens() {}, inkEnd: () => NaN },
   };
   return prop;
 };

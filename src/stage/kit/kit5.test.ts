@@ -296,3 +296,78 @@ describe('ERRATA 18:10 kitC4 sun — the stale copies read light.ts', () => {
     expect(kitA.sunAt).toBe(light.sunAt);
   });
 });
+
+describe('POLISH K3 (scene10): the lock pair is centred on the price\'s INK, not its advance', () => {
+  it('centres both uprights on the outermost lit dots of the example\'s price, with the old width (POSITIVE CONTROL: the advance span is off-centre)', () => {
+    const board = createBoard(createMats());
+    board.setData(exampleData(LIVE));
+    const m = board.metrics();
+    const inkMid = (m.priceInk[0] + m.priceInk[1]) / 2;
+    const lockMid = (m.lockSpan[0] + m.lockSpan[1]) / 2;
+    expect(Math.abs(lockMid - inkMid)).toBeLessThan(1e-9);
+    // The pair keeps the advance span's width: only its centre moves.
+    expect(m.lockSpan[1] - m.lockSpan[0]).toBeCloseTo(m.priceAdvance[1] - m.priceAdvance[0], 12);
+    // Clear of the ink on both sides by the same margin.
+    expect(m.priceInk[0] - m.lockSpan[0]).toBeCloseTo(m.lockSpan[1] - m.priceInk[1], 12);
+    expect(m.priceInk[0] - m.lockSpan[0]).toBeGreaterThan(0.05);
+    // CONTROL: on this price the ADVANCE span's centre is not the ink's — the old pair stood off it.
+    const advMid = (m.priceAdvance[0] + m.priceAdvance[1]) / 2;
+    expect(Math.abs(advMid - inkMid)).toBeGreaterThan(0.25 * m.row1Pitch);
+    // Every lit dot of the price lies inside the ink extent (the extent is the dots' own edges).
+    expect(m.priceInk[0]).toBeGreaterThan(m.priceAdvance[0]);
+    expect(m.priceInk[1]).toBeLessThan(m.priceAdvance[1]);
+    board.dispose();
+  });
+
+  it('follows a live price too: the pair re-centres on whatever ink the new figures light', () => {
+    const board = createBoard(createMats());
+    board.setData(LIVE);
+    const m = board.metrics();
+    expect(Math.abs((m.lockSpan[0] + m.lockSpan[1]) / 2 - (m.priceInk[0] + m.priceInk[1]) / 2)).toBeLessThan(1e-9);
+    board.dispose();
+  });
+});
+
+describe('POLISH K3 (scene10 polish): the bracket pair is a mirror image — `[ price ]`, never `] price ]`', () => {
+  /** The six lock bars' x extents (upL, upR, armTL, armBL, armTR, armBR), read off the solid's vertices. */
+  function bars(board: ReturnType<typeof createBoard>): Array<[number, number]> {
+    const mesh = board.root.getObjectByName('board.solidMesh') as THREE.Mesh;
+    const P = mesh.geometry.attributes.position;
+    const per = new THREE.BoxGeometry(1, 1, 1).toNonIndexed().attributes.position.count;
+    const b0 = P.count - 6 * per;
+    const out: Array<[number, number]> = [];
+    for (let b = 0; b < 6; b += 1) {
+      let lo = Infinity; let hi = -Infinity;
+      for (let i = 0; i < per; i += 1) { const x = P.getX(b0 + b * per + i); lo = Math.min(lo, x); hi = Math.max(hi, x); }
+      out.push([lo, hi]);
+    }
+    return out;
+  }
+
+  for (const [name, data] of [['the example', exampleData(LIVE)], ['a live price', LIVE]] as const) {
+    it(`points every arm inward and mirrors the left half onto the right about the pair's centre (${name})`, () => {
+      const board = createBoard(createMats());
+      board.setData(data);
+      board.setLock(1);
+      const m = board.metrics();
+      const cx = (m.lockSpan[0] + m.lockSpan[1]) / 2;
+      const [upL, upR, armTL, armBL, armTR, armBR] = bars(board);
+      // The uprights stand on the span's ends.
+      expect((upL[0] + upL[1]) / 2).toBeCloseTo(m.lockSpan[0], 6);
+      expect((upR[0] + upR[1]) / 2).toBeCloseTo(m.lockSpan[1], 6);
+      // Left arms run RIGHT of the left upright (toward the price); right arms run LEFT of the right one.
+      for (const a of [armTL, armBL]) { expect(a[0]).toBeCloseTo(m.lockSpan[0], 6); expect(a[1]).toBeGreaterThan(m.lockSpan[0] + 0.3); }
+      for (const a of [armTR, armBR]) { expect(a[1]).toBeCloseTo(m.lockSpan[1], 6); expect(a[0]).toBeLessThan(m.lockSpan[1] - 0.3); }
+      // Mirror symmetry: each left bar reflected about cx lands on its right partner.
+      const mirror = ([lo, hi]: [number, number]): [number, number] => [2 * cx - hi, 2 * cx - lo];
+      for (const [l, r] of [[upL, upR], [armTL, armTR], [armBL, armBR]] as const) {
+        expect(mirror(l)[0]).toBeCloseTo(r[0], 6);
+        expect(mirror(l)[1]).toBeCloseTo(r[1], 6);
+      }
+      // POSITIVE CONTROL: both uprights sit right of panel x 0, so the old sign-of-x rule (`x < 0`)
+      // would have sent the left arms outward — this case is the one that broke.
+      expect(m.lockSpan[0]).toBeGreaterThan(0);
+      board.dispose();
+    });
+  }
+});

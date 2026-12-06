@@ -19,13 +19,13 @@ import * as THREE from 'three';
 import {
   RIDGE, RIDGE_SEED, RIDGE_SKIRT, RIDGE_STEP, SPUR, SPUR_EYE, SPUR_GROUND_HALF, SPUR_STEPS,
   hazedRidgeColor, mergeRingAndSpur, normaliseRidge, ridgeHaze, spurBandAt, spurBands, spurColor, spurEdge, spurEyes,
-  spurGeometry, spurGroundLine, spurTones,
+  SPUR_GATE, createHorizon, spurDrawsFor, spurGeometry, spurGroundLine, spurTones,
 } from './horizon';
 import { SKY } from '../materials/SkyDome';
 import { HOLE_CELLS, KEYS, holeCellsPerWidth } from '../camera/keys';
 import { PARALLAX_PITCH, PARALLAX_SCALE, PARALLAX_YAW, createCameraRig } from '../camera/rig';
 import { createLadder } from '../timeline/ladder';
-import type { Mode } from '../types';
+import type { Mats, Mode } from '../types';
 
 const unit = normaliseRidge(RIDGE_SEED);
 /** RoadWorld's scaffold ground: GROUND_SIZE 600, centred on the origin (DESIGN §1.3). */
@@ -394,8 +394,14 @@ describe('horizon: the K4 spur (ERRATA 2026-12-05 05:15)', () => {
       }
       return top;
     };
-    const firstCut = edge.y.map((y) => y + 5.5);   // CONTROL: h 1–12 m, the band kitA7v failed
-    const kitA7 = edge.y.map((y) => y + 2.5);      // CONTROL: h −2–9 m, the band 10:40 re-ruled (0.9 px at 1366)
+    // CONTROLS, re-based by scene10: K4's look rose 0.83 m (keys.ts, c0 / c39 onto DESIGN's K4
+    // row), which lowers the whole K4 frame ~14 CSS px at 1366, so the shipped crest clears the
+    // strip by more (1366 at rest 32.3 -> 46.4 px, parallax 15.2 -> 29.3 px) and the two old
+    // control bands now PASS (15.2 / 15.0 px). Each control is its old band lifted 2.5 m, which
+    // fails by the margins it failed by on the old look: at rest 0.80 px (was 1.02) and under
+    // parallax 0.76 px (was 0.87), both at 1366 ($SCR/out/scene10/hud.txt).
+    const firstCut = edge.y.map((y) => y + 5.5 + 2.5);   // CONTROL: the band kitA7v failed (h 1–12 m), + 2.5 m
+    const kitA7 = edge.y.map((y) => y + 2.5 + 2.5);      // CONTROL: the band 10:40 re-ruled (h −2–9 m), + 2.5 m
     const report: string[] = [];
     let ctlRest = Infinity; let ctlPar = Infinity; let ctlA7 = Infinity; let par = Infinity;
     for (const [w, h] of DESKTOP) {
@@ -426,11 +432,13 @@ describe('horizon: the K4 spur (ERRATA 2026-12-05 05:15)', () => {
         }
       }
     }
-    // ERRATA 2026-12-05 10:40: binding at every pointer position. Measured 15.2 px (1366).
+    // ERRATA 2026-12-05 10:40: binding at every pointer position. Measured 15.2 px (1366) on the
+    // old look; 29.3 px on scene10's.
     expect(par).toBeGreaterThanOrEqual(12);
     // CONTROLS: the first cut's band fails both — 1.1 px under LOCKED at 1366 at rest, as kitA7v
     // measured, and under a tape at the parallax extremes — and kitA7's band (2.5 m higher than
-    // this one) fails the 10:40 parallax rule: 0.9 px at 1366.
+    // this one) fails the 10:40 parallax rule: 0.9 px at 1366. (Both + 2.5 m since scene10: 0.80
+    // and 0.76 px.)
     expect(ctlRest).toBeLessThan(12);
     expect(ctlPar).toBeLessThan(0);
     expect(ctlA7).toBeLessThan(12);
@@ -526,7 +534,8 @@ describe('horizon: the K4 spur (ERRATA 2026-12-05 05:15)', () => {
       }
       return false;
     };
-    const offKey: string[] = []; let atK4 = 0; let wideOff = 0;
+    const offKey: string[] = []; const ungated: string[] = []; let atK4 = 0; let wideOff = 0;
+    const m4pos = new THREE.Vector3(...KEYS.M4.pos); let m4Identity = 0; let m4IdentityDrawn = 0;
     for (const [mode, boards] of [['desktop', DESKTOP.slice(0, 3)], ['mobile', MOBILE]] as Array<[Mode, Array<[number, number]>]>) {
       for (const [w, h] of boards) {
         const rig = rigAt(mode, w, h);
@@ -537,13 +546,83 @@ describe('horizon: the K4 spur (ERRATA 2026-12-05 05:15)', () => {
           const c = rig.camera; const keyFar = c.far;
           c.near = 10; c.far = 2000; c.updateProjectionMatrix(); c.updateMatrixWorld(true);
           const onK4 = c.position.distanceTo(k4pos) < 10;
-          if (seenAt(c, keyFar, shipped)) { if (onK4) atK4 += 1; else offKey.push(`${mode} ${w} V ${(T / 3).toFixed(2)}`); }
+          // The back ring draws the spur only for an eye inside `spurDrawsFor` (scene10).
+          const drawn = spurDrawsFor(c.position);
+          if (seenAt(c, keyFar, shipped)) {
+            if (onK4) atK4 += 1; else if (drawn) offKey.push(`${mode} ${w} V ${(T / 3).toFixed(2)}`);
+            if (!onK4) ungated.push(`${mode} ${w}`);
+          }
           if (!onK4 && seenAt(c, keyFar, wide)) wideOff += 1;
+          if (onK4) expect(drawn).toBe(true);
+          // CONTROL for the gate: M4's hold on the landscape board through the IDENTITY lens (the
+          // frame before scene10's M4 tablet lens) reaches the spur's θ 55° end.
+          if (mode === 'mobile' && w === 1024 && c.position.distanceTo(m4pos) < 1e-3) {
+            c.zoom = 1; c.clearViewOffset(); c.updateProjectionMatrix();
+            if (seenAt(c, keyFar, shipped)) { m4Identity += 1; if (drawn) m4IdentityDrawn += 1; }
+          }
         }
       }
     }
     expect(offKey).toEqual([]);
     expect(atK4).toBeGreaterThan(50);
     expect(wideOff).toBeGreaterThan(0);
+    // scene10 polish: with M4's landscape tablet lens (keys.ts MOBILE_LANDSCAPE_LENS, zoom 1.2) no
+    // frame off K4 reaches the spur at all, gated or not; the gate stays as belt and braces.
+    expect(ungated).toEqual([]);
+    // CONTROL for the gate (scene10): through the identity lens M4's re-aimed frame on the landscape
+    // mobile board (1024 x 768, 72° across) reaches the spur's θ 55° end through M4's hold (the
+    // build measured 54 samples, T 27.6 – 32.9), and the gate keeps the spur out of every one.
+    expect(m4Identity).toBeGreaterThan(30);
+    expect(m4IdentityDrawn).toBe(0);
+  });
+  it('the back ring draws the spur for K4\'s camera alone, at every T of both ladders, in the same one draw (scene10; POSITIVE CONTROL: ungated is every index)', () => {
+    const stub = { make: () => new THREE.ShaderMaterial() } as unknown as Mats;
+    const hz = createHorizon(stub, null, 1);
+    let back: THREE.Mesh | null = null;
+    hz.root.traverse((o) => { if (o.name === 'horizon.ridgeBack') back = o as THREE.Mesh; });
+    expect(back).not.toBeNull();
+    const mesh = back as unknown as THREE.Mesh;
+    const g2 = mesh.geometry;
+    const all = g2.getIndex()!.count;
+    // The ring's own index count: its vertices are the ones at colour (1, 1, 1), and its index
+    // runs first (the merge test above); everything past it is the spur.
+    const col = g2.getAttribute('color');
+    let nr = 0; while (nr < col.count && col.getX(nr) === 1 && col.getY(nr) === 1 && col.getZ(nr) === 1) nr += 1;
+    const idx = g2.getIndex()!.array;
+    let ringIdx = 0; while (ringIdx < idx.length && idx[ringIdx] < nr) ringIdx += 1;
+    expect(ringIdx).toBeGreaterThan(0);
+    expect(all - ringIdx).toBe((SPUR.n - 1) * 4 * 6);
+    const fire = (c: THREE.Camera): number => {
+      mesh.onBeforeRender({} as THREE.WebGLRenderer, {} as THREE.Scene, c, g2, mesh.material as THREE.Material, {} as THREE.Group);
+      return Math.min(g2.drawRange.start + g2.drawRange.count, all) - g2.drawRange.start;
+    };
+    // POSITIVE CONTROL: before any camera fires it, the range is three's default — every index.
+    expect(Math.min(g2.drawRange.start + g2.drawRange.count, all)).toBe(all);
+    const k4pos = new THREE.Vector3(...KEYS.K4.pos);
+    let atK4 = 0; let off = 0; const wrong: string[] = [];
+    for (const [mode, boards] of [['desktop', DESKTOP.slice(0, 3)], ['mobile', MOBILE]] as Array<[Mode, Array<[number, number]>]>) {
+      for (const [w, h] of boards) {
+        const rig = rigAt(mode, w, h);
+        const Tmax = createLadder(mode).totalV * 3;
+        for (let T = 0; T <= Tmax + 1e-9; T += 0.1) {
+          rig.setTime(T, mode);
+          const c = rig.camera; c.updateMatrixWorld(true);
+          const onK4 = c.position.distanceTo(k4pos) < 10;
+          const n = fire(c);
+          if (onK4) { atK4 += 1; if (n !== all) wrong.push(`${mode} ${w} T ${T.toFixed(1)} K4 without its spur`); }
+          else { off += 1; if (n !== ringIdx) wrong.push(`${mode} ${w} T ${T.toFixed(1)} draws ${n} of ${all}`); }
+        }
+      }
+    }
+    expect(wrong).toEqual([]);
+    expect(atK4).toBeGreaterThan(50);
+    expect(off).toBeGreaterThan(1000);
+    // K4's nine parallax eyes are all inside the gate; every other key's eye is far outside it.
+    for (const e of spurEyes()) expect(spurDrawsFor(e)).toBe(true);
+    for (const [id, k] of Object.entries(KEYS)) {
+      if (id === 'K4') continue;
+      expect(new THREE.Vector3(...k.pos).distanceTo(k4pos), id).toBeGreaterThan(SPUR_GATE * 2);
+    }
+    hz.dispose();
   });
 });

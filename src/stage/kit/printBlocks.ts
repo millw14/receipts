@@ -481,6 +481,13 @@ export const RESULT_LINE_K1 = 0.55;
  */
 export const STAMP_C = { x: 2.1, z: 79.75 } as const;
 export const STAMP_R = 1.45;
+/**
+ * The RESULT line's x-only condense (scene10, POLISH K6): REPIN P5 wants >= 7 CSS px of cap at
+ * K6's aerial and the width-fitted line drew 6.58 at 1440, so it sets 8 % narrower on a column
+ * 1 / 0.92 as wide, which lifts its size 1 / 0.92 inside the same cell.
+ */
+export const RESULT_CONDENSE = 0.92;
+
 /** The RESULT line's band along z: the last printed row, 0.75 m short of the tear teeth. */
 export const RESULT_LINE_Z: readonly [number, number] = [81.9, 82.9];
 
@@ -923,22 +930,30 @@ export function createPrintBlocksKit(
   /**
    * One label/value line across the whole cell: label flush left, value flush right, the
    * baseline placed so the cap is centred in the cell. Leaders fill a gap of two cells or more.
+   * `condense` (<= 1, scene10) sets the line x-only narrower, about the cell's left edge, on a
+   * virtual column `w / condense` wide: the cell's edges, the one-cell gap and the vertical size
+   * `px` gives are all kept.
    */
-  const ruledLine = (rowId: string, line: LineSpec, px: number, ink: Ink = 'print') => {
+  const ruledLine = (rowId: string, line: LineSpec, px: number, ink: Ink = 'print', condense = 1) => {
     const r = rowById.get(rowId)!;
     inCell(r.art, (w, h) => {
+      const k = condense > 0 && condense <= 1 ? condense : 1;
+      const wv = w / k;
+      ctx.save();
+      ctx.scale(k, 1);
       ctx.fillStyle = SEL[ink];
-      const fit = lineAt(measure, line, px, w);
+      const fit = lineAt(measure, line, px, wv);
       const cap = capOf(px, line.weight);
       const base = (h + cap) / 2;
       ctx.font = canvasFont('mono', line.weight, px);
       ctx.fillText(line.label, 0, base);
       if (line.runs.length) {
-        const xv = w - fit.valueW;
+        const xv = wv - fit.valueW;
         if (fit.gap >= 2 * fit.cell) leader(fit.labelW + 0.5 * fit.cell, xv - 0.5 * fit.cell, base, px);
         drawRuns(line.runs, xv, base, px);
       }
-      const x1 = line.runs.length ? w : fit.labelW;
+      ctx.restore();
+      const x1 = (line.runs.length ? wv : fit.labelW) * k;
       record(rowId, line.label + (line.runs.length ? ` ${line.runs.map((q) => (q.t === 'dp' ? '.' : q.s)).join('')}` : ''),
         base - cap, base, 0, x1, px, line.runs.length ? fit.gap / fit.cell : NaN, ink);
     });
@@ -1253,8 +1268,12 @@ export function createPrintBlocksKit(
     {
       const w = pack.rects.entry.w;
       ruledLine('entry', entryLine(story), fitLine(measure, entryLine(story), w));
+      // POLISH K6 (scene10): RESULT is the payoff's line and the longest fitted one (label, one
+      // cell, a signed percent), so at K6's aerial it was the smallest: 6.58 CSS px of cap at
+      // 1440 (repinS P5) against REPIN P5's >= 7. It is set RESULT_CONDENSE narrower, x only,
+      // on a column 1 / RESULT_CONDENSE as wide — cap +8.7 %, the same edges and one-cell gap.
       const wr = pack.rects['result.0'].w;
-      ruledLine('result.0', resultLine(story), fitLine(measure, resultLine(story), wr));
+      ruledLine('result.0', resultLine(story), fitLine(measure, resultLine(story), wr / RESULT_CONDENSE), 'print', RESULT_CONDENSE);
     }
     drawTicks(story);
     drawStamp();
