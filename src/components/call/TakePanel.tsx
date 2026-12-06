@@ -14,6 +14,7 @@ import { StampMark } from "@/design/StampMark";
 import { buildTake, confirmTake, quoteTake } from "@/lib/client/api";
 import { fmtUsd, marketLabel, shortAddr } from "@/lib/client/format";
 import { phoenixMarket, solscanTx } from "@/lib/client/links";
+import { parseDecimal, typedDecimal } from "@/lib/client/decimal";
 import { humanError, useSignAndSend, type SendStage } from "@/lib/client/tx";
 import type { BuildTakeRequest, BuildTakeResponse, CallView, MarketView, TakeQuote } from "@/lib/types";
 import { NumText, Price, Usd } from "./NumText";
@@ -72,18 +73,21 @@ export function stageLabel(stage: SendStage, step: Step | null, p: Prompt, short
 }
 
 function localQuote(call: CallView, mark: number | null, margin: number, lev: number, maxLev: number): TakeQuote {
-  const px = mark ?? call.markPrice ?? call.entry ?? 0;
+  // Phoenix's mark or nothing: the call's stored entry is not a mark and never prints as "≈ mark"
+  // (HON-06). With no mark the ticket prints dashes and the liquidation is unknown.
+  const px = mark ?? call.markPrice ?? null;
   const notional = margin * lev;
   // rough isolated-margin liquidation estimate; the server quote replaces it
   const mmr = 1 / (2 * Math.max(maxLev, 2));
-  const liq = lev <= 1 && call.dir === "long" ? null : call.dir === "long" ? px * (1 - 1 / lev + mmr) : px * (1 + 1 / lev - mmr);
+  const liq =
+    px == null || (lev <= 1 && call.dir === "long") ? null : call.dir === "long" ? px * (1 - 1 / lev + mmr) : px * (1 + 1 / lev - mmr);
   return {
     market: call.market,
     dir: call.dir,
     marginUsd: margin,
     leverage: lev,
     notionalUsd: notional,
-    estEntry: px,
+    estEntry: px ?? 0,
     estLiquidation: liq != null && liq > 0 ? liq : null,
     tp: call.tp,
     sl: call.sl,
@@ -181,14 +185,18 @@ export function TakePanel({
   const toast = useToast();
   const signAndSend = useSignAndSend();
   const toCaller = useNavClick(`/u/${call.caller}`);
-  // A seeded demo row met OUTSIDE demo mode — an example the tape or the board led here (ERRATA
-  // 2026-12-04 22:20) — is a walk-through: the ticket prices a copy, but it never submits one
-  // (no wallet prompt, no order). Demo mode (?demo=1) keeps the full flow: the note frames it.
+  // A seeded demo row is a walk-through in EVERY mode (app10, HON-01): the ticket prices a copy and
+  // stops where a wallet would be asked (ERRATA 2026-12-04 14:55 "Demo shows the Take flow"), with
+  // no wallet prompt and no order. Demo mode used to switch this off and hand a judge a live
+  // mainnet order on a fabricated call; the server now refuses to build or record one as well
+  // (lib/server/take.ts `assertPlaceable`).
   const inDemoMode = useDemoOn();
-  const example = call.demo === true && !inDemoMode;
+  const example = call.demo === true;
   // The ruler runs to the market's own max (DESIGN §8: "range up to market.maxLeverage"): a
   // hidden 25× cap printed "25× MAX" on BTC, whose Phoenix max is 40×. The server still checks
   // the size tier (a large copy can allow less), and its reason shows as the quote's notice.
+  // With no market read, the ruler still needs a range; its "× max" prints a dash, not a guess (HON-06).
+  const levKnown = market?.maxLeverage != null;
   const maxLev = Math.max(1, Math.floor(market?.maxLeverage ?? 10));
   const [margin, setMargin] = useState("25");
   const [lev, setLev] = useState(Math.min(3, maxLev));
@@ -213,7 +221,8 @@ export function TakePanel({
     return () => ro.disconnect();
   }, []);
 
-  const marginN = Number(margin) || 0;
+  // The field keeps what was typed; this is its reading (decimal.ts: "10,5" is 10.5, "1,000" is 1000).
+  const marginN = parseDecimal(margin) ?? 0;
   const valid = marginN >= 1 && marginN <= 100_000;
   // The reason an invalid margin gives, one line under the field (ERRATA 2026-12-04 14:55).
   const marginMsg = valid
@@ -232,6 +241,8 @@ export function TakePanel({
   );
   const q = quote && quote.marginUsd === marginN && quote.leverage === lev ? quote : null;
   const shown = q ?? est;
+  // No quote and no Phoenix mark: the estimate has no price to stand on, so it prints dashes.
+  const markless = !q && (market?.markPrice ?? call.markPrice) == null;
 
   // Live server quote from /api/takes/quote. Works before a wallet connects; with one it also
   // says whether the taker needs a Phoenix account or a USDC deposit first.
@@ -310,20 +321,21 @@ export function TakePanel({
     }
   }
 
-  const ticketNo = call.id.slice(0, 4).toUpperCase();
+  // base58 is case-sensitive: the ticket stub keeps the id's own case (ART-03)
+  const ticketNo = call.id.slice(0, 4);
 
   if (settled) {
     return (
       <div className={s.ticketWrap}>
         <div className={s.ticket} data-closed="1">
           <div className={s.ticketHead}>
-            <span className={s.ticketTitle}>Copy order · ticket {ticketNo}</span>
+            <span className={s.ticketTitle}>Copy order · ticket <span className="normal-case">{ticketNo}</span></span>
             <span className="label">Closed</span>
           </div>
           <div className="perf" />
           <p className="px-5 pb-5 pt-4 text-[15px] leading-[22px] text-r-ink-2">
             This call is settled, so it can’t be copied any more. Follow{" "}
-            <PaperLink href={`/u/${call.caller}`} onClick={toCaller}>
+            <PaperLink href={`/u/${call.caller}`} onClick={toCaller} className="r-hit">
               {shortAddr(call.caller)}
             </PaperLink>{" "}
             for the next one.
@@ -366,8 +378,8 @@ export function TakePanel({
       <div className={s.underply} aria-hidden="true" />
       <div className={s.ticket}>
         <div className={s.ticketHead}>
-          <span className={s.ticketTitle}>Copy order · ticket {ticketNo}</span>
-          <PaperLink href={phoenixMarket(call.market)} external>
+          <span className={s.ticketTitle}>Copy order · ticket <span className="normal-case">{ticketNo}</span></span>
+          <PaperLink href={phoenixMarket(call.market)} external className="r-hit">
             On Phoenix
           </PaperLink>
         </div>
@@ -393,7 +405,7 @@ export function TakePanel({
                     value={margin}
                     aria-invalid={!valid}
                     aria-describedby={marginMsg ? "take-margin-msg" : undefined}
-                    onChange={(e) => setMargin(e.target.value.replace(/[^0-9.]/g, ""))}
+                    onChange={(e) => setMargin(typedDecimal(e.target.value))}
                   />
                 </div>
                 {marginMsg && (
@@ -425,7 +437,7 @@ export function TakePanel({
                   </label>
                   <span className="flex items-baseline gap-3">
                     <span className="label">
-                      <NumText text={`${maxLev}× max`} size={11} />
+                      <NumText text={levKnown ? `${maxLev}× max` : "— max"} size={11} />
                     </span>
                     <DotoNum value={lev} frac={0} unit="×" size={40} tone="violet" className={s.levBig} />
                   </span>
@@ -487,7 +499,11 @@ export function TakePanel({
                   ) : undefined
                 }
               />
-              <Line k="Est. entry" v={<Price v={shown.estEntry} size={13} burn={false} />} sub={q ? "quoted" : "≈ mark"} />
+              <Line
+                k="Est. entry"
+                v={<Price v={markless ? null : shown.estEntry} size={13} burn={false} />}
+                sub={q ? "quoted" : markless ? "no Phoenix mark" : "≈ mark"}
+              />
               <Line
                 k="Liquidation"
                 v={shown.estLiquidation != null ? <>≈ <Price v={shown.estLiquidation} size={13} burn={false} /></> : "—"}
@@ -525,7 +541,7 @@ export function TakePanel({
                 </>
               ) : (
                 <>
-                  <Line k="Fees" v={<Usd v={shown.feesUsd} size={13} />} sub={q ? "taker" : "≈ estimate"} />
+                  <Line k="Fees" v={markless ? "—" : <Usd v={shown.feesUsd} size={13} />} sub={q ? "taker" : "≈ estimate"} />
                   {/* No amount without a quote for this size; who earns the fee and at how many bps is
                       the stub's line, from the same last quote, so the ticket says it once (app7). */}
                   <Line
@@ -603,8 +619,9 @@ export function TakePanel({
             <p className={s.notice} data-tone="example">
               <Glyph name="asterisk" size={14} className={s.noticeIco} />
               <span>
-                A seeded example, not a real call: this ticket shows how a copy is priced, but it can’t place one. Copy a
-                live call from the tape.
+                {inDemoMode
+                  ? "A seeded example, not a real call: this ticket prices a copy and stops where your wallet would be asked. No order is placed. Leave demo mode to copy a live call."
+                  : "A seeded example, not a real call: this ticket shows how a copy is priced, but it can’t place one. Copy a live call from the tape."}
               </span>
             </p>
           )}
@@ -628,7 +645,8 @@ export function TakePanel({
                   icon={!publicKey ? "wallet" : busy ? "clock" : "copy"}
                   scale="app"
                   onClick={copy}
-                  disabled={!!publicKey && (!valid || busy || closed)}
+                  // no market read, no copy: nothing to price it against (HON-06)
+                  disabled={!market || (!!publicKey && (!valid || busy || closed))}
                 />
               )}
             </div>

@@ -81,6 +81,13 @@
   outline: 2px solid var(--r-ink);
   outline-offset: 4px;
 }
+/* In the 48 px strip a 4 px offset ran the ring past the bar and its teeth clipped it (A11Y-17):
+   the ring sits just inside the brand's own box instead. */
+@media (max-width: 1239.98px) {
+  .r-nav-brand:focus-visible {
+    outline-offset: -2px;
+  }
+}
 
 /* Links: Host Grotesk 14, `--r-ink-2`; the active one in ink, ringed by the
    §6 hand ring; hover lays a highlighter swipe under the word (§5.6.6). */
@@ -402,8 +409,9 @@
   inset: var(--nav-h-compact) 0 0 0;
   z-index: 44;
   background: rgb(23 16 56 / 0.3);
+  /* unprefixed only: the build adds -webkit- (as for the Sheet). With both written, prefixed last,
+     Lightning CSS kept only the prefixed one, and Chrome, Edge and Firefox lost the blur (WK-11). */
   backdrop-filter: blur(2px);
-  -webkit-backdrop-filter: blur(2px);
   animation: r-fade-in 0.3s var(--r-ease-ink) both;
 }
 .r-menu-backdrop[data-leaving="1"] {
@@ -425,14 +433,22 @@
   right: 0;
   top: calc(var(--nav-h-compact) + 6px);
   z-index: 45;
-  /* Clips the panel at the slot so it reads as printed out of it. */
-  overflow: hidden;
-  padding: 0 4px 12px 0;
+  /* Clips the panel at the slot so it reads as printed out of it: only the TOP edge is cut, so
+     the panel meets the right edge as the slot bar does (ART-13: a 4 px padding left a strip of
+     page beside it) and its drop shadow still prints below. */
+  clip-path: inset(0 -8px -24px -8px);
   pointer-events: none;
 }
 .r-menu {
   position: relative;
   pointer-events: auto;
+  /* A phone held sideways is ~340 px tall: the panel stops above the screen's foot, its rows
+     scroll, and Connect and Post a call stay in view under them (WK-09: they ran off the bottom
+     of a scroll-locked page). The rows scroll, not the panel: the serrated foot (::after) hangs
+     below the panel's box and would be clipped by a scrolling panel. */
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100dvh - var(--nav-h-compact) - 18px);
   background: var(--r-paper-hi);
   padding: 0 var(--nav-pad-x-mobile) 12px;
   filter: drop-shadow(4px 4px 0 rgb(34 29 43 / 0.1));
@@ -478,10 +494,22 @@
     opacity: 0;
   }
 }
+/* The rows scroll (WK-09), and a scroller clips on both axes: `overflow-y: auto` computes
+   overflow-x to auto too, which cut off the current row's violet dot hanging in the gutter at
+   −11 px (app10 r1: dot at x 5–11, rows from x 16, the menu no longer said which page you were
+   on). The scroller reaches 14 px into the panel's gutter and pads it back, so the dot (6 px and
+   its 1 px ring, −12…−4) prints inside its box while every label keeps its left edge. */
 .r-menu-rows {
-  margin: 0;
-  padding: 0;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  margin: 0 0 0 -14px;
+  padding: 0 0 0 14px;
   list-style: none;
+}
+.r-menu-cta {
+  flex: none;
 }
 .r-menu-rows > li {
   background: repeating-linear-gradient(90deg, var(--r-rule) 0 3px, transparent 3px 6px) left bottom / 100% 1px
@@ -1072,9 +1100,10 @@ a.r-menu-row[aria-current="page"]::after {
   font-family: var(--r-ff-mono), ui-monospace, monospace;
   font-variation-settings: "wdth" 100;
   font-weight: 600;
-  font-size: 10px;
+  /* 11 px: the type floor (DESIGN §9.4, BUILD-PLAN Wave 4); tracking trimmed to hold the width (app10, A11Y-07) */
+  font-size: 11px;
   line-height: 12px;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.04em;
   color: var(--r-violet);
 }
 @media (hover: hover) {

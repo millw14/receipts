@@ -1,8 +1,18 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { PostCallCard } from "@/components/feed/PostCallCard";
 import { Tape } from "@/components/feed/Tape";
 import { Ticker } from "@/components/home/Ticker";
 import { LeaderTable } from "@/components/leaderboard/LeaderTable";
+import { SITE_OG_IMAGE } from "@/lib/og";
+
+const description = "Trade calls on the record, each priced at Phoenix’s mark and scored by its candles.";
+/** The tab says which page it is (HON-15): not the root's "Receipts — trade calls on the record". */
+export const metadata: Metadata = {
+  title: "Today’s tape",
+  description,
+  openGraph: { title: "Today’s tape · Receipts", description, images: [SITE_OG_IMAGE] },
+};
 
 /**
  * /app — the tape (DESIGN §8.2 "/app's composition", ERRATA 2026-12-04 03:56).

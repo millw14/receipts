@@ -4,9 +4,11 @@ import { ogFonts } from "@/components/og/fonts";
 import { siteHost } from "@/components/og/host";
 import { NotFoundCard, ReceiptCard } from "@/components/og/ReceiptCard";
 import { HttpError, zCallId } from "@/lib/server/http";
-import { callDetail } from "@/lib/server/views";
+import { callCard } from "@/lib/server/views";
 
-export const alt = "A trade call receipt, stamped on Solana and priced by Phoenix";
+// Neutral on purpose (HON-07): the alt is one static string for every receipt, seeded demo rows
+// included, so it makes no "stamped on Solana" claim; the card itself says which kind it is.
+export const alt = "A trade call receipt card from Receipts: market, side, levels and return";
 export const size = { width: 1200, height: 630 };
 export const contentType = "image/png";
 
@@ -22,7 +24,7 @@ async function lookup(id: string) {
   const parsed = zCallId.safeParse(id);
   if (!parsed.success) return null;
   try {
-    return await callDetail(parsed.data);
+    return await callCard(parsed.data);
   } catch (e) {
     if (e instanceof HttpError && e.status === 404) return null;
     throw e;
@@ -45,9 +47,13 @@ export default async function Image({ params }: { params: Promise<{ id: string }
       ...size,
       fonts,
       headers: {
-        // Settled receipts never change; live ones (and a confirmed miss, which
-        // a pending call can become) refresh about once a minute for unfurlers.
-        "cache-control": settled ? "public, max-age=86400, immutable" : "public, max-age=60, s-maxage=60",
+        // A settled receipt's own numbers never change, but its caller line (win rate,
+        // settled count) does, so it is not "immutable" (perf-07): a CDN keeps it an hour
+        // and serves the old card for a day while it refreshes. Live ones (and a confirmed
+        // miss, which a pending call can become) refresh about once a minute for unfurlers.
+        "cache-control": settled
+          ? "public, max-age=300, s-maxage=3600, stale-while-revalidate=86400"
+          : "public, max-age=60, s-maxage=60",
       },
     },
   );

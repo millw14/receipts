@@ -298,12 +298,25 @@
   column-gap: 8px;
   align-items: baseline;
 }
+/* Each line is a link to its receipt. Stacked at 20 px they were 2.5.8 misses at a desk (axe
+   target-size, x4 on /u at 1440): 24 px is the floor, and the print stays centred in it (app10 r2). */
 .ru-line {
+  min-height: 24px;
+  align-content: center;
   padding-block: 2px;
   color: var(--r-print-ink);
 }
 .ru-line:hover {
   background: var(--r-paper-lo);
+}
+/* On a phone each statement line is a 44 px tap (A11Y-08, ERRATA 19:14): stacked rows can't share
+   an extended hit, so the line itself grows and its print stays centred in it. */
+@media (max-width: 767.98px), (pointer: coarse) {
+  .ru-line {
+    min-height: 44px;
+    align-content: center;
+    align-items: center;
+  }
 }
 
 /* ── EarnCard: a ticket with a perforated stub ───────────────────────── */

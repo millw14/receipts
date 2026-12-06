@@ -3,6 +3,9 @@ import { Glyph } from "@/design/glyphs/Glyph";
 import { Wordmark } from "./Logo";
 import "./chrome.css";
 
+/** The caller ledger is written only when its program id is set (lib/ledger, NewCallForm's LEDGER_ON). */
+const LEDGER_ON = !!process.env.NEXT_PUBLIC_RECEIPTS_PROGRAM_ID;
+
 /** Empty on the apex host, which yields same-origin `/#proof` (§8.1). */
 const INTRO = process.env.NEXT_PUBLIC_INTRO_URL ?? "";
 
@@ -95,8 +98,11 @@ export function Footer() {
                 other restricted regions.
               </p>
               <p>
-                Built on Phoenix perps · stamped on Solana · ledger in Lean 4 via lean-svm · Solana Foundation
-                Perps &amp; Prediction Markets Hackathon, Dec 2026.
+                {/* The Lean 4 ledger is named only where this deploy writes to it (HON-12): without its
+                    program id, calls are memo-only and the line says so. */}
+                Built on Phoenix perps · stamped on Solana ·{" "}
+                {LEDGER_ON ? "ledger in Lean 4 via lean-svm" : "Lean 4 ledger not deployed here"} · Solana
+                Foundation Perps &amp; Prediction Markets Hackathon, Dec 2026.
               </p>
             </div>
           </div>

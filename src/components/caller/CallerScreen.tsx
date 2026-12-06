@@ -12,6 +12,7 @@ import { couldntLoad } from "@/components/ui/errorCopy";
 import { Glyph } from "@/components/ui/Glyph";
 import { LoadingSlot } from "@/components/ui/LoadingSlot";
 import { SectionHead } from "@/components/ui/SectionHead";
+import { copyAnnouncement, useCopy } from "@/components/ui/useCopy";
 import { DotoNum } from "@/design/DotoNum";
 import { PaperButton } from "@/design/PaperButton";
 import { PaperLink } from "@/design/PaperLink";
@@ -157,30 +158,53 @@ function VerifyBadge({ wallet, onRepaired }: { wallet: string; onRepaired?: () =
   );
 }
 
+/**
+ * The scorecard the page draws for a path that is not a Solana address (app10, A11Y-23 / perf-04):
+ * drawn by the server, in the first paint, with no request to the API and nothing to poll.
+ */
+export function MissingScorecard() {
+  return (
+    <div className="shell pt-8 lg:pt-12">
+      <ScorecardTop mine={false} />
+      <ErrorVoid notFound words="No such scorecard" message={NOT_AN_ADDRESS} />
+    </div>
+  );
+}
+
+const NOT_AN_ADDRESS =
+  "That isn’t a Solana wallet address, so there’s no record to print. Check the link, or find a caller on the leaderboard.";
+
+/** The id row: `{U}` and the way to the board. One line at 360 (329 px of 328 with a 16 px gap). */
+function ScorecardTop({ mine }: { mine: boolean }) {
+  return (
+    <div className="mb-10 flex items-center justify-between gap-3 sm:gap-4">
+      <p className="label min-w-0">
+        <span className="label-idx" aria-hidden="true">
+          {"{U}"}
+        </span>
+        &nbsp;&nbsp;{mine ? "Your scorecard" : "Caller scorecard"}
+      </p>
+      <Link href="/leaderboard" className="label r-hit shrink-0 whitespace-nowrap hover:text-bone">
+        Leaderboard →
+      </Link>
+    </div>
+  );
+}
+
 export function CallerScreen({ wallet }: { wallet: string }) {
   const { publicKey } = useWallet();
   const mine = publicKey?.toBase58() === wallet;
   const detail = useApi<CallerDetail>(`caller:${wallet}`, () => fetchCaller(wallet), { refreshMs: 30_000 });
   const now = useNow(30_000);
-  const [copied, setCopied] = useState(false);
+  const [copyState, copy] = useCopy(1200);
+  const loading = !detail.data;
 
   const st = detail.data?.stats ?? null;
   const calls = detail.data?.calls ?? [];
   // The empty statement prints every stat as `—` (DESIGN §8.4); so does the statement still loading.
   const blank = !st || st.calls === 0;
 
-  const top = (
-    // One line at 360 (329 px of 328 with a 16 px gap): the gap closes to 12 px
-    // and the way to the board never breaks.
-    <div className="mb-10 flex items-center justify-between gap-3 sm:gap-4">
-      <p className="label min-w-0">
-        <span className="label-idx">{"{U}"}</span>&nbsp;&nbsp;{mine ? "Your scorecard" : "Caller scorecard"}
-      </p>
-      <Link href="/leaderboard" className="label shrink-0 whitespace-nowrap hover:text-bone">
-        Leaderboard →
-      </Link>
-    </div>
-  );
+  const top = <ScorecardTop mine={mine} />;
 
   if (detail.error && !detail.data) {
     const notFound = /base58|address/i.test(detail.error.message);
@@ -188,11 +212,7 @@ export function CallerScreen({ wallet }: { wallet: string }) {
       <div className="shell pt-8 lg:pt-12">
         {top}
         {notFound ? (
-          <ErrorVoid
-            notFound
-            words="No such scorecard"
-            message="That isn’t a Solana wallet address, so there’s no record to print. Check the link, or find a caller on the leaderboard."
-          />
+          <ErrorVoid notFound words="No such scorecard" message={NOT_AN_ADDRESS} />
         ) : (
           <ErrorVoid message={couldntLoad("this caller", detail.error.message)} onRetry={detail.refresh} />
         )}
@@ -205,15 +225,11 @@ export function CallerScreen({ wallet }: { wallet: string }) {
       {top}
 
       <div className="grid grid-cols-1 gap-12 lg:grid-cols-12 lg:gap-10">
-        <div className="order-2 min-w-0 lg:order-1 lg:col-span-5">
-          <div className="lg:sticky lg:top-[84px]">
-            <Printer printKey={wallet} duration={1.6} delay={0.1}>
-              <Statement wallet={wallet} stats={st} calls={calls} />
-            </Printer>
-          </div>
-        </div>
-
-        <div className="order-1 min-w-0 space-y-14 lg:order-2 lg:col-span-7">
+        {/* The folder (h1, Copy address, chart) comes first in the DOM, so a phone reads and tabs it in
+            the order it shows. At lg it is the left column and the printed statement rides beside it
+            on the right, as /new's draft receipt does: with the statement moved left by `order`, Tab
+            ran the right column, then the left one's lines, then down (app10 r1). */}
+        <div className="min-w-0 space-y-14 lg:col-span-7">
           <section className={s.folder} aria-label="Statement">
             <span className={s.tab} aria-hidden="true">
               Statement of calls
@@ -229,21 +245,18 @@ export function CallerScreen({ wallet }: { wallet: string }) {
                         DEMO
                       </span>
                     )}
-                    <button
-                      type="button"
-                      className={`label ${s.metaBtn}`}
-                      onClick={async () => {
-                        await navigator.clipboard.writeText(wallet);
-                        setCopied(true);
-                        setTimeout(() => setCopied(false), 1200);
-                      }}
-                    >
-                      {copied ? "Copied ✓" : "Copy address"}
+                    <button type="button" className={`label r-hit ${s.metaBtn}`} onClick={() => void copy(wallet)}>
+                      {copyState === "copied" ? "Copied ✓" : copyState === "failed" ? "Couldn’t copy" : "Copy address"}
                     </button>
-                    {/* A seeded wallet has no account on chain to look up (app9 polish). */}
-                    {!st?.demo && (
+                    {/* said once, politely, after a copy (A11Y-04): empty from the first paint */}
+                    <span className="sr-only" aria-live="polite">
+                      {copyAnnouncement(copyState, "Address", `The address is ${wallet}`)}
+                    </span>
+                    {/* A seeded wallet has no account on chain to look up (app9 polish); a wallet
+                        still loading makes no claim either way (ART-02). */}
+                    {st && !st.demo && (
                       <span className="label">
-                        <PaperLink href={solscanAccount(wallet)} external>
+                        <PaperLink href={solscanAccount(wallet)} external className="r-hit">
                           Solscan
                         </PaperLink>
                       </span>
@@ -262,7 +275,12 @@ export function CallerScreen({ wallet }: { wallet: string }) {
               )}
             </header>
             <div className={s.rule} />
-            {st?.demo ? (
+            {!st ? (
+              // the record is still on its way: the line's place is held, and no source is named
+              <div className={s.verify} aria-hidden="true">
+                <p className={s.scan}>&nbsp;</p>
+              </div>
+            ) : st.demo ? (
               // Every call here is a seeded demo row: none was ever sent to Solana, so a scan of the
               // chain would only report them missing (app9 polish; VerifyPanel says the same per row).
               <div className={s.verify}>
@@ -343,6 +361,14 @@ export function CallerScreen({ wallet }: { wallet: string }) {
               <ReturnsChart calls={calls} loading={!detail.data} />
             </div>
           </section>
+        </div>
+
+        <div className="min-w-0 lg:col-span-5">
+          <div className="lg:sticky lg:top-[84px]">
+            <Printer printKey={wallet} duration={1.6} delay={0.1}>
+              <Statement wallet={wallet} stats={st} calls={calls} loading={loading} />
+            </Printer>
+          </div>
         </div>
       </div>
 

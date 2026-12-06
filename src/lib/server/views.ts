@@ -4,7 +4,7 @@ import { getBuilderInfo } from "./flight";
 import { notFound, type DemoMode } from "./http";
 import { getCachedMarks, getMarkBars, timeframeFor, type Timeframe } from "./phoenix";
 import { callerStats, rankCallers, type LeaderboardSort } from "./score";
-import { freshCall } from "./settle";
+import { freshen } from "./settle";
 import {
   allCalls,
   callsByCaller,
@@ -186,25 +186,52 @@ export interface CallDetail extends CallDetailResponse {
   timeframe: Timeframe;
 }
 
-export async function callDetail(id: string): Promise<CallDetail> {
-  const head = await getCall(id);
+/**
+ * One call and its caller, read once and in parallel (app10, perf-02). The row is read once
+ * (it was read twice: here and again inside freshCall), and the marks, the caller's rows, the
+ * takes, the profile and the chart bars no longer wait on the re-score: a call's range is set by
+ * its stamp and its expiry, which a re-score never changes.
+ */
+async function callHead(id: string) {
+  const [head, mk] = await Promise.all([getCall(id), marks()]);
   if (!head) throw notFound("Call not found");
-  const mk = await marks();
-  const row = (await freshCall(id, mk.get(head.market))) ?? head;
-  const call = toCallView(row, mk.get(row.market));
+  return { head, mk };
+}
 
-  const start = row.createdAt.getTime();
-  const span = row.expiresAt.getTime() - start;
+export async function callDetail(id: string): Promise<CallDetail> {
+  const { head, mk } = await callHead(id);
+  const start = head.createdAt.getTime();
+  const span = head.expiresAt.getTime() - start;
   const pad = Math.max(30 * 60_000, span * 0.1);
   const from = start - pad;
-  const to = Math.min(Date.now(), row.expiresAt.getTime() + pad);
+  const to = Math.min(Date.now(), head.expiresAt.getTime() + pad);
   const timeframe = timeframeFor(to - from);
-  const [callerRows, takes, bars] = await Promise.all([
-    callsByCaller(row.caller, row.demo),
-    takesForCall(row.id),
-    getMarkBars(row.market, from, to, timeframe).catch((): Bar[] => []),
+  const [row, callerRows, takes, bars, profiles] = await Promise.all([
+    freshen(head, mk.get(head.market)),
+    callsByCaller(head.caller, head.demo),
+    takesForCall(head.id),
+    getMarkBars(head.market, from, to, timeframe).catch((): Bar[] => []),
+    getProfiles([head.caller]),
   ]);
-  const registered = (await getProfiles([row.caller])).get(row.caller)?.builderRegistered ?? false;
+  const call = toCallView(row, mk.get(row.market));
+  const registered = profiles.get(row.caller)?.builderRegistered ?? false;
   const callerViews = callerRows.map((r) => (r.id === row.id ? call : toCallView(r, mk.get(r.market))));
   return { call, caller: callerStats(row.caller, callerViews, registered), takes, bars, timeframe };
+}
+
+/**
+ * What a share card prints: the call and its caller's stats, without the takes and the chart bars
+ * callDetail also fetches (app10, perf-06). A cold unfurl no longer waits on Phoenix candles.
+ */
+export async function callCard(id: string): Promise<Pick<CallDetail, "call" | "caller">> {
+  const { head, mk } = await callHead(id);
+  const [row, callerRows, profiles] = await Promise.all([
+    freshen(head, mk.get(head.market)),
+    callsByCaller(head.caller, head.demo),
+    getProfiles([head.caller]),
+  ]);
+  const call = toCallView(row, mk.get(row.market));
+  const registered = profiles.get(row.caller)?.builderRegistered ?? false;
+  const callerViews = callerRows.map((r) => (r.id === row.id ? call : toCallView(r, mk.get(r.market))));
+  return { call, caller: callerStats(row.caller, callerViews, registered) };
 }

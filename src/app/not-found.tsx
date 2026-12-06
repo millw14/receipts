@@ -51,14 +51,14 @@ export default function NotFound() {
         </Link>
       </header>
       <main className="shell flex flex-1 flex-col justify-center pb-28 pt-8 md:pt-12 [&_.r-void-msg]:mt-2!">
-        <h1 className="sr-only">No such page</h1>
         <ErrorVoid notFound words="No such page" message="No page at that address. Check the link, or browse the tape." />
       </main>
       <footer className="r-nf-foot">
         <div className="r-nf-foot-row mx-auto w-full max-w-[1440px] px-4 min-[1240px]:px-6">
           <Link href="/" className="r-nf-link r-nf-brand">
-            <Glyph name="logo" size={16} />
-            <span className="whitespace-nowrap leading-none" style={{ ...WORDMARK, fontSize: 16 }}>
+            {/* Doto's floor is 18 px (ART-12): the footer mark sits one step under the header's 20. */}
+            <Glyph name="logo" size={18} />
+            <span className="whitespace-nowrap leading-none" style={{ ...WORDMARK, fontSize: 18 }}>
               Receipts
             </span>
           </Link>

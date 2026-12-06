@@ -17,18 +17,21 @@ export function SectionHead({
   title,
   right,
   className = "",
+  as: H = "h2",
 }: {
   idx: string;
   title: string;
   right?: ReactNode;
   className?: string;
+  /** `h1` where the head is the page's title, as on /new (A11Y-11). */
+  as?: "h1" | "h2";
 }) {
   const period = title.endsWith(".");
   const words = period ? title.slice(0, -1) : title;
   return (
     <div className={`r-shead ${className}`}>
       <div className="r-shead-row">
-        <h2 className="r-shead-title">
+        <H className="r-shead-title">
           <span className="label-idx" aria-hidden="true">
             {idx}
           </span>
@@ -36,7 +39,7 @@ export function SectionHead({
             {words}
             {period ? <span className="r-dp" aria-hidden="true" /> : null}
           </span>
-        </h2>
+        </H>
         {right ? <div className="label r-shead-right">{right}</div> : null}
       </div>
       {/* Ruled by hand: one pen line with a little drift in it, drawn on. */}

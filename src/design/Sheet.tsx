@@ -37,6 +37,12 @@ export interface SheetProps {
    * scrolls it into view, which would move the page under every gate shot.
    */
   autoFocus?: boolean;
+  /**
+   * Hold the page still while the sheet is up (app10, WK-08): the root's overflow is hidden on
+   * open and restored on close, as the phone menu does (Nav.tsx). Opt-in, so the intro's proof
+   * sheet keeps its own scroll handling; the wallet sheet passes it.
+   */
+  lockScroll?: boolean;
   children?: ReactNode;
   className?: string;
 }
@@ -63,10 +69,13 @@ function SheetPanel({
   hideTitle = false,
   size = "lg",
   autoFocus = true,
+  lockScroll = false,
   children,
   className,
 }: SheetProps) {
   const panel = useRef<HTMLDivElement | null>(null);
+  /** Did the current press START on the backdrop itself (not in the sheet)? */
+  const downOnBackdrop = useRef(false);
   const closeBtn = useRef<HTMLButtonElement | null>(null);
   const restore = useRef<HTMLElement | null>(null);
   /**
@@ -125,14 +134,37 @@ function SheetPanel({
     };
   }, [begin, autoFocus]);
 
+  useEffect(() => {
+    if (!lockScroll) return;
+    const root = document.documentElement;
+    const was = root.style.overflow;
+    root.style.overflow = "hidden";
+    return () => {
+      root.style.overflow = was;
+    };
+  }, [lockScroll]);
+
   return (
     <>
       {/* The slot bar the sheet feeds out of (§7.10). */}
       <div className="r-sheet-slot" aria-hidden="true" />
+      {/*
+       * A tap on the dimmed page closes the sheet, on iOS too (app10, WK-02). It was
+       * `onMouseDown` alone, and iOS Safari sends a tap's mouse events only to a node it counts
+       * as clickable: React delegates at the document, so this div had no listener of its own
+       * and a tap did nothing on an iPhone. `onClick` makes React set a native `onclick` here,
+       * which makes it clickable; the press must also START on the backdrop (pointer events
+       * reach every node on iOS 13+), so a drag that begins in the sheet and ends outside it
+       * never closes it, and a scroll gesture, which sends no click, never does either.
+       */}
       <div
         className="r-sheet-backdrop"
-        onMouseDown={(e) => {
-          if (e.target === e.currentTarget) begin();
+        onPointerDown={(e) => {
+          downOnBackdrop.current = e.target === e.currentTarget;
+        }}
+        onClick={(e) => {
+          if (e.target === e.currentTarget && downOnBackdrop.current) begin();
+          downOnBackdrop.current = false;
         }}
       >
         <div

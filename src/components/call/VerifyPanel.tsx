@@ -11,7 +11,7 @@ import { fmtUtc, horizonWords } from "@/lib/client/format";
 import { explorerTx, solscanTx } from "@/lib/client/links";
 import { useApi } from "@/lib/client/useApi";
 import type { Bar, BarTimeframe, CallView } from "@/lib/types";
-import { entryCandle, entryInCandle, needsStampFetch, stampMinute } from "./entryCheck";
+import { entryCandle, entryInCandle, firstTouch, needsStampFetch, stampMinute, touchBuckets } from "./entryCheck";
 import { NumText, Price } from "./NumText";
 import { s } from "./styles";
 
@@ -22,6 +22,8 @@ import { s } from "./styles";
 
 /** What a check on a SEEDED demo row says in place of a verdict it cannot give (app8). */
 export const SEEDED_STATE = "Seeded demo row · not on chain";
+/** The edit check is the design, not a computed pass (honesty audit): it says so, with no tick. */
+export const NOTE_STATE = "By design · not a test";
 
 function Check({
   ok,
@@ -29,19 +31,22 @@ function Check({
   bodyRef,
   children,
 }: {
-  /** `"seeded"`: the check is about the chain, and a seeded demo row was never on it. */
-  ok: boolean | null | "seeded";
+  /**
+   * `"seeded"`: the check is about the chain, and a seeded demo row was never on it. `"note"`: how
+   * Receipts works, not a test this page ran, so it gets the footnote mark and no pass.
+   */
+  ok: boolean | null | "seeded" | "note";
   title: string;
   /** Set when the sentence can be handed focus (see `useRetryFocus`). */
   bodyRef?: Ref<HTMLDivElement>;
   children: ReactNode;
 }) {
-  const k = ok === "seeded" ? "d" : ok == null ? "-" : ok ? "1" : "0";
-  const word = ok === "seeded" ? SEEDED_STATE : ok == null ? "pending" : ok ? "passes" : "fails";
+  const k = ok === "seeded" || ok === "note" ? "d" : ok == null ? "-" : ok ? "1" : "0";
+  const word = ok === "seeded" ? SEEDED_STATE : ok === "note" ? NOTE_STATE : ok == null ? "pending" : ok ? "passes" : "fails";
   return (
     <li className={s.check}>
       <span className={s.hole} data-ok={k} aria-label={word} role="img">
-        {ok === "seeded" ? (
+        {ok === "seeded" || ok === "note" ? (
           <Glyph name="asterisk" size={14} />
         ) : ok == null ? (
           <Glyph name="ring" size={14} />
@@ -151,6 +156,61 @@ function useRetryFocus(landed: boolean) {
   return { retryRef, bodyRef, markRetry };
 }
 
+/**
+ * The first touch, on ONE-MINUTE candles whatever the detail's bar width (app10, HON-03). The
+ * detail serves 5- or 15-minute bars for a call that ran longer than a day, and the panel used to
+ * cite one of those as "the first candle to reach the target": the wrong minute, with another
+ * bar's high and low, beside a settle() that scored the call on one-minute candles. The coarse
+ * bars find the bucket (`touchBuckets`, from the bucket that holds the stamp); that bucket's
+ * one-minute candles are read from the candles route, and the touch is taken from them, with the
+ * next touching bucket read when the stamp's own bucket touched only before the stamp. A touch is
+ * cited only from one-minute bars.
+ *
+ * `missed`: the candles were read and none from the stamp on reaches an exit. It is said as that,
+ * not as a failed read (app10 r1: it printed "Couldn't read Phoenix's one-minute candles").
+ */
+function useFirstTouch(call: CallView, sorted: Bar[], timeframe: BarTimeframe | undefined, t0: number) {
+  const settledByTouch = call.status === "target" || call.status === "stopped";
+  const from = minute(t0);
+  const step = stepOf(sorted, timeframe) ?? 60_000;
+  const refine = settledByTouch && step > 60_000;
+  const buckets = refine ? touchBuckets(sorted, call, t0, step) : [];
+  const read = (bucket: number | undefined) => () => fetchCandles(call.market, bucket ?? 0, (bucket ?? 0) + step);
+  const fineTouch = (data: Bar[] | undefined) =>
+    data ? firstTouch([...data].sort((a, b) => a.t - b.t), call, from) : null;
+
+  const first = useApi<Bar[]>(buckets[0] != null ? `candle1m:${call.market}:${buckets[0]}:${step}` : null, read(buckets[0]), {
+    maxAgeMs: 10 * 60_000,
+  });
+  const firstHit = fineTouch(first.data);
+  // the stamp's own bucket touched only before the stamp: the next touching bucket holds the touch
+  const needNext = buckets[1] != null && !!first.data && firstHit == null;
+  const next = useApi<Bar[]>(needNext ? `candle1m:${call.market}:${buckets[1]}:${step}` : null, read(buckets[1]), {
+    maxAgeMs: 10 * 60_000,
+  });
+  const nextHit = needNext ? fineTouch(next.data) : null;
+
+  if (!settledByTouch) return { touch: null, reading: null, unread: false, missed: false };
+  if (!refine) {
+    const touch = firstTouch(sorted, call, from);
+    return { touch, reading: null, unread: false, missed: touch == null && sorted.some((b) => b.t >= from) };
+  }
+  const touch = firstHit ?? nextHit;
+  const loading = (buckets[0] != null && !first.data && !first.error) || (needNext && !next.data && !next.error);
+  return {
+    touch,
+    /** The bucket being read, while it is. */
+    reading: touch == null && loading ? (needNext ? buckets[1] : buckets[0]) : null,
+    unread: touch == null && !loading && (!!first.error || (needNext && !!next.error)),
+    missed:
+      touch == null &&
+      !loading &&
+      !first.error &&
+      !(needNext && next.error) &&
+      (buckets.length > 0 ? !!first.data : sorted.some((b) => b.t >= from)),
+  };
+}
+
 export function VerifyPanel({
   call,
   bars,
@@ -174,23 +234,8 @@ export function VerifyPanel({
   const { retryRef, bodyRef, markRetry } = useRetryFocus(entryBar != null);
   const entryInBar = call.entry != null && entryBar ? entryInCandle(call.entry, entryBar) : null;
 
-  let touch: { bar: Bar; level: number; kind: "target" | "stop" } | null = null;
-  if (call.status === "target" || call.status === "stopped") {
-    const up = call.dir === "long";
-    for (const b of sorted) {
-      if (b.t < minute(t0)) continue;
-      const hitTp = call.tp != null && (up ? b.h >= call.tp : b.l <= call.tp);
-      const hitSl = call.sl != null && (up ? b.l <= call.sl : b.h >= call.sl);
-      if (hitSl) {
-        touch = { bar: b, level: call.sl!, kind: "stop" };
-        break;
-      }
-      if (hitTp) {
-        touch = { bar: b, level: call.tp!, kind: "target" };
-        break;
-      }
-    }
-  }
+  const touchState = useFirstTouch(call, sorted, timeframe, t0);
+  const touch = touchState.touch;
   const touchMatches = touch ? touch.kind === call.status.replace("stopped", "stop") : null;
 
   return (
@@ -297,8 +342,19 @@ export function VerifyPanel({
           </>
         ) : touch ? (
           <>
-            The <NumText text={hhmm(touch.bar.t)} size={12.5} /> UTC candle (high <P v={touch.bar.h} />, low{" "}
+            The <NumText text={hhmm(touch.bar.t)} size={12.5} /> UTC one-minute candle (high <P v={touch.bar.h} />, low{" "}
             <P v={touch.bar.l} />) is the first to reach the {touch.kind} at <P v={touch.level} />.
+          </>
+        ) : touchState.reading ? (
+          <>
+            Reading the one-minute candles from <NumText text={hhmm(touchState.reading)} size={12.5} /> UTC…
+          </>
+        ) : touchState.unread ? (
+          "Couldn’t read Phoenix’s one-minute candles for the touch. Reload to try again."
+        ) : touchState.missed ? (
+          <>
+            None of Phoenix’s candles since the <NumText text={hhmm(minute(t0))} size={12.5} /> UTC stamp reaches the
+            target or the stop, so this can’t confirm the touch.
           </>
         ) : (
           "Candle data for the touch isn’t loaded yet."
@@ -313,7 +369,7 @@ export function VerifyPanel({
           . A seeded row has no history behind it: it lives only in this site’s database.
         </Check>
       ) : (
-        <Check ok={true} title="Can’t be edited or deleted">
+        <Check ok="note" title="Can’t be edited or deleted">
           Receipts only reads the chain. Every call by this wallet is rebuilt from its own transaction history on the{" "}
           <PaperLink href={`/u/${call.caller}`} onClick={toCaller}>
             caller’s scorecard

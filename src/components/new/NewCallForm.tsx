@@ -3,7 +3,7 @@
 import { useWallet } from "@solana/wallet-adapter-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { memo, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { memo, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { NumText } from "@/components/call/NumText";
 import { registerBottomBar } from "@/components/chrome/bottomBars";
 import type { ReceiptData } from "@/components/receipt/model";
@@ -21,6 +21,7 @@ import { StampMark } from "@/design/StampMark";
 import { ApiErr, buildCall, confirmCall, fetchMarkets, type BuildCallResponse } from "@/lib/client/api";
 import { fmtPct, fmtUtcShort, priceDecimals, rewardRisk } from "@/lib/client/format";
 import { humanError, useSignAndSend, type SendStage } from "@/lib/client/tx";
+import { parseDecimal } from "@/lib/client/decimal";
 import { primeApi, useApi, useNow } from "@/lib/client/useApi";
 import { LEDGER_RENT_LAMPORTS } from "@/lib/ledger";
 import { HORIZONS, type Dir, type HorizonKey } from "@/lib/types";
@@ -48,25 +49,44 @@ function Step({ n, title, hint, children }: { n: 1 | 2 | 3 | 4 | 5; title: strin
 }
 
 /**
+ * On arrival, scroll the element into view if the sticky Sign & stamp bar hides it (ART-08: 8 of
+ * a message's 18 px showed above the bar). html's scroll-padding-bottom (new.css) is the bar's
+ * height, so "nearest" lands it above the bar; one that is already in view does not move.
+ */
+function useIntoView<E extends HTMLElement>() {
+  const ref = useRef<E | null>(null);
+  useEffect(() => {
+    ref.current?.scrollIntoView({ block: "nearest" });
+  }, []);
+  return ref;
+}
+
+/**
  * A validation message: violet ink, the ballpoint cross at its head, ONE line
  * under its field (ERRATA 2026-12-04 14:55), and the field's description
- * (`id`, pointed at by the field's `aria-describedby`).
+ * (`id`, pointed at by the field's `aria-describedby`). Polite, not assertive
+ * (A11Y-14): a field's reason changes as the user types, and role=alert spoke
+ * over every keystroke.
  */
 function Msg({ id, children }: { id?: string; children: ReactNode }) {
+  const ref = useIntoView<HTMLParagraphElement>();
   return (
-    <p id={id} className={s.msg} role="alert">
+    <p ref={ref} id={id} className={s.msg} role="status">
       <Glyph name="cross" size={13} className={s.msgIco} />
       <span>{children}</span>
     </p>
   );
 }
 
+/** A typed exit price: a decimal comma is a decimal point ("64,5" is 64.5, never 645: WK-05). */
 function num(v: string): number | null {
-  const t = v.replace(/,/g, "").trim();
-  if (!t) return null;
-  const n = Number(t);
-  return Number.isFinite(n) && n > 0 ? n : null;
+  const n = parseDecimal(v);
+  return n != null && n > 0 ? n : null;
 }
+
+/** An exit this far from the mark is a slipped decimal, not a call: "64,500" against a 64 mark. */
+const FAR_FROM_MARK = 10;
+const tooFar = (v: number, mark: number) => v > mark * FAR_FROM_MARK || v < mark / FAR_FROM_MARK;
 
 const STAGE_LABEL: Record<SendStage, string> = {
   idle: "Sign & stamp",
@@ -180,7 +200,9 @@ export function NewCallForm() {
   const tpErr =
     tp && tpN == null
       ? "Enter a positive price."
-      : tpN != null && mark != null && (tpN - mark) * up <= 0
+      : tpN != null && mark != null && tooFar(tpN, mark)
+        ? `Over ${FAR_FROM_MARK}× from the mark: check the decimal point.`
+        : tpN != null && mark != null && (tpN - mark) * up <= 0
         ? // One line under a 191 px field (the narrowest, at 1280): the mark's
           // figure stays in the field head's percentage, not in the reason.
           `Must be ${dir === "long" ? "above" : "below"} the mark.`
@@ -188,7 +210,9 @@ export function NewCallForm() {
   const slErr =
     sl && slN == null
       ? "Enter a positive price."
-      : slN != null && mark != null && (mark - slN) * up <= 0
+      : slN != null && mark != null && tooFar(slN, mark)
+        ? `Over ${FAR_FROM_MARK}× from the mark: check the decimal point.`
+        : slN != null && mark != null && (mark - slN) * up <= 0
         ? `Must be ${dir === "long" ? "below" : "above"} the mark.`
         : null;
   const noteErr = note.length > NOTE_MAX ? `Keep it under ${NOTE_MAX} characters.` : null;
@@ -335,7 +359,12 @@ export function NewCallForm() {
                           }
                         }}
                       >
-                        {m && <MarketLogo m={m} size={13} />}
+                        {/* The logo's square is held while the markets load, so the chips don't grow and rewrap (perf-09). */}
+                        {m ? (
+                          <MarketLogo m={m} size={13} />
+                        ) : (
+                          <span aria-hidden="true" className="inline-block shrink-0" style={{ width: 13, height: 13 }} />
+                        )}
                         {p}
                       </button>
                     );
@@ -422,7 +451,9 @@ export function NewCallForm() {
                       inputMode="decimal"
                       autoComplete="off"
                       className={`field ${s.exitField}`}
-                      placeholder={mark ? (mark * (1 + ((key === "tp" ? up : -up) * steps[1]) / 100)).toFixed(dp) : "0.00"}
+                      // A hint, not a value: "e.g." and the note's italic, so it never reads as a typed
+                      // exit beside a preview that says TARGET NONE (app10 r1).
+                      placeholder={mark ? `e.g. ${(mark * (1 + ((key === "tp" ? up : -up) * steps[1]) / 100)).toFixed(dp)}` : "a price"}
                       value={val}
                       aria-invalid={!!error}
                       aria-describedby={error ? `f-${key}-msg` : undefined}

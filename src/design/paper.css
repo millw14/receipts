@@ -100,6 +100,17 @@
   --r-speckle-sm: url('data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg" width="180" height="180"%3E%3Cfilter id="t" x="0" y="0" width="100%25" height="100%25" color-interpolation-filters="sRGB"%3E%3CfeTurbulence type="fractalNoise" baseFrequency="1.6" numOctaves="1" seed="3" stitchTiles="stitch"/%3E%3CfeColorMatrix type="matrix" values="0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 1 0 0 0 0"/%3E%3CfeComponentTransfer%3E%3CfeFuncA type="linear" slope="-14" intercept="9.6"/%3E%3C/feComponentTransfer%3E%3C/filter%3E%3Crect width="180" height="180" filter="url(%23t)"/%3E%3C/svg%3E');
 }
 
+/* Safari before 17.2 (iOS 16.4–17.1) has no linear(): a custom property holding one made every
+   `animation` that reads it invalid, and the sheet, menu, toast and skeleton entrances printed with
+   no motion (WK-16). There the steps fall back to the `ink` curve they are sampled from. */
+@supports not (animation-timing-function: linear(0, 1)) {
+  :root {
+    --r-ease-feed-4: cubic-bezier(0.12, 0.55, 0.25, 1);
+    --r-ease-feed-6: cubic-bezier(0.12, 0.55, 0.25, 1);
+    --r-ease-feed-8: cubic-bezier(0.12, 0.55, 0.25, 1);
+  }
+}
+
 /* ========================================================================== *
  * .r-num / .r-num-doto / .r-dp — DotoNum (§7.13). ALIASES 4 and 5.
  * `DotoNum` is their only exporter; `doto-no-dot.test.ts` asserts it.
@@ -217,6 +228,14 @@
   margin: 0 0.1em;
   background: currentColor;
   vertical-align: baseline;
+}
+/* Forced colours reset every background to Canvas, and the point is a background: '+1.00%' read
+   '+1 00%' and a 62.690 mark read 62 690 (app10, a11y audit). The point keeps its ink there. */
+@media (forced-colors: active) {
+  .r-dp {
+    forced-color-adjust: none;
+    background: CanvasText;
+  }
 }
 [data-doto-wght="850"] { --r-dp-wght: 850; }
 [data-doto-wght="820"] { --r-dp-wght: 820; }
@@ -642,6 +661,22 @@
   transform: translate(3px, 3px);
 }
 .btn[disabled] { cursor: default; opacity: 0.45; box-shadow: none; }
+/* A dead control stays still (ART-07): no label roll, no mini tape, no stub, no press. */
+.btn:is([disabled], [aria-disabled="true"]):hover .btn-roll { transform: none; }
+.btn:is([disabled], [aria-disabled="true"]):hover .btn-tape {
+  transform: translateY(-100%) rotate(8deg);
+  opacity: 0;
+  transition: none;
+}
+.btn:is([disabled], [aria-disabled="true"]):hover .btn-stub { transform: rotateX(90deg); }
+.btn:is([disabled], [aria-disabled="true"]):active { transform: none; box-shadow: none; }
+
+/* The app's 40 px button takes a 44 px tap (ERRATA 2026-12-03 19:14): the hit grows, the face does not. */
+.btn[data-scale="app"]::after {
+  content: "";
+  position: absolute;
+  inset: min(0px, calc(50% - 22px)) 0;
+}
 
 @media (prefers-reduced-motion: reduce) {
   .btn,
@@ -970,6 +1005,42 @@
 .r-link-ico { margin-left: 0.3em; }
 
 /*
+ * `PaperLinkButton` (app10): an action in a link's clothes ("Copy link", "Copy address"). Only the
+ * browser's button chrome is taken away; the ink, the dotted rule, the swipe and the roll are
+ * `.r-link`'s own. `font: inherit` keeps the row's mono caps; `line-height: inherit` keeps the
+ * button's box the same height as its sibling links.
+ */
+.r-link-btn {
+  appearance: none;
+  border: 0;
+  border-radius: 0;
+  margin: 0;
+  background-color: transparent;
+  padding: 0 0 calc(3 * var(--r-link-k));
+  font: inherit;
+  line-height: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  text-align: inherit;
+  cursor: pointer;
+}
+
+/*
+ * THE 44 x 44 HIT AREA (ERRATA 2026-12-03 19:14: "the touch-target floor is 44 x 44 px everywhere",
+ * a measured ::after hit area counts). A small text control keeps its type and its box; an
+ * invisible ::after centred on it reaches 44 px each way, and never shrinks a box already larger.
+ * `top`/`bottom` percentages resolve against the control's own height (it is the containing
+ * block), so `min(0px, 50% - 22px)` is exactly the overhang a short control needs. Opt-in, by
+ * class, on the app's small links (`.r-link`'s own ::before is the swipe; ::after is free).
+ */
+.r-hit { position: relative; }
+.r-hit::after {
+  content: "";
+  position: absolute;
+  inset: min(0px, calc(50% - 22px));
+}
+
+/*
  * THE LABEL ROLL (§7.4), added 2026-12-03. Same mechanism and the same 0.45s
  * `pen` timing as `.btn-roll`; a DIFFERENT construction, for a stated reason.
  *
@@ -1036,6 +1107,9 @@
 .r-sheet-backdrop {
   position: fixed;
   inset: 0;
+  /* a drag on the dimmed page does not scroll the page behind the modal (WK-08) */
+  overscroll-behavior: contain;
+  touch-action: none;
   background: rgb(23 16 56 / 0.3);
   backdrop-filter: blur(3px);
   display: grid;
@@ -1053,6 +1127,11 @@
   padding: 24px;
   transform-origin: 50% 100%;
   animation: r-sheet-in 0.55s var(--r-ease-feed-6) both;
+  /* Shorter than its content (a phone held sideways, an iPhone SE: under ~361 px), the sheet
+     scrolls inside itself and the footnote stays reachable (WK-10); the page behind never moves. */
+  max-height: calc(100dvh - 16px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 .r-sheet[data-size="sm"] { max-width: 560px; }
 .r-sheet[data-leaving="1"] { animation: r-sheet-out 0.45s var(--r-ease-toss) both; }
@@ -1279,6 +1358,23 @@
   color: var(--r-ink-2);
   text-decoration: none;
   text-underline-offset: 4px;
+  /* a link is one line: "THE TAPE" wrapped to two at 360 and 390 (58 and 88 px of its 95) */
+  white-space: nowrap;
+}
+/* The mark and the two links need 362 px on one line; under 410 px the links print on their own
+   line under the mark, their text on the mark's left edge (the links' 8 px padding hangs into
+   the gutter), rather than wrap a word or push the page sideways (app10 r1). */
+@media (max-width: 409.98px) {
+  .r-nf-foot-row {
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: center;
+    gap: 0;
+    padding-block: 10px 14px;
+  }
+  .r-nf-foot-nav {
+    margin-left: -8px;
+  }
 }
 .r-nf-link:hover {
   color: var(--r-ink);

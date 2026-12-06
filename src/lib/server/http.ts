@@ -37,7 +37,9 @@ export function errorResponse(e: unknown) {
     return json({ error: message }, { status: status === 404 ? 404 : 422 });
   }
   console.error("[api]", e);
-  return json({ error: message.length > 300 ? message.slice(0, 297) + "…" : message || "Internal error" }, { status: 502 });
+  // The raw message stays in the log: it can carry a host path or a connection string, and it was
+  // printed inside the page's VOID slip (HON-09). The page says what failed, not how.
+  return json({ error: "A service behind this page didn’t answer" }, { status: 502 });
 }
 
 /** Wrap a handler body: any thrown error becomes a JSON `{error}` response. */

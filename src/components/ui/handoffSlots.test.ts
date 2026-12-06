@@ -133,7 +133,8 @@ describe("handoffSlots: the wrap edges' inputs (re-measure when one moves)", () 
     expect(labels(views)).toEqual(["Receipts", "Ledger"]);
     expect([...views.matchAll(/icon: "([^"]+)"/g)].map((m) => m[1])).toEqual(["logo", "menu"]);
     expect(tape).toMatch(/<Hand voice="caller">every call, losers included ↓<\/Hand>/);
-    expect(tape).toMatch(/<span className="live-dot" \/>\s*<span>Updates live<\/span>/);
+    // app10 (HON-05): the dot is decorative and the words print only while the tape is refreshing
+    expect(tape).toMatch(/<span className="live-dot" aria-hidden="true" \/>\s*<span>Updates live<\/span>/);
   });
 
   it("the type and the spacing they are set in", () => {

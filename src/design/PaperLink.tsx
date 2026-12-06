@@ -36,12 +36,38 @@ import "./paper.css";
 export interface PaperLinkProps {
   href: string;
   children: ReactNode;
-  /** Adds the external glyph, `target="_blank"` and `rel="noopener"`. */
+  /** Adds the external glyph, `target="_blank"` and `rel="noopener"`, and tells a screen reader so. */
   external?: boolean;
   onClick?: MouseEventHandler<HTMLAnchorElement>;
   /** Hold the hover state open for a harness. */
   force?: readonly "hover"[];
   className?: string;
+}
+
+/** The label roll and the external glyph, shared by the link and the link-styled button. */
+function LinkBody({ children, external }: { children: ReactNode; external: boolean }) {
+  return (
+    <>
+      {/* The label rolls to its duplicate on hover, 0.45s `pen` (§7.4, §7.3). */}
+      <span className="r-link-label">
+        <span className="r-link-roll">
+          <span className="r-link-row">{children}</span>
+          <span className="r-link-row" aria-hidden="true">
+            {children}
+          </span>
+        </span>
+      </span>
+      {external ? (
+        <>
+          <span className="r-link-ico ico" aria-hidden="true">
+            <Glyph name="external" size="1em" />
+          </span>
+          {/* The glyph says it to the eye; this says it to a screen reader (WCAG G201, app10). */}
+          <span className="sr-only"> (opens in a new tab)</span>
+        </>
+      ) : null}
+    </>
+  );
 }
 
 export function PaperLink({ href, children, external = false, onClick, force, className }: PaperLinkProps) {
@@ -54,20 +80,39 @@ export function PaperLink({ href, children, external = false, onClick, force, cl
       rel={external ? "noopener" : undefined}
       data-force={force && force.length ? force.join(" ") : undefined}
     >
-      {/* The label rolls to its duplicate on hover, 0.45s `pen` (§7.4, §7.3). */}
-      <span className="r-link-label">
-        <span className="r-link-roll">
-          <span className="r-link-row">{children}</span>
-          <span className="r-link-row" aria-hidden="true">
-            {children}
-          </span>
-        </span>
-      </span>
-      {external ? (
-        <span className="r-link-ico ico" aria-hidden="true">
-          <Glyph name="external" size="1em" />
-        </span>
-      ) : null}
+      <LinkBody external={external}>{children}</LinkBody>
     </a>
+  );
+}
+
+/**
+ * A PaperLink that is an ACTION, not a navigation: "Copy link", "Copy address" (app10). It wears
+ * the link's ink, dotted rule, swipe and roll, but it is a `<button type="button">`, so Space
+ * activates it as it does any button, and a screen reader hears a button, not a link that goes
+ * nowhere. `.r-link-btn` in paper.css only takes the browser's button chrome away.
+ */
+export function PaperLinkButton({
+  children,
+  onClick,
+  force,
+  className,
+  "aria-describedby": describedBy,
+}: {
+  children: ReactNode;
+  onClick?: MouseEventHandler<HTMLButtonElement>;
+  force?: readonly "hover"[];
+  className?: string;
+  "aria-describedby"?: string;
+}) {
+  return (
+    <button
+      type="button"
+      className={className ? `r-link r-link-btn ${className}` : "r-link r-link-btn"}
+      onClick={onClick}
+      aria-describedby={describedBy}
+      data-force={force && force.length ? force.join(" ") : undefined}
+    >
+      <LinkBody external={false}>{children}</LinkBody>
+    </button>
   );
 }

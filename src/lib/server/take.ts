@@ -16,7 +16,7 @@ import { cached } from "./cache";
 import { buildDepositIxs, FLIGHT_PROGRAM, flightTradeAmountUsd, PHOENIX_PROGRAM, resolveBuilder, USDC_MINT, type RouteChoice } from "./flight";
 import { badRequest, conflict, HttpError, notFound } from "./http";
 import { encodeTakeMemo, parseMemo } from "./memo";
-import { getBook, getMarkPrice, getMarketConfig, getTraderState, phx, PhoenixApiError, type RawMarket, type TraderStateLite } from "./phoenix";
+import { getBook, getMarkPrice, getMarketConfig, getTraderState, maxLeverageOf, phx, PhoenixApiError, type RawMarket, type TraderStateLite } from "./phoenix";
 import { SETTLED, voidIfPastLevels } from "./score";
 import {
   compileV0,
@@ -64,6 +64,8 @@ export interface TakeTarget {
   sl: number | null;
   status?: CallStatus;
   expiresAt?: Date;
+  /** A seeded demo row (store `demo`): priced as a walk-through, never placed or indexed (HON-01). */
+  demo?: boolean;
 }
 
 interface Prepared {
@@ -94,6 +96,36 @@ export async function traderStateOrNull(taker: string): Promise<TraderStateLite>
 function assertTakeable(call: TakeTarget) {
   if (call.status && SETTLED.has(call.status)) throw conflict("This call has already settled");
   if (call.expiresAt && call.expiresAt.getTime() <= Date.now()) throw conflict("This call has expired");
+}
+
+/** No Phoenix market lists more than this; a reported leverage above it is not a real order's. */
+const REPORTED_MAX_LEVERAGE = 100;
+const clamp = (x: number, lo: number, hi: number) => (Number.isFinite(x) ? Math.min(hi, Math.max(lo, x)) : lo);
+
+/**
+ * The margin and leverage a confirm may record from the copier's own report: margin within the
+ * ticket's bounds, leverage within the market's top tier (or {@link REPORTED_MAX_LEVERAGE} when the
+ * market can't be read). Not a check of the fill, only a ceiling on what one request can claim.
+ */
+export function reportedSize(input: { marginUsd?: number; leverage?: number }, topLeverage: number | null) {
+  return {
+    margin: clamp(input.marginUsd ?? 0, 0, MAX_MARGIN_USD),
+    leverage: clamp(input.leverage ?? 0, 0, Math.min(topLeverage ?? REPORTED_MAX_LEVERAGE, REPORTED_MAX_LEVERAGE)),
+  };
+}
+
+/** What a build or a confirm says for a seeded demo receipt. */
+export const DEMO_TAKE_REFUSAL = "Demo receipts can’t be copied: this one is a seeded example, not a real call";
+
+/**
+ * The guard on every step that places or records a real order (app10, HON-01). A seeded demo row
+ * is a walk-through in every mode: the quote prices it (the ticket shows how a copy is priced),
+ * but no order is built for it and no take is indexed against it, so a seeded receipt can never
+ * lead to a real mainnet order whatever the client shows.
+ */
+export function assertPlaceable(call: TakeTarget) {
+  if (call.demo) throw conflict(DEMO_TAKE_REFUSAL);
+  assertTakeable(call);
 }
 
 async function prepare(call: TakeTarget, taker: string | null, marginUsd: number, leverage: number): Promise<Prepared> {
@@ -171,7 +203,7 @@ export async function quoteTake(callId: string, taker: string | null, marginUsd:
 export async function buildTake(callId: string, taker: string, marginUsd: number, leverage: number): Promise<BuildTakeResponse> {
   const call = await getCall(callId);
   if (!call) throw notFound("Call not found");
-  assertTakeable(call);
+  assertPlaceable(call);
   return cached(`take:${callId}:${taker}:${marginUsd}:${leverage}`, 8_000, () => buildTakeFor(call, taker, marginUsd, leverage));
 }
 
@@ -226,6 +258,7 @@ async function depositTx(taker: string, amountUsd: number, opts: { simulate: boo
 
 /** Build (and simulate where possible) the take for any call-like target. Never signs or sends. */
 export async function buildTakeFor(call: TakeTarget, taker: string, marginUsd: number, leverage: number): Promise<BuildTakeResponse> {
+  assertPlaceable(call);
   const p = await prepare(call, taker, marginUsd, leverage);
   const { m, qty, side, route, quote } = p;
 
@@ -317,11 +350,16 @@ export async function confirmTake(input: ConfirmTakeInput): Promise<TakeView> {
   }
   const call = await getCall(input.callId);
   if (!call) throw notFound("Call not found");
+  if (call.demo) throw conflict(DEMO_TAKE_REFUSAL);
 
   const routed = tx.programs.includes(FLIGHT_PROGRAM);
   const flightNotional = routed ? flightTradeAmountUsd(tx.logs) : null;
-  const margin = input.marginUsd ?? 0;
-  const leverage = input.leverage ?? 0;
+  // A size the copier reports is held to what the ticket could have built (app10, honesty audit):
+  // margin within the ticket's own bounds, leverage within the market's top tier. The memo does
+  // not carry the size, so an unrouted copy's notional is still reported, not read from the fill;
+  // these bounds only stop one POST from claiming millions on a tiny order.
+  const m = await getMarketConfig(call.market).catch(() => null);
+  const { margin, leverage } = reportedSize(input, m?.leverageTiers?.length ? maxLeverageOf(m) : null);
   const notional = flightNotional ?? margin * leverage;
   const builder = routed ? ((await resolveBuilder(call.caller).catch(() => null))?.builder?.authority ?? null) : null;
   await insertTake({

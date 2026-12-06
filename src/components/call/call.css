@@ -492,6 +492,12 @@
   justify-content: space-between;
   gap: 12px;
 }
+@media (max-width: 399.98px) {
+  .rc-checkHead {
+    flex-wrap: wrap;
+    row-gap: 2px;
+  }
+}
 .rc-checkTitle {
   margin: 0;
   font-weight: 600;
@@ -499,8 +505,11 @@
   line-height: 20px;
   color: var(--r-ink);
 }
+/* At 320 px the state wraps under the title, and a state longer than the line breaks rather than
+   clipping ("NOT ON CHA", A11Y-24). */
 .rc-checkState {
   flex: none;
+  max-width: 100%;
   font-family: var(--r-ff-mono), ui-monospace, monospace;
   font-size: 11px;
   letter-spacing: 0.08em;
@@ -963,7 +972,12 @@
   background: repeating-linear-gradient(90deg, var(--r-rule) 0 1px, transparent 1px 4px) left top / 100% 1px no-repeat;
 }
 
+/* The row sits in its own layer: under the receipt it is pulled up into the
+   printer mouth's 64 px foot (z-index 1), which took every tap and click on
+   all three links at every width (A11Y-01 / WK-01, app10). */
 .rc-share {
+  position: relative;
+  z-index: 2;
   display: flex;
   flex-wrap: wrap;
   align-items: center;

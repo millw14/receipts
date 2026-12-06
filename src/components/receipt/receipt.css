@@ -337,6 +337,9 @@
   color: var(--rc-ink-2);
   overflow-wrap: anywhere;
 }
+.rc-url-id {
+  white-space: nowrap;
+}
 .rc-small {
   margin-top: 16px;
   font-size: 11px;
@@ -363,6 +366,13 @@
 /* ── overprints ─────────────────────────────────────────────────────────── */
 
 /* The draft's watermark: a whole-slip layer, under nothing a reader needs. */
+/* Under forced colours an overprint loses its 30 % ink and prints as a solid block over the
+   figures (A11Y-20); each one's words are also said in plain text on the slip, so it steps out. */
+@media (forced-colors: active) {
+  :root .rc-over {
+    display: none;
+  }
+}
 .rc-over {
   position: absolute;
   inset: 0;
@@ -436,7 +446,12 @@
   font-size: 22px;
   rotate: -4deg;
 }
-/* The draft's watermark is the paper's own ink at 7 %, unstamped. */
+/* The draft's watermark is the paper's own ink at 7 %, unstamped. It is pure decoration (the form
+   says "Unsigned draft" and the slip "NOT YET STAMPED"), so its word is generated content rather
+   than page text: 7 % ink is a watermark, not a line to read (axe color-contrast; app10 r2). */
+.rc-over-draft::before {
+  content: "DRAFT";
+}
 .rc-over-draft {
   font-family: var(--r-ff-stencil), Impact, sans-serif;
   font-weight: 800;
@@ -455,8 +470,9 @@
   align-items: baseline;
   justify-content: space-between;
   gap: 8px;
-  font-size: 10.5px;
-  letter-spacing: 0.08em;
+  /* 11 px: the type floor (DESIGN §9.4, BUILD-PLAN Wave 4); tracking trimmed to hold the width (app10, A11Y-07) */
+  font-size: 11px;
+  letter-spacing: 0.05em;
   text-transform: uppercase;
   color: var(--rc-ink-3);
 }

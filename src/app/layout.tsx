@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { Big_Shoulders_Stencil, Doto, Martian_Mono, Nanum_Pen_Script, Newsreader } from 'next/font/google';
 import "@/design/tokens.css";
+import { siteUrl } from "@/lib/site";
 import "./globals.css";
 
 /*
@@ -56,7 +57,12 @@ const hand = Nanum_Pen_Script({
   display: "swap",
 });
 
-const site = process.env.NEXT_PUBLIC_SITE_URL ?? "http://localhost:3000";
+/*
+ * Every absolute og:/twitter: URL is built on this. NEXT_PUBLIC_SITE_URL first, then the Vercel
+ * production domain, then the deployment's Vercel URL, and localhost only off Vercel (app10): an
+ * unset variable on a Vercel deploy no longer points every unfurl at localhost:3000.
+ */
+const site = siteUrl();
 
 export const metadata: Metadata = {
   metadataBase: new URL(site),

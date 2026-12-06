@@ -15,7 +15,7 @@ import { useWallet } from "@solana/wallet-adapter-react";
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Glyph } from "@/design/glyphs/Glyph";
 import { Sheet } from "@/design/Sheet";
-import { phantomBrowse, solflareBrowse } from "@/lib/client/links";
+import { isMobileUa, phantomBrowse, solflareBrowse, solflareFirst } from "@/lib/client/links";
 import "./wallet.css";
 
 const Ctx = createContext<{ open: () => void; close: () => void; isOpen: boolean } | null>(null);
@@ -26,16 +26,19 @@ export function useWalletModal() {
   return c;
 }
 
-/** The three wallets we point people at, with the 2-letter mark for their square. */
+/**
+ * The three wallets we point people at, with the 2-letter mark for their square. Solflare is
+ * listed first wherever the app lists wallets (ERRATA 2026-12-06 16:50, "Solflare first").
+ */
 const INSTALL = [
-  { name: "Phantom", code: "PH", href: "https://phantom.com/download" },
   { name: "Solflare", code: "SF", href: "https://solflare.com/download" },
+  { name: "Phantom", code: "PH", href: "https://phantom.com/download" },
   { name: "Backpack", code: "BP", href: "https://backpack.app/download" },
 ];
 
 function isMobile() {
   if (typeof navigator === "undefined") return false;
-  return /android|iphone|ipad|ipod/i.test(navigator.userAgent);
+  return isMobileUa(navigator.userAgent, navigator.maxTouchPoints ?? 0);
 }
 
 export function WalletModalProvider({ children }: { children: ReactNode }) {
@@ -46,7 +49,7 @@ export function WalletModalProvider({ children }: { children: ReactNode }) {
   return (
     <Ctx.Provider value={value}>
       {children}
-      <Sheet open={isOpen} onClose={close} title="Connect a wallet" hideTitle size="sm" className="r-wallet-sheet">
+      <Sheet open={isOpen} onClose={close} title="Connect a wallet" hideTitle size="sm" lockScroll className="r-wallet-sheet">
         <WalletPicker onDone={close} />
       </Sheet>
     </Ctx.Provider>
@@ -76,8 +79,8 @@ function WalletPicker({ onDone }: { onDone: () => void }) {
     if (connected) onDone();
   }, [connected, onDone]);
 
-  const detected = wallets.filter(
-    (w) => w.readyState === WalletReadyState.Installed || w.readyState === WalletReadyState.Loadable,
+  const detected = solflareFirst(
+    wallets.filter((w) => w.readyState === WalletReadyState.Installed || w.readyState === WalletReadyState.Loadable),
   );
   const detectedNames = new Set(detected.map((w) => w.adapter.name as string));
   const origin = env?.here ? new URL(env.here).origin : "";
@@ -139,9 +142,9 @@ function WalletPicker({ onDone }: { onDone: () => void }) {
           <p className="r-wallet-note">On a phone, open Receipts inside your wallet’s browser:</p>
           <ul className="r-wallet-rows">
             <li>
-              <a className="r-wallet-row" href={phantomBrowse(env.here, origin)}>
-                <Square>PH</Square>
-                <span className="r-wallet-name">Open in Phantom</span>
+              <a className="r-wallet-row" href={solflareBrowse(env.here, origin)}>
+                <Square>SF</Square>
+                <span className="r-wallet-name">Open in Solflare</span>
                 <span className="r-wallet-state">
                   Open
                   <span className="ico" aria-hidden="true">
@@ -151,9 +154,9 @@ function WalletPicker({ onDone }: { onDone: () => void }) {
               </a>
             </li>
             <li>
-              <a className="r-wallet-row" href={solflareBrowse(env.here, origin)}>
-                <Square>SF</Square>
-                <span className="r-wallet-name">Open in Solflare</span>
+              <a className="r-wallet-row" href={phantomBrowse(env.here, origin)}>
+                <Square>PH</Square>
+                <span className="r-wallet-name">Open in Phantom</span>
                 <span className="r-wallet-state">
                   Open
                   <span className="ico" aria-hidden="true">

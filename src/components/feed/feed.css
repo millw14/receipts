@@ -22,6 +22,12 @@
   container-type: inline-size;
   container-name: feed;
 }
+/* no linear() (Safari before 17.2): the `ink` curve it is sampled from (WK-16) */
+@supports not (animation-timing-function: linear(0, 1)) {
+  .feed {
+    --feed-ease-10: cubic-bezier(0.12, 0.55, 0.25, 1);
+  }
+}
 
 /* ── the head ───────────────────────────────────────────────────────────
    §8.2: the /app section head is Doto at a fixed 56 px, LH .98, wght 820,
@@ -326,9 +332,10 @@
 .fl-table th {
   height: 34px;
   padding: 0 12px;
-  font-size: 10px;
+  /* 11 px: the type floor (DESIGN §9.4, BUILD-PLAN Wave 4); tracking trimmed to hold the width (app10, A11Y-07) */
+  font-size: 11px;
   font-weight: 400;
-  letter-spacing: 0.1em;
+  letter-spacing: 0.04em;
   text-transform: uppercase;
   color: var(--r-ink-3);
   white-space: nowrap;
@@ -424,7 +431,7 @@
 .fl-table .rc-side {
   font-family: var(--r-ff-mono), ui-monospace, monospace;
   height: 18px;
-  font-size: 10px;
+  font-size: 11px;
 }
 .fl-stamp {
   --r-fs-stamp-sm: 11px;
@@ -435,8 +442,8 @@
   padding: 0.22em 0.4em 0.16em;
 }
 .fl-pending {
-  font-size: 10px;
-  letter-spacing: 0.1em;
+  font-size: 11px;
+  letter-spacing: 0.04em;
   text-transform: uppercase;
   color: var(--r-ink-3);
 }

@@ -28,7 +28,7 @@ vi.mock("@/components/wallet/WalletModal", () => ({ useWalletModal: () => ({ ope
 vi.mock("@/components/ui/Toast", () => ({ useToast: () => () => {} }));
 vi.mock("@/lib/client/tx", () => ({ useSignAndSend: () => async () => [], humanError: (e: unknown) => String(e) }));
 
-const { VerifyPanel, SEEDED_STATE } = await import("./VerifyPanel");
+const { VerifyPanel, SEEDED_STATE, NOTE_STATE } = await import("./VerifyPanel");
 const { TakePanel, EXAMPLE_CTA } = await import("./TakePanel");
 const { Receipt, SEEDED_SIG_LINE, SEEDED_SCAN_LINE, SEEDED_ENTRY_KEY } = await import("@/components/receipt/Receipt");
 const { SEEDED_STAMP } = await import("@/components/receipt/Stamp");
@@ -85,7 +85,9 @@ describe("VerifyPanel on a seeded demo row", () => {
     expect(html).not.toContain(SEEDED_STATE);
     expect(html).toMatch(/solscan\.io\/tx\/5xKq9f/);
     expect(html).toMatch(/explorer\.solana\.com\/tx\/5xKq9f/);
-    expect(html.match(/aria-label="passes"/g)?.length).toBe(2); // signed; can't be edited
+    // signed passes; "can't be edited" is the design, a footnote with no tick (app10, honesty audit)
+    expect(html.match(/aria-label="passes"/g)?.length).toBe(1);
+    expect(html).toContain(`aria-label="${NOTE_STATE}"`);
   });
 });
 
@@ -102,11 +104,15 @@ describe("The copy ticket on a seeded demo row", () => {
     // "Connect wallet to copy" (22 chars) is the longest label that sits in the ticket at 360.
     expect(EXAMPLE_CTA.length).toBeLessThanOrEqual("Connect wallet to copy".length);
   });
-  it("in demo mode the full flow stays (the demo note frames it)", () => {
+  it("in demo mode too it stops before the wallet, and says so (app10, HON-01)", () => {
+    // Demo mode used to hand a seeded receipt the live flow: a judge in demo mode could sign a
+    // real mainnet order copying a fabricated call. ERRATA 2026-12-04 14:55: the Take flow is
+    // walked up to the point a wallet would be asked for, and no further.
     h.demoOn = true;
     const html = ticket(call({ demo: true }));
-    expect(html).toContain("Connect wallet to copy");
-    expect(html).not.toContain("Example only");
+    expect(html).not.toContain("Connect wallet to copy");
+    expect(html).toContain("Example only");
+    expect(html).toContain("stops where your wallet would be asked. No order is placed.");
   });
   it("the control: a live call's ticket offers the copy", () => {
     const html = ticket(call());

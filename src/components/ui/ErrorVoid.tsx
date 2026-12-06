@@ -48,7 +48,8 @@ export function ErrorVoid({
     return (
       <div className={`r-void ${className}`} data-state="not-found">
         <div className="r-void-sheet">
-          <h2 className="r-void-words">{words}</h2>
+          {/* A not-found void is the whole page, so its words are the page's one h1 (A11Y-11). */}
+          <h1 className="r-void-words">{words}</h1>
         </div>
         {message ? <p className="r-void-msg">{message}</p> : null}
         <div className="r-void-actions">

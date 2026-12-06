@@ -21,7 +21,22 @@ const d = (iso: string) => {
 };
 
 /** A caller's whole record, printed as one long thermal statement. */
-export function Statement({ wallet, stats, calls }: { wallet: string; stats: CallerStats | null; calls: CallView[] }) {
+export function Statement({
+  wallet,
+  stats,
+  calls,
+  loading = false,
+}: {
+  wallet: string;
+  stats: CallerStats | null;
+  calls: CallView[];
+  /**
+   * The record has not arrived: the statement prints dashes and PRINTING…, and makes no claim
+   * about its source either way (ART-02). "Not loaded" used to read as "a real wallet with no
+   * calls": NO CALLS ON RECORD over REBUILT FROM THE CHAIN, on a seeded wallet's page.
+   */
+  loading?: boolean;
+}) {
   const rows = [...calls].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   const first = rows[rows.length - 1]?.createdAt;
   const last = rows[0]?.createdAt;
@@ -53,7 +68,7 @@ export function Statement({ wallet, stats, calls }: { wallet: string; stats: Cal
         <span className="text-right">ST</span>
       </div>
       <div className="mt-1">
-        {rows.length === 0 && <div className="py-3 text-center r-faint">NO CALLS ON RECORD</div>}
+        {rows.length === 0 && <div className="py-3 text-center r-faint">{loading ? "PRINTING…" : "NO CALLS ON RECORD"}</div>}
         {rows.slice(0, 40).map((c) => (
           <a key={c.id} href={`/c/${c.id}`} className={`${s.cols} ${s.line}`}>
             <span className="r-faint">
@@ -119,7 +134,14 @@ export function Statement({ wallet, stats, calls }: { wallet: string; stats: Cal
         label="Demo data. Not a real caller."
       />
       <div className="mt-3 text-center text-[11px] tracking-[0.14em] r-faint">
-        {stats?.demo ? (
+        {loading ? (
+          // the footer's two lines are held, blank, so the slip does not jump when they print
+          <span aria-hidden="true">
+            &nbsp;
+            <br />
+            &nbsp;
+          </span>
+        ) : stats?.demo ? (
           <>
             SEEDED DEMO DATA
             <br />
