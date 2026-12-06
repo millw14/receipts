@@ -456,7 +456,8 @@ export function IntroExperience({ start, proofExplorer }: IntroExperienceProps) 
 
   // ---- data the cards print --------------------------------------------------------------------
   // The EXAMPLE call's own numbers (ERRATA 2026-12-04 04:30), never a figure computed against the
-  // live mark; the one live read a card prints is the slot the stage booted on.
+  // live mark, and its own slot while the world runs on the example (ERRATA 2026-12-06 01:55: only
+  // the HUD reads the live slot); `slot` is printed only by cards on live values.
   const slot = storySrc.slot;
   const onExample = isExampleData(stageData);
   const v = useMemo(() => exampleValues(slot, onExample), [slot, onExample]);

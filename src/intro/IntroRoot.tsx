@@ -18,7 +18,7 @@ import { Profiler, useCallback, useEffect, useMemo, useRef, useState, useSyncExt
 import { createBus } from '@/stage/bus';
 import { startLoop, stopLoop } from '@/stage/loop';
 import { createLadder } from '@/stage/timeline/ladder';
-import { BUS_PRIORITY, INTRO_SHOT, type ChapterId, type KeyId, type WindowState } from '@/stage/types';
+import { BUS_PRIORITY, type ChapterId, type KeyId, type WindowState } from '@/stage/types';
 import { configureDirector, disposeDirector, getDirector } from '@/intro/director';
 import { Handoff, delegateHandoff } from '@/intro/Handoff';
 import { HudTape } from '@/intro/HudTape';
@@ -35,7 +35,7 @@ import { IntroExperience } from '@/intro/IntroExperience';
 import { FOOTER_COPY, HUD, MANIFESTO_LINES, NAV_CHAPTERS, NAV_COPY, PLIES_COPY, exampleValues } from '@/intro/fx/introCopy';
 import { noteIntroCommit } from '@/intro/fx/commitSink';
 import { holdIntroBoot, readIntroBoot, readIntroBootServer, renewIntroBoot, subscribeIntroBoot, type IntroBoot } from '@/intro/fx/introBoot';
-import { SHORT_LANDSCAPE_MQ } from '@/intro/gate';
+import { SHORT_LANDSCAPE_MQ, useTouchDevice } from '@/intro/gate';
 import { HERO } from '@/intro/copy';
 import type { Entry } from '@/intro/fx/scroll';
 import { DOC_CSS, SkipLink, StillLayer } from '@/intro/fx/IntroDoc';
@@ -61,7 +61,8 @@ export interface IntroRootProps {
 export function IntroRoot({ proofExplorer }: IntroRootProps) {
   const boot = useSyncExternalStore(subscribeIntroBoot, readIntroBoot, readIntroBootServer);
   useEffect(() => holdIntroBoot(), []);
-  // `?autoplay=1` (§4.16): the `?shot` data pinned before any poll, and the visit's entry armed.
+  // `?autoplay=1` (§4.16, ERRATA 2026-12-05 15:40 "Autoplay data"): the live feed as on `/`, the
+  // pinned values standing in per field only while /api/intro is unreachable; the visit's entry armed.
   useAutoplayVisit(boot?.start.entry.kind);
   // The first visit keeps the key the server rendered under, so hydration reuses its DOM.
   const visit = boot && boot.id > 1 ? `v${boot.id}` : 'v1';
@@ -176,8 +177,11 @@ function turnEntry(to: 'stills' | 'webgl', anchor: string | null): Entry {
 function IntroStills({ boot, proofExplorer }: { boot: IntroBoot; proofExplorer?: ReactNode }) {
   const start = boot.start;
   const mode = boot.gate.mode ?? 'reduced';
-  // ERRATA 2026-12-05 10:40: sent here because the phone is held sideways, the hero says so.
-  const turn = boot.gate.reason === 'short-landscape' ? HERO.turn : undefined;
+  // ERRATA 2026-12-05 10:40, amended 2026-12-06 01:55: sent here because the phone is held
+  // sideways, the hero says so; a short desktop window (a mouse, no phone to turn) is sent here by
+  // the same test and gets the same stills without the hint.
+  const touch = useTouchDevice();
+  const turn = boot.gate.reason === 'short-landscape' && touch ? HERO.turn : undefined;
   const feed = useIntroFeed();
   const reduced = useMemo(() => createLadder('reduced'), []);
   const desktop = useMemo(() => createLadder('desktop'), []);
@@ -189,10 +193,9 @@ function IntroStills({ boot, proofExplorer }: { boot: IntroBoot; proofExplorer?:
   useEffect(() => { engineRef.current = engine; }, [engine]);
   const [handoffFrom, setHandoffFrom] = useState<HTMLElement | null>(null);
 
-  // The beat values the cards print: the EXAMPLE call's own numbers (ERRATA 04:30) beside the one
-  // live read, the slot (`?shot` pins the data set, §5.8 rule 4).
-  const slot = start.shot ? INTRO_SHOT.slot : feed.data.slot;
-  const values = useMemo(() => exampleValues(slot), [slot]);
+  // The beat values the cards print: the EXAMPLE call's own numbers (ERRATA 04:30), its slot
+  // included (ERRATA 2026-12-06 01:55: only the HUD reads the live slot).
+  const values = useMemo(() => exampleValues(0), []);
   const featuredId = feed.data.featuredId ?? null;
 
   // ---- the Director on the reduced ladder, fed by the native scroll ----------------------------

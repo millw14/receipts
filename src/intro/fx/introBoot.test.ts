@@ -10,6 +10,7 @@ import { RETURN_KEY } from '@/design/tokens';
 
 vi.mock('@/intro/useIntroData', () => ({
   getIntroFeed: () => ({ phase: 'live', data: {} }),
+  getIntroFeedRaw: () => ({ phase: 'live', data: {} }),
   subscribeIntro: () => () => {},
 }));
 vi.mock('@/intro/gate', () => ({ readGate: () => ({ path: 'webgl', mode: null, reason: null }) }));

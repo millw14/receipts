@@ -39,6 +39,7 @@ import { Burn } from '@/design/Burn';
 import { DUR } from '@/design/tokens';
 import type { LoadLine, LoadRegistry } from '@/stage/types';
 import { easeOf } from './eases';
+import { isExampleSlot } from './fx/exampleSlot';
 import type { PaperWindowEngine } from './paperWindow';
 import { CLOSED_Y } from './paperWindow';
 import { markOf, useIntroFeed } from './useIntroData';
@@ -75,6 +76,12 @@ export interface LoaderCopy {
   slotAbsent: string;
   /** The tag after a held (cache) mark: `STALE` (ERRATA 19:10). */
   stale: string;
+  /**
+   * The tag after a pinned slot (ERRATA 2026-12-06 01:55): `EXAMPLE`. The slot the feed stands in
+   * with (`INTRO_SHOT.slot`, under `?autoplay=1` with /api/intro unreachable, or `?shot`) is the
+   * example call's, never a Solana read, so it prints dimmed and says so. Optional: absent, `EXAMPLE`.
+   */
+  example?: string;
 }
 
 export interface LoaderProps {
@@ -277,9 +284,19 @@ export function Loader({
   // set in the live ink.
   const feedOk = feed.phase === 'live' || feed.phase === 'cache';
   const mark = markOf(feed);
+  // A LATE CLOCK (introR checker r1). The CLOCK line gives its verdict once, when its promise
+  // settles: unanswered by the registry's timeout (2.0 s, 4.5 s under `?autoplay=1`) it prints
+  // FALLBACK. An answer landing after that and before the tape leaves printed "CLOCK FALLBACK" over
+  // a live "MARK 59.25", one receipt claiming both. So, as MARK already does, the line follows the
+  // poll until the loader leaves: once the poll has been answered (`okAt`, the same word
+  // introBoot's `rejectOnError` takes as OK: any answer, never `?autoplay=1`'s stand-in, which has
+  // none) the line reads OK. Kept once seen, so the tape never flips back while it falls.
+  const [clockLate, setClockLate] = useState(false);
+  if (!clockLate && phase === 'print' && feed.okAt !== null) setClockLate(true);
   const verdict = (r: Extract<Row, { k: 'line' }>): boolean | null => {
     if (r.line === 'MARK') return feed.phase === 'loading' ? null : mark.state === 'live';
-    if (!hold || r.line !== 'CLOCK') return r.ok;
+    if (r.line !== 'CLOCK') return r.ok;
+    if (!hold) return r.ok || clockLate;
     return feed.phase === 'loading' ? null : feedOk;
   };
 
@@ -303,6 +320,8 @@ export function Loader({
 
   const last = rows.length - 1;
   const slot = feed.data.slot > 0 ? feed.data.slot : null;
+  // The pinned stand-in is the example's slot (introCopy `EXAMPLE_CALL.slot`), not a chain read.
+  const pinned = isExampleSlot(slot);
 
   return (
     <div
@@ -340,11 +359,12 @@ export function Loader({
                 if (r.k === 'rule') return <div key={keyOf(r)} className="r-loader-rule" aria-hidden="true" />;
                 if (r.k === 'foot') {
                   return (
-                    <div key="foot" className="r-loader-row r-loader-foot" data-printing={printing}>
+                    <div key="foot" className="r-loader-row r-loader-foot" data-printing={printing} data-pinned={pinned ? '' : undefined}>
                       <span className="r-loader-k">{copy.slot}</span>
                       <span className="r-loader-v">
-                        <DotoNum value={slot} group absentWhole={9} size={12} tone="ink" label={slot === null ? copy.slotAbsent : undefined} />
+                        <DotoNum value={slot} group absentWhole={9} size={12} tone={pinned ? 'ink-3' : 'ink'} label={slot === null ? copy.slotAbsent : undefined} />
                       </span>
+                      {pinned ? <span className="r-loader-ex">{copy.example ?? 'EXAMPLE'}</span> : null}
                     </div>
                   );
                 }

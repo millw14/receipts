@@ -139,15 +139,41 @@ const EYEBROW_AT_S = 0.5;
 /** The receipt line types on from here, at §5.5's typed-glyph stagger. */
 const RCPT_AT_S = 0.6;
 /**
- * A band whose picture ARRIVES (`arriveAt`: B2's and B3's boards) prints its receipt line as the
- * paper feeds, from the feed's first advance, and is done by RCPT_ARRIVE_END_S. At a steady
- * 0.38 V/s the band opens at 3a p 0.6 (V 6.82 on the mobile ladder) and the board reads 142.31
- * by V 6.95: from 0.6 s the line typed only its label before the arrival printed it whole (V 7.1),
- * so the type-on never played at reading pace (introQ checker r1). Done 0.47 s after the open is
- * V 7.0 at that pace; `data-arrived` stays the backstop for a faster reader.
+ * A band whose picture ARRIVES (`arriveAt`: B2's and B3's boards) types its receipt line inside the
+ * arrival, done by RCPT_ARRIVE_END_S. At a steady 0.38 V/s the band opens at 3a p 0.6 (V 6.82 on
+ * the mobile ladder) and the board reads 142.31 by V 6.95: from 0.6 s the line typed only its label
+ * before the arrival printed it whole (V 7.1, 0.74 s after the open), so the type-on never played
+ * at reading pace (introQ checker r1). Done 0.68 s after the open is V 7.08 at that pace;
+ * `data-arrived` stays the backstop for a faster reader.
+ *
+ * And in the band's order (ERRATA 2026-12-06 01:55 (e)): the line and its EXAMPLE caption print
+ * AFTER the eyebrow and the title, never under a title still burning. So an arriving band runs its
+ * whole reveal on a short clock (`data-arrive`, BAND_CSS): the title burns 0 – 0.36 s (ARRIVE_BURN_S
+ * a glyph on ARRIVE_STAGGER_S, the second line ARRIVE_LINE2_S behind), the numeral draws
+ * 0.10 – 0.30 s and the Caller's words 0.12 – ≤ 0.36 s, then the line types 0.38 – 0.68 s.
+ *
+ * THE HAND-OFF (introR checker r1). The arriving band's paper rises over the band it replaces
+ * (B1 → B2, B2 → B3, and back), and the outgoing band's eyebrow, at its top, is the last of it the
+ * new paper covers (~0.45 s into the feed). Left to its own close (un-writing 0.25 – 0.45 s), it sat
+ * over the arriving eyebrow writing just under it: "② no take-backs" over a half-written
+ * "③ no cherry-picked fil…", two chapters' eyebrows on one frame. So on a hand-off to an arriving
+ * band the outgoing eyebrow un-writes at once, 0 – ARRIVE_OUT_S, and the arriving numeral and words
+ * start only once it has; the line's clock, and with it its margin to the arrival, is unchanged.
  */
-const RCPT_ARRIVE_AT_S = FEED_S / 8;
-const RCPT_ARRIVE_END_S = 0.47;
+export const RCPT_ARRIVE_AT_S = 0.38;
+export const RCPT_ARRIVE_END_S = 0.68;
+export const ARRIVE_BURN_S = 0.18;
+export const ARRIVE_STAGGER_S = 0.014;
+export const ARRIVE_LINE2_S = 0.04;
+/** The most title glyphs a line staggers over (B2's `Stamped on` is 10). */
+export const ARRIVE_GLYPHS = 12;
+/** The outgoing band's eyebrow un-writes in this, from the hand-off's first frame. */
+export const ARRIVE_OUT_S = 0.1;
+/** The arriving numeral draws from here, for ARRIVE_NUM_S. */
+export const ARRIVE_NUM_AT_S = ARRIVE_OUT_S;
+export const ARRIVE_NUM_S = 0.2;
+export const ARRIVE_EB_AT_S = 0.12;
+export const ARRIVE_EB_MAX_S = 0.24;
 
 /*
  * The Auditor's note writes after the reveal, at §6's 0.06 s per glyph. The desktop
@@ -155,6 +181,13 @@ const RCPT_ARRIVE_END_S = 0.47;
  * what makes it read as written rather than as a font snapping in.
  */
 const HAND_AT_S = MOBILE_BAND_REVEAL_S;
+
+/**
+ * B1's note answers the call, so it waits for it (art pass 2026-12-05 22:45, 3a): "anyone can say
+ * that." writes only once the composer has typed this fraction of the call. Held below it (the
+ * band's `data-note-hold`); released while the band is up, it writes at once (`data-note-go`).
+ */
+export const NOTE_AT_TYPED = 0.6;
 
 /**
  * Which of the beat's two receipt lines is the band's ONE line (§9.1). Each beat keeps the
@@ -592,7 +625,7 @@ export function MobileBand({ beat, trigger, openAt, yieldAt, resultAt, freezeFro
 
   const vars = {
     // §6's 0.06 s per glyph, capped so the Caller's eyebrow is written inside the 1.4 s reveal.
-    '--mb-eb-dur': `${Math.min(ebGlyphs * 0.06, MOBILE_BAND_REVEAL_S - EYEBROW_AT_S - 0.05).toFixed(2)}s`,
+    '--mb-eb-dur': `${Math.min(ebGlyphs * 0.06, arriveAt !== undefined ? ARRIVE_EB_MAX_S : MOBILE_BAND_REVEAL_S - EYEBROW_AT_S - 0.05).toFixed(2)}s`,
     '--mb-rcpt-n': `${rcptGlyphs}`,
     '--mb-rcpt-at': `${(arriveAt !== undefined ? RCPT_ARRIVE_AT_S : RCPT_AT_S).toFixed(2)}s`,
     '--mb-rcpt-dur': `${Math.min(
@@ -614,6 +647,7 @@ export function MobileBand({ beat, trigger, openAt, yieldAt, resultAt, freezeFro
       data-trigger={key}
       data-open="0"
       data-motion={reduced ? 'reduced' : 'full'}
+      data-arrive={arriveAt !== undefined ? '' : undefined}
       aria-labelledby={titleId}
       style={vars}
       inert
@@ -821,12 +855,27 @@ export function MobileComposer({ text, typeIn = '1b' }: {
     const at = chapterIndex(typeIn);
     let shown = -1;
     let signed: boolean | null = null;
+    // B1's note waits for the call (NOTE_AT_TYPED): held on the band while less is typed; a release
+    // while the band is up writes it now, and that shortcut ends with the band's close.
+    const band = field.closest<HTMLElement>('.mb');
+    let hold: boolean | null = null;
+    let go = false;
     field.setAttribute('data-scrub', '');
     const off = getDirector().onFrame((st) => {
       const d = chapterIndex(st.chapter) - at;
       const p = d < 0 ? -1 : d > 0 ? 2 : st.p;
       let k = 0;
       while (k < n && sched.glyphAt[k] <= p) k += 1;
+      if (band) {
+        const up = band.getAttribute('data-open') === '1';
+        const h = k < n * NOTE_AT_TYPED;
+        if (h !== hold) {
+          const g = !h && hold !== null && up;
+          if (g !== go) { go = g; band.toggleAttribute('data-note-go', g); }
+          hold = h;
+          band.toggleAttribute('data-note-hold', h);
+        } else if (go && !up) { go = false; band.removeAttribute('data-note-go'); }
+      }
       const sg = p >= sched.sign;
       if (k !== shown) {
         const lo = Math.max(0, Math.min(k, shown) - 1);
@@ -844,6 +893,8 @@ export function MobileComposer({ text, typeIn = '1b' }: {
     return () => {
       off();
       field.removeAttribute('data-scrub');
+      band?.removeAttribute('data-note-hold');
+      band?.removeAttribute('data-note-go');
       for (const g of glyphs) { g.removeAttribute('data-on'); g.removeAttribute('data-caret'); }
     };
   }, [reduced, typeIn, text]);
@@ -1389,6 +1440,28 @@ const BAND_CSS = `
    at its end value). ERRATA 2026-12-05 10:40. */
 .mb[data-open="1"][data-arrived] .mb-rcpt,
 .mb[data-open="1"][data-arrived] .mb-ex { transition: none; }
+/* An arriving band (MobileBand arriveAt: B2, B3) runs its reveal on a short clock, in the band's
+   order (ERRATA 2026-12-06 01:55 (e)): title 0 – 0.36 s, numeral 0.04 – 0.24, the Caller's words
+   0.08 – ≤ 0.34, and only then the receipt line and its caption (--mb-rcpt-at 0.38 – 0.68). The
+   burn's own per-glyph delays are inline (Burn), so the short stagger is set per glyph here. */
+.mb[data-motion="full"][data-arrive][data-open="1"] .mb-tl .r-burn-g { transition-duration: ${ARRIVE_BURN_S}s; }
+${Array.from({ length: ARRIVE_GLYPHS }, (_, i) => `.mb[data-motion="full"][data-arrive][data-open="1"] .mb-tl .r-burn-g:nth-child(${i + 1}) { transition-delay: ${(i * ARRIVE_STAGGER_S).toFixed(3)}s !important; }
+.mb[data-motion="full"][data-arrive][data-open="1"] .mb-tl + .mb-tl .r-burn-g:nth-child(${i + 1}) { transition-delay: ${(ARRIVE_LINE2_S + i * ARRIVE_STAGGER_S).toFixed(3)}s !important; }`).join('\n')}
+.mb[data-motion="full"][data-arrive][data-open="1"] .mb-tl .r-dp { transition: background-color ${ARRIVE_BURN_S}s var(--r-ease-pen) ${ARRIVE_BURN_S}s; }
+.mb[data-motion="full"][data-arrive][data-open="1"] .mb-num path { transition: stroke-dashoffset ${ARRIVE_NUM_S}s var(--r-ease-pen) ${ARRIVE_NUM_AT_S}s; }
+.mb[data-motion="full"][data-arrive][data-open="1"] .mb-eyebrow-t { transition: clip-path var(--mb-eb-dur) var(--r-ease-pen) ${ARRIVE_EB_AT_S}s; }
+/* The hand-off to an arriving band (ARRIVE_OUT_S above): the band it replaces, before or after it on
+   the ladder, un-writes its eyebrow at once, so one chapter's eyebrow is on the frame at a time. */
+.mb[data-motion="full"][data-open="0"]:has(~ .mb[data-arrive][data-open="1"]) .mb-eyebrow-t,
+.mb[data-arrive][data-open="1"] ~ .mb[data-motion="full"][data-open="0"] .mb-eyebrow-t { transition: clip-path ${ARRIVE_OUT_S}s var(--r-ease-pen) 0s; }
+.mb[data-motion="full"][data-open="0"]:has(~ .mb[data-arrive][data-open="1"]) .mb-num path,
+.mb[data-arrive][data-open="1"] ~ .mb[data-motion="full"][data-open="0"] .mb-num path { transition: stroke-dashoffset ${ARRIVE_OUT_S}s var(--r-ease-pen) 0s; }
+/* ...and on the arrival frame the eyebrow and title are finished with the line, so a fast reader
+   never sees the line printed under a title still burning. */
+.mb[data-motion="full"][data-arrive][data-open="1"][data-arrived] .mb-tl .r-burn-g,
+.mb[data-motion="full"][data-arrive][data-open="1"][data-arrived] .mb-tl .r-dp,
+.mb[data-motion="full"][data-arrive][data-open="1"][data-arrived] .mb-num path,
+.mb[data-motion="full"][data-arrive][data-open="1"][data-arrived] .mb-eyebrow-t { transition: none !important; }
 .mb[data-open="1"] .r-hand.mb-hand .r-hand-wipe {
   clip-path: inset(-0.3em -0.3em -0.3em -0.3em);
   transition: clip-path var(--r-hand-dur) var(--r-ease-pen) var(--mb-hand-at);
@@ -1470,6 +1543,11 @@ const BAND_CSS = `
 .mb[data-open="1"][data-pend] .r-hand.mb-hand .r-hand-tip { left: 0; opacity: 0; animation: none; transition: none; }
 /* Released while the band is up: the value types now, the outcome slams after it, the note after that. */
 .mb[data-resolved] { --mb-hand-at: 0.75s; }
+/* B1's note waits for the call (MobileComposer, NOTE_AT_TYPED): unwritten while less than 0.6 of
+   it is typed; released while the band is up, it writes at once. */
+.mb[data-open="1"][data-note-hold] .r-hand.mb-hand .r-hand-wipe { clip-path: inset(-0.3em 100% -0.3em -0.3em); transition: clip-path 0.2s var(--r-ease-pen) 0s; }
+.mb[data-open="1"][data-note-hold] .r-hand.mb-hand .r-hand-tip { left: 0; opacity: 0; animation: none; transition: none; }
+.mb[data-note-go] { --mb-hand-at: 0.1s; }
 .mb[data-open="1"][data-resolved] .mb-outcome { transition: opacity 0.06s linear 0.5s, scale 0.18s var(--r-ease-slam) 0.5s; }
 
 /* ---- frozen (MobileBand freezeFrom; the spike's band from 7b on) ---------------------------

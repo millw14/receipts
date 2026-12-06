@@ -80,8 +80,21 @@ function rejectOnError(p: Promise<void>): Promise<void> {
   // The poll's own word, not the feed a reader sees: under `?autoplay=1` the pinned values stand in
   // for an unreachable /api/intro (useIntroData `standInFeed`, phase 'fallback'), and the loader's
   // CLOCK line must still read FALLBACK then, never OK (ERRATA 2026-12-05 15:40 "Autoplay data").
-  return p.then(() => { if (getIntroFeedRaw().phase === 'error') throw new Error('offline'); });
+  // A first poll still unanswered at `firstPoll`'s 4.5 s ceiling reached no clock either.
+  return p.then(() => {
+    const phase = getIntroFeedRaw().phase;
+    if (phase === 'error' || phase === 'loading') throw new Error('offline');
+  });
 }
+
+/**
+ * `?autoplay=1` (the demo recording) waits for the first poll's answer up to `firstPoll`'s own
+ * ceiling instead of the registry's 2.0 s line timeout: /api/intro's sources each run under a 2.0 s
+ * cap, so a first answer can land at 2.02 s, and the take then printed "CLOCK ........ FALLBACK"
+ * over a live MARK (auto2 checker r1, 1 run in 9; re-cut on 2deb0a3, ERRATA 2026-12-06 01:55 (d)).
+ * The loader's own 6.0 s ceiling still holds.
+ */
+export const AUTOPLAY_LINE_MS = 4500;
 
 function session(): Storage | null {
   try { return window.sessionStorage; } catch { return null; }
@@ -113,8 +126,10 @@ function open(): IntroBoot {
   const short = entry.kind !== 'cold';
   const registry = short ? createLoadRegistry(shortClock) : createLoadRegistry();
   const poll = rejectOnError(firstPoll());
-  registry.add('CLOCK', poll);
-  registry.add('MARK', poll);
+  const autoplay = !short && new URLSearchParams(search).get('autoplay') === '1';
+  const line = autoplay ? { timeoutMs: AUTOPLAY_LINE_MS } : undefined;
+  registry.add('CLOCK', poll, line);
+  registry.add('MARK', poll, line);
   close = () => {
     rvh.dispose();
     history.scrollRestoration = prev;

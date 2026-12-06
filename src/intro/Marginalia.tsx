@@ -555,7 +555,19 @@ export interface LeaderGeom {
   ringU: number;
   tip: { x: number; y: number };
   ring: { cx: number; cy: number; rx: number; ry: number };
+  /** How far round the ring goes: 1.15 (it overshoots), or HEAD_RING_TURNS on a head. */
+  turns: number;
 }
+
+/** The anchors that are a figure's head: their ring is ballpoint and never closes (HEAD_RING_TURNS). */
+export const isHeadAnchor = (name: string): boolean => name === 'audHead' || name === 'callerHead';
+
+/**
+ * A ring round a head stops short of where the pen came in (art pass 2026-12-05 22:45 (b)): a
+ * closed loop on a head read as a grey halo (art8, 1440 V 6.75), a hand's circle has a gap.
+ * 0.86 of a turn leaves a ~50° gap beside the lead-in, and it opens 5 % as it goes round.
+ */
+export const HEAD_RING_TURNS = 0.86;
 
 type Pt = [number, number];
 
@@ -606,7 +618,7 @@ export function solveLeader(name: string, a: AnchorPoint, toward: Pt, seed: stri
   // the projected anchor (the skull base, so the chin side of the ring), the one nearest the
   // note — the tail then leaves the head toward its note and still ends at the anchor. Else
   // the ring point facing the note.
-  const isHead = name === 'audHead' || name === 'callerHead';
+  const isHead = isHeadAnchor(name);
   let tE = 0;
   let best = Infinity;
   let tNear = 0;
@@ -654,7 +666,11 @@ export function solveLeader(name: string, a: AnchorPoint, toward: Pt, seed: stri
     L *= (TAIL_MAX_U * u) / arc(tail);
     tail = tailPts(L);
   }
-  // Ring: 1.15 turns from E, turning the way the tail arrives, opening 7 % as it overshoots.
+  // Ring: 1.15 turns from E, turning the way the tail arrives, opening 7 % as it overshoots. On a
+  // head, HEAD_RING_TURNS: the pen lifts before it meets its own lead-in, so the head is never
+  // closed in (both stay inside RING_REACH).
+  const turns = isHead ? HEAD_RING_TURNS : 1.15;
+  const opening = isHead ? 0.05 : 0.07;
   const prev = tail[tail.length - 2];
   const tang = ell(tE + 0.05);
   const cross = (E[0] - prev[0]) * (tang[1] - E[1]) - (E[1] - prev[1]) * (tang[0] - E[0]);
@@ -663,8 +679,8 @@ export function solveLeader(name: string, a: AnchorPoint, toward: Pt, seed: stri
   const steps = 64;
   for (let i = 1; i <= steps; i += 1) {
     const f = i / steps;
-    const t = tE + dir * f * 1.15 * Math.PI * 2;
-    ring.push(ell(t, 1 + 0.07 * f + 0.025 * Math.sin(f * 9 + rnd())));
+    const t = tE + dir * f * turns * Math.PI * 2;
+    ring.push(ell(t, 1 + opening * f + 0.025 * Math.sin(f * 9 + rnd())));
   }
   const all = tail.concat(ring);
   let d = `M${all[0][0].toFixed(1)} ${all[0][1].toFixed(1)}`;
@@ -675,6 +691,7 @@ export function solveLeader(name: string, a: AnchorPoint, toward: Pt, seed: stri
     ringU: arc([E, ...ring]) / u,
     tip: { x: E[0], y: E[1] },
     ring: { cx, cy, rx, ry },
+    turns,
   };
 }
 
@@ -703,6 +720,9 @@ const CSS = `
 .r-mg-arrow path{fill:none;stroke:var(--r-graphite);stroke-width:max(calc(2 * var(--r-u)),1.5px);
   stroke-linecap:round;stroke-linejoin:round}
 .r-mg-arrow[data-voice="caller"] path{stroke:var(--r-violet)}
+/* A head's ring is ballpoint (art pass 2026-12-05 22:45 (b)): violet, clean-edged (no graphite
+   grain), a touch finer, so on the figure it reads as a pen's circle, never a grey halo. */
+.r-mg-arrow[data-ink="ballpoint"] path{stroke:var(--r-violet);stroke-width:max(calc(1.75 * var(--r-u)),1.5px)}
 .r-mg-keep{white-space:nowrap}
 /* .82em: it rides the last line, and at 1280-1440 a one-line note ("…copying it.") plus the
    arrow must still end on the paper (it may hang into the 24pu gutter, never past it). */
@@ -913,6 +933,7 @@ export function Marginalia({ text, anchor, side, writeP, voice }: MarginaliaOwnP
       svg.dataset.mode = 'lead-in';
       svg.dataset.tailU = g.tailU.toFixed(2);
       svg.dataset.ringU = g.ringU.toFixed(2);
+      svg.dataset.turns = g.turns.toFixed(2);
       svg.dataset.tipX = g.tip.x.toFixed(2);
       svg.dataset.tipY = g.tip.y.toFixed(2);
       svg.dataset.ring = `${g.ring.cx.toFixed(1)},${g.ring.cy.toFixed(1)},${g.ring.rx.toFixed(1)},${g.ring.ry.toFixed(1)}`;
@@ -929,8 +950,9 @@ export function Marginalia({ text, anchor, side, writeP, voice }: MarginaliaOwnP
   const style = { '--r-mg-filter': `url(#${fid}-g)` } as CSSProperties;
   const plain = words.map((w) => w.s).join(' ');
 
+  const ballpoint = isHeadAnchor(anchor);
   const arrow = (
-    <svg ref={(el) => { arrowRef.current = el; outRef.current = el; }} className="r-mg-arrow" data-voice={voice} data-anchor={anchor} aria-hidden="true">
+    <svg ref={(el) => { arrowRef.current = el; outRef.current = el; }} className="r-mg-arrow" data-voice={voice} data-anchor={anchor} data-ink={ballpoint ? 'ballpoint' : undefined} aria-hidden="true">
       <defs>
         <filter id={`${fid}-l`} x="-2%" y="-2%" width="104%" height="104%">
           <feTurbulence type="fractalNoise" baseFrequency="1.1" numOctaves="1" seed="4" result="n" />
@@ -938,7 +960,7 @@ export function Marginalia({ text, anchor, side, writeP, voice }: MarginaliaOwnP
           <feComposite in="SourceGraphic" in2="a" operator="in" />
         </filter>
       </defs>
-      <path ref={pathRef} d="M0 0" pathLength={1} strokeDasharray="1 1" strokeDashoffset={1} filter={`url(#${fid}-l)`} />
+      <path ref={pathRef} d="M0 0" pathLength={1} strokeDasharray="1 1" strokeDashoffset={1} filter={ballpoint ? undefined : `url(#${fid}-l)`} />
     </svg>
   );
 

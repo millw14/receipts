@@ -24,7 +24,7 @@ export type GateReason =
   | 'reduced-motion'   // the OS setting
   | 'reduced-flag'     // ?reduced=1 (shotkit's --reduced also sets the media feature)
   | 'gate-flag'        // ?gate=low
-  | 'short-landscape'  // a phone held sideways (SHORT_LANDSCAPE_MQ below)
+  | 'short-landscape'  // a phone held sideways, or a window as short (SHORT_LANDSCAPE_MQ below)
   | 'low-end'          // no WebGL2, or deviceMemory ≤ 2 (quality.ts lowEndGate)
   | 'frame-median';    // the runtime gate below fired
 
@@ -41,20 +41,26 @@ export interface GateVerdict {
 const WEBGL: GateVerdict = { path: 'webgl', mode: null, reason: null };
 
 /**
- * A phone held sideways (ERRATA 2026-12-05 10:40, "Short landscape viewports"): landscape, at most
- * 500 px tall, on the mobile artboard (< 1240 px wide), and at least 16 : 10. The ruling's example
- * is 844 × 390 (2.16 : 1) and it names 1.8 : 1; the aspect test is looser so every phone held
- * sideways is served the same way, the 16 : 9 ones (667 × 375 is 1.779 : 1, 640 × 360 1.778) and
- * the first iPhone SE (568 × 320, 1.775): none of them frames the live scene (at 844 × 390 the M3
- * board and the M7 spike sat 57 and 66 px outside the hole, art pass r8). The HEIGHT carries the
- * split from the tablets, which keep the live scene: a landscape tablet is never 500 px tall
- * (1366 × 768 has the same 1.779 aspect). The WIDTH keeps a short desktop window (devtools docked
- * at the bottom: 1280 × 480, 1440 × 450) on the desktop artboard's live scene, where the hint's
- * "Turn your phone" would be wrong; it is the artboard breakpoint (tokens.css), so a sideways
- * phone is always on the mobile type scale. A media query, so the stills' CSS and the gate read
- * the same test, and a rotation is one `change` event (IntroRoot renews the visit on it).
+ * A phone held sideways (ERRATA 2026-12-05 10:40, "Short landscape viewports", amended 2026-12-06
+ * 01:55): landscape, at most 500 px tall, on the mobile artboard (< 1240 px wide), and at least
+ * 16 : 9 (1.778, so 667 × 375 at 1.7787 is in, and 640 × 360 at exactly 16 : 9). The ruling's
+ * example is 844 × 390 (2.16 : 1); none of these frames the live scene (at 844 × 390 the M3 board
+ * and the M7 spike sat 57 and 66 px outside the hole, art pass r8). The HEIGHT carries the split
+ * from the tablets, which keep the live scene: a landscape tablet is never 500 px tall. The WIDTH
+ * keeps a short desktop window on the desktop artboard (devtools docked at the bottom: 1280 × 480,
+ * 1440 × 450) on its live scene; it is the artboard breakpoint (tokens.css), so a sideways phone is
+ * always on the mobile type scale. A short desktop window under 1240 px (1200 × 480, 800 × 450) is
+ * on the stills like a phone, WITHOUT the hint (`TOUCH_MQ`). A media query, so the stills' CSS and
+ * the gate read the same test, and a rotation is one `change` event (IntroRoot renews the visit).
  */
-export const SHORT_LANDSCAPE_MQ = '(orientation: landscape) and (max-height: 500px) and (max-width: 1239.98px) and (min-aspect-ratio: 16/10)';
+export const SHORT_LANDSCAPE_MQ = '(orientation: landscape) and (max-height: 500px) and (max-width: 1239.98px) and (min-aspect-ratio: 16/9)';
+
+/**
+ * A touch device (ERRATA 2026-12-06 01:55): "Turn your phone for the full story." prints only where
+ * there is a phone to turn — no hover and a coarse primary pointer. A short desktop window, whose
+ * pointer is a mouse, gets the same stills without it.
+ */
+export const TOUCH_MQ = '(hover: none) and (pointer: coarse)';
 
 /** True on a short landscape viewport (SHORT_LANDSCAPE_MQ). */
 export function isShortLandscape(): boolean {
@@ -99,6 +105,27 @@ export function useReducedMotion(): boolean {
     () => prefersReducedMotion() || readFlags().reduced,
     () => false,
   );
+}
+
+// ---------------------------------------------------------------------------
+// a touch device as a React value (TOUCH_MQ; no commits unless it flips)
+// ---------------------------------------------------------------------------
+
+function subscribeTouch(cb: () => void): () => void {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return () => {};
+  const mq = window.matchMedia(TOUCH_MQ);
+  mq.addEventListener('change', cb);
+  return () => mq.removeEventListener('change', cb);
+}
+
+/** True on a touch device (TOUCH_MQ). False on the server and wherever matchMedia is missing. */
+export function isTouchDevice(): boolean {
+  return typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia(TOUCH_MQ).matches;
+}
+
+/** `isTouchDevice` as a React value: the server and the hydrating render read false. */
+export function useTouchDevice(): boolean {
+  return useSyncExternalStore(subscribeTouch, isTouchDevice, () => false);
 }
 
 // ---------------------------------------------------------------------------

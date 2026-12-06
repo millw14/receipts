@@ -28,7 +28,8 @@ import type { ChapterId } from '@/stage/types';
 import { AERIAL, B1, B2, B3, B4, B5, HERO, LOADER, SPIKE, fill, inlineRuns, plainText, type BeatCopy } from '@/intro/copy';
 import { ExampleTag } from '@/intro/ExampleTag';
 import { EXAMPLE_TAG, lineValue, quotesExample, type BeatValues } from '@/intro/fx/introCopy';
-import { SHORT_LANDSCAPE_MQ } from '@/intro/gate';
+import { EXAMPLE_SOURCE } from '@/stage/kit/example';
+import { SHORT_LANDSCAPE_MQ, TOUCH_MQ } from '@/intro/gate';
 
 // ---------------------------------------------------------------------------
 // shared
@@ -97,7 +98,7 @@ export function DocSection({ chapter, values, featuredId, onFocusChapter }: DocS
         <p className="r-doc-sr">{b.eyebrow}</p>
         <h2 id={`beat-${b.n}-title`} className="r-doc-sr">{b.title.join(' ')}</h2>
         <p className="r-doc-sr">{b.body}</p>
-        {quotesExample(b) ? <p className="r-doc-sr">{EXAMPLE_TAG}</p> : null}
+        {quotesExample(b, values.src === EXAMPLE_SOURCE) ? <p className="r-doc-sr">{EXAMPLE_TAG}</p> : null}
         <ul className="r-doc-sr">
           {b.lines.map((l) => <li key={l.label}>{`${l.label}: ${lineValue(l.value, values)}`}</li>)}
         </ul>
@@ -281,7 +282,7 @@ export function StillLayer({ chapter, values, featuredId, live, onFocusChapter, 
       <StillCard
         side={SIDE[chapter] ?? 'L'} eyebrow={b.eyebrow} title={b.title} titleId={`beat-${b.n}-title`} body={b.body}
         lines={b.lines.map((l) => ({ label: l.label, value: lineValue(l.value, values) }))} cta={ctaOf(b, featuredId)}
-        example={quotesExample(b) ? EXAMPLE_TAG : undefined}
+        example={quotesExample(b, values.src === EXAMPLE_SOURCE) ? EXAMPLE_TAG : undefined}
       />
     );
   } else if (chapter === '6h') inner = <StillAerial />;
@@ -312,7 +313,7 @@ export function StillLayer({ chapter, values, featuredId, live, onFocusChapter, 
 export function stillsDocText(values: BeatValues): string[] {
   const out: string[] = [HERO.title, HERO.line2, HERO.subline];
   for (const b of [B1, B2, B3, B4, B5]) {
-    out.push(b.eyebrow, b.title.join(' '), b.body, ...(quotesExample(b) ? [EXAMPLE_TAG] : []), ...b.lines.map((l) => `${l.label} ${lineValue(l.value, values)}`));
+    out.push(b.eyebrow, b.title.join(' '), b.body, ...(quotesExample(b, values.src === EXAMPLE_SOURCE) ? [EXAMPLE_TAG] : []), ...b.lines.map((l) => `${l.label} ${lineValue(l.value, values)}`));
   }
   out.push(AERIAL.line1, AERIAL.line3, SPIKE.title.join(' '), plainText(SPIKE.body));
   return out;
@@ -442,5 +443,17 @@ export const DOC_CSS = `
      --r-um, which a 375 px height bounds to 0.44 px: a 159 px column centred in 667. Sideways
      they are set at the 390 artboard's own scale, its 358 px column. */
   [data-r-stills-path] :is(.r-plies,.r-faq,.r-foot){--r-um:1px}
+}
+/* A short desktop window (ERRATA 2026-12-06 01:55) is served these stills without the hint (a
+   mouse, no phone to turn), so the band's last line holds only the cue, and the headline row sat on
+   top with the hint's ~90 px of bare paper under it at 1200 x 480 (introR checker r1). Without
+   touch the headline row is centred in the band above the cue; on touch it stays at the top, the
+   hint's line under it, as the phone was art-passed. Read from the media, never from the hint's
+   render, which a phone only gets after hydration: no frame of it moves the headline. */
+@media ${SHORT_LANDSCAPE_MQ}{
+  .r-rd-hero .r-hero-ride{grid-template-rows:minmax(0,1fr) auto minmax(0,1fr) auto;grid-template-areas:". ." "b s" ". ." "t c"}
+}
+@media ${SHORT_LANDSCAPE_MQ} and ${TOUCH_MQ}{
+  .r-rd-hero .r-hero-ride{grid-template-rows:minmax(0,1fr) auto;grid-template-areas:"b s" "t c"}
 }
 `;

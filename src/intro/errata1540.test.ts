@@ -30,8 +30,10 @@ describe('ERRATA 10:40 — short landscape viewports take the stills', () => {
   afterEach(() => { vi.unstubAllGlobals(); });
 
   it('the size test: the phones held sideways are in, the four tablets and a portrait phone are out', () => {
-    for (const [w, h] of [[844, 390], [932, 430], [667, 375], [740, 360], [568, 320]]) expect(shortLandscapeSize(w, h), `${w}x${h}`).toBe(true);
-    for (const [w, h] of [[1024, 768], [1133, 744], [1180, 820], [1366, 768], [390, 844], [600, 450]]) expect(shortLandscapeSize(w, h), `${w}x${h}`).toBe(false);
+    // ERRATA 2026-12-06 01:55 amends the aspect to 16 : 9: 667 × 375 (1.7787) and 640 × 360 (exactly 16 : 9) are in
+    for (const [w, h] of [[844, 390], [932, 430], [667, 375], [740, 360], [640, 360]]) expect(shortLandscapeSize(w, h), `${w}x${h}`).toBe(true);
+    // ... and 16 : 10 windows (768 × 480, 800 × 500) and the first SE's 568 × 320 (1.775) are out
+    for (const [w, h] of [[1024, 768], [1133, 744], [1180, 820], [1366, 768], [390, 844], [600, 450], [768, 480], [800, 500], [568, 320]]) expect(shortLandscapeSize(w, h), `${w}x${h}`).toBe(false);
   });
 
   it('a short DESKTOP window (devtools docked at the bottom) keeps the live scene', () => {
@@ -40,8 +42,8 @@ describe('ERRATA 10:40 — short landscape viewports take the stills', () => {
     expect(shortLandscapeSize(1239, 480)).toBe(true);
   });
 
-  it('the media query is the same test (landscape, ≤ 500 px tall, < 1240 px wide, ≥ 16 : 10)', () => {
-    expect(SHORT_LANDSCAPE_MQ).toBe('(orientation: landscape) and (max-height: 500px) and (max-width: 1239.98px) and (min-aspect-ratio: 16/10)');
+  it('the media query is the same test (landscape, ≤ 500 px tall, < 1240 px wide, ≥ 16 : 9; 01:55)', () => {
+    expect(SHORT_LANDSCAPE_MQ).toBe('(orientation: landscape) and (max-height: 500px) and (max-width: 1239.98px) and (min-aspect-ratio: 16/9)');
   });
 
   it('the stills path creates no WebGL context: the visit reads the gate before the stage mode', () => {
@@ -80,10 +82,10 @@ describe('ERRATA 10:40 — short landscape viewports take the stills', () => {
     expect(readGate('')).toEqual({ path: 'stills', mode: 'reduced', reason: 'reduced-motion' });
   });
 
-  it('the hint is one line of the hero copy, and the stills hero prints it only on that reason', () => {
+  it('the hint is one line of the hero copy, and the stills hero prints it only on that reason, on touch (01:55)', () => {
     expect(HERO.turn).toBe('Turn your phone for the full story.');
     const root = read('intro', 'IntroRoot.tsx');
-    expect(root).toContain("const turn = boot.gate.reason === 'short-landscape' ? HERO.turn : undefined;");
+    expect(root).toContain("const turn = boot.gate.reason === 'short-landscape' && touch ? HERO.turn : undefined;");
   });
 
   it('the hole opens at 52 % sideways and the stills hero band is the same 52 %', () => {
@@ -117,16 +119,18 @@ describe('ERRATA 10:40 — the tablet band types its value inside the arrival', 
     expect(arriveV('nope' as never)).toBe(Infinity);
   });
 
-  it('an arriving band types its line as the paper feeds, done 0.47 s after the open (V 7.0 at 0.38 V/s)', () => {
+  // Amended by ERRATA 2026-12-06 01:55 (e): the line now types AFTER the eyebrow and title, on the
+  // arriving band's short clock, and is still done inside the arrival (0.68 s, V 7.08 at 0.38 V/s).
+  it('an arriving band types its line inside the arrival, done 0.68 s after the open (V 7.08 at 0.38 V/s)', () => {
     const band = read('intro', 'MobileBand.tsx');
-    expect(band).toContain('const RCPT_ARRIVE_AT_S = FEED_S / 8;');
-    expect(band).toContain('const RCPT_ARRIVE_END_S = 0.47;');
+    expect(band).toContain('const RCPT_ARRIVE_AT_S = 0.38;');
+    expect(band).toContain('const RCPT_ARRIVE_END_S = 0.68;');
     expect(band).toContain("'--mb-rcpt-at': `${(arriveAt !== undefined ? RCPT_ARRIVE_AT_S : RCPT_AT_S).toFixed(2)}s`,");
     expect(band).toContain('steps(var(--mb-rcpt-n), end) var(--mb-rcpt-at, ${RCPT_AT_S}s);');
     // 3a opens its band at p 0.6 and arrives 0.2 V before its end: 0.28 V, 0.74 s at 0.38 V/s
     const c3a = MOBILE_LADDER.chapters.find((c) => c.id === '3a');
     const open = (c3a?.v0 ?? 0) + 0.6 * ((c3a?.v1 ?? 0) - (c3a?.v0 ?? 0));
-    expect(open + 0.47 * 0.38).toBeLessThan(B3_ARRIVE_V);
+    expect(open + 0.68 * 0.38).toBeLessThan(B3_ARRIVE_V);
   });
 
   it('past the arrival an open band prints its receipt line whole (no stepped wipe left to run)', () => {

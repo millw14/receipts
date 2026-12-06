@@ -82,11 +82,14 @@ describe('ERRATA 04:30 — the example call', () => {
     expect(scorerExampleCaption(v)).toContain(EXAMPLE_TAG);
     expect(scorerExampleCaption(v)).toContain('142.31');
   });
-  it('never computes against the live mark: only the slot is a live read', () => {
+  it('never computes against the live mark, nor prints the live slot (ERRATA 2026-12-06 01:55)', () => {
     const a = exampleValues(1);
     const b = exampleValues(999_999_999);
-    expect({ ...a, slot: '' }).toEqual({ ...b, slot: '' });
-    expect(a.slot).not.toBe(b.slot);
+    // amended 01:55: the example's slot is the example's, so the cards are the same whatever the feed
+    expect(a).toEqual(b);
+    expect(a.slot).toBe(EXAMPLE_CALL.slot.toLocaleString('en-US'));
+    // positive control: a card on live values prints the live slot it is given
+    expect(exampleValues(1, false).slot).not.toBe(exampleValues(999_999_999, false).slot);
     // The stage is fed the example's mark and clock whatever the feed says.
     const live = { ...INTRO_SHOT, solMark: 63.5, at: '2027-01-01T00:00:00.000Z', slot: 7 };
     const d = exampleData(live);
@@ -96,16 +99,18 @@ describe('ERRATA 04:30 — the example call', () => {
     expect(exampleStory().tp).toBeCloseTo(153.69, 2);
   });
   it('tags every beat card that quotes it, and no other', () => {
-    expect([B1, B2, B3, B4, B5].map(quotesExample)).toEqual([false, false, true, true, false]);
+    // ERRATA 2026-12-06 01:55: B2's SLOT row prints the example's slot, so B2 is tagged too
+    expect([B1, B2, B3, B4, B5].map((b) => quotesExample(b))).toEqual([false, true, true, true, false]);
+    expect([B1, B2, B3, B4, B5].map((b) => quotesExample(b, false))).toEqual([false, false, true, true, false]);
     const v = exampleValues(312_447_901);
     const tagOf = (b: typeof B1 | typeof B2 | typeof B3 | typeof B4 | typeof B5) => beatProps(b, 'R', '1a', '1b', v, null).example;
     expect(tagOf(B3)).toBe(EXAMPLE_TAG);
     expect(tagOf(B4)).toBe(EXAMPLE_TAG);
+    expect(tagOf(B2)).toBe(EXAMPLE_TAG);
     expect(tagOf(B1)).toBeUndefined();
-    expect(tagOf(B2)).toBeUndefined();
     expect(tagOf(B5)).toBeUndefined();
     // and the rows a tagged card prints are the example's numbers
-    const rows = [B3, B4].flatMap((b) => beatProps(b, 'R', '1a', '1b', v, null).lines.map((l) => l.value)).join(' | ');
+    const rows = [B2, B3, B4].flatMap((b) => beatProps(b, 'R', '1a', '1b', v, null).lines.map((l) => l.value)).join(' | ');
     expect(rows).not.toMatch(/\{[a-z0-9]+\}/i);
   });
   it("gives the HUD's live mark a LIVE tag and a cache answer a STALE one", () => {
