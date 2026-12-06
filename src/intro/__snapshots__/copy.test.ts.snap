@@ -203,7 +203,6 @@ exports[`copy.ts — DESIGN §4 verbatim > pins the whole object 1`] = `
     "field": "LONG SOL · TP {tp} · SL {sl} · 24H",
     "footer": [
       "SIGN IN SOLFLARE · PHANTOM · BACKPACK",
-      "ILLUSTRATIVE CALL · LIVE SLOT & MARK",
     ],
     "header": "DRAFT · RCPT1",
     "lensHint": "hover: what you actually sign ↘",
@@ -262,7 +261,7 @@ exports[`copy.ts — DESIGN §4 verbatim > pins the whole object 1`] = `
     "annotation": "screenshots don't count.",
     "cue": "FOLLOW ONE CALL ↓",
     "line2": "or it didn't happen.",
-    "strap": "PRICES FROM PHOENIX · SIGNED IN YOUR WALLET · SCORED FROM CHAIN",
+    "strap": "PRICES FROM PHOENIX · SIGNED IN YOUR WALLET · STAMPED ON SOLANA",
     "subline": "Trade calls stamped on Solana at Phoenix's mark price. Scored by candles. Copied in one tap.",
     "title": "Receipts,",
     "turn": "Turn your phone for the full story.",
@@ -380,7 +379,6 @@ exports[`copy.ts — DESIGN §4 verbatim > pins the whole object 1`] = `
     ],
   },
   "scorer": {
-    "caption": "ILLUSTRATIVE CANDLES · LIVE ENTRY {mark}",
     "lines": [
       "BAR {t31} · HIGH {h31}",
       "≥ TARGET {tp}",

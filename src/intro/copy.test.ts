@@ -30,8 +30,9 @@ describe('copy.ts — DESIGN §4 verbatim', () => {
   });
 
   it('carries the hero strap and the composer footer exactly', () => {
-    expect(HERO.strap).toBe('PRICES FROM PHOENIX · SIGNED IN YOUR WALLET · SCORED FROM CHAIN');
-    expect(COMPOSER.footer).toEqual(['SIGN IN SOLFLARE · PHANTOM · BACKPACK', 'ILLUSTRATIVE CALL · LIVE SLOT & MARK']);
+    // ERRATA 2026-12-06 16:50: STAMPED ON SOLANA, and the footer's dead second line is gone.
+    expect(HERO.strap).toBe('PRICES FROM PHOENIX · SIGNED IN YOUR WALLET · STAMPED ON SOLANA');
+    expect(COMPOSER.footer).toEqual(['SIGN IN SOLFLARE · PHANTOM · BACKPACK']);
   });
 
   it('names Solflare in beat 1 and keeps World ID out of every claim', () => {
@@ -87,6 +88,8 @@ describe('copy.ts — DESIGN §4 verbatim', () => {
  * §4.5–§4.10 bullet lines and backtick spans; it is outside the repo because DESIGN.md is).
  * Unlike the snapshot above, `vitest -u` cannot rewrite these: a drifted string in copy.ts
  * fails here until a human edits BOTH files, which is the check the snapshot alone never was.
+ * Amended by ERRATA 2026-12-06 16:50 (intro10, r17): the strap's last item, and the composer
+ * footer's second line and the scorer caption deleted (neither printed anywhere).
  */
 const DESIGN_S4 = {
   "beats": [
@@ -165,8 +168,7 @@ const DESIGN_S4 = {
     "field": "LONG SOL · TP {tp} · SL {sl} · 24H",
     "signer": "SIGNER 8xQm…3fRa · 1 SIGNATURE",
     "footer": [
-      "SIGN IN SOLFLARE · PHANTOM · BACKPACK",
-      "ILLUSTRATIVE CALL · LIVE SLOT & MARK"
+      "SIGN IN SOLFLARE · PHANTOM · BACKPACK"
     ],
     "button": "Sign"
   },
@@ -176,7 +178,6 @@ const DESIGN_S4 = {
     "PHOENIX MARK · SLOT {slot}"
   ],
   "scorer": {
-    "caption": "ILLUSTRATIVE CANDLES · LIVE ENTRY {mark}",
     "lines": [
       "BAR {t31} · HIGH {h31}",
       "≥ TARGET {tp}",
@@ -199,7 +200,7 @@ const DESIGN_S4 = {
     "line2": "TARGET HIT · STOPPED OUT · EXPIRED · ON RECORD",
     "line3": "illustrative plain · your scorecard keeps every call, losers included"
   },
-  "strap": "PRICES FROM PHOENIX · SIGNED IN YOUR WALLET · SCORED FROM CHAIN"
+  "strap": "PRICES FROM PHOENIX · SIGNED IN YOUR WALLET · STAMPED ON SOLANA"
 } as const;
 
 describe('copy.ts against the DESIGN §4 transcript (not a snapshot)', () => {
@@ -223,7 +224,8 @@ describe('copy.ts against the DESIGN §4 transcript (not a snapshot)', () => {
     expect([COMPOSER.header, COMPOSER.field, COMPOSER.signer, [...COMPOSER.footer], COMPOSER.button]).toEqual([c.header, c.field, c.signer, [...c.footer], c.button]);
     expect(IMPRINT.text).toBe(DESIGN_S4.imprint);
     expect([...BOARD.rows]).toEqual([...DESIGN_S4.board]);
-    expect([SCORER.caption, ...SCORER.lines]).toEqual([DESIGN_S4.scorer.caption, ...DESIGN_S4.scorer.lines]);
+    expect([...SCORER.lines]).toEqual([...DESIGN_S4.scorer.lines]);
+    expect('caption' in SCORER).toBe(false);
     const t = DESIGN_S4.ticket;
     expect([TICKET.header, TICKET.amounts, TICKET.ruler, ...TICKET.rows, TICKET.button]).toEqual([t.header, t.amounts, t.ruler, ...t.rows, t.button]);
     expect(TICKET.ticks.join(' · ')).toBe(t.ruler);

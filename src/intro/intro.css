@@ -10,19 +10,22 @@
  * (the hole cell / 16, see HERO).
  *
  * THE WINDOW'S FOUR EDGES ARE FOUR CUSTOM PROPERTIES. `paperWindow.ts` writes `--r-win-t/r/b/l`
- * on <html> in px every time an edge moves; every rule below that touches the hole reads them.
+ * in px every time an edge moves; every rule below that touches the hole reads them.
  * The defaults here are the `hero` state in cells, so a server render with no script still draws
- * a correct hero window.
+ * a correct hero window. They are `!important` so the engine's copy on <html> (SkyDome's) never
+ * reaches the cascade: a change there restyled all ~2,700 of the intro's elements every frame of a
+ * scrub. The live values are written on the layers that read them (`WIN_HOSTS`, paperWindow.ts).
  */
 
 :root {
   /* The hole's side gutter: DESIGN §3.1's 4 cells, the side inset of every desktop state but a
      text side. The nav card's edges sit on it (ERRATA 2026-12-03 19:15). */
   --r-hole-gutter: calc(4 * var(--r-hole-cell));
-  --r-win-t: calc(26 * var(--r-hole-cell));
-  --r-win-r: var(--r-hole-gutter);
-  --r-win-b: calc(2 * var(--r-hole-cell));
-  --r-win-l: var(--r-hole-gutter);
+  --r-win-t: calc(26 * var(--r-hole-cell)) !important;
+  --r-win-r: var(--r-hole-gutter) !important;
+  --r-win-b: calc(2 * var(--r-hole-cell)) !important;
+  --r-win-l: var(--r-hole-gutter) !important;
+  --r-win-open: 1 !important;
 
   /* Stacking, bottom to top. The world canvas is 0. The CARD layer (ERRATA 2026-12-04 04:36) is
      everything printed on the paper margin beside the hole — the beat cards (.r-bc), the proof
@@ -47,10 +50,10 @@
 
 @media (max-width: 1239.98px) {
   :root {
-    --r-win-t: 42vh;
-    --r-win-r: calc(16 * var(--r-um));
-    --r-win-b: calc(16 * var(--r-um));
-    --r-win-l: calc(16 * var(--r-um));
+    --r-win-t: 42vh !important;
+    --r-win-r: calc(16 * var(--r-um)) !important;
+    --r-win-b: calc(16 * var(--r-um)) !important;
+    --r-win-l: calc(16 * var(--r-um)) !important;
     /* The 48 px strip at the top (NAV.hCompact) plus 4 px. */
     --r-gutter-y: 52px;
   }

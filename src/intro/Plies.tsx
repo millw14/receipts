@@ -197,8 +197,20 @@ export function bindSeparators(line: string): string {
   return line.replace(/ · /g, '\u00a0· ');
 }
 
-function shortWallet(w: string): string {
-  return w.length > 12 ? `${w.slice(0, 4)}…${w.slice(-4)}` : w;
+/**
+ * The wallet as the board prints it: four and four (`D7mh…nh5i`). The head's last glyph and the
+ * tail's first are their own spans, which a who cell too narrow for them drops (the container
+ * queries on `.r-ply-c1`: four and three, then three and three), so a narrow phone prints ONE
+ * ellipsis — never text-overflow's second one cutting the tail (r17, 360 × 640). Pure.
+ */
+export function shortWallet(w: string): { head: string; dropHead: string; dropTail: string; tail: string } | string {
+  return w.length > 12 ? { head: w.slice(0, 3), dropHead: w.slice(3, 4), dropTail: w.slice(-4, -3), tail: w.slice(-3) } : w;
+}
+
+function WalletShort({ w }: { w: string }): ReactNode {
+  const s = shortWallet(w);
+  if (typeof s === 'string') return s;
+  return <>{s.head}<span className="r-ply-addr-d2">{s.dropHead}</span>…<span className="r-ply-addr-d1">{s.dropTail}</span>{s.tail}</>;
 }
 
 /**
@@ -291,7 +303,7 @@ function Leaderboard({ rows, copy }: { rows: LeaderRow[] | null; copy: PliesCopy
 .r-ply-exr{display:block;padding:calc(22 * var(--p-u)) 0 calc(10 * var(--p-u));border-bottom:1px dashed var(--r-rule)}
 .r-ply-exr>[role="cell"]{display:block}
 .r-ply-demo{flex:none;display:inline-block;padding:3px 5px 1px;font-family:var(--r-ff-stencil),Impact,"Arial Narrow",sans-serif;
-  font-weight:800;font-size:12px;line-height:1;letter-spacing:.08em;color:color-mix(in srgb,var(--r-violet) 30%,transparent);
+  font-weight:800;font-size:12px;line-height:1;letter-spacing:.08em;color:color-mix(in srgb,var(--r-violet) 80%,transparent);
   border:2px double currentColor;border-radius:2px;rotate:-4deg;mix-blend-mode:multiply;
   -webkit-mask-image:var(--r-speckle-sm);mask-image:var(--r-speckle-sm)}
 .r-ply-c5>.r-ply-demo{display:none}
@@ -307,12 +319,13 @@ function Leaderboard({ rows, copy }: { rows: LeaderRow[] | null; copy: PliesCopy
 .r-ply-skb[data-w="avg"]{width:max(calc(64 * var(--p-u)),42px);height:12px}
 .r-ply-sks{flex:none;width:32px;height:32px;background:var(--r-paper-lo);box-shadow:inset 0 0 0 1px var(--r-hair)}
 .r-ply-skm{flex:none;display:inline-block;width:var(--mini);height:var(--mini);box-sizing:border-box;border:1px solid var(--r-rule);border-radius:2px}
-@media (max-width:1239.98px){.r-ply-sk>.r-ply-c5{min-height:20px}}
+/* Below 1240 EVERY row's stamp line keeps the DEMO tag's 20 px (r17: a live row's line was its
+   minis' height alone, so 1 or 3 live callers left the rows short of the reserve's block). */
+@media (max-width:1239.98px){.r-ply-row>.r-ply-c5{min-height:20px}}
 .r-ply-tb{display:grid;grid-template-columns:minmax(0,1fr)}
 .r-ply-tb>*{grid-area:1/1;min-width:0}
 .r-ply-rsv{visibility:hidden;pointer-events:none}
 .r-ply-rsvm{flex:none;display:inline-block;width:var(--mini);height:var(--mini)}
-@media (max-width:1239.98px){.r-ply-rsvr>.r-ply-c5{min-height:20px}}
 `}</style>
       <p className="r-ply-aside r-ply-aside-lb">{copy.aside}</p>
       {/* One live region for the board's whole life, mounted empty: it speaks once the reader is
@@ -324,7 +337,7 @@ function Leaderboard({ rows, copy }: { rows: LeaderRow[] | null; copy: PliesCopy
         {copy.columns && view !== 'empty' ? (
           <div className="r-ply-row r-ply-head" role="row">
             {copy.columns.map((c, i) => <span key={c || i} role="columnheader" className={`r-ply-c r-ply-c${i}`}>{c}</span>)}
-            <span role="columnheader" className="r-ply-c r-ply-c5" aria-label="last 10" />
+            <span role="columnheader" className="r-ply-c r-ply-c5"><span className="sr-only">last 10</span></span>
           </div>
         ) : null}
         <div className="r-ply-tb">
@@ -346,7 +359,7 @@ function Leaderboard({ rows, copy }: { rows: LeaderRow[] | null; copy: PliesCopy
               </span>
               <span role="cell" className="r-ply-c r-ply-c1">
                 <span className="r-ply-seal" aria-hidden="true"><Identicon seed={row.wallet} size={28} /></span>
-                <span className="r-ply-addr" title={row.wallet}>{shortWallet(row.wallet)}</span>
+                <span className="r-ply-addr" title={row.wallet}><WalletShort w={row.wallet} /></span>
                 {flags(row).demo ? <span className="r-ply-demo" title="Seeded demo wallet. Not a real caller.">{demoWord}</span> : null}
               </span>
               <span role="cell" className="r-ply-c r-ply-c2"><DotoNum value={row.calls} frac={0} size={20} /></span>
@@ -799,7 +812,7 @@ const CSS = `
 .r-ply-c5 { justify-content: flex-end; gap: var(--mini-gap); }
 .r-ply-rank .r-num, .r-ply-c0 .r-num { font-size: var(--r-fs-caption); }
 .r-ply-c2 .r-num, .r-ply-c3 .r-num, .r-ply-c4 .r-num { font-size: var(--r-fs-rule-dots); }
-.r-ply-c1 { gap: calc(12 * var(--p-u)); }
+.r-ply-c1 { gap: calc(12 * var(--p-u)); container-type: inline-size; }
 .r-ply-seal { display: inline-flex; flex: 0 0 auto; padding: 2px; background: var(--r-paper-lo); box-shadow: inset 0 0 0 1px var(--r-hair); }
 /* §7: the identicon keeps its dots — --r-violet on --r-paper-lo, accent --r-hi. Scoped here only. */
 .r-ply-seal svg { background: var(--r-paper-lo) !important; display: block; }
@@ -814,6 +827,13 @@ const CSS = `
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* The who cell holds the seal (32 px), the gap (12u, at most 12 px on a phone) and the address,
+   8.14 px a glyph at the phone's 11 px label (r17 addr.mjs, a Range, not the rounded scrollWidth):
+   four and four need 117.3 px of cell, four and three 109.2. Below those the address sheds a
+   glyph rather than overflow (360 × 640's cell is 113.8: it lost 0.6 px and printed "…BX…");
+   text-overflow stays the last resort. */
+@container (max-width: 117.5px) { .r-ply-addr-d1 { display: none; } }
+@container (max-width: 109.5px) { .r-ply-addr-d2 { display: none; } }
 .r-ply-mini {
   display: inline-block;
   width: var(--mini);

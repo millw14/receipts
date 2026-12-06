@@ -370,6 +370,8 @@ export function HudTape({ side, copy, feed: pinned, crosshair, locked, inline }:
       <div
         ref={root}
         className="r-hud"
+        role="complementary"
+        aria-label={side === 'L' ? copy.slot : copy.mark}
         data-side={side}
         data-phase={phase}
         data-mark={side === 'R' ? read.state : undefined}

@@ -45,7 +45,7 @@ import { CopyTicket } from '@/intro/CopyTicket';
 import { ScorerSlip } from '@/intro/ScorerSlip';
 import { B1, B2, B3, B4, B5, COMPOSER, fill, type BeatCopy } from '@/intro/copy';
 import {
-  EXAMPLE_TAG, composerExampleLine, exampleValues, lineValue, noteOf, quotesExample, scorerExampleCaption,
+  EXAMPLE_TAG, beatProps, composerExampleLine, exampleValues, scorerExampleCaption,
 } from '@/intro/fx/introCopy';
 import { B4_RESULT_DESKTOP } from '@/intro/bandSchedule';
 import { EXAMPLE_SOURCE, LIVE_SOURCE, exampleStory } from '@/stage/kit/example';
@@ -154,7 +154,7 @@ class LadderWindow implements PaperWindowApi {
   onChange(): () => void { return () => {}; }
 }
 
-/** `src=live`: print the cards on the page's live-values branch (B3's SOURCE reads `PHOENIX MARK`); default the example's. */
+/** `src=live`: print the cards on the page's live-values branch (the live slot; B3 keeps EXAMPLE MARK, it still prints the example's mark, ERRATA 2026-12-06 18:06); default the example's. */
 interface Q { dom: string; T: number | null; hud: boolean; mobile: boolean; src: string }
 function readQuery(search: string): Q {
   const q = new URLSearchParams(search);
@@ -186,30 +186,9 @@ const STORY = exampleStory();
 const VALUES = exampleValues(INTRO_SHOT.slot);
 const LIVE_VALUES = exampleValues(INTRO_SHOT.slot, false);
 
-/**
- * One BeatCard's props, field for field introCopy's `beatProps` (IntroExperience's cards): the
- * lines through `lineValue`, the Auditor's note through `noteOf` and the EXAMPLE tag row on every
- * card that quotes the example (`quotesExample`), on the data this view boots (INTRO_SHOT).
- */
+/** One BeatCard's props: introCopy's `beatProps`, as IntroExperience builds its cards, on this view's data (INTRO_SHOT). */
 function props(b: BeatCopy, side: 'L' | 'R', chapterIn: BeatCardProps['chapterIn'], chapterHold: BeatCardProps['chapterHold'], src: string = EXAMPLE_SOURCE): Omit<BeatCardProps, 'children'> {
-  const v = src === EXAMPLE_SOURCE ? VALUES : LIVE_VALUES;
-  return {
-    n: b.n,
-    side,
-    chapterIn,
-    chapterHold,
-    eyebrow: b.eyebrow,
-    title: b.title.length === 2 ? [b.title[0], b.title[1]] : [b.title[0]],
-    body: b.body,
-    lines: [
-      { label: b.lines[0].label, value: lineValue(b.lines[0].value, v) },
-      { label: b.lines[1].label, value: lineValue(b.lines[1].value, v) },
-    ],
-    cta: { ...b.cta, featuredId: b.cta.fallback ? INTRO_SHOT.featuredId : undefined },
-    // ERRATA 2026-12-05 09:15: B3's note reads its example wording while SOURCE reads EXAMPLE MARK.
-    marginalia: noteOf(b, src === EXAMPLE_SOURCE),
-    example: quotesExample(b, src === EXAMPLE_SOURCE) ? EXAMPLE_TAG : undefined,
-  };
+  return beatProps(b, side, chapterIn, chapterHold, src === EXAMPLE_SOURCE ? VALUES : LIVE_VALUES, INTRO_SHOT.featuredId);
 }
 
 const PANEL_CSS = `

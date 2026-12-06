@@ -113,6 +113,9 @@ export function walletLines(line: string): [string, string] {
   return cut <= 0 ? [line, ''] : [line.slice(0, cut), line.slice(cut + 1)];
 }
 
+/** The Sign button once the call is signed: `.btn[disabled]`'s opacity (src/design/paper.css). */
+export const SPENT_OPACITY = 0.45;
+
 /** Clear air between the pad's drawn ring and the card's serrated top (u). */
 const RING_GAP_U = 8;
 /** The ring's tilt is −7° ± 2° (`solveLeader`); its vertical half-extent is taken at the worst. */
@@ -154,6 +157,8 @@ const CSS = `
 .r-cc-sign .btn{flex:none}
 /* The footer is set flush right under the Sign button, at Martian's wdth 87.5 (DESIGN §5's
    machine-label range), so the slip's lower-left corner is paper: that is where SIGNED lands. */
+/* 6-8 px of air under the dashed rule before the wallet line (8u, held to [6, 8] px). */
+.r-cc-foot{padding-top:clamp(6px,calc(8 * var(--r-u)),8px)}
 .r-cc-foot > div{height:var(--r-cc-lh);line-height:var(--r-cc-lh);text-align:right;font-variation-settings:"wdth" 87.5}
 /* The wallet line is set on two rows (see FRAME): its key, then its three names, flush right. */
 .r-cc-foot > .r-cc-wallet{height:calc(2 * var(--r-cc-lh))}
@@ -254,7 +259,14 @@ export function ComposerCard({ text, typeP, signP, tearP, anchor, example }: Com
       gsap.set(caret, { visibility: 'visible' });
       tl.fromTo(caret, { visibility: 'visible' }, { visibility: 'hidden', duration: 0.0005, ease: 'none' }, sch.sign);
     }
-    if (btn) tl.set(btn, { attr: { 'data-force': 'press' } }, sch.sign);
+    // The button goes down as SIGNED lands and stays down — the call is signed, there is nothing
+    // left to press — then settles to the design system's spent look (`.btn[disabled]`, opacity
+    // .45) over one more slam's length, so the hold's pause frame reads "done", not "stuck".
+    if (btn) {
+      tl.set(btn, { attr: { 'data-force': 'press' } }, sch.sign);
+      gsap.set(btn, { opacity: 1 });
+      tl.fromTo(btn, { opacity: 1 }, { opacity: SPENT_OPACITY, duration: sch.slamS, ease: 'none' }, sch.sign + sch.slamS);
+    }
     if (yields.length) {
       gsap.set(yields, { opacity: 1 });
       tl.fromTo(yields, { opacity: 1 }, { opacity: 0, duration: sch.slamS * 0.5, ease: 'none' }, sch.sign);
@@ -294,7 +306,7 @@ export function ComposerCard({ text, typeP, signP, tearP, anchor, example }: Com
               </div>
               <div className="r-cc-foot r-cc-lab">
                 <div className="r-cc-wallet"><span>{wallet[0]}</span>{wallet[1] ? <> <span>{wallet[1]}</span></> : null}</div>
-                <div className="r-cc-note">{example ? example.line : COMPOSER.footer[1]}</div>
+                <div className="r-cc-note">{example?.line}</div>
               </div>
             </div>
           </div>

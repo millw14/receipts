@@ -891,6 +891,9 @@ export function Marginalia({ text, anchor, side, writeP, voice }: MarginaliaOwnP
     const path = pathRef.current;
     if (!svg || !path) return undefined;
     let last: AnchorPoint | null = null;
+    // The note's tilt is its voice's static CSS `rotate`; read once with its box (a computed-style
+    // read on every anchor move forced the frame's style pass mid-tick, r17).
+    let tilt = Number.NaN;
     const solve = () => {
       const a = last;
       if (!a) return;
@@ -920,7 +923,8 @@ export function Marginalia({ text, anchor, side, writeP, voice }: MarginaliaOwnP
         // Aim the margin arrow at the ring: bearing from the arrow, less the note's own tilt,
         // mirrored for a textR note (its arrow points left), clamped so it stays a margin mark.
         const bearing = (Math.atan2(g.ring.cy - toward[1], g.ring.cx - toward[0]) * 180) / Math.PI;
-        const noteTilt = parseFloat(getComputedStyle(note).rotate) || 0;
+        if (Number.isNaN(tilt)) tilt = parseFloat(getComputedStyle(note).rotate) || 0;
+        const noteTilt = tilt;
         // CSS applies `scale` before `rotate`, so a mirrored arrow (pointing at 180°) turned by θ
         // points at 180° + θ: θ is the bearing's offset from 180°.
         const rel = (side === 'L' ? bearing : bearing - 180) - noteTilt;
@@ -943,7 +947,7 @@ export function Marginalia({ text, anchor, side, writeP, voice }: MarginaliaOwnP
     const dir = getDirector();
     noteRect.current = null;
     const unA = dir.anchor(anchor, (a) => { last = a; solve(); });
-    const unC = dir.onChapter(() => { noteRect.current = null; solve(); });
+    const unC = dir.onChapter(() => { noteRect.current = null; tilt = Number.NaN; solve(); });
     return () => { unA(); unC(); };
   }, [anchor, side, text, noteRef, host, key]);
 

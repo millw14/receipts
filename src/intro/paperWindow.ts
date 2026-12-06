@@ -14,10 +14,17 @@
  *   - The cut phases come from `ladder.ts` (`CUT_CLOSE_P`, `CUT_OPEN_P`) and the shutter's two
  *     halves from `eases.ts` (`SHUTTER`), which derives them from `DUR.shutter`.
  *
- * WHERE THE EDGES GO. Every write sets four px custom properties on `<html>` —
- * `--r-win-t / -r / -b / -l` — and `data-r-win="<state>"`. The panels' `clip-path: inset()`, the
- * HUD tapes, the hero layer and the strap all position from those four properties in CSS, so one
- * write per frame moves every piece of paper and nothing positions itself from a second number.
+ * WHERE THE EDGES GO. Every write sets four px custom properties — `--r-win-t / -r / -b / -l` —
+ * and `data-r-win="<state>"` on `<html>`. The panels' `clip-path: inset()`, the HUD tapes, the
+ * hero layer and the strap all position from those four properties in CSS, so one write per
+ * frame moves every piece of paper and nothing positions itself from a second number.
+ *   The properties are written twice, with the same strings: on `<html>` (SkyDome reads them
+ *   from `html.style`) and on the WIN_HOSTS, the only layers whose CSS reads them. intro.css pins
+ *   `:root`'s copy with `!important`, so the `<html>` write never reaches the cascade: a custom
+ *   property that changes on `<html>` is inherited by every one of the intro's ~2,700 elements,
+ *   and Chrome restyled all of them on the frame's first layout read — 4-5 ms a frame idle and
+ *   20-100 ms under load through every window scrub (ERRATA 2026-12-06 17:26, r17 profile). On
+ *   the hosts it restyles ~270.
  *
  * THE TWO STATES §3.1 LEAVES TO `domA`.
  *   - `closed`  the loader's window (§4.1): a zero-HEIGHT hole lying on the slot bar's line, y 40 %
@@ -58,6 +65,19 @@ export const WIN_ATTR = 'data-r-win';
  */
 export const OPEN_VAR = '--r-win-open';
 export const OPEN_RAMP_U = 72;
+
+/**
+ * The layers whose CSS reads the edges (`var(--r-win-*)`), each written with the live values (see
+ * WHERE THE EDGES GO). `intro10.test.ts` holds every reader in src/ to one of these, so a new
+ * reader that is not under a host fails there instead of silently reading `:root`'s default.
+ */
+export const WIN_HOSTS = [
+  '.r-pw', '.r-pw-hole', '.r-hud', '.r-xhair', '.r-slit', '.r-hero', '.r-hero-over', '.r-hero-strap',
+  '.r-mf-col', '.r-spike-col', '.r-doc-cta', '.r-rd-aerial',
+] as const;
+/** The hand-off (`html[data-r-ho]`, Handoff.tsx) clips the card layers to the edges too. */
+export const WIN_HOSTS_HANDOFF = ['.r-intro .r-bc', '.r-intro .r-spike', '.r-intro .r-mf'] as const;
+export const WIN_HANDOFF_ATTR = 'data-r-ho';
 
 /** §3.5 / §4.16: a cut or blink fires its callback on the first frame the hole is under this. */
 export const HOLE_SHUT_PX = 2;
@@ -277,6 +297,8 @@ function prefersReduced(): boolean {
     && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 }
 
+const HOST_KEYS = [WIN_VAR.top, WIN_VAR.right, WIN_VAR.bottom, WIN_VAR.left, OPEN_VAR] as const;
+
 function makeProbe(width: string): HTMLDivElement {
   const el = document.createElement('div');
   el.setAttribute('aria-hidden', 'true');
@@ -320,6 +342,15 @@ export class PaperWindowEngine implements PaperWindowApi {
 
   private attached = false;
 
+  /** The WIN_HOSTS in the document, and what each was last written (t, r, b, l, open). */
+  private hosts: HTMLElement[] = [];
+
+  private hostsDirty = true;
+
+  private readonly hostWritten = new WeakMap<HTMLElement, string[]>();
+
+  private mo: MutationObserver | null = null;
+
   constructor(o: PaperWindowOptions = {}) {
     this.label = o.initial ?? 'closed';
     this.spec = { k: 'state', s: this.label };
@@ -335,6 +366,12 @@ export class PaperWindowEngine implements PaperWindowApi {
     if (this.attached) return this;
     this.attached = true;
     this.probes = [makeProbe('var(--r-hole-cell)'), makeProbe('calc(16 * var(--r-um))')];
+    this.hostsDirty = true;
+    if (typeof MutationObserver !== 'undefined') {
+      this.mo = new MutationObserver(this.onMutate);
+      this.mo.observe(document.body, { childList: true, subtree: true });
+      this.mo.observe(document.documentElement, { attributes: true, attributeFilter: [WIN_HANDOFF_ATTR] });
+    }
     this.measure();
     this.applySpec(this.spec);
     this.setFeed(window.scrollY);
@@ -351,6 +388,10 @@ export class PaperWindowEngine implements PaperWindowApi {
     window.removeEventListener('scroll', this.onScroll);
     for (const p of this.probes) p.remove();
     this.probes = [];
+    this.mo?.disconnect();
+    this.mo = null;
+    for (const el of this.hosts) this.clearHost(el);
+    this.hosts = [];
     const html = document.documentElement;
     for (const v of Object.values(WIN_VAR)) html.style.removeProperty(v);
     html.style.removeProperty(OPEN_VAR);
@@ -367,6 +408,56 @@ export class PaperWindowEngine implements PaperWindowApi {
   };
 
   private readonly onScroll = () => { this.setFeed(window.scrollY); };
+
+  /**
+   * A host mounted (a chapter's layer, the hand-off's cards) or the hand-off attribute flipped:
+   * the observer's microtask runs before the frame paints, so the new host is written with the
+   * live edges on the frame it first shows and never paints `:root`'s defaults.
+   */
+  private readonly onMutate = (records: MutationRecord[]) => {
+    if (!this.attached) return;
+    const sel = this.hostSelector();
+    let dirty = false;
+    for (const r of records) {
+      if (r.type === 'attributes') { dirty = true; break; }
+      for (const n of r.addedNodes) {
+        if (n.nodeType === 1 && ((n as Element).matches(sel) || (n as Element).querySelector(sel))) { dirty = true; break; }
+      }
+      if (dirty) break;
+    }
+    if (!dirty) return;
+    this.hostsDirty = true;
+    this.syncHosts();
+  };
+
+  private hostSelector(): string {
+    const ho = document.documentElement.hasAttribute(WIN_HANDOFF_ATTR);
+    return (ho ? [...WIN_HOSTS, ...WIN_HOSTS_HANDOFF] : WIN_HOSTS).join(', ');
+  }
+
+  /** Write the last written edges on every host that does not already carry them. */
+  private syncHosts(): void {
+    if (this.hostsDirty) {
+      this.hostsDirty = false;
+      const next = Array.from(document.querySelectorAll<HTMLElement>(this.hostSelector()));
+      for (const el of this.hosts) if (!next.includes(el)) this.clearHost(el);
+      this.hosts = next;
+    }
+    if (!this.writtenOpen) return;
+    const vals = [...this.written, this.writtenOpen];
+    for (const el of this.hosts) {
+      const had = this.hostWritten.get(el);
+      for (let k = 0; k < 5; k += 1) {
+        if (had?.[k] !== vals[k]) el.style.setProperty(HOST_KEYS[k], vals[k]);
+      }
+      this.hostWritten.set(el, vals);
+    }
+  }
+
+  private clearHost(el: HTMLElement): void {
+    for (const k of HOST_KEYS) el.style.removeProperty(k);
+    this.hostWritten.delete(el);
+  }
 
   private measure(): void {
     const html = document.documentElement;
@@ -449,10 +540,13 @@ export class PaperWindowEngine implements PaperWindowApi {
     }
     const ramp = Math.max(OPEN_RAMP_U * this.m.u, 1);
     const open = Math.min(Math.max((holeHeight(i, this.m) - HOLE_SHUT_PX) / ramp, 0), 1).toFixed(3);
+    let opened = false;
     if (open !== this.writtenOpen) {
       html.style.setProperty(OPEN_VAR, open);
       this.writtenOpen = open;
+      opened = true;
     }
+    if (moved || opened || this.hostsDirty) this.syncHosts();
     if (moved) for (const fn of [...this.fns]) fn(i);
   }
 

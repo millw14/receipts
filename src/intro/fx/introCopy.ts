@@ -173,9 +173,13 @@ export function exampleData(d: IntroData): IntroData {
  * EXAMPLE as its price's source, never PHOENIX (`lineValue`), and its SLOT row prints the example's
  * own slot (ERRATA 2026-12-06 01:55), the gate counter's, under the EXAMPLE tag (`quotesExample`).
  * `liveSlot` is printed only by a card on live values (no intro path builds one today).
+ * Both branches print the example's MARK, so both keep the EXAMPLE source label: the live branch
+ * differs only in its slot, and the example's price is never paired with PHOENIX MARK (ERRATA
+ * 2026-12-06 18:06; the dev view domB's `?src=live` is the one caller of that branch, `/` boots
+ * the example and never takes it).
  */
 export function exampleValues(liveSlot: number, onExample = true): BeatValues {
-  return beatValues(exampleStory(), onExample ? EXAMPLE_CALL.slot : liveSlot, EXAMPLE_CALL.mark, onExample ? EXAMPLE_SOURCE : LIVE_SOURCE);
+  return beatValues(exampleStory(), onExample ? EXAMPLE_CALL.slot : liveSlot, EXAMPLE_CALL.mark, EXAMPLE_SOURCE);
 }
 
 /**

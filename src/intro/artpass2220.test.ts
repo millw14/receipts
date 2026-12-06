@@ -146,7 +146,8 @@ describe('beat 3 names its source honestly (ERRATA 18:15, art pass 22:20)', () =
   it('prints EXAMPLE MARK on the example and PHOENIX MARK on live values', () => {
     expect(EXAMPLE_MARK).toBe('EXAMPLE MARK');
     expect(lineValue('PHOENIX MARK', exampleValues(312447901, true))).toBe('EXAMPLE MARK');
-    expect(lineValue('PHOENIX MARK', exampleValues(312447901, false))).toBe('PHOENIX MARK');
+    // ERRATA 2026-12-06 18:06 (intro10): the live branch prints the example's mark, so EXAMPLE MARK too.
+    expect(lineValue('PHOENIX MARK', exampleValues(312447901, false))).toBe('EXAMPLE MARK');
     expect(lineValue('PHOENIX MARK', { src: EXAMPLE_SOURCE })).toBe('EXAMPLE MARK');
     expect(lineValue('PHOENIX MARK', { src: LIVE_SOURCE })).toBe('PHOENIX MARK');
     // nothing else in a value is touched

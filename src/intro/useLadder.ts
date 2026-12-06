@@ -7,7 +7,11 @@
  *   window's span for that V, and the Director's publish (`progress`). The only other
  *   ScrollTriggers in the document are the plies' three and the footer's one.
  *
- *   `stage:covered` flips when the first ply's top crosses the viewport bottom.
+ *   `stage:covered` flips when the first ply's top crosses the viewport bottom. The tick reads no
+ *   layout for it (r17, ERRATA 2026-12-06 17:26): the flow's document top and the viewport height
+ *   are measured when the page changes shape (a ResizeObserver on the body and the flow, a resize,
+ *   an `--r-vh` rewrite), and the tick compares them with Lenis's scroll. A rect read here forced
+ *   the frame's whole style and layout pass in the middle of the tick, before the world wrote.
  *
  *   Every anchor and nav jump is a shutter blink (§4.16): 0.175 s close → `lenis.scrollTo(px,
  *   { immediate: true })` on the closed frame → 0.175 s open to the destination's window.
@@ -109,6 +113,14 @@ export function wireLadder(w: LadderWiring): LadderControls {
 
   let lastV = Number.NaN;
   let covered = false;
+  // The flow's document top and the viewport height, re-measured lazily after a shape change.
+  let flowTop = Number.NaN;
+  let viewH = window.innerHeight;
+  const shape = () => { flowTop = Number.NaN; };
+  const onWinResize = () => { viewH = window.innerHeight; shape(); };
+  window.addEventListener('resize', onWinResize, { passive: true });
+  const ro = typeof ResizeObserver !== 'undefined' && w.flow ? new ResizeObserver(shape) : null;
+  if (ro && w.flow) { ro.observe(document.body); ro.observe(w.flow); }
   // §3.5: the HUD tapes stay on the shut paper through a feed cut (IntroExperience's ROOT_CSS).
   const html = document.documentElement;
   let inCut = false;
@@ -130,7 +142,8 @@ export function wireLadder(w: LadderWiring): LadderControls {
     }
     stage.bus.emit('progress', s);
     if (w.flow) {
-      const next = w.flow.getBoundingClientRect().top < window.innerHeight;
+      if (Number.isNaN(flowTop)) flowTop = w.flow.getBoundingClientRect().top + (window.scrollY || 0);
+      const next = flowTop - (lenis.scroll || 0) < viewH;
       if (next !== covered) {
         covered = next;
         stage.setCovered(next);
@@ -148,6 +161,7 @@ export function wireLadder(w: LadderWiring): LadderControls {
     ScrollTrigger.refresh();
     lenis.scrollTo(to, { immediate: true, force: true });
     forced = true;
+    shape();
     html.dataset.rKeptV = (to / Math.max(next, 1)).toFixed(4);
   });
 
@@ -182,6 +196,8 @@ export function wireLadder(w: LadderWiring): LadderControls {
       offRaf();
       offHole();
       offRvh();
+      ro?.disconnect();
+      window.removeEventListener('resize', onWinResize);
       html.removeAttribute(CUT_ATTR);
       delete html.dataset.rKeptV;
       root.kill();
