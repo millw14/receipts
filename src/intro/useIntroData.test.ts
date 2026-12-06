@@ -466,12 +466,12 @@ describe('the ply\'s server render', () => {
     expect(html).toContain('.r-ply-skslot{position:absolute');
     expect(html).not.toMatch(/@keyframes r-ply-sk|animation:r-ply-sk/);
   });
-  it('a default read keeps the example rule\'s place (its words set blank) over four rows of three frames', async () => {
+  it('a default read keeps the example rule\'s place (its words set blank) over five rows of three frames', async () => {
     const { Plies } = await import('./Plies');
     const { PLIES_COPY } = await import('./fx/introCopy');
     const html = renderToString(createElement(Plies, { leaderboard: [], copy: PLIES_COPY }));
-    expect((html.match(/class="r-ply-row r-ply-sk"/g) ?? []).length).toBe(4);
-    expect((html.match(/class="r-ply-skm"/g) ?? []).length).toBe(12);
+    expect((html.match(/class="r-ply-row r-ply-sk"/g) ?? []).length).toBe(5);
+    expect((html.match(/class="r-ply-skm"/g) ?? []).length).toBe(15);
     // the blank rule: the rule's own markup, hidden, and not counted as a rule
     expect(html).toMatch(/class="r-ply-exr r-ply-skx"><div class="r-exr" data-blank="" aria-hidden="true">/);
     expect(html).not.toContain('data-example-rule');

@@ -347,7 +347,7 @@ function Leaderboard({ rows, copy }: { rows: LeaderRow[] | null; copy: PliesCopy
                 <ExampleRule blank word={copy.example?.word} line={copy.example?.line} />
               </div>
             ) : null}
-            {Array.from({ length: fillRead ? SKELETON_ROWS - 1 : SKELETON_ROWS }, (_, i) => (
+            {Array.from({ length: SKELETON_ROWS }, (_, i) => (
               <div key={i} className="r-ply-row r-ply-sk">
                 <span className="r-ply-c r-ply-c0"><span className="r-ply-skb" data-w="rank" /></span>
                 <span className="r-ply-c r-ply-c1">

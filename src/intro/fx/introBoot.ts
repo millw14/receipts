@@ -23,7 +23,7 @@ import { createLoadRegistry, LOADER_MIN_MS, type StageLoadRegistry } from '@/sta
 import { detectMode, prefersReducedMotion, readFlags } from '@/stage/quality';
 import type { Mode } from '@/stage/types';
 import { readGate, type GateVerdict } from '@/intro/gate';
-import { getIntroFeed, subscribeIntro } from '@/intro/useIntroData';
+import { getIntroFeed, getIntroFeedRaw, subscribeIntro } from '@/intro/useIntroData';
 import { installRvh, readEntry, takeReturnV, type Entry, type Rvh } from '@/intro/fx/scroll';
 
 export interface Deferred {
@@ -77,7 +77,10 @@ export function firstPoll(): Promise<void> {
 }
 
 function rejectOnError(p: Promise<void>): Promise<void> {
-  return p.then(() => { if (getIntroFeed().phase === 'error') throw new Error('offline'); });
+  // The poll's own word, not the feed a reader sees: under `?autoplay=1` the pinned values stand in
+  // for an unreachable /api/intro (useIntroData `standInFeed`, phase 'fallback'), and the loader's
+  // CLOCK line must still read FALLBACK then, never OK (ERRATA 2026-12-05 15:40 "Autoplay data").
+  return p.then(() => { if (getIntroFeedRaw().phase === 'error') throw new Error('offline'); });
 }
 
 function session(): Storage | null {
