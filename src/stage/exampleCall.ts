@@ -21,6 +21,8 @@
  *
  * DATA ONLY: no imports, so the contract (types.ts) can read it without pulling code.
  */
+/** One real one-minute mark candle (open time `t`, ms epoch, UTC). The one bar shape: story.ts
+ *  `storyFromBars` reads it too. */
 export interface ExampleBar { readonly t: number; readonly o: number; readonly h: number; readonly l: number; readonly c: number }
 
 export const EXAMPLE_PIN = {
