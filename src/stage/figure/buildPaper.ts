@@ -69,7 +69,51 @@ import {
 } from './ik';
 import { HOVER_H, padLines, penTrack } from './pen';
 import { createDoll } from './dolls';
+import { IDLE, createIdle, type IdleState } from './idle';
 import { PARTS_LAYER, mergeBody, vertexInkMaterial, type BodyPart, type MergedBody } from './body';
+
+const _ankleL = new THREE.Vector3();
+const _ankleR = new THREE.Vector3();
+const _axis = new THREE.Vector3();
+const _qTurn = new THREE.Quaternion();
+const _qPar = new THREE.Quaternion();
+const _qFoot = new THREE.Quaternion();
+
+/**
+ * The breathing idle's standing sway (idle.ts): the whole body turns by `angle` (radians) about the
+ * line through both ankles (the foot bones' origins), the one rigid turn that leaves both ankles
+ * where they stand, and then each foot takes the turn back, so it keeps its world orientation: both
+ * soles stay exactly where the authored pose put them, flat on the paper, at every instant of the
+ * sway. Everything above the ankles (arms, hands, phone) rides the same turn, so nothing moves
+ * against anything. The matrices must be current; the root's and the feet's are refreshed here.
+ */
+function swayOnAnkles(bones: Record<BoneName, THREE.Object3D>, angle: number): void {
+  const root = bones.root;
+  const parent = root.parent;
+  bones.footL.getWorldPosition(_ankleL);
+  bones.footR.getWorldPosition(_ankleR);
+  if (parent) { parent.worldToLocal(_ankleL); parent.worldToLocal(_ankleR); }
+  _axis.subVectors(_ankleL, _ankleR);
+  if (_axis.lengthSq() < 1e-8) return;
+  _qTurn.setFromAxisAngle(_axis.normalize(), angle);
+  // The root, in its parent's space: p' = R (p − ankleR) + ankleR, q' = R q.
+  root.position.sub(_ankleR).applyQuaternion(_qTurn).add(_ankleR);
+  root.quaternion.premultiply(_qTurn);
+  root.updateMatrixWorld(true);
+  // The same turn in world, undone at each foot: foot' = (Pw R Pw⁻¹)⁻¹ foot, as a world turn.
+  if (parent) {
+    parent.getWorldQuaternion(_qPar);
+    _qTurn.premultiply(_qPar).multiply(_qPar.invert());
+  }
+  _qTurn.invert();
+  for (const name of ['footL', 'footR'] as const) {
+    const foot = bones[name];
+    foot.getWorldQuaternion(_qFoot).premultiply(_qTurn);
+    foot.parent!.getWorldQuaternion(_qPar);
+    foot.quaternion.copy(_qPar.invert().multiply(_qFoot));
+    foot.updateMatrixWorld(true);
+  }
+}
 
 /** §2.4 rule 7: the drift's rate band, its bound, and its return. */
 export const DRIFT = { minDegPerS: 0.3, maxDegPerS: 1.0, boundDeg: 2.0, returnS: 0.6, guardS: 0.5 } as const;
@@ -108,6 +152,19 @@ export interface PaperFigure extends Figure {
   readonly parts: readonly BodyPart[];
   /** Head drift's current offset, degrees [yaw, pitch]. 0 under `setDrift(false)`. */
   driftOffset(): [number, number];
+  /**
+   * ERRATA 2026-12-05 15:40 (§2.4 rule 7 amended): `update()` only advances the wall clocks (the
+   * drift and the breathing idle, `idle.ts`) and marks the pose stale; `flush()` writes it, once,
+   * on a frame that is drawn (RoadWorld's `render`). True when it wrote a pose.
+   */
+  flush(): boolean;
+  /** The breathing idle's clock and channels (for the probe). */
+  idleState(): IdleState;
+  /**
+   * Builds the L2 doll now, hidden, instead of on the frame the figure first goes far (a mid-scroll
+   * 8 ms solve at 4c / 7c): RoadWorld calls it at build, so Stage's pre-warm uploads it with the rest.
+   */
+  prepareDoll(): void;
   /** min and max measured dihedral on the hex tubes, degrees. §1.7's 60° crease. */
   creaseRange(): [number, number];
   /**
@@ -826,6 +883,12 @@ export const createFigure: CreateFigure = (spec: FigureSpec, m: Mats): Figure =>
   let driftRate = [0, 0] as [number, number];
   let returning = 0;
   const rand = mulberry32(spec.id === 'caller' ? 0x2171 : 0x5b55);
+  // ERRATA 2026-12-05 15:40: the breathing idle (idle.ts), and the pose it leaves stale until a
+  // drawn frame flushes it.
+  const idle = createIdle(IDLE[spec.id]);
+  let stale = false;
+  /** `setTime` wrote the pose this frame: the frame's `update` need not mark it stale again. */
+  let timed = false;
   let lod: 0 | 1 | 2 = 0;
   let doll: ReturnType<typeof createDoll> | null = null;
   let ikResidual = 0;
@@ -850,6 +913,7 @@ export const createFigure: CreateFigure = (spec: FigureSpec, m: Mats): Figure =>
   const poseEulers = (ev: ReturnType<typeof evalPose>, drift: boolean) => {
     rig.bones.root.position.set(rest.rootPos[0], rest.rootPos[1], rest.rootPos[2]);
     rig.bones.root.rotation.set(0, ev.rootYaw * DEG, 0);
+    const idleNow = drift && driftOn ? idle.offsets() : null;
 
     // Clear, then write: a bone a move stopped driving must return to rest.
     for (const b of Object.keys(rig.bones) as BoneName[]) {
@@ -864,8 +928,17 @@ export const createFigure: CreateFigure = (spec: FigureSpec, m: Mats): Figure =>
       h.rotation.y += driftYaw * DEG;
       h.rotation.x += driftPitch * DEG;
     }
+    // ...and the breathing idle on top of both, at every T (idle.ts): additive Euler degrees.
+    if (idleNow) {
+      for (const [b, x, y, z] of idleNow.bones) {
+        const r = rig.bones[b].rotation;
+        r.set(r.x + x * DEG, r.y + y * DEG, r.z + z * DEG);
+      }
+    }
 
     root.updateMatrixWorld(true);
+    // The standing sway: the whole body turns on its ankles, the feet stay flat (idle.ts).
+    if (idleNow && idleNow.ankle !== 0) swayOnAnkles(rig.bones, idleNow.ankle * DEG);
   };
 
   /** The held resting left arm (fig2 + fig4): wrist on its target, elbow floor, palm down. */
@@ -1041,7 +1114,7 @@ export const createFigure: CreateFigure = (spec: FigureSpec, m: Mats): Figure =>
       apply();
     },
 
-    setTime(t) { T = t; apply(); },
+    setTime(t) { T = t; apply(); stale = false; timed = true; },
 
     /**
      * §2.4 rule 7, wall clock: "During holds only (no authored move active on that figure
@@ -1050,8 +1123,12 @@ export const createFigure: CreateFigure = (spec: FigureSpec, m: Mats): Figure =>
      */
     update(dtWall) {
       if (!driftOn) return false;
+      // The breathing idle runs at every T; the pose is written by `flush()` on a drawn frame. On a
+      // frame whose `setTime` already wrote it (a scroll), that pose stands: it is one frame of the
+      // idle behind, and the figure is not solved twice.
+      idle.advance(dtWall);
+      if (timed) timed = false; else stale = true;
       const hold = scheduled.every((mv) => T < mv.t0 - DRIFT.guardS || T > mv.t1 + DRIFT.guardS);
-      const before = [driftYaw, driftPitch] as const;
       if (hold) {
         returning = 0;
         for (const i of [0, 1] as const) {
@@ -1070,17 +1147,31 @@ export const createFigure: CreateFigure = (spec: FigureSpec, m: Mats): Figure =>
         driftPitch *= 1 - k;
         if (k >= 1) { driftYaw = 0; driftPitch = 0; }
       }
-      const moved = driftYaw !== before[0] || driftPitch !== before[1];
-      if (moved) apply();
-      return moved;
+      return true;
     },
+
+    flush() {
+      if (!stale) return false;
+      stale = false;
+      apply();
+      return true;
+    },
+
+    idleState() { return idle.state(); },
 
     setDrift(on) {
       driftOn = on;
-      if (!on) { driftYaw = 0; driftPitch = 0; driftRate = [0, 0]; apply(); }
+      if (!on) { driftYaw = 0; driftPitch = 0; driftRate = [0, 0]; stale = false; apply(); }
     },
 
     /** §2.3's LOD: L1 drops the score lines and the hull, L2 swaps to the doll cut-out. */
+    prepareDoll() {
+      if (doll) return;
+      doll = createDoll(spec.id === 'caller' ? 'A' : 'B', m);
+      rig.bones.root.add(doll.root);
+      doll.root.visible = lod === 2;
+    },
+
     setLod(level) {
       lod = level;
       score.object.visible = level < 1;

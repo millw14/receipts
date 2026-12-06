@@ -23,6 +23,8 @@ import {
   ARC_CY, ARC_CZ, ARC_R, CROWN_Y, DEPTH, FOOT, FOOT_INSET, FRONT_TOP_Y, HALF_W,
   LID_SEAM_Z, BARREL_R, DOT_PROUD, REAR_TOP_Y, SLOT_W, SLOT_Z0, SLOT_Z1, THROAT_Y,
   UNDERSIDE_Y, createPrinterKit, CONTROL_PROUD, CONTROL_X, FEED_R, FEED_Y, LED_R, LED_Y, PUCK_SEGS,
+  ROLL_LIFT, ROLL_MIN_PITCH_PX, ROLL_PER_TURN, ROLL_R_IN, ROLL_R_OUT, ROLL_TURNS, ROLL_TURN_ORDER, rollEndSpiral,
+  rollTurnsFor,
 } from './printer';
 import { createTapeKit } from './tape';
 
@@ -403,5 +405,98 @@ describe('printer: the FEED and LED discs read round (10:40)', () => {
     }
     expect(feed).toBeGreaterThanOrEqual(32);
     expect(led).toBeGreaterThanOrEqual(32);
+  });
+});
+
+/**
+ * scene9 (3c): the roll-end spiral reads on every tier. It lies ROLL_LIFT PROUD of the left panel
+ * (cue 2's 5 cm groove inset sat behind the panel by more than a faceless outline's pull at dpr 2,
+ * and drew nothing at V 5.0 at 1440 dpr 2), and it is the TAIL of the merged outline, drawn as a
+ * prefix of ROLL_TURN_ORDER sized to the roll end on screen (`rollTurnsFor`), so at M6 it is three
+ * rings, not a blot. One draw at every level.
+ */
+describe('printer: the roll end reads on every tier (scene9 3c)', () => {
+  const merged = (root: THREE.Object3D): THREE.Mesh => {
+    let m: THREE.Mesh | null = null;
+    root.traverse((o) => { if (o.name === 'printer.outline') m = o as THREE.Mesh; });
+    if (!m) throw new Error('no merged outline');
+    return m;
+  };
+  const tail = (g: THREE.BufferGeometry, n: number): number[] => {
+    const a = (g.attributes.instanceStart as THREE.InterleavedBufferAttribute).data.array as Float32Array;
+    return Array.from(a.subarray(a.length - n));
+  };
+
+  it('lies proud of the left panel, every vertex', () => {
+    const s = rollEndSpiral(ROLL_PER_TURN, ROLL_TURN_ORDER);
+    expect(s.length).toBe(ROLL_TURNS * ROLL_PER_TURN * 6);
+    for (let i = 0; i < s.length; i += 3) expect(s[i]).toBeCloseTo(-HALF_W - ROLL_LIFT, 9);
+    expect(-HALF_W - ROLL_LIFT).toBeLessThan(-HALF_W);
+  });
+
+  it('turns in ROLL_TURN_ORDER: the outer ring, then the inner and middle, then the rest', () => {
+    expect([...ROLL_TURN_ORDER].sort((a, b) => a - b)).toEqual([...Array(ROLL_TURNS).keys()]);
+    expect(ROLL_TURN_ORDER.slice(0, 3)).toEqual([10, 0, 5]);
+    // The natural order is the same spiral (same segment set), only reordered.
+    const key = (a: number[]) => {
+      const out: string[] = [];
+      for (let i = 0; i < a.length; i += 6) out.push(a.slice(i, i + 6).map((v) => v.toFixed(5)).join(','));
+      return out.sort();
+    };
+    expect(key(rollEndSpiral(ROLL_PER_TURN, ROLL_TURN_ORDER))).toEqual(key(rollEndSpiral(ROLL_PER_TURN)));
+  });
+
+  it('rollTurnsFor: full at V 5.0 dpr 2, three rings at M6 dpr 3, the outer ring further out', () => {
+    // V 5.0, 1440 x 900 dpr 2: 61 m, |n·v| 0.41, 63 device px per metre (measured on the page).
+    expect(rollTurnsFor(63, 0.41)).toBe(ROLL_TURNS);
+    // M6, 390 x 844 dpr 3: 218.6 m, |n·v| 0.54, 9.2 device px per metre.
+    expect(rollTurnsFor(9.2, 0.54)).toBe(3);
+    expect(rollTurnsFor(2, 0.54)).toBe(1);
+    // Positive control: the full spiral at M6 would put a line every ~1.1 device px.
+    expect(((ROLL_R_OUT - ROLL_R_IN) / ROLL_TURNS) * 9.2 * 0.54).toBeLessThan(ROLL_MIN_PITCH_PX);
+  });
+
+  it('is the merged outline\'s tail before and after adopting the tape, faces kept ahead of it', () => {
+    const printer = createPrinterKit(createMats());
+    const tape = createTapeKit(createMats());
+    const m = merged(printer.root);
+    const s = rollEndSpiral(ROLL_PER_TURN, ROLL_TURN_ORDER);
+    expect(tail(m.geometry, s.length)).toEqual(Array.from(new Float32Array(s)));
+    const faced = () => {
+      const f = (m.geometry.attributes.instanceFaceA as THREE.InterleavedBufferAttribute).data.array as Float32Array;
+      let n = 0;
+      for (let i = 0; i < f.length; i += 6) if (f[i] || f[i + 1] || f[i + 2] || f[i + 3] || f[i + 4] || f[i + 5]) n += 1;
+      return n;
+    };
+    const facedBefore = faced();
+    expect(facedBefore).toBeGreaterThan(100);
+    expect(printer.adoptOutline(tape)).toBeGreaterThan(0);
+    expect(tail(m.geometry, s.length)).toEqual(Array.from(new Float32Array(s)));
+    expect(faced()).toBe(facedBefore);
+    printer.dispose();
+    tape.dispose();
+  });
+
+  it('draws a prefix sized on screen, in the same one draw', () => {
+    const printer = createPrinterKit(createMats());
+    const m = merged(printer.root);
+    printer.root.updateMatrixWorld(true);
+    const total = (m.geometry.attributes.instanceStart as THREE.InterleavedBufferAttribute).count;
+    const renderer = { getDrawingBufferSize: (v: THREE.Vector2) => v.set(1170, 2532) } as unknown as THREE.WebGLRenderer;
+    // M6's lens: 11 css px for the 3.6 m outer radius at 218.6 m on an 844 px tall hole (P11 1.585).
+    const cam = new THREE.PerspectiveCamera(64, 390 / 844, 1, 2000);
+    const draw = (x: number, y: number, z: number): number => {
+      cam.position.set(x, y, z);
+      cam.lookAt(-HALF_W, 9.7, -12.2);
+      cam.updateMatrixWorld(true);
+      m.onBeforeRender(renderer, new THREE.Scene(), cam, m.geometry, m.material as THREE.Material, null as unknown as THREE.Group);
+      return (m.geometry as THREE.InstancedBufferGeometry).instanceCount;
+    };
+    expect(draw(-40, 10, -12)).toBe(total);                                          // near, square on
+    expect(draw(-124.3, 193.8, 2.2)).toBe(total - (ROLL_TURNS - 3) * ROLL_PER_TURN);  // M6's eye
+    expect(draw(-1200, 900, 0)).toBe(total - (ROLL_TURNS - 1) * ROLL_PER_TURN);      // far
+    expect(draw(40, 10, -12)).toBe(total - (ROLL_TURNS - 1) * ROLL_PER_TURN);        // behind the panel
+    expect(draws(printer.root).length).toBe(4);
+    printer.dispose();
   });
 });

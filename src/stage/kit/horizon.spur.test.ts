@@ -144,7 +144,13 @@ interface Column {
   smoothColours: number;
 }
 /** Columns across K4's hole: the ground's far edge, the spur's crest, what sits just over the edge. */
-function columns(c: THREE.PerspectiveCamera, w: number, h: number, n = 60): Column[] {
+/**
+ * `scan` (scene9, ERRATA 2026-12-05 22:45 "parallax tests under load"): 'full' walks every column
+ * at a quarter CSS px for the bands; 'crest' stops at the column's first spur hit (all the crest
+ * rows read); 'edge' skips the walk (the far-edge rows read only the ray over the ground's edge).
+ * Same columns, same cameras: only the work no assertion reads is skipped.
+ */
+function columns(c: THREE.PerspectiveCamera, w: number, h: number, n = 60, scan: 'full' | 'crest' | 'edge' = 'full'): Column[] {
   const H = holeOf(w, h);
   const ray = (fx: number, fy: number) => new THREE.Vector3(((H.x + fx * H.w) / w) * 2 - 1, -((H.y + fy * H.h) / h) * 2 + 1, 0.5)
     .unproject(c).sub(c.position).normalize();
@@ -161,10 +167,17 @@ function columns(c: THREE.PerspectiveCamera, w: number, h: number, n = 60): Colu
     const runs: Array<{ band: number; px: number }> = [];
     const smooth = new Set<string>();
     const step = 0.25 / H.h;   // a quarter CSS px
-    for (let fy = -0.2; fy < edgeFy; fy += step) {
+    // 'crest': a 2 px stride to the first hit, then the quarter-px walk resumes one stride back, so
+    // the crest found is the same quarter-px sample (the card under its crest is many px tall).
+    let from = -0.2;
+    if (scan === 'crest') {
+      for (let fy = -0.2; fy < edgeFy; fy += 8 * step) { if (hitSpur(c.position, ray(fx, fy))) break; from = fy; }
+    }
+    for (let fy = from; scan !== 'edge' && fy < edgeFy; fy += step) {
       const hs = hitSpur(c.position, ray(fx, fy));
       if (!hs) continue;
       if (crestFy === null) crestFy = fy;
+      if (scan === 'crest') break;
       const band = spurBandAt(bands, hs.j, hs.s, hs.y);
       if (runs.length && runs[runs.length - 1].band === band) runs[runs.length - 1].px += 0.25;
       else runs.push({ band, px: 0.25 });
@@ -181,6 +194,13 @@ function columns(c: THREE.PerspectiveCamera, w: number, h: number, n = 60): Colu
   }
   return out;
 }
+
+/**
+ * The two parallax rows sweep every pointer extreme at four artboards: ~0.3 s idle with `scan`
+ * trimmed, but a box running other lanes' WebGL (load 30) can stretch them past vitest's 5 s
+ * default. They get their own ceiling, so a slow box fails on a measurement and never on the clock.
+ */
+const PARALLAX_TIMEOUT_MS = 60_000;
 
 describe('horizon: the K4 spur (ERRATA 2026-12-05 05:15)', () => {
   it('is a ring segment past the ground\'s far edge, in the rings\' language: a line chart of the same series', () => {
@@ -301,7 +321,7 @@ describe('horizon: the K4 spur (ERRATA 2026-12-05 05:15)', () => {
     for (const [w, h] of DESKTOP) {
       const base = k4(w, h);
       for (const [yaw, pitch] of [[0, 0], [0.014, 0], [-0.014, 0], [0, 0.008], [0, -0.008]]) {
-        const cols = columns(orbit(base, yaw, pitch), w, h, 40);
+        const cols = columns(orbit(base, yaw, pitch), w, h, 40, 'crest');
         const crest = cols.map((c) => c.crestFy);
         expect(crest.every((f) => f !== null)).toBe(true);
         const lo = Math.min(...(crest as number[])); const hi = Math.max(...(crest as number[]));
@@ -311,7 +331,7 @@ describe('horizon: the K4 spur (ERRATA 2026-12-05 05:15)', () => {
       }
     }
     expect(report).toHaveLength(4);
-  });
+  }, PARALLAX_TIMEOUT_MS);
 
   it('meets the ground\'s far edge in groundFar exactly: no step in any column, any pointer position, the whole hold (POSITIVE CONTROL: the ring\'s step)', () => {
     const gf = new THREE.Color(SKY.groundFar);
@@ -324,7 +344,7 @@ describe('horizon: the K4 spur (ERRATA 2026-12-05 05:15)', () => {
       const rig = rigAt('desktop', w, h);
       for (let V = 9.4; V <= 10.8 + 1e-9; V += 0.2) { rig.setTime(V * 3, 'desktop'); rig.camera.updateMatrixWorld(true); cams.push(rig.camera.clone()); }
       for (const c of cams) {
-        for (const col of columns(c, w, h, 30)) {
+        for (const col of columns(c, w, h, 30, 'edge')) {
           // The ray one CSS px over the ground's far edge lands on the spur ...
           expect(col.edgeHit).not.toBeNull();
           // ... in its lowest band, which IS groundFar: the plain and the card meet in one colour.
@@ -343,7 +363,7 @@ describe('horizon: the K4 spur (ERRATA 2026-12-05 05:15)', () => {
     expect(rays).toBeGreaterThan(1000);
     expect(worst).toBeLessThan(1e-9);
     expect(dE(hazedRidgeColor('front'), gf)).toBeGreaterThanOrEqual(3);
-  });
+  }, PARALLAX_TIMEOUT_MS);
 
   it('clears the HUD tapes through K4\'s hold: crest >= 12 CSS px under the chip strip at 1366, 1440, 1920, 1280 (POSITIVE CONTROL: the first cut\'s band)', () => {
     // The two HUD tapes (SLOT left; SOL-PERP … LOCKED right) hang in the hole's top, 48u in from its

@@ -153,6 +153,8 @@ export const ROLL_TURNS = 11;
 export const ROLL_INSET = 0.05;
 /** Note 13: the paper-roll axis (0, 9.700, −12.200) — the spiral's centre on the left panel. */
 export const ROLL_AXIS_Y = 9.7;
+/** The spiral's segments per turn. */
+export const ROLL_PER_TURN = 24;
 
 /** Cue 6: dots are cylinders r 0.160 standing 0.120 proud; pitch 0.400; advance 2.400. */
 export const DOT_R = 0.16;
@@ -409,11 +411,55 @@ function puck(me: Mesher, cx: number, cy: number, r: number, proud: number, segs
   }
 }
 
-/** Cue 2's spiral, as a polyline on the left panel. `r = r_in + pitch · turn`. */
-export function rollEndSpiral(perTurn = 24): number[] {
-  const x = -HALF_W + ROLL_INSET;
+/**
+ * scene9 (3c), "the roll end reads on every tier": the spiral is drawn ROLL_LIFT PROUD of the left
+ * panel (x −7.26), where cue 2's groove sat ROLL_INSET (5 cm) INSIDE it (x −7.20). An outline
+ * with no faces comes toward the lens by `flatPullFor` — 8 half-widths of its own 1.1 DEVICE px —
+ * so its pull halves at dpr 2: at V 5.0 (1440 × 900, the panel 61 m off and seen at 66° to its
+ * normal) the groove sat 12 cm behind the panel along the view ray, against a pull of 16 cm at
+ * dpr 1 and 8 cm at dpr 2, and the whole spiral was MISSING on the high tier at dpr 2. Proud of
+ * the panel it is in front of the face it lies on at every dpr, with the outline material's own
+ * polygon offset (−1, −1) and pull on top; it still reads as a groove, an ink line cut into the
+ * end of the roll. 1 cm is under a tenth of a device px from the side at every key.
+ */
+export const ROLL_LIFT = 0.01;
+
+/**
+ * The turns the spiral keeps as it shrinks on screen (scene9 3c, "never a smudge at M6"). At M6
+ * (390 × 844, dpr 3) the roll end is 11 css px across its outer radius, 218 m off and seen at 57°
+ * to the panel: 11 turns put a 1.1 device px line every 1.1 device px across the squeezed sides
+ * and the roll end printed as a solid ink blot. So the kit draws the turns in this ORDER — the
+ * outer turn, then the inner and the middle one, then the rest — and draws a prefix of it:
+ * all 11 where one turn's pitch reads, the three rings (0, 5, 10: 1.14 m apart) where those do,
+ * and the outer ring alone below that (`rollTurnsFor`). It is one draw at every level
+ * (`instanceCount`, the spiral last in the merged outline): no new call, no re-upload.
+ */
+export const ROLL_TURN_ORDER: readonly number[] = [10, 0, 5, 1, 2, 3, 4, 6, 7, 8, 9];
+/** The prefixes of ROLL_TURN_ORDER the spiral draws: the outer ring, three rings, the full spiral. */
+export const ROLL_LEVELS = [1, 3, ROLL_TURNS] as const;
+/** The least spacing, in device px across the squeezed side of the roll end, a level's rings may sit at. */
+export const ROLL_MIN_PITCH_PX = 2.5;
+
+/**
+ * How many turns of ROLL_TURN_ORDER to draw when one metre on the panel spans `pxPerM` device px
+ * at the roll's centre and the panel's normal is at `facing` = |n·v| to the line of sight (the
+ * squeeze of the spiral's sides). The finest level whose ring spacing still reads wins.
+ */
+export function rollTurnsFor(pxPerM: number, facing: number): number {
+  const pitch = (ROLL_R_OUT - ROLL_R_IN) / ROLL_TURNS;
+  const side = pxPerM * Math.min(Math.max(Math.abs(facing), 0), 1);
+  if (pitch * side >= ROLL_MIN_PITCH_PX) return ROLL_LEVELS[2];
+  if (5 * pitch * side >= ROLL_MIN_PITCH_PX) return ROLL_LEVELS[1];
+  return ROLL_LEVELS[0];
+}
+
+/**
+ * Cue 2's spiral, as a polyline on the left panel. `r = r_in + pitch · turn`. Turn by turn in
+ * `order` (default: inside out), so any prefix of whole turns is a level (ROLL_TURN_ORDER).
+ */
+export function rollEndSpiral(perTurn = 24, order: readonly number[] = [...Array(ROLL_TURNS).keys()]): number[] {
+  const x = -HALF_W - ROLL_LIFT;
   const out: number[] = [];
-  const n = ROLL_TURNS * perTurn;
   const pitch = (ROLL_R_OUT - ROLL_R_IN) / ROLL_TURNS;
   const at = (i: number) => {
     const turn = i / perTurn;
@@ -421,8 +467,8 @@ export function rollEndSpiral(perTurn = 24): number[] {
     const th = turn * Math.PI * 2;
     return [x, ROLL_AXIS_Y + r * Math.cos(th), ARC_CZ + r * Math.sin(th)] as const;
   };
-  for (let i = 0; i < n; i += 1) {
-    out.push(...at(i), ...at(i + 1));
+  for (const k of order) {
+    for (let i = k * perTurn; i < (k + 1) * perTurn; i += 1) out.push(...at(i), ...at(i + 1));
   }
   return out;
 }
@@ -766,6 +812,7 @@ export function createPrinterKit(m: Mats, opts: PrinterOpts = {}): PrinterKit {
     const start = merged.geometry.attributes.instanceStart as THREE.InterleavedBufferAttribute | undefined;
     return start ? Array.from(start.data.array as Float32Array) : [];
   };
+  const spiral = rollEndSpiral(ROLL_PER_TURN, ROLL_TURN_ORDER);
   {
     const flat = segs();
     // Cue 7's scribe: from the V-groove's tip on each side panel (z −GROOVE, where the
@@ -774,13 +821,49 @@ export function createPrinterKit(m: Mats, opts: PrinterOpts = {}): PrinterKit {
     for (const sx of [-1, 1]) {
       flat.push(sx * HALF_W, PANEL_SEAM_Y, -GROOVE, sx * HALF_W, PANEL_SEAM_Y, -DEPTH);
     }
-    // Cue 2's spiral, in the same draw at the prop's 1.1 px (it was a 0.9 px draw of its own).
-    for (const v of rollEndSpiral()) flat.push(v);
+    // Cue 2's spiral, in the same draw at the prop's 1.1 px (it was a 0.9 px draw of its own),
+    // LAST, turn by turn in ROLL_TURN_ORDER, so a level is a prefix of the instanced draw.
+    for (const v of spiral) flat.push(v);
     merged.geometry.setPositions(flat);
     merged.userData.segments = flat.length / 6;
   }
   merged.name = 'printer.outline';
   outlines.add(merged);
+
+  // ROLL_LEVELS: on every draw, the turns the roll end's size on screen can carry. The spiral is
+  // the tail of the merged outline, so a level is `instanceCount` (total − the turns left out).
+  const rollAt = new THREE.Vector3(-HALF_W, ROLL_AXIS_Y, ARC_CZ);
+  const rollN = new THREE.Vector3(-1, 0, 0);
+  const _c = new THREE.Vector3();
+  const _p = new THREE.Vector3();
+  const _n = new THREE.Vector3();
+  const _db = new THREE.Vector2();
+  let rollTurns: number = ROLL_TURNS;
+  const fitRoll = (renderer: THREE.WebGLRenderer, camera: THREE.Camera): void => {
+    const total = merged.userData.segments as number;
+    const persp = (camera as THREE.PerspectiveCamera).isPerspectiveCamera;
+    if (persp) {
+      merged.updateWorldMatrix(true, false);
+      _p.copy(rollAt).applyMatrix4(merged.matrixWorld);
+      camera.getWorldPosition(_c);
+      const dist = Math.max(_c.distanceTo(_p), 1e-3);
+      _n.copy(rollN).transformDirection(merged.matrixWorld);
+      const facing = _n.dot(_c.sub(_p).divideScalar(dist));
+      renderer.getDrawingBufferSize(_db);
+      const pxPerM = (_db.y * camera.projectionMatrix.elements[5]) / (2 * dist);
+      rollTurns = facing > 0 ? rollTurnsFor(pxPerM, facing) : ROLL_LEVELS[0];
+    } else {
+      rollTurns = ROLL_TURNS;
+    }
+    merged.geometry.instanceCount = total - (ROLL_TURNS - rollTurns) * ROLL_PER_TURN;
+  };
+  // After the fork's own hook (the drawing-buffer resolution); three calls it, with the camera,
+  // just before it reads `instanceCount` for this draw.
+  const drawLines = merged.onBeforeRender.bind(merged);
+  (merged as THREE.Object3D).onBeforeRender = (renderer, _scene, camera) => {
+    drawLines(renderer);
+    fitRoll(renderer, camera);
+  };
 
   const triangles = body.triangles + controls.triangles
     + (dotGeo.index ? dotGeo.index.count / 3 : 0) * dots.length;
@@ -807,8 +890,10 @@ export function createPrinterKit(m: Mats, opts: PrinterOpts = {}): PrinterKit {
       if (!other.outlines || other.outlines === outlines) return 0;
       root.updateWorldMatrix(true, false);
       const toRoot = new THREE.Matrix4().copy(root.matrixWorld).invert();
-      const flat = segs();
-      const before = flat.length / 6;
+      const all = segs();
+      const before = all.length / 6;
+      // The spiral stays the TAIL (ROLL_LEVELS): the adopted lines go in ahead of it.
+      const flat = all.slice(0, all.length - spiral.length);
       const v = new THREE.Vector3();
       const lines: THREE.Object3D[] = [];
       other.outlines.updateWorldMatrix(true, true);
@@ -829,7 +914,19 @@ export function createPrinterKit(m: Mats, opts: PrinterOpts = {}): PrinterKit {
         o.removeFromParent();
         ((o as LineSegments2).geometry as LineSegmentsGeometry).dispose();
       }
-      merged.geometry.setPositions(flat);
+      // `setPositions` keeps faces only for an unchanged prefix, and the spiral's tail moved:
+      // carry the faces of every segment ahead of it over by hand (the adopted and the spiral's
+      // carry none, as before).
+      const g = merged.geometry as LineSegmentsGeometry;
+      const facesOld = (g.attributes.instanceFaceA as THREE.InterleavedBufferAttribute | undefined)?.data.array as Float32Array | undefined;
+      const head = all.length - spiral.length;
+      for (const x of spiral) flat.push(x);
+      g.setPositions(flat);
+      if (facesOld) {
+        const faces = new Float32Array(flat.length);
+        faces.set(facesOld.subarray(0, head));
+        g.setFaces(faces);
+      }
       merged.userData.segments = flat.length / 6;
       return flat.length / 6 - before;
     },

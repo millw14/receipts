@@ -7,11 +7,13 @@ import { KEYS } from '@/stage/camera/keys';
 import { AUDITOR, AUDITOR_REST } from '@/stage/figure';
 import { createMats } from '@/stage/materials/InkPaperMaterial';
 import { printFrontAt } from '@/stage/kit/tape';
-import { CUT_CLOSE_P, CUT_OPEN_P, createLadder } from '@/stage/timeline/ladder';
+import { CUT_CLOSE_P, CUT_OPEN_P, CUT_SETKEY_P, createLadder } from '@/stage/timeline/ladder';
+import { roadRows } from '@/stage/kit/oldRoads';
 import { ANCHOR_ALIASES } from '@/stage/types';
 import {
   AUDITOR_K2_IN, AUDITOR_K2_OUT, AUDITOR_K2_SHIFT, AUDITOR_PHONE_LIT, BOARD_DRAW_T, BOARD_FADE_T, FADE, FLAT_FADE_T, GATE_DRAW_T, IMPRINT_T,
-  SPENT_T, auditorK2At, auditorRestAt, buildAuditorPhone, counterSlot, drawnFlat, flatFade, gateDrawT, groundFade, kitAImprintAt, raises,
+  FOLD_T, SLOT_STAMP_OFF, SPENT_T, auditorK2At, auditorRestAt, buildAuditorPhone, counterSlot, drawnFlat, flatFade, foldAt, gateDrawT, groundFade, kitAImprintAt,
+  raises,
 } from './RoadWorld';
 import { GATE_RISE } from '@/stage/timeline/chapters';
 import { BEAM_Y, IMPRINT_FADE, IMPRINT_REVEAL, REST_Y, RETRACT_RISE, imprintAt } from '@/stage/kit/stamp';
@@ -330,6 +332,65 @@ describe('the Auditor\'s K2 mark (ERRATA 2026-12-05 05:15, "K2 Auditor")', () =>
     expect(r.rootYaw).toBe(AUDITOR_REST.rootYaw);
     // positive control: the shifted mark is off the right leg's sight-line by the measured 0.9 m
     expect(auditorRestAt(1).rootPos[0]).toBeCloseTo(3.9, 12);
+  });
+});
+
+describe('RoadWorld — no STOPPED OUT stamp in K4 or its slot (ERRATA 2026-12-05 22:45, scene9)', () => {
+  /**
+   * SLOT_STAMP_OFF lifts the two STOPPED OUT stamps for all of K4: it starts inside 4c's shut
+   * window after the K4 setKey and ends inside 5c's after the K5 setKey, on every ladder (the cut
+   * T windows are the same on desktop and mobile), so neither stamp leaves or returns on screen.
+   */
+  it('lifts exactly the STOPPED OUT roads, from 4c\'s shut window to 5c\'s', () => {
+    const stopped = roadRows().filter((r) => r.label === 'STOPPED OUT').map((r) => r.i);
+    expect([...SLOT_STAMP_OFF.roads]).toEqual(stopped);
+    for (const mode of ['desktop', 'mobile'] as const) {
+      const ladder = createLadder(mode);
+      const win = (id: string) => {
+        const ch = ladder.chapters.find((c) => c.id === id)!;
+        const len = ch.t1 - ch.t0;
+        return { shut: ch.t0 + CUT_CLOSE_P * len, key: ch.t0 + CUT_SETKEY_P * len, open: ch.t0 + CUT_OPEN_P * len };
+      };
+      const c4 = win('4c');
+      const c5 = win('5c');
+      expect(SLOT_STAMP_OFF.t[0]).toBeGreaterThan(c4.key);
+      expect(SLOT_STAMP_OFF.t[0]).toBeLessThan(c4.open);
+      expect(SLOT_STAMP_OFF.t[1]).toBeGreaterThan(c5.key);
+      expect(SLOT_STAMP_OFF.t[1]).toBeLessThan(c5.open);
+      // Positive control: the 5c close itself is inside the span, and the K6 aerial is not.
+      expect(c5.shut).toBeGreaterThan(SLOT_STAMP_OFF.t[0]);
+      expect(c5.shut).toBeLessThan(SLOT_STAMP_OFF.t[1]);
+    }
+    expect(43.2).toBeGreaterThan(SLOT_STAMP_OFF.t[1]);
+  });
+});
+
+describe('RoadWorld — the mobile 4c fold waits for the shut slot (scene9)', () => {
+  /**
+   * FOLD_T: on the mobile ladder the gate and board stand through the open 4c slot and fold only
+   * once it has shut (T 27.54, cut 4c's close p 0.45 of 27.0 – 28.2), flat by 27.6, before the
+   * reopen (p 0.55, T 27.66). Desktop keeps the clock's 27.0 – 27.6. Fold mobile from 27.0 again
+   * and the first block fails.
+   */
+  it('mobile stands to 27.54, folds by 27.6; desktop folds 27.0 – 27.6', () => {
+    const shut = 27.0 + CUT_CLOSE_P * 1.2;
+    const reopen = 27.0 + CUT_OPEN_P * 1.2;
+    expect(FOLD_T.mobile[0]).toBeCloseTo(shut, 9);
+    expect(FOLD_T.mobile[1]).toBeLessThan(reopen);
+    for (const T of [27.0, 27.2, 27.4, 27.5, 27.539]) {
+      expect(raises(T, 'mobile').gate).toBe(1);
+      expect(raises(T, 'mobile').board).toBe(1);
+    }
+    expect(raises(27.57, 'mobile').gate).toBeCloseTo(0.5, 6);
+    expect(raises(27.6, 'mobile')).toEqual({ gate: 0, board: 0, cleared: true });
+    expect(raises(9.2 * 3, 'mobile').gate).toBe(0);
+    // desktop: unchanged, and a positive control that the mobile hold is real
+    expect(FOLD_T.desktop).toEqual([27.0, 27.6]);
+    expect(raises(27.3).gate).toBeCloseTo(0.5, 6);
+    expect(raises(27.3, 'desktop')).toEqual(raises(27.3));
+    expect(raises(27.3, 'mobile').gate).toBeGreaterThan(raises(27.3).gate);
+    expect(foldAt(27.0)).toBe(1);
+    expect(foldAt(27.6)).toBe(0);
   });
 });
 

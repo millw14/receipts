@@ -99,8 +99,26 @@ export function groundFade(far: number): { start: number; end: number } {
  * T 13.6 – 15.4, and T 16.2 – 17.7 on the mobile ladder, after 2a's eye has passed the gate.
  */
 const span = (T: number, t0: number, t1: number): number => THREE.MathUtils.clamp((T - t0) / (t1 - t0), 0, 1);
+/**
+ * The fold's T span per ladder (scene9, "Mobile 4c fold"). Desktop folds over chapters.ts's ramp,
+ * T 27.0 – 27.6, while the 4c slot shuts over it. The mobile ladder holds the slot open longer in
+ * px: at 390 × 844 (`?shot=1`) the slot was still 445 px tall at V 8.10 (T 27.0), 393 at V 8.20,
+ * 246 at V 8.25, 99 at V 8.27 (T 27.51) and 4 at V 8.28 (T 27.539) — so the clock's fold played in
+ * the open slot, the gate and board visibly lying down in the K3 → K4 hand-off. On mobile the fold therefore STARTS at T
+ * 27.54, the T at which cut 4c's close (p 0 → 0.45 of T 27.0 – 28.2) completes and the slot is
+ * shut, and still ends at 27.6, before it reopens (p 0.55, T 27.66). RoadWorld re-asserts the
+ * mobile fold after `tl.time` (`apply`), over the clock's ramp into the same `setRaise`.
+ */
+export const FOLD_T: Readonly<Record<Mode, readonly [number, number]>> = {
+  desktop: [27.0, 27.6],
+  mobile: [27.54, 27.6],
+  reduced: [27.0, 27.6],
+};
+export function foldAt(T: number, mode: Mode = 'desktop'): number {
+  return 1 - span(T, FOLD_T[mode][0], FOLD_T[mode][1]);
+}
 export function raises(T: number, mode: Mode = 'desktop'): { gate: number; board: number; cleared: boolean } {
-  const fold = 1 - span(T, 27.0, 27.6);
+  const fold = foldAt(T, mode);
   // 1e-4 snaps the float tail of a fold (T 27.599999… from V 9.2 × 3) to flat, so `cleared`
   // hides the props on the frame they land rather than at an unreachable exact 0.
   const g = span(T, GATE_RISE[mode][0], GATE_RISE[mode][1]) * fold;
@@ -188,6 +206,22 @@ export function counterSlot(d: Pick<IntroData, 'slot' | 'solMark' | 'at'>): numb
  * the aerial (T < 45.0) keep the whole staircase.
  */
 export const SPENT_T = [45.0, 45.6] as const;
+
+/**
+ * ERRATA 2026-12-05 22:45 ("K4 slot", art8): as 5c's feed cut closes K4's window to a slot (T 32.4
+ * → 32.94, V 10.8 → 10.98 at 1440) the slot WIDENS past the hole's sides, and road 1's red STOPPED
+ * OUT (its near end at the K4 hole's left edge) slides into it: 10 → 39 of 45 stamp points in the
+ * hole at V 10.90 → 10.96 at 1440 (11 → 43 at 1920), a red word reading through the paper's last
+ * open line before the result. At 1920 the other STOPPED OUT, road 5's, lies 6 of 45 points inside
+ * the hole's right edge through the 4b hold and the whole close — and at the hold road 1's near end
+ * is already 5 of 45 points in at 1920 (1 at 1440), a red shard at each edge of the frame while the
+ * chart climbs to its TARGET HIT. So both STOPPED OUT stamps are lifted for ALL of K4: from T 27.6,
+ * inside 4c's shut window (p .45 → .55 of 27.0 – 28.2, i.e. T 27.54 – 27.66, after the K4 setKey at
+ * 27.57) to T 33.0, inside 5c's (32.94 – 33.06, after the K5 setKey at 32.97). Each goes and comes
+ * back unseen, so nothing pops off a held frame; K0 – K3 and K5 – K7 (the K6 aerial's legend reads
+ * all six stamps) are untouched. Pure in T; the same T on every ladder.
+ */
+export const SLOT_STAMP_OFF = { roads: [1, 5], t: [27.6, 33.0] } as const;
 
 /**
  * THE AUDITOR'S K2 MARK (ERRATA 2026-12-05 05:15, "K2 Auditor": "his K2 mark moves ~0.6 m off the
@@ -364,7 +398,7 @@ export function createRoadWorld(opts: RoadWorldOpts = {}): RoadWorld {
   const plumb = add(createPlumb(mats));
   const finish = add(createFinishTapes(mats));
   const horizon = add(createHorizon(mats, null, 1), bgScene);
-  add(createOldRoads(mats, 1));
+  const oldRoads = add(createOldRoads(mats, 1));
   // kitA4 / ERRATA 04:37: the tape's outline rides in the printer's one line draw.
   printer.adoptOutline(tape);
 
@@ -575,6 +609,14 @@ export function createRoadWorld(opts: RoadWorldOpts = {}): RoadWorld {
     // kitA's flat stamp cell dissolves in as the K2 anamorphic mark dissolves out (`kitAImprintAt`).
     // Re-asserted after `tl.time`, pure in T, over `cam`'s chapters.ts slam ramp into the same field.
     blocks?.setReveal('imprint', kitAImprintAt(T));
+    // FOLD_T: on the mobile ladder the gate and board stand until the 4c slot has shut (T 27.54),
+    // then fold by 27.6 — re-asserted over the clock's 27.0 – 27.6 ramp. Standing, both read 1
+    // (each rise's overshoot settles to exactly 1.0 by its end); desktop keeps the clock's ramp.
+    if (mode === 'mobile' && T >= FOLD_T.desktop[0]) {
+      const fold = foldAt(T, mode);
+      gate.setRaise(fold);
+      board.setRaise(fold);
+    }
     // ERRATA 2026-12-04 22:20, K3 stamp, option A: the stamp rides the board's rise (the hinge k
     // the timeline just applied) up its rod — then ERRATA 2026-12-05 05:15 (3a ghosts): it leaves by
     // MOTION, never opacity — the arm swings up behind the beam (`stowAt`). Re-asserted, pure in T.
@@ -595,6 +637,8 @@ export function createRoadWorld(opts: RoadWorldOpts = {}): RoadWorld {
     finish.setSpent(spent);
     applyVisibility(T);
     applyPad(T);
+    const slotOff = T >= SLOT_STAMP_OFF.t[0] && T < SLOT_STAMP_OFF.t[1];
+    for (const road of SLOT_STAMP_OFF.roads) oldRoads.setStampShown(road, !slotOff);
     horizon.setTime(T);
     // The Auditor's K2 mark (`auditorK2At`): his rest's root, switched while he is out of frame.
     const ak = auditorK2At(T, mode);
@@ -649,6 +693,8 @@ export function createRoadWorld(opts: RoadWorldOpts = {}): RoadWorld {
       desk.setStory(ctx.story.tp, ctx.story.sl, ctx.data.solMark, isExampleData(ctx.data));
 
       registerAliases();
+      // ERRATA 2026-12-05 15:40 "Frame pacing": the far dolls exist from load (Stage's pre-warm).
+      for (const f of figures) f.prepareDoll();
       tl = buildWorldTimeline(world, ladder, parts);
       // A paused timeline has never rendered a tween that starts after T, so every prop would
       // keep its CONSTRUCTED pose (the gate and the board stand raised) until the playhead first
@@ -669,8 +715,10 @@ export function createRoadWorld(opts: RoadWorldOpts = {}): RoadWorld {
     update(dt: number, norm: number) {
       let moved = false;
       if (spike && spike.step(dt)) moved = true;
-      // Head drift is applied but is never a reason to draw: the loop's forced frame (every
-      // 11th) picks it up, which is what keeps an idle hold at ≈ 5.5 rendered frames a second.
+      // Head drift and the breathing idle (ERRATA 2026-12-05 15:40, figure/idle.ts) advance their
+      // wall clocks here but are never a reason to draw: the pose is written by `flush()` in
+      // `render`, so the loop's forced frame (every 11th) carries it and an idle hold stays at
+      // ≈ 5.5 rendered frames a second — and a skipped frame costs no IK, skinning or line refresh.
       if (!shot) for (const f of figures) f.update(dt);
       if (rig.update(norm, parallax ? pointer : null)) {
         applyDolly();
@@ -687,6 +735,12 @@ export function createRoadWorld(opts: RoadWorldOpts = {}): RoadWorld {
         imprint.setAnisotropy(r.capabilities.getMaxAnisotropy());
         imprintAniso = true;
       }
+      // The idle's pose, written on the frame that draws it; its shadow follows on that frame (the
+      // stage re-renders the map only on a T step, and a breathing body under a frozen map would
+      // carry its own old shadow across itself).
+      let breathed = false;
+      for (const f of figures) if (f.flush()) breathed = true;
+      if (breathed) r.shadowMap.needsUpdate = true;
       const near = camera.near;
       const far = camera.far;
       camera.near = BG_NEAR;

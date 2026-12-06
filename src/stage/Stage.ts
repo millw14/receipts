@@ -16,6 +16,7 @@
 import * as THREE from 'three';
 import { createBus, type StageBus } from './bus';
 import { configureLoop, startLoop, stopLoop } from './loop';
+import { prewarm, type PrewarmReport } from './prewarm';
 import { detectMode, detectTier, resolveDpr, TIER_SHADOW_RES } from './quality';
 import { ANCHOR_ALIASES, type AnchorPoint, type Mode, type Stage, type Tier, type World, type WorldId } from './types';
 
@@ -31,6 +32,8 @@ export interface StageImpl extends Stage {
   /** Path time, written by the ladder subscriber each frame; the loop's |ΔT| test reads it. */
   setT(T: number): void;
   hole(): { x: number; y: number; w: number; h: number };
+  /** What `compileAll`'s pre-warm (prewarm.ts) did, per world, for the probe. */
+  readonly warm: readonly PrewarmReport[];
 }
 
 interface StageOpts { mode?: Mode; tier?: Tier; shot?: boolean }
@@ -67,6 +70,7 @@ function createStage(opts: StageOpts): StageImpl {
   renderer.autoClear = false;
 
   const worlds: World[] = [];
+  const warm: PrewarmReport[] = [];
   let active: World | null = null;
   let refs = 0;
   let host: HTMLElement | null = null;
@@ -146,6 +150,7 @@ function createStage(opts: StageOpts): StageImpl {
     get worlds() { return worlds; },
     get active() { return active; },
     get firstRender() { return firstRender; },
+    get warm() { return warm; },
 
     mount(nextHost: HTMLElement) {
       if (teardown) { clearTimeout(teardown); teardown = null; }
@@ -227,10 +232,11 @@ function createStage(opts: StageOpts): StageImpl {
     },
 
     async compileAll() {
-      for (const world of worlds) {
-        renderer.compile(world.scene, world.camera);
-        if (world.bgScene) renderer.compile(world.bgScene, world.camera);
-      }
+      // ERRATA 2026-12-05 15:40 "Frame pacing": every prop, hidden or not, compiled, uploaded and
+      // drawn once here, behind the loader (prewarm.ts); the frame below overwrites that draw in
+      // the same task, so it is never presented.
+      warm.length = 0;
+      for (const world of worlds) warm.push(prewarm(renderer, world));
       shadowDirty = true;
       dirty = true;
       render();
