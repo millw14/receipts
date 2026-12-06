@@ -1,7 +1,7 @@
 /**
  * src/intro/autoplay.ts — `?autoplay=1`, the demo-recording mode. Owner `auto`. DESIGN §4.16,
- * §9.5; ERRATA 2026-12-05 09:15 ("?autoplay=1"), 2026-12-05 15:40 ("Autoplay data", "Autoplay length",
- * "4b pause frame"), 2026-12-06 01:55 ("Autoplay pauses and the notes").
+ * §9.5; ERRATA 2026-12-05 09:15 ("?autoplay=1"), 2026-12-05 15:40 ("Autoplay data",
+ * "Autoplay length", "4b pause frame"), 2026-12-06 01:55 ("Autoplay pauses and the notes").
  *
  * RECORDING URL: `/?autoplay=1`, opened cold (no `#hash`, not a return from /app), at 1920 × 1080
  * or 1440 × 900. Nothing else in the query. NOT `&shot=1`: shot mode freezes the figures
@@ -48,14 +48,15 @@
  *            never LIVE (`setIntroStandIn(INTRO_SHOT)`, useIntroData's `standInFeed`): while
  *            /api/intro has never answered. Nothing is pinned before the poll goes: the stand-in
  *            is registered when the visit opens (`useAutoplayVisit`), but `standInFeed` returns
- *            the poll's own feed until a poll has FAILED with no answer ever landed. Once any answer has landed the run prints the
- *            poll's own feed, as `/` does: an outage after live reads prints the dashes, never a
- *            pinned slot behind the live one. The never-reached feed is relabelled FALLBACK only
- *            after the loader's CLOCK line has given its verdict on it (`standInBehindClock`), so
- *            an unreachable /api/intro prints "CLOCK ........ FALLBACK", never OK, and whatever
- *            reads the feed at that settle reads the same pinned values as the HUD. The seed
- *            0x52435054 is the default seed (`STORY_SEED`, `WORLEY_SEED`, `GRAIN_SEED`). Only a
- *            cold entry stands in; a hash or a return visit is a plain `/` visit.
+ *            the poll's own feed until a poll has FAILED with no answer ever landed. Once any
+ *            answer has landed the run prints the poll's own feed, as `/` does: an outage after
+ *            live reads prints the dashes, never a pinned slot behind the live one. The
+ *            never-reached feed is relabelled FALLBACK only after the loader's CLOCK line has
+ *            given its verdict on it (`standInBehindClock`), so an unreachable /api/intro prints
+ *            "CLOCK ........ FALLBACK", never OK, and whatever reads the feed at that settle
+ *            reads the same pinned values as the HUD. The seed 0x52435054 is the default seed
+ *            (`STORY_SEED`, `WORLEY_SEED`, `GRAIN_SEED`). Only a cold entry stands in; a hash or
+ *            a return visit is a plain `/` visit.
  *   pointer  parked at the hole's centre: `world.setParallax(false)` is exactly the rig's
  *            `nx = ny = 0`, the hole-relative pointer at the hole's centre (Stage.ts `onPointer`).
  *            The cursor and the HUD crosshair (hairlines and T · P readout) stay hidden from the
@@ -93,9 +94,9 @@
  *            still's own 0.15 s blink, and it stays on screen as long as its hold does in full
  *            motion (hold / 0.38 V/s, + 1.6 s for the six paused holds); 7b stops twice (the
  *            manifesto, then the proof card), the flow stops at each ply and the footer. 54.8 s.
- *            Its notes print whole (no wipe), so nothing waits. With no loader in front of it, it
- *            starts when the first poll settles (≤ 4.5 s), so its first still already prints the
- *            live mark; input before that hands the page back.
+ *            The stills path draws no hand notes (IntroStills / StillLayer), so no pause waits.
+ *            With no loader in front of it, it starts when the first poll settles (≤ 4.5 s), so
+ *            its first still already prints the live mark; input before that hands the page back.
  *   input    once running, any wheel, touch, pointer press or key (a bare modifier, or a Cmd/Ctrl
  *            chord such as the recorder's own shortcut, excepted) stops it AT ONCE, a hold
  *            included: the driver unhooks in the capture phase, before Lenis reads the same event,
@@ -109,8 +110,8 @@
  * `window.__rcptAutoplay` (only while the flag is on) exposes `phase`, `board` (`rows`, `skeleton`
  * or `empty`: what the LEADERBOARD ply draws), `data` (the feed's phase, slot and mark as printed),
  * `lines` (the loader's settled lines, `CLOCK OK`), the plan, `held` and `rests` (the pauses as
- * the run met them), `feed` (the feed's phase on every change while the run moved), and a per-frame log of `[t, px, V]` for the measurement harness. Nothing in
- * the app reads it.
+ * the run met them), `feed` (the feed's phase on every change while the run moved), and a
+ * per-frame log of `[t, px, V]` for the measurement harness. Nothing in the app reads it.
  */
 import { useLayoutEffect } from 'react';
 import { INTRO_SHOT } from '@/stage/types';
@@ -196,7 +197,7 @@ export type NoteSchedule = Partial<Record<ChapterId, PauseRest>>;
  *          `COMPOSER_TIMING`): the field ends "· 24H" at p 0.85 and SIGNED has slammed by p 0.894;
  *          the slip tears from p 0.94. Resting at the note's p 0.80 caught the field at "· 2", so
  *          1b rests between the stamp and the tear. 5b rests before its ticket tears (p 0.90).
- * reduced  none: the stills print every note whole.
+ * reduced  none: the stills path draws no hand notes (IntroStills / StillLayer), so no pause waits.
  * 6h carries no hand note; it keeps its midpoint.
  */
 export function noteSchedule(mode: Mode): NoteSchedule {
