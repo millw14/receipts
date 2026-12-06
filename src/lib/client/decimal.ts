@@ -41,12 +41,12 @@ export function parseDecimal(raw: string): number | null {
 }
 
 /**
- * What a money field keeps as the user types: digits and ONE decimal point, a typed "," becoming
- * that point when the field has none yet (TakePanel's margin, WK-06). "10,5" stays 10.5, never 105.
+ * What a money field keeps as the user types: digits and the two marks a keypad types between
+ * them ("," "."), nothing else ("$25" keeps "25"). The text stays as typed and is READ through
+ * `parseDecimal`, so the margin field follows /new's rules (app10 r1): "10,5" is 10.5, never 105
+ * (WK-06), and "1,000", a comma before exactly three digits, is one thousand. It used to turn the
+ * first "," into the point as it was typed, so an en-US "1,000" became "1.000", $1.
  */
 export function typedDecimal(raw: string): string {
-  const mapped = raw.includes(".") ? raw.replace(/,/g, "") : raw.replace(/,/g, ".");
-  const kept = mapped.replace(/[^0-9.]/g, "");
-  const i = kept.indexOf(".");
-  return i < 0 ? kept : kept.slice(0, i + 1) + kept.slice(i + 1).replace(/\./g, "");
+  return raw.replace(/[^0-9.,]/g, "");
 }

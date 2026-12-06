@@ -250,11 +250,15 @@ describe("WK-05 / WK-06: a decimal comma is a decimal point", () => {
     expect(parseDecimal("abc")).toBeNull();
     expect(parseDecimal(",")).toBeNull();
   });
-  it("the margin field keeps one point, a typed comma becoming it", () => {
-    expect(typedDecimal("10,5")).toBe("10.5");
+  it("the margin field keeps its marks as typed and is read through parseDecimal (app10 r1)", () => {
+    expect(typedDecimal("10,5")).toBe("10,5");
+    expect(parseDecimal(typedDecimal("10,5"))).toBe(10.5);
     expect(typedDecimal("10.5")).toBe("10.5");
-    expect(typedDecimal("1.2.3")).toBe("1.23");
     expect(typedDecimal("$25")).toBe("25");
+    // an en-US thousands comma is a thousand, not $1 (it was "1.000")
+    expect(typedDecimal("1,000")).toBe("1,000");
+    expect(parseDecimal(typedDecimal("1,000"))).toBe(1000);
+    expect(code("src/components/call/TakePanel.tsx")).toMatch(/const marginN = parseDecimal\(margin\) \?\? 0;/);
   });
   it("/new parses exits through it, and flags an exit ten times off the mark", () => {
     const src = code("src/components/new/NewCallForm.tsx");
@@ -398,8 +402,8 @@ describe("HON-14: the board's spoken title never ranks an example", () => {
 describe("app10 polish: headings, skip link, focus and the fixed pass", () => {
   it("A11Y-10: every app page starts with a skip link to #main", () => {
     const src = code("src/app/(app)/layout.tsx");
-    expect(src.indexOf('className="r-skip" href="#main"')).toBeGreaterThan(-1);
-    expect(src.indexOf('className="r-skip"')).toBeLessThan(src.indexOf("<Nav />"));
+    expect(src.indexOf('className="r-app-skip" href="#main"')).toBeGreaterThan(-1);
+    expect(src.indexOf('className="r-app-skip"')).toBeLessThan(src.indexOf("<Nav />"));
     expect(src).toMatch(/<main id="main" tabIndex=\{-1\}/);
     expect(code("src/components/ui/ui.css")).toMatch(/html:has\(\.r-app\) \{\s*scroll-padding-top: 80px;/);
   });
@@ -417,10 +421,11 @@ describe("app10 polish: headings, skip link, focus and the fixed pass", () => {
     expect(src).toMatch(/<Check ok="note" title="Can’t be edited or deleted">/);
     expect(src).not.toMatch(/<Check ok=\{true\}/);
   });
-  it("the /u columns are in reading order on a phone", () => {
+  it("the /u columns are in reading order on a phone and at lg (app10 r1: no `order` swap)", () => {
     const src = code("src/components/caller/CallerScreen.tsx");
-    expect(src.indexOf('lg:order-2 lg:col-span-7')).toBeLessThan(src.indexOf('lg:order-1 lg:col-span-5'));
-    expect(src).not.toMatch(/"order-[12] /);
+    expect(src.indexOf('"min-w-0 space-y-14 lg:col-span-7"')).toBeGreaterThan(-1);
+    expect(src.indexOf('"min-w-0 space-y-14 lg:col-span-7"')).toBeLessThan(src.indexOf('"min-w-0 lg:col-span-5"'));
+    expect(src).not.toMatch(/\border-[12]\b/);
   });
   it("HON-15: /app and /new carry their own titles and unfurl text", () => {
     expect(code("src/app/(app)/app/page.tsx")).toMatch(/title: "Today’s tape",/);
@@ -446,7 +451,11 @@ describe("app10 polish: targets, contrast and the dead button", () => {
   });
   it("A11Y-21 and the side picker: large text at 3:1 or better", () => {
     const css = code("src/components/new/new.css");
-    expect(css).toMatch(/\.rn-exitField\.field::placeholder \{\s*color: color-mix\(in srgb, var\(--r-ink-3\) 80%, transparent\);/);
+    // app10 r1: a written hint (Newsreader italic, full ink-3 at 4.6:1), no longer a faded typed value
+    const ph = block(css, ".rn-exitField.field::placeholder");
+    expect(ph).toMatch(/font-style: italic;/);
+    expect(ph).toMatch(/color: var\(--r-ink-3\);/);
+    expect(ph).not.toMatch(/color-mix/);
     expect(block(css, '.rn-side[aria-pressed="false"] .rn-sideStamp .stamp')).toMatch(/opacity: 0\.72;/);
   });
   it("ART-17 and perf-09: the QR id never breaks; the chips hold their logo square", () => {

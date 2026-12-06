@@ -494,13 +494,18 @@
     opacity: 0;
   }
 }
+/* The rows scroll (WK-09), and a scroller clips on both axes: `overflow-y: auto` computes
+   overflow-x to auto too, which cut off the current row's violet dot hanging in the gutter at
+   −11 px (app10 r1: dot at x 5–11, rows from x 16, the menu no longer said which page you were
+   on). The scroller reaches 14 px into the panel's gutter and pads it back, so the dot (6 px and
+   its 1 px ring, −12…−4) prints inside its box while every label keeps its left edge. */
 .r-menu-rows {
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  margin: 0;
-  padding: 0;
+  margin: 0 0 0 -14px;
+  padding: 0 0 0 14px;
   list-style: none;
 }
 .r-menu-cta {

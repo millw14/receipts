@@ -73,7 +73,7 @@ export default function AppLayout({ children }: { children: ReactNode }) {
         {/* After the intro's hand-off: fades in what its sheet did not print (ERRATA 2026-12-05 01:10). */}
         <HandoffFade />
         {/* The first stop on every app page (A11Y-10): past the menu, wallet, brand and demo pill. */}
-        <a className="r-skip" href="#main">
+        <a className="r-app-skip" href="#main">
           Skip to content
         </a>
         <Nav />

@@ -11,6 +11,12 @@
 // NEXT_PUBLIC_VERCEL_PROJECT_PRODUCTION_URL and NEXT_PUBLIC_VERCEL_URL (inlined at build), so the
 // server and the client resolve one origin and a server-rendered link hydrates unchanged.
 //
+// On a Vercel PREVIEW (VERCEL_ENV, or NEXT_PUBLIC_VERCEL_ENV in the browser, is "preview") the
+// deployment's own URL comes before the production domain: Vercel sets
+// VERCEL_PROJECT_PRODUCTION_URL on previews too, so a preview's unfurls pointed at production's
+// og:image and share links (app10 r1). NEXT_PUBLIC_SITE_URL still wins on every environment: it is
+// the deploy's explicit choice, set per environment in Vercel's settings.
+//
 // Vercel sets VERCEL_PROJECT_PRODUCTION_URL and VERCEL_URL as bare hosts (no scheme), so a value
 // without a scheme is read as https. Anything unparseable is skipped, never thrown: this runs in
 // the root layout and in `opengraph-image` routes, where a throw is a broken page or unfurl.
@@ -23,6 +29,8 @@ export interface SiteEnv {
   VERCEL_URL?: string;
   NEXT_PUBLIC_VERCEL_PROJECT_PRODUCTION_URL?: string;
   NEXT_PUBLIC_VERCEL_URL?: string;
+  VERCEL_ENV?: string;
+  NEXT_PUBLIC_VERCEL_ENV?: string;
 }
 
 /** The process's own values, each read by its literal name (Next inlines NEXT_PUBLIC_* only that way). */
@@ -33,6 +41,8 @@ export function processSiteEnv(): SiteEnv {
     VERCEL_URL: process.env.VERCEL_URL,
     NEXT_PUBLIC_VERCEL_PROJECT_PRODUCTION_URL: process.env.NEXT_PUBLIC_VERCEL_PROJECT_PRODUCTION_URL,
     NEXT_PUBLIC_VERCEL_URL: process.env.NEXT_PUBLIC_VERCEL_URL,
+    VERCEL_ENV: process.env.VERCEL_ENV,
+    NEXT_PUBLIC_VERCEL_ENV: process.env.NEXT_PUBLIC_VERCEL_ENV,
   };
 }
 
@@ -49,12 +59,17 @@ export function toOrigin(raw: string | undefined | null): string | null {
   }
 }
 
-/** The public origin, no trailing slash: the first usable of the env's three, else the dev origin. */
+/**
+ * The public origin, no trailing slash: the first usable of the env's three, else the dev origin.
+ * On a Vercel preview the deployment's own URL is tried before the production domain.
+ */
 export function siteUrl(env: SiteEnv = processSiteEnv()): string {
+  const production = toOrigin(env.VERCEL_PROJECT_PRODUCTION_URL ?? env.NEXT_PUBLIC_VERCEL_PROJECT_PRODUCTION_URL);
+  const deployment = toOrigin(env.VERCEL_URL ?? env.NEXT_PUBLIC_VERCEL_URL);
+  const preview = (env.VERCEL_ENV ?? env.NEXT_PUBLIC_VERCEL_ENV) === "preview";
   return (
     toOrigin(env.NEXT_PUBLIC_SITE_URL) ??
-    toOrigin(env.VERCEL_PROJECT_PRODUCTION_URL ?? env.NEXT_PUBLIC_VERCEL_PROJECT_PRODUCTION_URL) ??
-    toOrigin(env.VERCEL_URL ?? env.NEXT_PUBLIC_VERCEL_URL) ??
+    (preview ? (deployment ?? production) : (production ?? deployment)) ??
     DEV_ORIGIN
   );
 }

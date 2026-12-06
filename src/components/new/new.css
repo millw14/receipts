@@ -223,11 +223,21 @@
 /* Market logos print in the paper's one ink: a third-party red, green or orange beside a
    green +% read as an outcome colour, and green and red are outcome-only (ERRATA 2026-12-04 03:54;
    app10, ART-05). */
+/* Every logo prints dark enough to read: grayscale alone left a light mark (HYPE's mint) at
+   1.09:1 on the chip's paper. brightness(0.55) contrast(1.5) floors each mark in graphite, the
+   tone of the chip's own label, and keeps a knockout (TSLA's T) inside its disc (app10 r1). */
 .rn-logo {
   display: block;
   border-radius: 999px;
-  filter: grayscale(1) contrast(1.15);
+  filter: grayscale(1) brightness(0.55) contrast(1.5);
   mix-blend-mode: multiply;
+}
+/* On a pressed chip the paper is ink: multiplied onto it, every logo went black on black (SOL,
+   the default market, at 1.1:1 on /new's first screen). There the mark prints in paper instead,
+   pushed light rather than inverted, so a light logo and a dark one both come out white. */
+.chip:is([aria-pressed="true"], [data-on="true"]) .rn-logo {
+  filter: grayscale(1) brightness(2.2) contrast(1.2);
+  mix-blend-mode: normal;
 }
 .rn-logoNone {
   display: grid;
@@ -601,10 +611,19 @@
   font-weight: 500;
   letter-spacing: -0.01em;
 }
-/* a suggestion, not a value: at 28 px the stock ink-3 placeholder read as typed. 80 % holds it
-   lighter than a typed value and still 3.2:1 on the well, the large-text floor (A11Y-21). */
+/* A suggestion, not a value. In the field's own 28 px Martian, even at 80 % ink-3, "64.963" read
+   as a typed target beside a preview saying TARGET NONE. The hint is written, not typed: "e.g.",
+   the note's Newsreader italic at 22 px, in full ink-3 (4.6:1 on the well, past the 4.5:1 body
+   floor, so the smaller size costs no contrast; A11Y-21 held 3:1 at 28 px). */
 .rn-exitField.field::placeholder {
-  color: color-mix(in srgb, var(--r-ink-3) 80%, transparent);
+  font-family: var(--r-ff-news), Georgia, serif;
+  font-variation-settings: normal;
+  font-style: italic;
+  font-weight: 400;
+  font-size: 22px;
+  letter-spacing: 0;
+  color: var(--r-ink-3);
+  opacity: 1;
 }
 .rn-steps {
   display: flex;

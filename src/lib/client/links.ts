@@ -39,3 +39,8 @@ export function isMobileUa(ua: string, maxTouchPoints = 0): boolean {
 
 export const callPath = (id: string) => `/c/${id}`;
 export const callerPath = (wallet: string) => `/u/${wallet}`;
+
+/** Detected wallets in the adapter's order, Solflare first (ERRATA 2026-12-06 16:50, "Solflare first"). */
+export function solflareFirst<W extends { adapter: { name: string } }>(wallets: readonly W[]): W[] {
+  return [...wallets].sort((a, b) => Number(b.adapter.name === "Solflare") - Number(a.adapter.name === "Solflare"));
+}

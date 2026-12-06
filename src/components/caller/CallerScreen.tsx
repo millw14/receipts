@@ -226,8 +226,10 @@ export function CallerScreen({ wallet }: { wallet: string }) {
 
       <div className="grid grid-cols-1 gap-12 lg:grid-cols-12 lg:gap-10">
         {/* The folder (h1, Copy address, chart) comes first in the DOM, so a phone reads and tabs it in
-            the order it shows; at lg the printed statement takes the left column by `order`. */}
-        <div className="min-w-0 space-y-14 lg:order-2 lg:col-span-7">
+            the order it shows. At lg it is the left column and the printed statement rides beside it
+            on the right, as /new's draft receipt does: with the statement moved left by `order`, Tab
+            ran the right column, then the left one's lines, then down (app10 r1). */}
+        <div className="min-w-0 space-y-14 lg:col-span-7">
           <section className={s.folder} aria-label="Statement">
             <span className={s.tab} aria-hidden="true">
               Statement of calls
@@ -254,7 +256,7 @@ export function CallerScreen({ wallet }: { wallet: string }) {
                         still loading makes no claim either way (ART-02). */}
                     {st && !st.demo && (
                       <span className="label">
-                        <PaperLink href={solscanAccount(wallet)} external>
+                        <PaperLink href={solscanAccount(wallet)} external className="r-hit">
                           Solscan
                         </PaperLink>
                       </span>
@@ -361,7 +363,7 @@ export function CallerScreen({ wallet }: { wallet: string }) {
           </section>
         </div>
 
-        <div className="min-w-0 lg:order-1 lg:col-span-5">
+        <div className="min-w-0 lg:col-span-5">
           <div className="lg:sticky lg:top-[84px]">
             <Printer printKey={wallet} duration={1.6} delay={0.1}>
               <Statement wallet={wallet} stats={st} calls={calls} loading={loading} />

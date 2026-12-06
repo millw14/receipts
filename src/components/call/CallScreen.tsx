@@ -424,7 +424,8 @@ export function CallScreen({ id, initial }: { id: string; initial?: CallDetail }
               {call.market}
               <span className={s.perp}>-PERP</span>
             </h1>
-            <Link href={`/u/${call.caller}`} className="group inline-flex items-center gap-3">
+            {/* r-hit: the 36 px caller block reaches 44 (app10 r1, 2.5.8 at 390). */}
+            <Link href={`/u/${call.caller}`} className="r-hit group inline-flex items-center gap-3">
               <Glyph seed={call.caller} size={30} />
               <span>
                 <span className="block font-mono text-[13px] text-r-ink group-hover:text-r-violet">{shortAddr(call.caller, 5)}</span>
@@ -486,7 +487,15 @@ export function CallScreen({ id, initial }: { id: string; initial?: CallDetail }
             />
             {takes.length === 0 ? (
               <p className="py-6 text-[20px]">
-                <Hand voice="auditor">{settled ? "Nobody copied this one." : "No copies yet. The first one shows up here."}</Hand>
+                {/* A seeded receipt can never be copied (the ticket stops before the wallet), so it
+                    never promises a first copy (app10 r1). */}
+                <Hand voice="auditor">
+                  {call.demo
+                    ? "No seeded copies on this example."
+                    : settled
+                      ? "Nobody copied this one."
+                      : "No copies yet. The first one shows up here."}
+                </Hand>
               </p>
             ) : (
               <ul>

@@ -1358,6 +1358,23 @@
   color: var(--r-ink-2);
   text-decoration: none;
   text-underline-offset: 4px;
+  /* a link is one line: "THE TAPE" wrapped to two at 360 and 390 (58 and 88 px of its 95) */
+  white-space: nowrap;
+}
+/* The mark and the two links need 362 px on one line; under 410 px the links print on their own
+   line under the mark, their text on the mark's left edge (the links' 8 px padding hangs into
+   the gutter), rather than wrap a word or push the page sideways (app10 r1). */
+@media (max-width: 409.98px) {
+  .r-nf-foot-row {
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: center;
+    gap: 0;
+    padding-block: 10px 14px;
+  }
+  .r-nf-foot-nav {
+    margin-left: -8px;
+  }
 }
 .r-nf-link:hover {
   color: var(--r-ink);

@@ -451,7 +451,9 @@ export function NewCallForm() {
                       inputMode="decimal"
                       autoComplete="off"
                       className={`field ${s.exitField}`}
-                      placeholder={mark ? (mark * (1 + ((key === "tp" ? up : -up) * steps[1]) / 100)).toFixed(dp) : "0.00"}
+                      // A hint, not a value: "e.g." and the note's italic, so it never reads as a typed
+                      // exit beside a preview that says TARGET NONE (app10 r1).
+                      placeholder={mark ? `e.g. ${(mark * (1 + ((key === "tp" ? up : -up) * steps[1]) / 100)).toFixed(dp)}` : "a price"}
                       value={val}
                       aria-invalid={!!error}
                       aria-describedby={error ? `f-${key}-msg` : undefined}

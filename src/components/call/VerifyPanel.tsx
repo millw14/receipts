@@ -11,7 +11,7 @@ import { fmtUtc, horizonWords } from "@/lib/client/format";
 import { explorerTx, solscanTx } from "@/lib/client/links";
 import { useApi } from "@/lib/client/useApi";
 import type { Bar, BarTimeframe, CallView } from "@/lib/types";
-import { entryCandle, entryInCandle, firstTouch, needsStampFetch, stampMinute, type Touch } from "./entryCheck";
+import { entryCandle, entryInCandle, firstTouch, needsStampFetch, stampMinute, touchBuckets } from "./entryCheck";
 import { NumText, Price } from "./NumText";
 import { s } from "./styles";
 
@@ -161,29 +161,53 @@ function useRetryFocus(landed: boolean) {
  * detail serves 5- or 15-minute bars for a call that ran longer than a day, and the panel used to
  * cite one of those as "the first candle to reach the target": the wrong minute, with another
  * bar's high and low, beside a settle() that scored the call on one-minute candles. The coarse
- * bars find the bucket (`firstTouch`'s note); that bucket's one-minute candles are read from the
- * candles route, and the touch is taken from them. A touch is cited only from one-minute bars.
+ * bars find the bucket (`touchBuckets`, from the bucket that holds the stamp); that bucket's
+ * one-minute candles are read from the candles route, and the touch is taken from them, with the
+ * next touching bucket read when the stamp's own bucket touched only before the stamp. A touch is
+ * cited only from one-minute bars.
+ *
+ * `missed`: the candles were read and none from the stamp on reaches an exit. It is said as that,
+ * not as a failed read (app10 r1: it printed "Couldn't read Phoenix's one-minute candles").
  */
 function useFirstTouch(call: CallView, sorted: Bar[], timeframe: BarTimeframe | undefined, t0: number) {
   const settledByTouch = call.status === "target" || call.status === "stopped";
   const from = minute(t0);
-  const coarse = settledByTouch ? firstTouch(sorted, call, from) : null;
   const step = stepOf(sorted, timeframe) ?? 60_000;
-  const refine = coarse != null && step > 60_000;
-  const bucket = coarse?.bar.t ?? 0;
-  const fine = useApi<Bar[]>(
-    refine ? `candle1m:${call.market}:${bucket}:${step}` : null,
-    () => fetchCandles(call.market, bucket, bucket + step),
-    { maxAgeMs: 10 * 60_000 },
-  );
-  let touch: Touch<Bar> | null = null;
-  if (!refine) touch = coarse;
-  else if (fine.data) touch = firstTouch([...fine.data].sort((a, b) => a.t - b.t), call, from);
+  const refine = settledByTouch && step > 60_000;
+  const buckets = refine ? touchBuckets(sorted, call, t0, step) : [];
+  const read = (bucket: number | undefined) => () => fetchCandles(call.market, bucket ?? 0, (bucket ?? 0) + step);
+  const fineTouch = (data: Bar[] | undefined) =>
+    data ? firstTouch([...data].sort((a, b) => a.t - b.t), call, from) : null;
+
+  const first = useApi<Bar[]>(buckets[0] != null ? `candle1m:${call.market}:${buckets[0]}:${step}` : null, read(buckets[0]), {
+    maxAgeMs: 10 * 60_000,
+  });
+  const firstHit = fineTouch(first.data);
+  // the stamp's own bucket touched only before the stamp: the next touching bucket holds the touch
+  const needNext = buckets[1] != null && !!first.data && firstHit == null;
+  const next = useApi<Bar[]>(needNext ? `candle1m:${call.market}:${buckets[1]}:${step}` : null, read(buckets[1]), {
+    maxAgeMs: 10 * 60_000,
+  });
+  const nextHit = needNext ? fineTouch(next.data) : null;
+
+  if (!settledByTouch) return { touch: null, reading: null, unread: false, missed: false };
+  if (!refine) {
+    const touch = firstTouch(sorted, call, from);
+    return { touch, reading: null, unread: false, missed: touch == null && sorted.some((b) => b.t >= from) };
+  }
+  const touch = firstHit ?? nextHit;
+  const loading = (buckets[0] != null && !first.data && !first.error) || (needNext && !next.data && !next.error);
   return {
     touch,
     /** The bucket being read, while it is. */
-    reading: refine && !fine.data && !fine.error ? bucket : null,
-    unread: refine && (!!fine.error || (!!fine.data && touch == null)),
+    reading: touch == null && loading ? (needNext ? buckets[1] : buckets[0]) : null,
+    unread: touch == null && !loading && (!!first.error || (needNext && !!next.error)),
+    missed:
+      touch == null &&
+      !loading &&
+      !first.error &&
+      !(needNext && next.error) &&
+      (buckets.length > 0 ? !!first.data : sorted.some((b) => b.t >= from)),
   };
 }
 
@@ -327,6 +351,11 @@ export function VerifyPanel({
           </>
         ) : touchState.unread ? (
           "Couldn’t read Phoenix’s one-minute candles for the touch. Reload to try again."
+        ) : touchState.missed ? (
+          <>
+            None of Phoenix’s candles since the <NumText text={hhmm(minute(t0))} size={12.5} /> UTC stamp reaches the
+            target or the stop, so this can’t confirm the touch.
+          </>
         ) : (
           "Candle data for the touch isn’t loaded yet."
         )}

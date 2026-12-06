@@ -87,6 +87,40 @@ export function firstTouch<B extends { t: number; h: number; l: number }>(
   return null;
 }
 
+/** Whether a candle's wick reaches the call's target or its stop. */
+const reachesExit = (b: { h: number; l: number }, call: { dir: "long" | "short"; tp: number | null; sl: number | null }) => {
+  const up = call.dir === "long";
+  return (call.tp != null && (up ? b.h >= call.tp : b.l <= call.tp)) || (call.sl != null && (up ? b.l <= call.sl : b.h >= call.sl));
+};
+
+/**
+ * The coarse buckets whose one-minute candles a first-touch search reads, in order (app10 r1).
+ *
+ * The scan starts at the bucket HOLDING the stamp, floor(stamp / step) × step. It started at the
+ * stamp's minute, so with 5-minute or one-hour bars the bucket the call was stamped in (its open
+ * is before that minute) was skipped, and a touch inside the first, partial bucket was missed.
+ * That bucket also holds minutes from before the stamp, so its wick can reach an exit the call
+ * never saw: when it is the first that touches, the next touching bucket is returned as well, to
+ * be read if its one-minute candles show no touch from the stamp on. Every later bucket opens
+ * after the stamp, so a search never needs more than these two.
+ */
+export function touchBuckets<B extends { t: number; h: number; l: number }>(
+  bars: readonly B[],
+  call: { dir: "long" | "short"; tp: number | null; sl: number | null },
+  stampMs: number,
+  stepMs: number,
+): number[] {
+  const start = Math.floor(stampMs / stepMs) * stepMs;
+  const from = stampMinute(stampMs);
+  const out: number[] = [];
+  for (const b of bars) {
+    if (b.t < start || !reachesExit(b, call)) continue;
+    out.push(b.t);
+    if (b.t >= from || out.length === 2) break;
+  }
+  return out;
+}
+
 /** A timeframe's bar width in ms (the detail route's `timeframe`), one minute when unknown. */
 export const TF_STEP_MS: Record<string, number> = {
   "1m": 60_000,

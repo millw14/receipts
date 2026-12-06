@@ -14,7 +14,7 @@ import { StampMark } from "@/design/StampMark";
 import { buildTake, confirmTake, quoteTake } from "@/lib/client/api";
 import { fmtUsd, marketLabel, shortAddr } from "@/lib/client/format";
 import { phoenixMarket, solscanTx } from "@/lib/client/links";
-import { typedDecimal } from "@/lib/client/decimal";
+import { parseDecimal, typedDecimal } from "@/lib/client/decimal";
 import { humanError, useSignAndSend, type SendStage } from "@/lib/client/tx";
 import type { BuildTakeRequest, BuildTakeResponse, CallView, MarketView, TakeQuote } from "@/lib/types";
 import { NumText, Price, Usd } from "./NumText";
@@ -221,7 +221,8 @@ export function TakePanel({
     return () => ro.disconnect();
   }, []);
 
-  const marginN = Number(margin) || 0;
+  // The field keeps what was typed; this is its reading (decimal.ts: "10,5" is 10.5, "1,000" is 1000).
+  const marginN = parseDecimal(margin) ?? 0;
   const valid = marginN >= 1 && marginN <= 100_000;
   // The reason an invalid margin gives, one line under the field (ERRATA 2026-12-04 14:55).
   const marginMsg = valid
@@ -334,7 +335,7 @@ export function TakePanel({
           <div className="perf" />
           <p className="px-5 pb-5 pt-4 text-[15px] leading-[22px] text-r-ink-2">
             This call is settled, so it can’t be copied any more. Follow{" "}
-            <PaperLink href={`/u/${call.caller}`} onClick={toCaller}>
+            <PaperLink href={`/u/${call.caller}`} onClick={toCaller} className="r-hit">
               {shortAddr(call.caller)}
             </PaperLink>{" "}
             for the next one.
@@ -378,7 +379,7 @@ export function TakePanel({
       <div className={s.ticket}>
         <div className={s.ticketHead}>
           <span className={s.ticketTitle}>Copy order · ticket <span className="normal-case">{ticketNo}</span></span>
-          <PaperLink href={phoenixMarket(call.market)} external>
+          <PaperLink href={phoenixMarket(call.market)} external className="r-hit">
             On Phoenix
           </PaperLink>
         </div>
