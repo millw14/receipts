@@ -8,10 +8,15 @@ import { createLoadRegistry } from '@/stage/loadRegistry';
 import { INTRO_SHOT } from '@/stage/types';
 import { MANIFESTO_REDUCED_P } from '@/intro/ManifestoTape';
 import { firstPoll } from '@/intro/fx/introBoot';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { B4_RESULT_DESKTOP, B4_RESULT_MOBILE_V } from '@/intro/bandSchedule';
+import { COMPOSER_TIMING, composerSchedule } from '@/intro/ComposerCard';
 import {
-  AUTOPLAY, AUTOPLAY_CSS, HIDE_ATTR, INPUT_EVENTS, PAUSE_CHAPTERS, STILLS_7B, autoplayPx, autoplayRequested,
-  autoplayVelocity, createAutoplay, createStillsAutoplay, describeData, isHandoverInput, pausePoints, planAutoplay,
-  planStills, standInBehindClock, standsIn, startWhenSettled, stillIndexAt, type AutoplayPhase,
+  AUTOPLAY, AUTOPLAY_CSS, HIDE_ATTR, INPUT_EVENTS, NOTE_WRITE_P, PAUSE_CHAPTERS, STILLS_7B, TICKET_TEAR_P,
+  autoplayPx, autoplayRequested, autoplayVelocity, bandHandWriting, beatOfHold, createAutoplay, createStillsAutoplay,
+  describeData, holdAtPauses, isHandoverInput, noteSchedule, pausePoints, planAutoplay, planStills, standInBehindClock,
+  standsIn, startWhenSettled, stillIndexAt, watchFeedPhases, wipeWritten, type AutoplayPhase, type AutoplayRest,
 } from './autoplay';
 import {
   INITIAL_FEED, getIntroFeed, getIntroFeedRaw, resetIntroFeed, setIntroStandIn, standInFeed, startIntroFeed,
@@ -26,8 +31,10 @@ const reduced = createLadder('reduced');
 const D1440 = { rvhPx: 900, maxPx: 17826 };
 const M390 = { rvhPx: 844, maxPx: 17208 };
 
-const planD = planAutoplay({ chapters: desktop.chapters, totalV: desktop.totalV, ...D1440 });
-const planM = planAutoplay({ chapters: mobile.chapters, totalV: mobile.totalV, ...M390 });
+const notesD = noteSchedule('desktop');
+const notesM = noteSchedule('mobile');
+const planD = planAutoplay({ chapters: desktop.chapters, totalV: desktop.totalV, ...D1440, notes: notesD });
+const planM = planAutoplay({ chapters: mobile.chapters, totalV: mobile.totalV, ...M390, notes: notesM });
 
 /** Sample a plan at `dt` and return [t, px][]. */
 function sample(plan: ReturnType<typeof planAutoplay>, dt = 1 / 240): Array<[number, number]> {
@@ -50,7 +57,7 @@ describe('the flag', () => {
   });
 });
 
-describe('pause points: the midpoints of the five beat holds and the aerial hold', () => {
+describe('pause points without a note schedule: the midpoints of the five beat holds and the aerial hold', () => {
   it('desktop', () => {
     expect(PAUSE_CHAPTERS).toEqual(['1b', '2b', '3b', '4b', '5b', '6h']);
     expect(pausePoints(desktop.chapters)).toEqual([
@@ -61,14 +68,107 @@ describe('pause points: the midpoints of the five beat holds and the aerial hold
   it('mobile (the 15.65 V ladder)', () => {
     expect(pausePoints(mobile.chapters).map((p) => p.v)).toEqual([3.15, 5.7, 7.7, 9.1, 10.6, 13.85]);
   });
-  it('every pause sits on a hold: no camera move, no cut', () => {
-    for (const l of [desktop, mobile]) {
-      for (const p of pausePoints(l.chapters)) {
+});
+
+/** Where a hold's p sits for a V on that ladder. */
+const pIn = (l: typeof desktop, id: string, v: number) => {
+  const c = l.chapters.find((x) => x.id === id)!;
+  return (v - c.v0) / (c.v1 - c.v0);
+};
+
+describe('pause points rest on the written note (ERRATA 2026-12-06 01:55 "Autoplay pauses and the notes")', () => {
+  it('the mirrored constants are the sources\' own: BeatCard NOTE_P, IntroExperience\'s ticket tear', () => {
+    const src = (f: string) => readFileSync(path.join(__dirname, f), 'utf8');
+    const note = /const NOTE_P[^=]*=\s*\[\s*([\d.]+)\s*,\s*([\d.]+)\s*\]/.exec(src('BeatCard.tsx'));
+    expect(note).not.toBeNull();
+    expect([Number(note![1]), Number(note![2])]).toEqual([...NOTE_WRITE_P]);
+    // Marginalia is fed NOTE_P for every beat except 4b, which writes on B4_RESULT_DESKTOP.writeP
+    expect(src('BeatCard.tsx')).toMatch(/writeP=\{result\?\.writeP \?\? NOTE_P\}/);
+    const tear = /<CopyTicket[^>]*tearP=\{([\d.]+)\}/.exec(src('IntroExperience.tsx'));
+    expect(tear).not.toBeNull();
+    expect(Number(tear![1])).toBe(TICKET_TEAR_P);
+  });
+
+  it('desktop: each beat pause sits after its note, inside its hold (exact V)', () => {
+    expect(pausePoints(desktop.chapters, notesD)).toEqual([
+      { chapter: '1b', v: 4.0928 }, { chapter: '2b', v: 6.72 }, { chapter: '3b', v: 8.82 },
+      { chapter: '4b', v: 10.793 }, { chapter: '5b', v: 12.18 }, { chapter: '6h', v: 14.7 },
+    ]);
+  });
+
+  it('mobile: the same rule on the 15.65 V ladder (exact V)', () => {
+    expect(pausePoints(mobile.chapters, notesM).map((p) => p.v)).toEqual([3.564, 5.96, 7.96, 9.48, 10.92, 13.85]);
+  });
+
+  it('every beat pause is at or past its note\'s last stroke and still on its hold', () => {
+    for (const [l, notes] of [[desktop, notesD], [mobile, notesM]] as const) {
+      for (const p of pausePoints(l.chapters, notes)) {
         const c = l.chapters.find((x) => x.id === p.chapter)!;
+        expect(l.at(p.v).chapter).toBe(p.chapter);
+        expect(p.v).toBeLessThan(c.v1);
         expect(c.from).toBeUndefined();
         expect(c.cut).toBeFalsy();
-        expect(l.at(p.v).chapter).toBe(p.chapter);
+        if (p.chapter === '6h') { expect(p.v).toBeCloseTo((c.v0 + c.v1) / 2, 9); continue; }
+        // the scrubbed marginalia (desktop NOTE_P; 4b its own writeP) is complete at the pause
+        const noteEnd = l === desktop && p.chapter === '4b' ? B4_RESULT_DESKTOP.writeP[1] : NOTE_WRITE_P[1];
+        expect(pIn(l, p.chapter, p.v)).toBeGreaterThanOrEqual(noteEnd);
+        // and rests no further than noteMarginV past whatever it waits for
+        const done = c.v0 + notes[p.chapter]!.done * (c.v1 - c.v0);
+        expect(p.v - done).toBeGreaterThan(0);
+        expect(p.v - done).toBeLessThanOrEqual(AUTOPLAY.noteMarginV + 1e-9);
       }
+    }
+  });
+
+  it('positive control: the r11 midpoints rest before every beat note has written (0/4 … 0/7 words)', () => {
+    for (const p of pausePoints(desktop.chapters)) {
+      if (p.chapter === '6h') continue;
+      const noteStart = p.chapter === '4b' ? B4_RESULT_DESKTOP.writeP[0] : NOTE_WRITE_P[0];
+      expect(pIn(desktop, p.chapter, p.v)).toBeLessThan(noteStart);
+    }
+  });
+
+  it('1b rests on the typed and SIGNED call, before the slip tears (not on "· 2")', () => {
+    const signed = COMPOSER_TIMING.signP + composerSchedule(COMPOSER_TIMING, 1).slamS;
+    for (const [l, notes] of [[desktop, notesD], [mobile, notesM]] as const) {
+      const v = pausePoints(l.chapters, notes).find((p) => p.chapter === '1b')!.v;
+      const p = pIn(l, '1b', v);
+      expect(p).toBeGreaterThan(COMPOSER_TIMING.typeP[1]);
+      expect(p).toBeGreaterThan(signed);
+      expect(p).toBeLessThan(COMPOSER_TIMING.tearP[0]);
+    }
+  });
+
+  it('4b rests past candle 31\'s snap with RESULT printed (ERRATA 2026-12-05 15:40 "4b pause frame")', () => {
+    const vD = pausePoints(desktop.chapters, notesD).find((p) => p.chapter === '4b')!.v;
+    expect(vD).toBeGreaterThan(10.4333);
+    expect(pIn(desktop, '4b', vD)).toBeGreaterThan(B4_RESULT_DESKTOP.typeP[1]);
+    const vM = pausePoints(mobile.chapters, notesM).find((p) => p.chapter === '4b')!.v;
+    expect(vM).toBeGreaterThan(B4_RESULT_MOBILE_V);
+  });
+
+  it('5b rests before its ticket tears', () => {
+    for (const [l, notes] of [[desktop, notesD], [mobile, notesM]] as const) {
+      const v = pausePoints(l.chapters, notes).find((p) => p.chapter === '5b')!.v;
+      expect(pIn(l, '5b', v)).toBeLessThan(TICKET_TEAR_P);
+    }
+  });
+
+  it('the margin never takes more than half the room left before the card leaves', () => {
+    const ch = [{ id: '1b' as const, v0: 0, v1: 1 }];
+    expect(pausePoints(ch, { '1b': { done: 0.8 } }, 0.5)[0].v).toBeCloseTo(0.9, 9);
+    expect(pausePoints(ch, { '1b': { done: 0.8, before: 0.84 } }, 0.5)[0].v).toBeCloseTo(0.82, 9);
+    expect(pausePoints(ch, { '1b': { done: 0.8, before: 0.8 } })[0].v).toBeCloseTo(0.8, 9);
+    // never before the midpoint
+    expect(pausePoints(ch, { '1b': { done: 0.1 } })[0].v).toBeCloseTo(0.5, 9);
+    expect(noteSchedule('reduced')).toEqual({});
+  });
+
+  it('moving the pauses costs no run time: the plan is the same length as the midpoint plan', () => {
+    for (const [l, d, notes] of [[desktop, D1440, notesD], [mobile, M390, notesM]] as const) {
+      const mid = planAutoplay({ chapters: l.chapters, totalV: l.totalV, ...d });
+      const now = planAutoplay({ chapters: l.chapters, totalV: l.totalV, ...d, notes });
+      expect(now.total).toBeCloseTo(mid.total, 9);
     }
   });
 });
@@ -230,7 +330,7 @@ function fakeLenis(limit = D1440.maxPx) {
   };
 }
 
-function rig(opts: { keepParked?: boolean } = {}) {
+function rig(opts: { keepParked?: boolean; noteWriting?: (ch: string) => boolean } = {}) {
   const bus = fakeBus();
   const lenis = fakeLenis();
   const target = new EventTarget();
@@ -239,6 +339,7 @@ function rig(opts: { keepParked?: boolean } = {}) {
   const attrs = new Map<string, string>();
   const ctl = createAutoplay({
     bus: bus as never, lenis, chapters: desktop.chapters, totalV: desktop.totalV, rvh: { px: () => 900 },
+    notes: notesD, noteWriting: opts.noteWriting,
     parallax: (on) => parallax.push(on), keepParked: opts.keepParked, target,
     html: { setAttribute: (n, v) => attrs.set(n, v), removeAttribute: (n) => attrs.delete(n) },
     onPhase: (p) => phases.push(p),
@@ -365,6 +466,223 @@ describe('stop on input', () => {
     expect(r.attrs.has('data-r-autoplay')).toBe(false);
     r.target.dispatchEvent(new Event('wheel'));
     expect(r.ctl.reason).toBe('dispose');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// the hold: a wall-clock note still writing when the scroll comes to rest (mobile bands)
+// ---------------------------------------------------------------------------
+
+describe('the pause holds until a wall-clock note has written (holdAtPauses)', () => {
+  const fresh = () => ({ k: 0, held: 0, rests: [] as AutoplayRest[] });
+  /** Drive holdAtPauses at 60 Hz like the controller does; `writingUntil` per chapter in run time. */
+  function drive(plan: typeof planD, writingUntil: Partial<Record<string, number>>, cap?: number) {
+    const st = fresh();
+    const asked: Array<[string, number]> = [];
+    const frames: Array<{ run: number; s: number; px: number }> = [];
+    let run = 0;
+    for (let i = 0; i < 200_000; i += 1) {
+      run = i / 60;
+      const s = holdAtPauses(plan.pauses, run - st.held, run, st, (ch) => {
+        asked.push([ch, run]);
+        return run < (writingUntil[ch] ?? -1);
+      }, cap);
+      frames.push({ run, s, px: autoplayPx(plan, s) });
+      if (s >= plan.total) break;
+    }
+    return { st, asked, frames, end: run };
+  }
+
+  it('with every note written on arrival it changes nothing: the plan, to the frame', () => {
+    const { st, frames, end } = drive(planD, {});
+    expect(st.held).toBe(0);
+    expect(st.rests.map((r) => r.held)).toEqual([0, 0, 0, 0, 0, 0]);
+    for (const f of frames) expect(f.s).toBeCloseTo(f.run, 9);
+    expect(end).toBeCloseTo(planD.total, 1);
+    // the counted rests are the plan's own
+    st.rests.forEach((r, i) => {
+      expect(r.t0!).toBeCloseTo(planD.pauses[i].t0, 1);
+      expect(r.t1! - r.t0!).toBeCloseTo(AUTOPLAY.pauseS - AUTOPLAY.rampS, 6);
+    });
+  });
+
+  it('asks only once the scroll is at rest on a pause, never while it moves', () => {
+    const { asked } = drive(planM, {});
+    expect(asked.map((a) => a[0])).toEqual(['1b', '2b', '3b', '4b', '5b', '6h']);
+    asked.forEach(([, at], i) => {
+      expect(at).toBeGreaterThanOrEqual(planM.pauses[i].t0 - 1e-9);
+      expect(at).toBeLessThan(planM.pauses[i].t0 + 1 / 60 + 1e-9);
+    });
+  });
+
+  it('holds at rest on the pause px while the note writes, then rests the full 1.3 s on the written note', () => {
+    // mobile 4b: the band releases its note at candle 31's snap and writes it ~1.2 s after the rest begins
+    const i4 = planM.pauses.findIndex((p) => p.chapter === '4b');
+    const p4 = planM.pauses[i4];
+    const until = p4.t0 + 1.2;
+    const { st, frames, end } = drive(planM, { '4b': until });
+    const r = st.rests[i4];
+    expect(r.held).toBeCloseTo(1.2, 1);
+    expect(st.held).toBeCloseTo(r.held, 3);
+    // the counted rest starts once the note is written, and lasts pauseS − rampS
+    expect(r.t0!).toBeGreaterThanOrEqual(until - 1e-9);
+    expect(r.t0! - until).toBeLessThan(1 / 60 + 1e-9);
+    expect(r.t1! - r.t0!).toBeCloseTo(AUTOPLAY.pauseS - AUTOPLAY.rampS, 9);
+    // from arrival to the end of the rest the scroll does not move by a single px
+    const atRest = frames.filter((f) => f.run >= p4.t0 && f.run <= r.t1!);
+    expect(atRest.length).toBeGreaterThan(60 * 2.4);
+    for (const f of atRest) expect(f.px).toBeCloseTo(p4.px, 6);
+    // and the run is longer by the hold, nothing else
+    expect(end - planM.total).toBeCloseTo(r.held, 1);
+    // the other pauses never held
+    st.rests.forEach((x, i) => { if (i !== i4) expect(x.held).toBe(0); });
+  });
+
+  it('a note that never writes is waited for maxHoldS at most, then the run goes on', () => {
+    expect(AUTOPLAY.maxHoldS).toBe(2.5);
+    const { st, end } = drive(planM, { '3b': Infinity });
+    const r = st.rests.find((x) => x.chapter === '3b')!;
+    expect(r.held).toBeCloseTo(AUTOPLAY.maxHoldS, 6);
+    expect(end - planM.total).toBeCloseTo(AUTOPLAY.maxHoldS, 1);
+    // a custom cap
+    const short = drive(planM, { '3b': Infinity }, 0.5);
+    expect(short.st.held).toBeCloseTo(0.5, 6);
+  });
+
+  it('holds on every artboard stay inside 75 ± 4 s: mobile with its 4b hold and a 0.4 s 3b hold (measured at 390)', () => {
+    const i3 = planM.pauses.findIndex((p) => p.chapter === '3b');
+    const i4 = planM.pauses.findIndex((p) => p.chapter === '4b');
+    const { end } = drive(planM, { '3b': planM.pauses[i3].t0 + 0.4, '4b': planM.pauses[i4].t0 + 1.17 });
+    expect(Math.abs(end - 75)).toBeLessThanOrEqual(4);
+    // desktop never holds (its notes are scrubbed and written before the rest): the plan's 76.64 s
+    expect(Math.abs(planD.total - 75)).toBeLessThanOrEqual(4);
+  });
+});
+
+describe('the controller holds the scroll for a writing note', () => {
+  it('keeps Lenis on the pause px while noteWriting reads true, reports the hold, then finishes', () => {
+    const p1 = planD.pauses[0];
+    let writing = true;
+    const r = rig({ noteWriting: (ch) => ch === '1b' && writing });
+    r.ctl.start();
+    r.run(0, p1.t0 + 0.05);
+    const px = r.lenis.scroll;
+    expect(px).toBeCloseTo(p1.px, 6);
+    r.run(p1.t0 + 0.05 + 1 / 60, p1.t0 + 1.0);
+    expect(r.lenis.scroll).toBeCloseTo(px, 6);
+    expect(r.ctl.held).toBeGreaterThan(0.9);
+    expect(r.ctl.rests[0].t0).toBeNull();
+    writing = false;
+    r.run(p1.t0 + 1.0 + 1 / 60, p1.t0 + 1.0 + 0.5);
+    expect(r.ctl.rests[0].t0).not.toBeNull();
+    expect(r.lenis.scroll).toBeCloseTo(px, 6); // resting the counted 1.3 s now
+    r.run(p1.t0 + 1.5 + 1 / 60, planD.total + 2);
+    expect(r.ctl.phase).toBe('done');
+    expect(r.lenis.scroll).toBe(D1440.maxPx);
+    expect(r.ctl.elapsed - planD.total).toBeCloseTo(r.ctl.held, 1);
+  });
+
+  it('input during a hold still hands the scroll back at once', () => {
+    const p1 = planD.pauses[0];
+    const r = rig({ noteWriting: () => true });
+    r.ctl.start();
+    r.run(0, p1.t0 + 0.5);
+    expect(r.ctl.held).toBeGreaterThan(0.4);
+    r.target.dispatchEvent(new Event('wheel'));
+    expect(r.ctl.phase).toBe('stopped');
+    expect(r.bus.size).toBe(0);
+  });
+
+  it('without a probe it is the plan exactly (desktop: scrubbed notes)', () => {
+    const r = rig();
+    r.ctl.start();
+    r.run(0, planD.total + 0.5);
+    expect(r.ctl.held).toBe(0);
+    expect(r.ctl.rests.map((x) => x.chapter)).toEqual(['1b', '2b', '3b', '4b', '5b', '6h']);
+  });
+});
+
+describe('reading a band hand off the page (wipeWritten, bandHandWriting)', () => {
+  it('wipeWritten: open insets and none are written; a held, delayed or mid-stroke wipe is not', () => {
+    expect(wipeWritten('inset(-8.1px)', false)).toBe(true);
+    expect(wipeWritten('inset(-0.3em -0.3em -0.3em -0.3em)', false)).toBe(true);
+    expect(wipeWritten('none', false)).toBe(true);
+    expect(wipeWritten('', false)).toBe(true);
+    expect(wipeWritten('inset(-8.1px 100% -8.1px -8.1px)', false)).toBe(false); // data-pend
+    expect(wipeWritten('inset(-8.1px calc(2.88207% - 7.86655px) -8.1px -8.1px)', false)).toBe(false); // mid-stroke
+    expect(wipeWritten('inset(-8.1px)', true)).toBe(false); // a transition still runs (or waits on its delay)
+  });
+
+  it('beatOfHold', () => {
+    expect(beatOfHold('1b')).toBe(1);
+    expect(beatOfHold('5b')).toBe(5);
+    expect(beatOfHold('6h')).toBeNull();
+    expect(beatOfHold('7b')).toBeNull();
+  });
+
+  function page(o: { beat?: number; height?: number; clip?: string; anims?: Array<{ playState: string; pending?: boolean }>; hand?: boolean }) {
+    const asked: string[] = [];
+    const wipe = { getAnimations: () => o.anims ?? [] };
+    const band = {
+      getBoundingClientRect: () => ({ height: o.height ?? 120 }),
+      querySelector: (q: string) => (q === '.mb-hand .r-hand-wipe' && o.hand !== false ? wipe : null),
+    };
+    const root = {
+      querySelector: (q: string) => {
+        asked.push(q);
+        return o.beat !== undefined && q === `[data-r-mobile-band][data-open="1"][data-beat="${o.beat}"]` ? band : null;
+      },
+    };
+    return { root: root as never, clip: () => o.clip ?? 'inset(-8.1px)', asked };
+  }
+
+  it('waits only on the OPEN band of the paused beat, with a note still to write', () => {
+    let pg = page({ beat: 4, clip: 'inset(-8.1px 100% -8.1px -8.1px)' });
+    expect(bandHandWriting('4b', pg.root, pg.clip)).toBe(true);
+    expect(pg.asked).toEqual(['[data-r-mobile-band][data-open="1"][data-beat="4"]']);
+    pg = page({ beat: 4, clip: 'inset(-8.1px)' });
+    expect(bandHandWriting('4b', pg.root, pg.clip)).toBe(false);
+    pg = page({ beat: 4, clip: 'inset(-8.1px)', anims: [{ playState: 'running' }] });
+    expect(bandHandWriting('4b', pg.root, pg.clip)).toBe(true);
+    pg = page({ beat: 4, clip: 'inset(-8.1px)', anims: [{ playState: 'finished' }] });
+    expect(bandHandWriting('4b', pg.root, pg.clip)).toBe(false);
+    // another beat's band, no band (desktop), a hidden band, a band without a note, the aerial hold
+    pg = page({ beat: 3, clip: 'inset(-8.1px 100% -8.1px -8.1px)' });
+    expect(bandHandWriting('4b', pg.root, pg.clip)).toBe(false);
+    pg = page({});
+    expect(bandHandWriting('2b', pg.root, pg.clip)).toBe(false);
+    pg = page({ beat: 2, height: 0, clip: 'inset(-8.1px 100% -8.1px -8.1px)' });
+    expect(bandHandWriting('2b', pg.root, pg.clip)).toBe(false);
+    pg = page({ beat: 2, hand: false });
+    expect(bandHandWriting('2b', pg.root, pg.clip)).toBe(false);
+    pg = page({ beat: 6, clip: 'inset(-8.1px 100% -8.1px -8.1px)' });
+    expect(bandHandWriting('6h', pg.root, pg.clip)).toBe(false);
+    expect(pg.asked).toEqual([]);
+  });
+});
+
+describe('the take\'s feed log (watchFeedPhases): a STALE chip between two pauses is on record', () => {
+  it('logs the phase at the unlock, then every change while the run moves, and nothing else', () => {
+    const subs = new Set<() => void>();
+    let phase: IntroFeed['phase'] = 'loading';
+    let t: number | null = null;
+    const emit = () => { for (const f of [...subs]) f(); };
+    const w = watchFeedPhases((fn) => { subs.add(fn); return () => subs.delete(fn); }, () => phase, () => t);
+    phase = 'live';
+    emit(); // armed, not running: not logged
+    expect(w.log).toEqual([]);
+    t = 0;
+    w.mark();
+    emit(); emit(); // every 5 s poll emits; the same phase is not logged again
+    expect(w.log).toEqual([[0, 'live']]);
+    t = 38.4; phase = 'cache'; emit();
+    t = 43.5; phase = 'live'; emit();
+    expect(w.log).toEqual([[0, 'live'], [38.4, 'cache'], [43.5, 'live']]);
+    t = null; phase = 'fallback'; emit(); // done or stopped: not logged
+    w.off();
+    t = 80; emit();
+    expect(w.log).toHaveLength(3);
+    expect(subs.size).toBe(0);
   });
 });
 

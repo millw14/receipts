@@ -1,7 +1,7 @@
 /**
  * src/intro/autoplay.ts — `?autoplay=1`, the demo-recording mode. Owner `auto`. DESIGN §4.16,
- * §9.5; ERRATA 2026-12-05 09:15 ("?autoplay=1"), 2026-12-05 15:40 ("Autoplay data", "Autoplay length",
- * "4b pause frame").
+ * §9.5; ERRATA 2026-12-05 09:15 ("?autoplay=1"), 2026-12-05 15:40 ("Autoplay data",
+ * "Autoplay length", "4b pause frame"), 2026-12-06 01:55 ("Autoplay pauses and the notes").
  *
  * RECORDING URL: `/?autoplay=1`, opened cold (no `#hash`, not a return from /app), at 1920 × 1080
  * or 1440 × 900. Nothing else in the query. NOT `&shot=1`: shot mode freezes the figures
@@ -11,38 +11,52 @@
  * nothing else.
  *
  * RECORDING PROCEDURE. Start the recorder, load the URL, and keep your hands off once the paper
- * starts to move. The loader (~5 s) is safe: input before its unlock is ignored, so a click to
- * focus the window, or the recorder's own shortcut, cannot cancel the take. Once the run moves,
- * any wheel, touch, click or key stops it for good (by design: the reader takes over); a bare
- * modifier, a Cmd/Ctrl chord and a mouse move do not. A stopped run says so in the console
- * (`[intro] ?autoplay=1 stopped by …`), and `window.__rcptAutoplay.phase` reads `stopped`.
+ * starts to move. The loader (about 6 s from the load to the first move) is safe: input before
+ * its unlock is ignored, so a click to focus the window, or the recorder's own shortcut, cannot
+ * cancel the take. Once the run moves, any wheel, touch, click or key stops it for good (by
+ * design: the reader takes over); a bare modifier, a Cmd/Ctrl chord and a mouse move do not. A
+ * stopped run says so in the console (`[intro] ?autoplay=1 stopped by …`), and
+ * `window.__rcptAutoplay.phase` reads `stopped`. The console also gets one `[intro]` line at the
+ * unlock when the take starts on anything but live data and board rows.
  *   1. Warm the server first: open `/api/intro` in another tab and reload it until it answers in
  *      under 1.5 s (the Network panel's time). Its first reads after a deploy or a restart run up
- *      to the route's 2.0 s per-source cap, and the loader's CLOCK line gives up at 2.0 s: an answer
- *      that lands at 2.02 s prints "CLOCK ........ FALLBACK" over a live MARK (auto2 checker r1).
+ *      to the route's 2.0 s per-source cap, and the loader's CLOCK line gives up 2.0 s after the
+ *      loader opens: an answer that lands later prints "CLOCK ........ FALLBACK" over a live MARK
+ *      (auto2 checker r1). The page's own first answer takes about 1.2 – 1.4 s on a warm local
+ *      server; under load it can still miss, which step 3 catches.
  *   2. Take. Once it moves, `__rcptAutoplay.data.phase` should read `live` (the LIVE chip, the
  *      Phoenix mark) and `__rcptAutoplay.board` `rows` (the LEADERBOARD ply's rows): on a seeded
  *      deploy that is the seeded EXAMPLE rows; `skeleton` means the board read has not answered.
+ *      After the take, `__rcptAutoplay.feed` must be `[[0, 'live']]`: any later entry (`cache`,
+ *      the STALE chip; `fallback`) is a poll that missed on camera, even if it is live again by
+ *      the end (one local 1440 take showed STALE at 5b and the aerial): retake.
  *   3. Check the loader: `__rcptAutoplay.lines` must hold `CLOCK OK`. `CLOCK FALLBACK` beside a
  *      live `data` is a slow first answer, not an outage: the take is not honest on camera, retake.
+ *   4. Check the pauses: `__rcptAutoplay.rests` lists each pause's `held` (s waited for a note) and
+ *      its counted rest `t0` → `t1`. Desktop holds 0 s everywhere; the phone artboard holds its 3b
+ *      and 4b bands for their notes (≈ 0.4 s and 1.2 s at 390 × 844). A `held` of 2.5 s is the
+ *      cap: that note never wrote, retake.
  *
  * WHAT IT DOES, in order:
  *   data     the LIVE feed, exactly as `/` reads it (ERRATA 2026-12-05 15:40 "Autoplay data",
  *            §4.16 amended): the one 5 s poll of /api/intro, so the HUD and the loader's MARK line
- *            print the real Phoenix SOL-PERP mark under LIVE, the slot tape and the 2b SLOT row the
- *            live slot, and the LEADERBOARD ply the same board as `/` (rows, or skeleton rows while
- *            unread; the empty line only when the server confirms an empty board). The pinned
- *            `?shot` values (clock 2026-12-02T14:40:00Z, slot 312,447,901; the mark prints the
- *            dash) stand in only where the live read fails, and then read FALLBACK, never LIVE
- *            (`setIntroStandIn(INTRO_SHOT)`, useIntroData's `standInFeed`): while /api/intro has
- *            never answered. Once any answer has landed the run prints the poll's own feed, as `/`
- *            does: an outage after live reads prints the dashes, never a pinned slot behind the
- *            live one. The never-reached feed is relabelled FALLBACK only after the loader's
- *            CLOCK line has given its verdict on it (`standInBehindClock`), so an unreachable
- *            /api/intro prints "CLOCK ........ FALLBACK", never OK, and the 2b SLOT row prints
- *            the same pinned slot as the HUD. The seed 0x52435054 is the default seed
- *            (`STORY_SEED`, `WORLEY_SEED`, `GRAIN_SEED`). Only a cold entry stands in; a hash or a
- *            return visit is a plain `/` visit.
+ *            print the real Phoenix SOL-PERP mark under LIVE, the HUD's slot tape the live slot,
+ *            every card what it prints on `/`, and the LEADERBOARD ply the same board as `/` (rows,
+ *            or skeleton rows while unread; the empty line only when the server confirms an empty
+ *            board). The pinned `?shot` values (clock 2026-12-02T14:40:00Z, slot 312,447,901; the
+ *            mark prints the dash) stand in only where the live read fails, and then read FALLBACK,
+ *            never LIVE (`setIntroStandIn(INTRO_SHOT)`, useIntroData's `standInFeed`): while
+ *            /api/intro has never answered. Nothing is pinned before the poll goes: the stand-in
+ *            is registered when the visit opens (`useAutoplayVisit`), but `standInFeed` returns
+ *            the poll's own feed until a poll has FAILED with no answer ever landed. Once any
+ *            answer has landed the run prints the poll's own feed, as `/` does: an outage after
+ *            live reads prints the dashes, never a pinned slot behind the live one. The
+ *            never-reached feed is relabelled FALLBACK only after the loader's CLOCK line has
+ *            given its verdict on it (`standInBehindClock`), so an unreachable /api/intro prints
+ *            "CLOCK ........ FALLBACK", never OK, and whatever reads the feed at that settle
+ *            reads the same pinned values as the HUD. The seed 0x52435054 is the default seed
+ *            (`STORY_SEED`, `WORLEY_SEED`, `GRAIN_SEED`). Only a cold entry stands in; a hash or
+ *            a return visit is a plain `/` visit.
  *   pointer  parked at the hole's centre: `world.setParallax(false)` is exactly the rig's
  *            `nx = ny = 0`, the hole-relative pointer at the hole's centre (Stage.ts `onPointer`).
  *            The cursor and the HUD crosshair (hairlines and T · P readout) stay hidden from the
@@ -54,8 +68,8 @@
  *            at bus priority −0.5, before the ladder samples `lenis.scroll` at 0 — which is the
  *            same door a wheel opens, so the ladder, the Director, every card, band, the HUD and
  *            the plies' ScrollTriggers see exactly a manual scroll.
- *   schedule 0.38 V/s through the ladder; a 1.6 s pause at the midpoint of each of the five beat
- *            holds (1b 2b 3b 4b 5b) and of the aerial hold (6h); then the plies and the footer in
+ *   schedule 0.38 V/s through the ladder; a 1.6 s pause in each of the five beat holds (1b 2b 3b
+ *            4b 5b) and at the midpoint of the aerial hold (6h); then the plies and the footer in
  *            §4.16's 22 s, ending at the document's foot. Every start, stop and change of pace is
  *            a 0.3 s linear velocity ramp (a moving average of the piecewise-linear schedule), so
  *            no card types, no candle pops and no hand writes to a dead stop. The ramps are FOLDED
@@ -64,35 +78,50 @@
  *            over 0.3 s, at rest 1.3 s on the pause's px, easing away over 0.3 s. Desktop at any
  *            size: 17.0 / 0.38 + 6 × 1.6 + 22 + 0.3 = 76.64 s planned (≤ 77.7; 75 ± 4 with 2.36 s
  *            of headroom for frames a loaded machine drops, which the 0.1 s step clamp adds).
+ *   pauses   ERRATA 2026-12-06 01:55: a beat pause rests on its card's WRITTEN hand note, not at
+ *            the hold's midpoint (where every note still had 0 words written). `noteSchedule`:
+ *            the desktop note is scrubbed by scroll (hold p 0.55 – 0.80; 4b's after candle 31's
+ *            snap, to p 0.99), so the pause sits just after it: 1b V 4.093 (after the call is typed
+ *            and SIGNED, before the slip tears), 2b 6.72, 3b 8.82, 4b 10.793 (RESULT and TARGET HIT
+ *            printed), 5b 12.18 (before the ticket tears). The phone's band note writes on the wall
+ *            clock, so the pause sits at the same hold p and HOLDS at rest while the open band's
+ *            note still writes (`bandHandWriting`, `holdAtPauses`): the counted 1.3 s rest starts
+ *            once it is written, so every frame of it shows the whole note; the hold is capped at
+ *            2.5 s. Moving the pauses costs no run time; the phone's holds add theirs (73.08 s
+ *            planned at 390 × 844, ≈ 74.7 s with its 3b and 4b holds).
  *   reduced  the stills path (`prefers-reduced-motion`, `?reduced=1`, the low-end gate) has no
  *            scrubbed entries at all: each reduced chapter is one jump, so every change is the
  *            still's own 0.15 s blink, and it stays on screen as long as its hold does in full
  *            motion (hold / 0.38 V/s, + 1.6 s for the six paused holds); 7b stops twice (the
  *            manifesto, then the proof card), the flow stops at each ply and the footer. 54.8 s.
+ *            The stills path draws no hand notes (IntroStills / StillLayer), so no pause waits.
  *            With no loader in front of it, it starts when the first poll settles (≤ 4.5 s), so
  *            its first still already prints the live mark; input before that hands the page back.
  *   input    once running, any wheel, touch, pointer press or key (a bare modifier, or a Cmd/Ctrl
- *            chord such as the recorder's own shortcut, excepted) stops it AT ONCE: the driver
- *            unhooks in the capture phase, before Lenis reads the same event, so that event
- *            already scrolls from where the run stood. Lenis is never stopped or locked by the
- *            run, and every jump is `immediate`, so there is no animation left in flight to fight
- *            the reader. Before the unlock the loader holds the page and nothing is being driven,
- *            so input there is ignored (the procedure above).
+ *            chord such as the recorder's own shortcut, excepted) stops it AT ONCE, a hold
+ *            included: the driver unhooks in the capture phase, before Lenis reads the same event,
+ *            so that event already scrolls from where the run stood. Lenis is never stopped or
+ *            locked by the run, and every jump is `immediate`, so there is no animation left in
+ *            flight to fight the reader. Before the unlock the loader holds the page and nothing
+ *            is being driven, so input there is ignored (the procedure above).
  *   scope    only on `/` with `autoplay=1` exactly, on a cold entry; never on /app, the share or
  *            OG routes (nothing outside the intro imports this module).
  *
  * `window.__rcptAutoplay` (only while the flag is on) exposes `phase`, `board` (`rows`, `skeleton`
  * or `empty`: what the LEADERBOARD ply draws), `data` (the feed's phase, slot and mark as printed),
- * `lines` (the loader's settled lines, `CLOCK OK`), the plan, and a per-frame log of `[t, px, V]`
- * for the measurement harness. Nothing in the app reads it.
+ * `lines` (the loader's settled lines, `CLOCK OK`), the plan, `held` and `rests` (the pauses as
+ * the run met them), `feed` (the feed's phase on every change while the run moved), and a
+ * per-frame log of `[t, px, V]` for the measurement harness. Nothing in the app reads it.
  */
 import { useLayoutEffect } from 'react';
 import { INTRO_SHOT } from '@/stage/types';
-import type { Bus, Chapter, ChapterId, IntroData, LoadRegistry } from '@/stage/types';
+import type { Bus, Chapter, ChapterId, IntroData, LoadRegistry, Mode } from '@/stage/types';
 import {
-  boardOf, getIntroFeed, getIntroFeedRaw, markOf, setIntroStandIn, type BoardView, type IntroPhase,
+  boardOf, getIntroFeed, getIntroFeedRaw, markOf, setIntroStandIn, subscribeIntro, type BoardView, type IntroPhase,
 } from '@/intro/useIntroData';
 import { firstPoll, readIntroBoot } from '@/intro/fx/introBoot';
+import { B4_RESULT_DESKTOP, B4_RESULT_MOBILE_V, MOBILE_LADDER } from '@/intro/bandSchedule';
+import { COMPOSER_TIMING, composerSchedule } from '@/intro/ComposerCard';
 
 // ---------------------------------------------------------------------------
 // constants
@@ -113,10 +142,78 @@ export const AUTOPLAY = {
   flowS: 22,
   /** A frame longer than this (a hidden tab, a stall) advances the schedule by this much only. */
   maxStepS: 0.1,
+  /**
+   * How far past its note's last stroke a beat pause rests, in V (0.05 s at 0.38 V/s), so the ring
+   * is closed on the rest's first frame; never more than half the room left in the hold.
+   */
+  noteMarginV: 0.02,
+  /**
+   * The longest a pause holds, before its counted rest, for a hand that writes on the WALL CLOCK
+   * (the mobile band's note) and is still writing when the scroll comes to rest. A cap, so a note
+   * that never writes cannot stall a take; a hold at the cap is a broken take (the procedure).
+   */
+  maxHoldS: 2.5,
 } as const;
 
 /** The five beat holds and the aerial hold (DESIGN §4.16: "six pauses"). */
 export const PAUSE_CHAPTERS: readonly ChapterId[] = ['1b', '2b', '3b', '4b', '5b', '6h'];
+
+/**
+ * The Auditor's marginalia on a beat card writes over hold p 0.55 – 0.80 (DESIGN §4.4; BeatCard's
+ * `NOTE_P`, which Marginalia scrubs by scroll). Mirrored here, pinned to BeatCard's source by the test.
+ */
+export const NOTE_WRITE_P = [0.55, 0.8] as const;
+
+/**
+ * Beat 5's copy ticket tears at hold p 0.90 (IntroExperience's `<CopyTicket tearP={0.9}>`, CopyTicket
+ * §4.9). Mirrored here, pinned to IntroExperience's source by the test.
+ */
+export const TICKET_TEAR_P = 0.9;
+
+/**
+ * Where a paused hold rests, in its hold p: after `done` (its card's hand note has written, and
+ * whatever the card prints with it has landed) and before `before` (the card starts to leave;
+ * default the hold's end).
+ */
+export interface PauseRest { done: number; before?: number }
+
+/** Per paused hold; a hold not in it rests at its midpoint (DESIGN §4.16). */
+export type NoteSchedule = Partial<Record<ChapterId, PauseRest>>;
+
+/**
+ * ERRATA 2026-12-06 01:55 "Autoplay pauses and the notes": each beat pause rests on its card's
+ * written note, never on a card still printing.
+ *
+ * desktop  the beat card's marginalia is scrubbed by scroll (words, margin arrow, then the ring, all
+ *          inside NOTE_WRITE_P): a scrubbed note cannot write while the scroll rests, so the pause
+ *          sits after it. 4b's note writes after candle 31's snap instead (bandSchedule's
+ *          `B4_RESULT_DESKTOP.writeP`, done at hold p 0.99, V 10.786), with RESULT and TARGET HIT
+ *          printed before it.
+ * mobile   the band's note writes on the WALL CLOCK once its band is out (MobileBand's `.mb-hand`):
+ *          resting at the same hold p gives it its time at 0.38 V/s, and the run's hold
+ *          (`noteWriting`) covers what is left. 4b's band holds its note until the result releases
+ *          at candle 31's snap (`B4_RESULT_MOBILE_V`, V 9.386, hold p 0.74) and writes it 0.75 s on.
+ * both     1b's call is typed by scroll over the same hold (ComposerCard / MobileComposer, on
+ *          `COMPOSER_TIMING`): the field ends "· 24H" at p 0.85 and SIGNED has slammed by p 0.894;
+ *          the slip tears from p 0.94. Resting at the note's p 0.80 caught the field at "· 2", so
+ *          1b rests between the stamp and the tear. 5b rests before its ticket tears (p 0.90).
+ * reduced  none: the stills path draws no hand notes (IntroStills / StillLayer), so no pause waits.
+ * 6h carries no hand note; it keeps its midpoint.
+ */
+export function noteSchedule(mode: Mode): NoteSchedule {
+  if (mode === 'reduced') return {};
+  const note = NOTE_WRITE_P[1];
+  const signed = COMPOSER_TIMING.signP + composerSchedule(COMPOSER_TIMING, 1).slamS;
+  const beat1: PauseRest = { done: Math.max(note, signed), before: COMPOSER_TIMING.tearP[0] };
+  const beat5: PauseRest = { done: note, before: TICKET_TEAR_P };
+  let beat4: PauseRest = { done: B4_RESULT_DESKTOP.writeP[1] };
+  if (mode === 'mobile') {
+    const c = MOBILE_LADDER.chapters.find((x) => x.id === '4b');
+    const release = c ? (B4_RESULT_MOBILE_V - c.v0) / (c.v1 - c.v0) : 0;
+    beat4 = { done: Math.max(note, release) };
+  }
+  return { '1b': beat1, '2b': { done: note }, '3b': { done: note }, '4b': beat4, '5b': beat5 };
+}
 
 /** The events that hand the scroll back. `pointermove` is not one: a nudged mouse changes nothing. */
 export const INPUT_EVENTS = ['wheel', 'touchstart', 'pointerdown', 'keydown'] as const;
@@ -159,11 +256,28 @@ function requestedHere(): boolean {
 
 export interface AutoplayPause { chapter: ChapterId; v: number }
 
-/** The six pause points: the midpoint V of each paused hold, in ladder order. */
-export function pausePoints(chapters: readonly Pick<Chapter, 'id' | 'v0' | 'v1'>[]): AutoplayPause[] {
+/**
+ * The six pause points, in ladder order. A hold in `notes` rests `noteMarginV` past its `done`
+ * (never more than half the room before its `before`), and never before the hold's midpoint; a
+ * hold not in it (6h, or no schedule at all) rests at its midpoint (DESIGN §4.16).
+ */
+export function pausePoints(
+  chapters: readonly Pick<Chapter, 'id' | 'v0' | 'v1'>[],
+  notes: NoteSchedule = {},
+  marginV: number = AUTOPLAY.noteMarginV,
+): AutoplayPause[] {
+  const clamp01 = (x: number) => Math.min(Math.max(x, 0), 1);
   return chapters
     .filter((c) => PAUSE_CHAPTERS.includes(c.id))
-    .map((c) => ({ chapter: c.id, v: +((c.v0 + c.v1) / 2).toFixed(6) }));
+    .map((c) => {
+      const mid = (c.v0 + c.v1) / 2;
+      const r = notes[c.id];
+      if (!r) return { chapter: c.id, v: +mid.toFixed(6) };
+      const len = c.v1 - c.v0;
+      const done = c.v0 + clamp01(r.done) * len;
+      const before = c.v0 + clamp01(r.before ?? 1) * len;
+      return { chapter: c.id, v: +Math.max(mid, done + Math.min(marginV, Math.max(0, before - done) / 2)).toFixed(6) };
+    });
 }
 
 /** A knot of the raw, piecewise-linear schedule: scroll px at raw time t. */
@@ -195,6 +309,8 @@ export interface PlanInput {
   rvhPx: number;
   /** The document's scroll limit (Lenis's `limit`). */
   maxPx: number;
+  /** Where each paused hold's note is done (`noteSchedule(mode)`); none: every pause at its midpoint. */
+  notes?: NoteSchedule;
   speedV?: number;
   pauseS?: number;
   rampS?: number;
@@ -218,7 +334,7 @@ export function planAutoplay(o: PlanInput): AutoplayPlan {
     px = to;
     knots.push({ t, px });
   };
-  for (const p of pausePoints(o.chapters)) {
+  for (const p of pausePoints(o.chapters, o.notes)) {
     const at = p.v * o.rvhPx;
     travel(at, (at - px) / speed);
     // The raw plateau IS the pause (the ramps folded in): the moving average spends its first w
@@ -363,11 +479,21 @@ export function isHandoverInput(e: Pick<Event, 'type'> & { key?: string; metaKey
 
 export interface AutoplayLog { t: number[]; px: number[]; V: number[] }
 
+/**
+ * One pause as the run met it, in RUN time (holds included): `held` s waited at rest for a wall-clock
+ * note before the counted rest, which ran `t0` → `t1` (null until it begins).
+ */
+export interface AutoplayRest { chapter: ChapterId; held: number; t0: number | null; t1: number | null }
+
 export interface AutoplayStatus {
   readonly phase: AutoplayPhase;
   /** Why it stopped: `input:<type>`, `dispose`. */
   readonly reason: string | null;
+  /** Run time: the plan's schedule time plus `held`. */
   readonly elapsed: number;
+  /** Seconds the pauses have held for a note, in all (0 on desktop: its notes are scrubbed). */
+  readonly held: number;
+  readonly rests: readonly AutoplayRest[];
   readonly log: AutoplayLog;
 }
 
@@ -387,6 +513,14 @@ export interface AutoplayDeps {
   chapters: readonly Pick<Chapter, 'id' | 'v0' | 'v1'>[];
   totalV: number;
   rvh: { px(): number };
+  /** Where each paused hold's note is done (`noteSchedule(mode)`). */
+  notes?: NoteSchedule;
+  /**
+   * Asked when the scroll comes to rest at a pause, and every frame it holds there: true while that
+   * hold's hand note is still to write on the wall clock (the DOM glue's `bandHandWriting`). The
+   * counted rest (`pauseS − rampS`) starts only once it reads false, or after `maxHoldS`.
+   */
+  noteWriting?: ((chapter: ChapterId) => boolean) | null;
   /** The world's parallax switch; `false` parks the pointer at the hole's centre. */
   parallax?: ((on: boolean) => void) | null;
   /** Leave parallax off after the run (`__parkPointer`). */
@@ -404,6 +538,52 @@ function listen(target: EventTarget, fn: (e: Event) => void): () => void {
   return () => { for (const type of INPUT_EVENTS) target.removeEventListener(type, fn, { capture: true }); };
 }
 
+/**
+ * The hold at the pauses (ERRATA 2026-12-06 01:55: "or the pause holds until it has"), pure. Given
+ * the schedule time `s` a frame would draw (run time less what the run has held so far), it walks
+ * every pause whose rest has begun (`s ≥ t0`, the scroll at rest on its px) and not yet been
+ * released: while that pause's note still writes, and its hold is under `capS`, the frame holds
+ * at `t0` and the time is added to its hold; once the note is written (or the cap is spent) the
+ * pause is released and its counted rest, `t0` → `t1` of the plan, runs in full from then. Returns
+ * the schedule time to draw; mutates `st` (`k` the next pause to release, `held` in all, `rests`).
+ * Between `t0` and `t1` the scroll is exactly on the pause's px, so a held frame moves nothing.
+ */
+export function holdAtPauses(
+  pauses: readonly PlannedPause[],
+  s: number,
+  runT: number,
+  st: { k: number; held: number; rests: AutoplayRest[] },
+  writing: (chapter: ChapterId) => boolean,
+  capS: number = AUTOPLAY.maxHoldS,
+): number {
+  let at = s;
+  while (st.k < pauses.length && at >= pauses[st.k].t0) {
+    const pz = pauses[st.k];
+    const rest = st.rests[st.k] ?? (st.rests[st.k] = { chapter: pz.chapter, held: 0, t0: null, t1: null });
+    const room = capS - rest.held;
+    if (room > 1e-9 && writing(pz.chapter)) {
+      const add = Math.min(at - pz.t0, room);
+      rest.held += add;
+      st.held += add;
+      at -= add;
+      if (rest.held < capS - 1e-9) return at;
+    } else if (rest.held > 0 && room > 1e-9) {
+      // Held, and the note is seen written on THIS frame: the counted rest starts now, not one
+      // frame back, so every frame of it shows the written note.
+      const add = Math.min(at - pz.t0, room);
+      rest.held += add;
+      st.held += add;
+      at -= add;
+    }
+    // Released: the counted rest began `at − t0` ago in schedule time, which is run time too now.
+    rest.t0 = +(runT - (at - pz.t0)).toFixed(4);
+    rest.t1 = +(rest.t0 + (pz.t1 - pz.t0)).toFixed(4);
+    rest.held = +rest.held.toFixed(4);
+    st.k += 1;
+  }
+  return at;
+}
+
 /** The full-motion run: drives Lenis on the loop's rAF. */
 export function createAutoplay(d: AutoplayDeps): AutoplayController {
   let phase: AutoplayPhase = 'armed';
@@ -411,12 +591,14 @@ export function createAutoplay(d: AutoplayDeps): AutoplayController {
   let elapsed = 0;
   let tPrev: number | null = null;
   const log: AutoplayLog = { t: [], px: [], V: [] };
+  const hold = { k: 0, held: 0, rests: [] as AutoplayRest[] };
+  const writing = (ch: ChapterId) => d.noteWriting?.(ch) ?? false;
   let cache: { rvh: number; max: number; plan: AutoplayPlan } | null = null;
   const plan = (): AutoplayPlan => {
     const rvh = d.rvh.px();
     const max = d.lenis.limit;
     if (!cache || cache.rvh !== rvh || cache.max !== max) {
-      cache = { rvh, max, plan: planAutoplay({ chapters: d.chapters, totalV: d.totalV, rvhPx: rvh, maxPx: max }) };
+      cache = { rvh, max, plan: planAutoplay({ chapters: d.chapters, totalV: d.totalV, rvhPx: rvh, maxPx: max, notes: d.notes }) };
     }
     return cache.plan;
   };
@@ -447,6 +629,8 @@ export function createAutoplay(d: AutoplayDeps): AutoplayController {
     get phase() { return phase; },
     get reason() { return reason; },
     get elapsed() { return elapsed; },
+    get held() { return hold.held; },
+    rests: hold.rests,
     log,
     plan,
     start() {
@@ -459,12 +643,13 @@ export function createAutoplay(d: AutoplayDeps): AutoplayController {
         tPrev = t;
         elapsed += dt;
         const p = plan();
-        const px = autoplayPx(p, elapsed);
+        const s = holdAtPauses(p.pauses, elapsed - hold.held, elapsed, hold, writing);
+        const px = autoplayPx(p, s);
         d.lenis.scrollTo(px, { immediate: true, force: true });
         log.t.push(+elapsed.toFixed(4));
         log.px.push(+px.toFixed(2));
         log.V.push(+(px / Math.max(d.rvh.px(), 1)).toFixed(4));
-        if (elapsed >= p.total) {
+        if (s >= p.total) {
           release();
           setPhase('done');
         }
@@ -612,7 +797,7 @@ export function standsIn(requested: boolean, entryKind: string | null | undefine
 export interface AutoplayData {
   /** The feed's phase as printed: `live` (LIVE chip), `cache` (STALE), `fallback` (FALLBACK)… */
   phase: IntroPhase;
-  /** The slot the tape and the 2b card print (0: the dashes). */
+  /** The slot the feed carries, as the HUD's slot tape prints it (0: the dashes). */
   slot: number;
   /** The SOL-PERP mark as printed: the figure, or null for the dash. */
   mark: number | null;
@@ -642,13 +827,15 @@ export function describeData(
 
 /**
  * Stand `pin` in at once, but relabel a never-reached feed FALLBACK only once the loader's CLOCK
- * line has given its verdict. introBoot's CLOCK line asks the feed ONCE, at the first settle,
- * whether /api/intro was reached (`phase === 'error'`): a stand-in already relabelled `fallback`
- * answered for the poll, and the loader printed "CLOCK ........ OK" for a clock it never reached
- * (auto2 checker r1, fail1440-loader.png). The pinned VALUES are in from the start, so the story
- * IntroExperience captures at the same settle (the 2b SLOT row) prints the same pinned slot as the
- * HUD. The relabel lands in the same task as the settle (the verdict's promise chain), before any
- * paint, or at the line's 2.0 s timeout while the feed still loads; the chip never shows OFFLINE.
+ * line has given its verdict. The CLOCK line asks ONCE, at the first settle, whether /api/intro
+ * was reached (`phase === 'error'`); when it asked the feed a reader sees, a stand-in already
+ * relabelled `fallback` answered for the poll, and the loader printed "CLOCK ........ OK" for a
+ * clock it never reached (auto2 checker r1, fail1440-loader.png). introBoot now asks the poll's
+ * own feed (`getIntroFeedRaw`, r11); this order stays as the second guard. The pinned VALUES are
+ * in from the start, so whatever reads the feed at that settle (IntroExperience's story) reads the
+ * same pinned values as the HUD. The relabel lands in the same task as the settle (the verdict's
+ * promise chain), before any paint, or at the line's 2.0 s timeout while the feed still loads;
+ * the chip never shows OFFLINE.
  * Returns the release (the stand-in itself stays; the caller removes it).
  */
 export function standInBehindClock(
@@ -703,6 +890,84 @@ export function useAutoplayVisit(entryKind: string | null | undefined): void {
   }, [entryKind]);
 }
 
+/**
+ * Whether a hand's wipe (`.r-hand-wipe`, Hand.tsx / MobileBand.tsx) has written its line, from its
+ * computed `clip-path` and whether a transition or animation still runs on it. Pure. Written: no
+ * wipe in flight, and the right inset open (≤ 0, `none`, or a one-value `inset(-0.3em)`). A held
+ * note (`data-pend`: right 100 %) and a wipe still in its delay or mid-stroke (a `calc()` right)
+ * are not.
+ */
+export function wipeWritten(clipPath: string, running: boolean): boolean {
+  if (running) return false;
+  const cp = clipPath.trim();
+  if (cp === '' || cp === 'none') return true;
+  const m = /^inset\((.*)\)$/.exec(cp);
+  if (!m) return true;
+  const args: string[] = [];
+  let depth = 0;
+  let cur = '';
+  for (const ch of m[1].trim()) {
+    if (ch === '(') depth += 1;
+    if (ch === ')') depth -= 1;
+    if (/\s/.test(ch) && depth === 0) { if (cur) args.push(cur); cur = ''; } else cur += ch;
+  }
+  if (cur) args.push(cur);
+  const right = args[1] ?? args[0];
+  if (!right || right.startsWith('calc(')) return false;
+  const n = parseFloat(right);
+  return Number.isFinite(n) && n <= 0;
+}
+
+/** The beat a paused hold belongs to (`'4b'` → 4), or null for a hold that is not a beat's (6h). */
+export function beatOfHold(chapter: ChapterId): number | null {
+  const m = /^([1-5])b$/.exec(chapter);
+  return m ? Number(m[1]) : null;
+}
+
+/**
+ * The DOM glue's `noteWriting`: true while the OPEN mobile band of `chapter`'s beat has a hand note
+ * that is still to write (MobileBand's `.mb-hand`, written on the wall clock after its band is out,
+ * or held under `data-pend` until 4b's result releases). Desktop draws no band (its marginalia is
+ * scrubbed by scroll and is placed before the pause), a hold that is not a beat's waits on nothing,
+ * and a band that is not this beat's, or has no note, is not waited for.
+ */
+export function bandHandWriting(
+  chapter: ChapterId,
+  root: Pick<ParentNode, 'querySelector'> = document,
+  clipOf: (el: Element) => string = (el) => getComputedStyle(el).clipPath,
+): boolean {
+  const n = beatOfHold(chapter);
+  if (n === null) return false;
+  const band = root.querySelector(`[data-r-mobile-band][data-open="1"][data-beat="${n}"]`);
+  const wipe = band?.querySelector('.mb-hand .r-hand-wipe');
+  if (!band || !wipe || band.getBoundingClientRect().height <= 0) return false;
+  const running = typeof wipe.getAnimations === 'function'
+    && wipe.getAnimations().some((a) => a.playState === 'running' || a.pending);
+  return !wipeWritten(clipOf(wipe), running);
+}
+
+/**
+ * The feed's phase as the take printed it, logged on every change while the run moves: the LIVE
+ * chip can drop to STALE (`cache`: one poll missed, or the server held its last read) and back
+ * between two pauses, which `data` (the phase NOW) cannot show after the take. `[run t, phase]`,
+ * starting with the phase at the unlock (`mark`). Pure but for the injected store.
+ */
+export function watchFeedPhases(
+  subscribe: (fn: () => void) => () => void,
+  phaseNow: () => IntroPhase,
+  runTime: () => number | null,
+): { log: Array<[number, IntroPhase]>; mark(): void; off(): void } {
+  const log: Array<[number, IntroPhase]> = [];
+  const note = () => {
+    const t = runTime();
+    if (t === null) return;
+    const ph = phaseNow();
+    if (log.length === 0 || log[log.length - 1][1] !== ph) log.push([+t.toFixed(2), ph]);
+  };
+  const off = subscribe(note);
+  return { log, mark: note, off };
+}
+
 const boardNow = (): BoardView => boardOf(getIntroFeed());
 const dataNow = (): AutoplayData => describeData(getIntroFeed(), getIntroFeedRaw());
 
@@ -723,6 +988,9 @@ interface DebugGlobal {
   readonly data?: AutoplayData;
   readonly lines?: string[];
   readonly plan?: unknown;
+  readonly held?: number;
+  readonly rests?: readonly AutoplayRest[];
+  readonly feed?: ReadonlyArray<[number, IntroPhase]>;
   readonly log?: AutoplayLog;
   readonly jumps?: StillsController['jumps'];
   stop?(): void;
@@ -773,7 +1041,8 @@ function hiddenUntilOver(status: () => { reason: string | null; elapsed: number 
 export interface LadderAutoplayWiring {
   bus: Pick<Bus, 'on'>;
   lenis: AutoplayDeps['lenis'];
-  ladder: { chapters: readonly Chapter[]; totalV: number };
+  /** The artboard's ladder; its `at()` names the mode, and so the note schedule. */
+  ladder: { chapters: readonly Chapter[]; totalV: number; at(V: number): { mode: Mode } };
   rvh: { px(): number };
   world: { setParallax(on: boolean): void };
 }
@@ -793,12 +1062,15 @@ export function attachAutoplay(w: LadderAutoplayWiring): AutoplayController | nu
     chapters: w.ladder.chapters,
     totalV: w.ladder.totalV,
     rvh: w.rvh,
+    notes: noteSchedule(w.ladder.at(0).mode),
+    noteWriting: (ch) => bandHandWriting(ch),
     parallax: (on) => w.world.setParallax(on),
     keepParked: Boolean((window as unknown as { __parkPointer?: unknown }).__parkPointer),
     target: window,
     html: document.documentElement,
     onPhase: cursor,
   });
+  const feed = watchFeedPhases(subscribeIntro, () => getIntroFeed().phase, () => (ctl.phase === 'running' ? ctl.elapsed : null));
   expose({
     get phase() { return ctl.phase; },
     get reason() { return ctl.reason; },
@@ -806,6 +1078,9 @@ export function attachAutoplay(w: LadderAutoplayWiring): AutoplayController | nu
     get data() { return dataNow(); },
     get lines() { return lines(); },
     get plan() { return ctl.plan(); },
+    get held() { return ctl.held; },
+    rests: ctl.rests,
+    feed: feed.log,
     log: ctl.log,
     stop: () => ctl.stop('api'),
   });
@@ -813,14 +1088,18 @@ export function attachAutoplay(w: LadderAutoplayWiring): AutoplayController | nu
     get phase() { return ctl.phase; },
     get reason() { return ctl.reason; },
     get elapsed() { return ctl.elapsed; },
+    get held() { return ctl.held; },
+    rests: ctl.rests,
     log: ctl.log,
     plan: ctl.plan,
     start: () => {
       if (ctl.phase === 'armed') noteStart();
       ctl.start();
+      feed.mark();
     },
     stop: (r) => ctl.stop(r),
     dispose: () => {
+      feed.off();
       ctl.dispose();
       cursor('stopped');
       expose(null);

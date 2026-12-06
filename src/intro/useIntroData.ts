@@ -80,8 +80,8 @@
  * the page is open and visible.
  *
  * STAND-INS (`?autoplay=1`, ERRATA 2026-12-05 15:40 "Autoplay data", §4.16 amended). The demo
- * recording reads this same poll, so its HUD, loader and 2b card print the live Phoenix mark and
- * the live slot under the LIVE chip exactly as `/` does. `setIntroStandIn(INTRO_SHOT)` stands in
+ * recording reads this same poll, so it prints exactly what `/` prints: the live Phoenix mark and
+ * the live slot under the LIVE chip. `setIntroStandIn(INTRO_SHOT)` stands in
  * only while /api/intro has never answered (`standInFeed`): the pinned slot, clock and mark, read
  * FALLBACK (the phase is `fallback`, never `live`), so pinned data is never labelled LIVE and the
  * mark under it prints the dash, as a `?shot` still does. Once any answer has landed, the run
@@ -366,7 +366,7 @@ export function reduceFeed(
  *
  * Once the poll has had an answer (`okAt !== null`) nothing pinned stands in (auto2 checker r1):
  *  - an outage after live reads (two missed polls, §5.8 rule 2) prints the dashes, as `/` does,
- *    never a pinned slot 165 M slots behind the live one the tape (and the 2b card) just printed;
+ *    never a pinned slot 165 M slots behind the live one the tape just printed;
  *  - a `cache` feed keeps the poll's own values under STALE: a pinned slot there would say it was
  *    once read live;
  *  - the server's own `fallback` answer prints its own slot (a real chain slot, or the dashes).
@@ -376,8 +376,8 @@ export function reduceFeed(
  * returns `raw` itself when nothing stands in.
  *
  * `relabel: false` keeps the never-reached feed's own `error` phase under the pinned values (see
- * `setIntroStandIn`): a reader of the data (the 2b card's story, captured at the first settle)
- * gets the pinned slot, and a reader of the phase (the loader's CLOCK verdict) still hears that
+ * `setIntroStandIn`): a reader of the data at the first settle (IntroExperience's story) gets the
+ * pinned values, and a reader of the phase (the loader's CLOCK verdict) still hears that
  * /api/intro was never reached.
  */
 export function standInFeed(raw: IntroFeed, pin: IntroData, relabel = true): IntroFeed {
