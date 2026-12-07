@@ -18,9 +18,10 @@ import { OUTLINE_HEX } from '../materials/EdgeLines';
 import { INKPAPER_FRAG, INKPAPER_VERT } from '../materials/inkpaper.glsl';
 import { CANDLE_COUNT, FIRST_TOUCH, storyFrom } from '../story';
 import type { Mats } from '../types';
+import { KEYS } from '../camera/keys';
 import {
   GREEN, INK_LINES_DEFINE, INK_LINES_PATCHABLE, INK_LINE_NEEDLES, INSTANCE_LINE_ATTRIBUTE,
-  LAW_SHADE_SENTINEL, PARK_Y, PER_CANDLE, POP_DUR, POP_STAGGER, POP_T0, RED, SPENT_ALL, SPENT_DROPS, STAND_IN,
+  LAW_SHADE_SENTINEL, LAY_FLOOR, LAY_T, PARK_Y, candleZ, layAt, layY, PER_CANDLE, POP_DUR, POP_STAGGER, POP_T0, RED, SPENT_ALL, SPENT_DROPS, STAND_IN,
   createCandles, patchInkLineShaders, setLineFlag,
 } from './candles';
 
@@ -248,6 +249,84 @@ describe('spent props: the post-exit candles fold behind 7c (ERRATA 2026-12-04 2
     // and the vertex stage scales the width by it
     const p = patchInkLineShaders(INKPAPER_VERT, INKPAPER_FRAG)!;
     expect(count(p.vert, 'float kbW = uKbLineWidth * max( instanceLine.x, 1.0 );')).toBe(1);
+    c.dispose();
+  });
+});
+
+describe('the chart lays itself on the tape under the aerial (sceneF r18: candle 31 must read at its own minute at K6)', () => {
+  const lastPop = POP_T0 + POP_STAGGER * (CANDLE_COUNT - 1) + POP_DUR;
+  const TAPE = 0.02;
+  /** Where the K6 lens sees a point at (0, y, z) on the tape: its ray from the eye to the tape's plane. */
+  const onTape = (y: number, z: number) => {
+    const [, ey, ez] = KEYS.K6.pos;
+    return ez + (z - ez) * (ey - TAPE) / (ey - y);
+  };
+  const tops = (mesh: THREE.InstancedMesh) => {
+    const M = mesh.instanceMatrix.array as Float32Array;
+    // the body's matrix: origin at its bottom (y 13), its height the y scale (y 5)
+    return (n: number) => ({ lo: M[n * PER_CANDLE * 16 + 13], hi: M[n * PER_CANDLE * 16 + 13] + M[n * PER_CANDLE * 16 + 5] });
+  };
+
+  it('lays on the crane\'s rise overhead, desktop only, eased; nonsense stands', () => {
+    expect(LAY_T).toEqual([41.7, 42.6]);
+    expect(layAt(41.7, true)).toBe(0);
+    expect(layAt(40, true)).toBe(0);
+    expect(layAt(42.15, true)).toBeCloseTo(0.5, 12);
+    expect(layAt(42.6, true)).toBe(1);
+    for (const T of [43.2, 45.0, 51]) expect(layAt(T, true)).toBe(1);     // K6's hold and on (the chart is spent at 7c)
+    for (const T of [40, 42.15, 43.2, 45]) expect(layAt(T, false)).toBe(0); // M6 is an oblique: the heights read there
+    expect(layAt(Number.NaN, true)).toBe(0);
+    expect(layY(10, 0)).toBe(10);
+    expect(layY(TAPE, 1)).toBeCloseTo(LAY_FLOOR, 12);
+  });
+
+  it('laid, every body sits on its own minute from the K6 lens; standing, candle 31\'s top is three candles off (POSITIVE CONTROL)', () => {
+    const c = createCandles(NO_MATS, story);
+    const mesh = meshesOf(c.root)[0];
+    const body = tops(mesh);
+    c.setPopped(lastPop + 1);
+    const pitch = candleZ(1) - candleZ(0);
+    // standing: the high of candle 31 lands ~3 candles past its own z (the measured K6 bug)
+    const r31 = c.rows().find((r) => r.i === FIRST_TOUCH)!;
+    expect(onTape(body(FIRST_TOUCH).hi, r31.z) - r31.z).toBeGreaterThan(2.5 * pitch);
+    c.setLay(1);
+    expect(c.state().lay).toBe(1);
+    for (const r of c.rows()) {
+      const b = body(r.i);
+      // on the paper, never through it
+      expect(b.lo, `candle ${r.i}`).toBeGreaterThan(TAPE);
+      expect(b.hi, `candle ${r.i}`).toBeLessThan(0.5);
+      // its top on its own minute to a tenth of a candle, the far end of the row included
+      expect(Math.abs(onTape(b.hi, r.z) - r.z), `candle ${r.i}`).toBeLessThan(0.1 * pitch);
+    }
+    // the anchors ride it: c31top's projected z is candle 31's
+    expect(Math.abs(onTape(c.anchors.c31top.position.y, c.anchors.c31top.position.z) - r31.z)).toBeLessThan(0.1 * pitch);
+    // Positive control: unlaid, every height is back
+    c.setLay(0);
+    expect(onTape(body(FIRST_TOUCH).hi, r31.z) - r31.z).toBeGreaterThan(2.5 * pitch);
+    expect(c.anchors.c31top.position.y).toBeGreaterThan(10);
+    c.dispose();
+  });
+
+  it('keeps the chart\'s own shape (each candle\'s order low ≤ body ≤ high) and folds spent on the laid chart', () => {
+    const c = createCandles(NO_MATS, story);
+    const mesh = meshesOf(c.root)[0];
+    const M = () => mesh.instanceMatrix.array as Float32Array;
+    c.setPopped(lastPop + 1);
+    c.setLay(1);
+    for (const r of c.rows()) {
+      const o = r.i * PER_CANDLE * 16;
+      const bodyLo = M()[o + 13];
+      const bodyHi = bodyLo + M()[o + 5];
+      const wickLo = M()[o + 16 + 13];
+      const wickHi = wickLo + M()[o + 16 + 5];
+      expect(wickLo).toBeLessThanOrEqual(bodyLo + 1e-6);
+      expect(bodyHi).toBeLessThanOrEqual(wickHi + 1e-4);
+      expect(wickLo).toBeCloseTo(layY(r.lowY, 1), 6);
+    }
+    // the close still takes the whole laid chart out of the draw
+    c.setSpent(1);
+    expect(c.state()).toMatchObject({ lay: 1, spent: 1, popped: 0, draws: 0 });
     c.dispose();
   });
 });

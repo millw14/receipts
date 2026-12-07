@@ -366,8 +366,8 @@ describe('horizon: the K4 spur (ERRATA 2026-12-05 05:15)', () => {
   }, PARALLAX_TIMEOUT_MS);
 
   it('clears the HUD tapes through K4\'s hold: crest >= 12 CSS px under the chip strip at 1366, 1440, 1920, 1280 (POSITIVE CONTROL: the first cut\'s band)', () => {
-    // The two HUD tapes (SLOT left; SOL-PERP … LOCKED right) hang in the hole's top, 48u in from its
-    // corners. Their bottom edges and spans, CSS px, read from the DOM (`.r-hud` rects) at
+    // The two HUD tapes (SLOT left; the LIVE tape right, which never locks since ERRATA 2026-12-06
+    // 21:36) hang in the hole's top, 48u in from its corners. Their bottom edges and spans, CSS px, read from the DOM (`.r-hud` rects) at
     // /?shot=1, V 10.1, dpr 1 ($SCR/out/kitA7p/t/chips.js): the strip's bottom is hole.y + 35 at
     // 1280–1440 but hole.y + 46 at 1920, so the strip is the LOWER of the two.
     const TAPES: Record<number, { bottom: number; L: [number, number]; R: [number, number] }> = {
@@ -435,10 +435,10 @@ describe('horizon: the K4 spur (ERRATA 2026-12-05 05:15)', () => {
     // ERRATA 2026-12-05 10:40: binding at every pointer position. Measured 15.2 px (1366) on the
     // old look; 29.3 px on scene10's.
     expect(par).toBeGreaterThanOrEqual(12);
-    // CONTROLS: the first cut's band fails both — 1.1 px under LOCKED at 1366 at rest, as kitA7v
-    // measured, and under a tape at the parallax extremes — and kitA7's band (2.5 m higher than
-    // this one) fails the 10:40 parallax rule: 0.9 px at 1366. (Both + 2.5 m since scene10: 0.80
-    // and 0.76 px.)
+    // CONTROLS: the first cut's band fails both — 1.1 px under the right tape's chip at 1366 at rest,
+    // as kitA7v measured (when that chip still read LOCKED), and under a tape at the parallax
+    // extremes — and kitA7's band (2.5 m higher than this one) fails the 10:40 parallax rule: 0.9 px
+    // at 1366. (Both + 2.5 m since scene10: 0.80 and 0.76 px.)
     expect(ctlRest).toBeLessThan(12);
     expect(ctlPar).toBeLessThan(0);
     expect(ctlA7).toBeLessThan(12);

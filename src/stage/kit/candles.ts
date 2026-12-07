@@ -127,6 +127,34 @@ export const SPENT_DROPS = true;
 export const SPENT_ALL = true;
 /** Where an unpopped candle's geometry is parked: under the ground, behind the depth test. */
 export const PARK_Y = -1;
+
+/**
+ * THE CHART LAYS ITSELF ON THE TAPE UNDER THE AERIAL (sceneF r18; the orchestrator's "K6 aerial:
+ * 3D candle tops ~3 candles right of their ground ticks; candle 31 must read at its own minute"). The
+ * candles stand 3–14 m over the tape on their drop lines and the K6 lens hangs 152 m over z 33,
+ * so a top at height y over z lands on the tape's print at z + (z − 33)·y / (152 − y): candle 31's
+ * high (z 68.1, ~13 m) 3.3 m (three candles) past its own drop line, its tick and its minute,
+ * and the whole row read 1.107 × the tick row's pitch (27.75 vs 25.06 px measured at 1920).
+ * As the crane rises overhead (`LAY_T`: pitch −72° → −86°, desktop ladder only — M6 is an
+ * oblique that reads the heights) the chart folds down onto the paper: every height y goes to
+ * `LAY_FLOOR + (y − TAPE_Y)·LAY_SQUASH` (0.11–0.36 m, its own shape at 1/50), so from overhead each
+ * body sits on its own minute (≤ 0.1 m, a tenth of a candle, at candle 39). The candles still
+ * fold into their lows at the close (`setSpent`), on the laid chart.
+ */
+export const LAY_FLOOR = 0.06;
+export const LAY_SQUASH = 0.02;
+/** The crane's rise overhead (ladder '6', T 37.2 → 43.2; `composedPoseAt` pitch −72° at 41.7, K6 by 42.6). */
+export const LAY_T: readonly [number, number] = [41.7, 42.6];
+/** A height `y` on the chart, laid by `k` (0 standing, 1 on the tape). */
+export function layY(y: number, k: number): number {
+  return y + (LAY_FLOOR + (y - TAPE_Y) * LAY_SQUASH - y) * k;
+}
+/** The lay at T on a ladder that ends the crane at K6 (desktop; never mobile's M6), eased. */
+export function layAt(T: number, overhead: boolean): number {
+  if (!overhead || !Number.isFinite(T)) return 0;
+  const u = THREE.MathUtils.clamp((T - LAY_T[0]) / (LAY_T[1] - LAY_T[0]), 0, 1);
+  return u * u * (3 - 2 * u);
+}
 /**
  * At or below this DPR the Bayer cell is 2 × 2 device px (kitB3). 1.25 is the ruling's figure:
  * it keeps DPR 1 and the 1.25 of a 125 % Windows desktop on the coarse cell and every Retina
@@ -404,8 +432,10 @@ export interface KitBCandlesProp extends CandlesProp {
    * its shut frame.
    */
   setSpent(k: number): void;
+  /** `layAt`: 0 standing, 1 laid on the tape (heights by `layY`); the anchors ride it. */
+  setLay(k: number): void;
   state(): {
-    T: number; outcomeInk: number; spent: number; popped: number; draws: number; triangles: number;
+    T: number; outcomeInk: number; spent: number; lay: number; popped: number; draws: number; triangles: number;
     instances: number; lineInstances: number; patched: boolean;
   };
 }
@@ -528,6 +558,8 @@ export const createCandles = ((m: Mats, s: StoryValues): KitBCandlesProp => {
   writeOutcome();
 
   // ---- anchors ---------------------------------------------------------------------------
+  /** Each anchor's standing height, for the lay. */
+  const anchorY0 = new Map<THREE.Object3D, number>();
   const anchorAt = (name: string, at: [number, number, number]) => {
     const o = new THREE.Object3D();
     o.name = `candles.${name}`;
@@ -544,6 +576,7 @@ export const createCandles = ((m: Mats, s: StoryValues): KitBCandlesProp => {
    */
   const c31top = anchorAt('c31top', [0, candleY(pct(s.h31)), candleZ(FIRST_TOUCH)]);
   const c39 = anchorAt('c39', [0, at(39)?.highY ?? candleY(0), candleZ(39)]);
+  for (const o of [c0, c20, c31top, c39]) anchorY0.set(o, o.position.y);
 
   // ---- the pop ---------------------------------------------------------------------------
   const _mat4 = new THREE.Matrix4();
@@ -553,6 +586,7 @@ export const createCandles = ((m: Mats, s: StoryValues): KitBCandlesProp => {
   let poseT = -1;
   let popped = 0;
   let spentK = 0;
+  let layK = 0;
 
   function popOf(r: Row, T: number): number {
     const t0 = POP_T0 + POP_STAGGER * r.i;
@@ -594,7 +628,9 @@ export const createCandles = ((m: Mats, s: StoryValues): KitBCandlesProp => {
 
       // Growth is anchored at the candle's LOW (§4.8), so the whole candle rises out of the
       // bottom of its own range rather than out of the chart floor.
-      const grow = (y: number) => r.lowY + (y - r.lowY) * g;
+      // Laid (`setLay`), the whole column folds onto the tape on the one map, low included.
+      const lowY = layY(r.lowY, layK);
+      const grow = (y: number) => lowY + (layY(y, layK) - lowY) * g;
       const bodyLo = grow(r.bodyLo);
       const bodyHi = grow(r.bodyHi);
       const wickHi = grow(r.highY);
@@ -602,8 +638,8 @@ export const createCandles = ((m: Mats, s: StoryValues): KitBCandlesProp => {
       _p.set(0, bodyLo, r.z);
       _s.set(BODY_W, Math.max(bodyHi - bodyLo, 1e-4), BODY_W);
       fills.setMatrixAt(base + I_BODY, _mat4.compose(_p, _q, _s));
-      _p.set(0, r.lowY, r.z);
-      _s.set(WICK_W, Math.max(wickHi - r.lowY, 1e-4), WICK_W);
+      _p.set(0, lowY, r.z);
+      _s.set(WICK_W, Math.max(wickHi - lowY, 1e-4), WICK_W);
       fills.setMatrixAt(base + I_WICK, _mat4.compose(_p, _q, _s));
 
       // The body's 12 edges.
@@ -622,9 +658,12 @@ export const createCandles = ((m: Mats, s: StoryValues): KitBCandlesProp => {
       // At the close it draws back up into the low on the spent fold (`SPENT_DROPS`).
       const t0 = POP_T0 + POP_STAGGER * r.i;
       const d = THREE.MathUtils.clamp((T - t0) / DROP_DUR, 0, 1) * (SPENT_DROPS ? fold : 1);
-      const end = r.lowY + (TAPE_Y - r.lowY) * d;
-      setLineAt(fills, base + I_DROP, 0, r.lowY, r.z, 0, end, r.z);
+      const end = lowY + (TAPE_Y - lowY) * d;
+      setLineAt(fills, base + I_DROP, 0, lowY, r.z, 0, end, r.z);
     });
+
+    // The anchors are points on the chart: they ride the lay with it.
+    for (const [o, y0] of anchorY0) o.position.y = layY(y0, layK);
 
     // Pops run in index order, so the popped candles are a prefix of the layout.
     fills.count = popped * PER_CANDLE;
@@ -647,6 +686,12 @@ export const createCandles = ((m: Mats, s: StoryValues): KitBCandlesProp => {
       spentK = v;
       apply(poseT);
     },
+    setLay(k: number) {
+      const v = THREE.MathUtils.clamp(Number.isFinite(k) ? k : 0, 0, 1);
+      if (v === layK) return;
+      layK = v;
+      apply(poseT);
+    },
     setOutcomeInk(k: number) {
       const v = THREE.MathUtils.clamp(k, 0, 1);
       if (v === outcomeInk) return;
@@ -664,6 +709,7 @@ export const createCandles = ((m: Mats, s: StoryValues): KitBCandlesProp => {
         T: poseT,
         outcomeInk,
         spent: spentK,
+        lay: layK,
         popped,
         draws: fills.visible ? 1 : 0,
         triangles: fills.count * 12,

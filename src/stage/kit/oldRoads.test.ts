@@ -12,8 +12,8 @@ import * as THREE from 'three';
 import {
   COLUMN_CAP_MAX_M, COLUMN_LEN_SHARE, COLUMN_LETTER_GAP, COLUMN_WORD_GAP, GLYPH_TURN, IMPRINT_ACROSS, IMPRINT_RULE_INSET_M,
   IMPRINT_RULE_M, IMPRINT_SKEW_DEG, STAMP_HALF_SHARE, type StampLayout,
-  columnBox, columnCaps, columnFit, columnGlyphs, columnSetCap, mobileArtboard, roadRows, roadToWorld, speckleCell,
-  stampHalfLength,
+  columnBox, columnCaps, columnFit, columnGlyphs, columnSetCap, kthSmallest, mobileArtboard, roadRows, roadToWorld, speckleAlpha,
+  speckleCell, stampHalfLength,
 } from './oldRoads';
 import { FILM_GAUGE, HOLE_CELLS, KEYS, holeCellsPerWidth, upOf } from '../camera/keys';
 import { createCameraRig } from '../camera/rig';
@@ -320,5 +320,50 @@ describe('oldRoads: no TARGET HIT in the 4b frame before candle 31 snaps (09:15 
     // there would print its first letters in the frame. The shipped table puts EXPIRED there.
     const swap03 = ['ON RECORD', 'STOPPED OUT', 'EXPIRED', 'TARGET HIT', 'TARGET HIT', 'STOPPED OUT'];
     expect(sweep((i) => swap03[i])['TARGET HIT#3']).toBeGreaterThan(0);
+  });
+});
+
+describe('oldRoads: the speckle is the same speckle, cheaper (sceneF r18, PERF18-F6 boot long task)', () => {
+  const mk = (W: number, H: number) => {
+    const px = new Uint8ClampedArray(W * H * 4);
+    let s = 7;
+    for (let y = 0; y < H; y += 1) for (let x = 0; x < W; x += 1) {
+      s = (Math.imul(s, 1103515245) + 12345) >>> 0;
+      if (((x >> 4) + (y >> 5)) % 2 === 0 || (s & 7) === 0) px[(y * W + x) * 4 + 3] = 128 + (s >>> 25);
+    }
+    return px;
+  };
+  const fnv = (px: Uint8ClampedArray) => {
+    let h = 0x811c9dc5;
+    for (let i = 3; i < px.length; i += 4) { h ^= px[i]; h = Math.imul(h, 0x01000193) >>> 0; }
+    return h.toString(16);
+  };
+
+  it('drops exactly the texels the per-texel hash and full sort dropped (goldens from the r17 implementation)', () => {
+    // [w, h, seed, frac, cell] -> [dropped share, FNV-1a of the alpha channel], read off a649c53's speckleAlpha
+    const GOLD: Array<[[number, number, number, number, number], [number, string]]> = [
+      [[512, 256, 0x5eed, 0.18, 10], [0.1799994574652778, 'fe3ae0bd']],
+      [[300, 170, 42, 0.3, 6], [0.29996875325486927, '39d63f56']],
+      [[64, 40, 3, 0.5, 6], [0.5, '70d5599c']],
+    ];
+    for (const [[w, h, seed, frac, cell], [share, hash]] of GOLD) {
+      const px = mk(w, h);
+      expect(speckleAlpha(px, w, h, seed, frac, cell)).toBe(share);
+      expect(fnv(px)).toBe(hash);
+    }
+    // Positive control: the hash sees a different speckle (another seed)
+    const px = mk(512, 256);
+    speckleAlpha(px, 512, 256, 0x5eee, 0.18, 10);
+    expect(fnv(px)).not.toBe('fe3ae0bd');
+  });
+
+  it('kthSmallest is the sorted array\'s k-th, ties and all', () => {
+    let s = 11;
+    const rnd = () => { s = (Math.imul(s, 1664525) + 1013904223) >>> 0; return s / 4294967296; };
+    for (const n of [1, 2, 3, 10, 257, 4000]) {
+      const v = Float64Array.from({ length: n }, () => Math.round(rnd() * 40) / 8);   // many ties
+      const sorted = Float64Array.from(v).sort();
+      for (const k of [0, n >> 1, n - 1, Math.floor(0.18 * n)]) expect(kthSmallest(Float64Array.from(v), k)).toBe(sorted[k]);
+    }
   });
 });

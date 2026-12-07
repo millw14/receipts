@@ -185,6 +185,35 @@ export const COUNTER_DROP = COUNTER_Y + COUNTER_H / 2 + 0.12;
 /** The window over which the counter rides the board (the board's rise, chapters.ts T 21.0–22.2). */
 export const COUNTER_DROP_T: readonly [number, number] = [21.0, 22.2];
 /**
+ * THE LEG'S TWO FRONT EDGES STOP AT THE PLATE (sceneF r18; the open item of ERRATA 2026-12-06
+ * 23:18, "the gate post's outline lines drawn across the plate at M2 390"). A kit line carries no
+ * faces, so the whole quad is pulled `DEPTH_PULL` half-widths toward the lens (EdgeLines.ts
+ * `flatPullFor`): at M2 390 × 844 that is ~11 cm at the plate's 30 m, at K2 a few cm more than at
+ * 1440, and the plate stands only 8 cm proud of the leg's face. So the left leg's two front
+ * vertical cut edges drew straight through the counter plate and its boxed EXAMPLE, at K2 1920
+ * and M2 390 alike. Each edge is now three segments along the leg: below the plate, the part the
+ * plate covers (group `in`: held back while the plate is there, dissolving in with it as the
+ * score's covered dashes do) and above it; `setCounterDrop` slides the split with the plate, so
+ * the edge is whole again once the plate is under the road. Pure, so a test reads the spans.
+ *
+ * Each span is `[y0, y1]` along the leg, or `null` for a piece with no length (it is then parked
+ * under the road, `LEG_EDGE_PARK_Y`, rather than drawn as a zero-length segment).
+ */
+export function legEdgeSpans(drop: number): {
+  below: readonly [number, number] | null; covered: readonly [number, number] | null; above: readonly [number, number];
+} {
+  const dy = COUNTER_DROP * THREE.MathUtils.clamp(Number.isFinite(drop) ? drop : 0, 0, 1);
+  const b = COUNTER_Y - COUNTER_H / 2 - dy;
+  const t = COUNTER_Y + COUNTER_H / 2 - dy;
+  return {
+    below: b > 1e-4 ? [0, b] : null,
+    covered: t > 1e-4 ? [Math.max(0, b), t] : null,
+    above: [Math.max(0, t), LEG_H],
+  };
+}
+/** Where a leg-edge piece with no length waits: a short stub 1 m under the road. */
+export const LEG_EDGE_PARK_Y = -1;
+/**
  * The drop 0 → 1 at path-time T, from the hinge k the board last applied: `r²` on the clamped raise,
  * so the plate starts slowly and falls into the road as the board reaches upright (raise ≥ 1 from
  * T ~21.42, under the 12 % overshoot); 0 before the rise, 1 after it (the board's fold at 27.0 lowers
@@ -737,6 +766,46 @@ export const createGate = ((m: Mats): KitBGateProp => {
   // Its lines: the cut edges of legs, beam and plate in ink; the tabs; the scores.
   const SL = new PaperLines();
   SL.edges(legGeo, at(-LEG_X, LEG_H / 2, 0));
+  /**
+   * The left leg's two front vertical edges, split around the plate (`legEdgeSpans`): the edge
+   * `EdgesGeometry` gave becomes the piece ABOVE the plate, and two more are added — the piece
+   * below it and the piece it covers (group `in`). `placeLegEdges` writes their y.
+   */
+  const legEdges: Array<{ x: number; z: number; above: number; below: number; covered: number }> = [];
+  {
+    const zf = LEG_W / 2;
+    const found: Array<{ s: number; x: number }> = [];
+    for (let s = 0; s < SL.count; s += 1) {
+      const p = SL.pos.slice(s * 6, s * 6 + 6);
+      const vertical = Math.abs(p[0] - p[3]) < 1e-6 && Math.abs(p[2] - p[5]) < 1e-6 && Math.abs(p[1] - p[4]) > LEG_H - 1e-3;
+      if (vertical && Math.abs(p[2] - zf) < 1e-6) found.push({ s, x: p[0] });
+    }
+    if (found.length !== 2) throw new Error(`kitB.gate: expected the left leg's 2 front edges, found ${found.length}`);
+    for (const { s, x } of found) {
+      const below = SL.count;
+      SL.seg([x, 0, zf], [x, 1, zf]);
+      SL.groupNow = LINE_GROUP.in;
+      const covered = SL.count;
+      SL.seg([x, 0, zf], [x, 1, zf]);
+      SL.groupNow = LINE_GROUP.none;
+      legEdges.push({ x, z: zf, above: s, below, covered });
+    }
+  }
+  /** Write the split legs' y for a drop k into `pos` (the builder's array, or the line buffer). */
+  const placeLegEdges = (pos: { [i: number]: number }, drop: number): void => {
+    const sp = legEdgeSpans(drop);
+    const put = (s: number, x: number, z: number, span: readonly [number, number] | null) => {
+      const [y0, y1] = span ?? [LEG_EDGE_PARK_Y, LEG_EDGE_PARK_Y + 0.01];
+      pos[s * 6] = x; pos[s * 6 + 1] = y0; pos[s * 6 + 2] = z;
+      pos[s * 6 + 3] = x; pos[s * 6 + 4] = y1; pos[s * 6 + 5] = z;
+    };
+    for (const e of legEdges) {
+      put(e.above, e.x, e.z, sp.above);
+      put(e.below, e.x, e.z, sp.below);
+      put(e.covered, e.x, e.z, sp.covered);
+    }
+  };
+  placeLegEdges(SL.pos, 0);
   SL.edges(legGeo, at(LEG_X, LEG_H / 2, 0));
   SL.edges(beamGeo, at(0, LEG_H + BEAM_H / 2, 0));
   // The plate's cut edges dissolve out with it (`setCounterFade`), and slide with it (`setCounterDrop`).
@@ -802,6 +871,7 @@ export const createGate = ((m: Mats): KitBGateProp => {
     solidGeo.computeBoundingSphere();
     const A = lineBuf.array as Float32Array;
     for (let i = 0; i < plateSegY0.length; i += 1) A[(plateSeg0 + (i >> 1)) * 6 + (i & 1) * 3 + 1] = plateSegY0[i] - dy;
+    placeLegEdges(A, counterDrop);
     lineBuf.needsUpdate = true;
     solidLines.geometry.computeBoundingSphere();
     const top = COUNTER_Y + COUNTER_H / 2 - dy + DASH_CLEAR;

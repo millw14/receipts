@@ -468,9 +468,28 @@ const NO_LENS: AspectLens = { zoom: 1, shiftY: 0 };
  */
 export function applyAspectLens(camera: THREE.PerspectiveCamera, lens: AspectLens): void {
   camera.zoom = lens.zoom;
-  if (lens.shiftY !== 0) camera.setViewOffset(camera.aspect, 1, 0, lens.shiftY, camera.aspect, 1);
+  const ext = frameExtensionOf(camera);
+  // The view's height is `ext` frames (see `setFrameExtension`): three scales the frustum's height
+  // by view.height / fullHeight and keeps its top, so the frame's rows stay where they were.
+  if (lens.shiftY !== 0 || ext !== 1) camera.setViewOffset(camera.aspect, 1, 0, lens.shiftY, camera.aspect, ext);
   else if (camera.view !== null) camera.clearViewOffset();
   camera.updateProjectionMatrix();
+}
+
+const FRAME_EXT_KEY = 'rcptFrameExt';
+/**
+ * THE FRAME AND THE CANVAS CAN DIFFER IN HEIGHT (sceneF r18, WK18-01; viewport.ts). The camera's
+ * `aspect` stays the FRAME's (`w / frameH`, what every lens here is solved for) and the canvas is
+ * `ext` = canvasH / frameH frames tall: `applyAspectLens` draws the extra rows by running the
+ * frustum on past the frame's bottom edge, the same lens, so a point's CSS px from the top of
+ * the canvas are the frame's to 1e-12. 1 (the default) is the old full-frame camera exactly.
+ */
+export function setFrameExtension(camera: THREE.PerspectiveCamera, ext: number): void {
+  camera.userData[FRAME_EXT_KEY] = Number.isFinite(ext) && ext > 0 ? ext : 1;
+}
+export function frameExtensionOf(camera: THREE.PerspectiveCamera): number {
+  const e = camera.userData[FRAME_EXT_KEY];
+  return typeof e === 'number' && Number.isFinite(e) && e > 0 ? e : 1;
 }
 
 /**

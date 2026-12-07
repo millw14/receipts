@@ -674,6 +674,24 @@ export function runsWidth(measure: Measure, runs: readonly DotoRun[], px: number
  */
 export const PRINT_DOTO_WEIGHT = dotoWeight(8);
 
+/**
+ * THE VALUES PRINT IN THE LABELS' INK (sceneF r18, the orchestrator's "baked stage tape values
+ * print in faint value ink"; at M6-m the TARGET value's 8 read as a 9). A Doto figure is a matrix
+ * of round dots; on the tape it minifies (6–8 CSS px of cap at the K6 aerial, ~9 at M6 390) to a pale
+ * grey of about half a stroke's coverage, so TARGET / STOP / ENTRY read a shade lighter than
+ * their labels and the dot-matrix 8 closes into a 9. The run keeps Doto's ADVANCE — every
+ * width `runsWidth` measures, every fit and every `layout()` x is unchanged — but its glyphs
+ * are set in Martian Mono at the line's own weight, x-condensed into that advance (never
+ * widened) and flush right in it: solid strokes, the labels' ink, the column's alignment.
+ */
+export const PRINT_VALUE_FACE = 'mono' as const;
+/** The x scale and offset that set a value glyph run `monoW` wide into Doto's `dotoW` advance. */
+export function valueGlyphFit(dotoW: number, monoW: number): { sx: number; dx: number } {
+  if (!(dotoW > 0) || !(monoW > 0)) return { sx: 1, dx: 0 };
+  const sx = Math.min(1, dotoW / monoW);
+  return { sx, dx: dotoW - monoW * sx };
+}
+
 /** Doto with §5.8's thin-space groups: the space is 0.28 em, not whatever the fallback face says. */
 function measureDoto(measure: Measure, s: string, px: number): number {
   const parts = s.split(THIN_SPACE);
@@ -888,7 +906,7 @@ export function createPrintBlocksKit(
   };
 
   /** Draw runs at `px` from x, baseline y. §5.10/§7.13: no raw Doto `.` or `%` ever reaches the canvas. */
-  const drawRuns = (runs: readonly DotoRun[], x0: number, y: number, px: number): number => {
+  const drawRuns = (runs: readonly DotoRun[], x0: number, y: number, px: number, weight = 500): number => {
     let x = x0;
     for (const run of runs) {
       if (run.t === 'dp') {
@@ -904,12 +922,19 @@ export function createPrintBlocksKit(
         x += ctx.measureText(run.s).width;
         continue;
       }
-      ctx.font = canvasFont('doto', PRINT_DOTO_WEIGHT, px);
       run.s.split(THIN_SPACE).forEach((part, i) => {
         if (i > 0) x += 0.28 * px;
         if (!part) return;
-        ctx.fillText(part, x, y);
-        x += ctx.measureText(part).width;
+        ctx.font = canvasFont('doto', PRINT_DOTO_WEIGHT, px);
+        const dw = ctx.measureText(part).width;
+        ctx.font = canvasFont(PRINT_VALUE_FACE, weight, px);
+        const { sx, dx } = valueGlyphFit(dw, ctx.measureText(part).width);
+        ctx.save();
+        ctx.translate(x + dx, y);
+        ctx.scale(sx, 1);
+        ctx.fillText(part, 0, 0);
+        ctx.restore();
+        x += dw;
       });
     }
     return x - x0;
@@ -950,7 +975,7 @@ export function createPrintBlocksKit(
       if (line.runs.length) {
         const xv = wv - fit.valueW;
         if (fit.gap >= 2 * fit.cell) leader(fit.labelW + 0.5 * fit.cell, xv - 0.5 * fit.cell, base, px);
-        drawRuns(line.runs, xv, base, px);
+        drawRuns(line.runs, xv, base, px, line.weight);
       }
       ctx.restore();
       const x1 = (line.runs.length ? wv : fit.labelW) * k;
@@ -1164,7 +1189,7 @@ export function createPrintBlocksKit(
       const base = (h + cap) / 2;
       ctx.font = canvasFont('mono', 600, px);
       ctx.fillText('SLOT', pad, base);
-      drawRuns(runs, pad + inner - fit.valueW, base, px);
+      drawRuns(runs, pad + inner - fit.valueW, base, px, 600);
       record('imprint', imprintLine(dd), base - cap, base, pad, pad + inner,
         px, fit.gap / fit.cell, 'violet');
     }

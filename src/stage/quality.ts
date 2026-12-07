@@ -82,9 +82,22 @@ export function prefersReducedMotion(): boolean {
   return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 }
 
+/** A WebGL context this page lost and did not get back (Stage.ts, viewport.ts `createContextWatch`). */
+let webglLost = false;
+/**
+ * Record that the stage's context was lost for good (sceneF r18, WK18-03). Sticky for the page's
+ * life: every later `lowEndGate` reads true, so the renewed visit takes the stills path. A reload
+ * tries WebGL again.
+ */
+export function markWebglLost(): void { webglLost = true; }
+/** For tests: forget a recorded loss. */
+export function resetWebglLost(): void { webglLost = false; }
+
 /** DESIGN §9.2's trigger: no WebGL2, or deviceMemory <= 2. The frame-median half of the gate
- *  is measured at runtime by `mobile`'s `intro/gate.ts` and arrives here as `?gate=low`. */
+ *  is measured at runtime by `mobile`'s `intro/gate.ts` and arrives here as `?gate=low`. A
+ *  context the page lost and never got back (`markWebglLost`) counts as none. */
 export function lowEndGate(): boolean {
+  if (webglLost) return true;
   if (typeof window === 'undefined') return false;
   const mem = (navigator as Navigator & { deviceMemory?: number }).deviceMemory;
   if (typeof mem === 'number' && mem <= 2) return true;

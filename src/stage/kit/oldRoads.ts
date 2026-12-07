@@ -347,11 +347,37 @@ export function mobileArtboard(): boolean {
  * score's `frac` quantile, so the dropped share is exact rather than tuned. Pure and
  * deterministic in `seed`, so vitest runs it with no canvas. Returns the share dropped.
  */
+/** The k-th smallest value of `a` (0-based), in place (Hoare quickselect, median-of-three). */
+export function kthSmallest(a: Float64Array, k: number): number {
+  let lo = 0;
+  let hi = a.length - 1;
+  while (hi > lo) {
+    const mid = (lo + hi) >>> 1;
+    // median of three as the pivot
+    if (a[mid] < a[lo]) { const t = a[mid]; a[mid] = a[lo]; a[lo] = t; }
+    if (a[hi] < a[lo]) { const t = a[hi]; a[hi] = a[lo]; a[lo] = t; }
+    if (a[hi] < a[mid]) { const t = a[hi]; a[hi] = a[mid]; a[mid] = t; }
+    const pivot = a[mid];
+    let i = lo;
+    let j = hi;
+    while (i <= j) {
+      while (a[i] < pivot) i += 1;
+      while (a[j] > pivot) j -= 1;
+      if (i <= j) { const t = a[i]; a[i] = a[j]; a[j] = t; i += 1; j -= 1; }
+    }
+    if (k <= j) hi = j;
+    else if (k >= i) lo = i;
+    else return a[k];
+  }
+  return a[k];
+}
+
 export function speckleAlpha(
   px: Uint8ClampedArray, w: number, h: number, seed: number, frac: number, cell = 6,
 ): number {
   const ink = new Uint8Array(w * h);
-  for (let i = 0; i < w * h; i += 1) ink[i] = px[i * 4 + 3] > 127 ? 1 : 0;
+  let nInk = 0;
+  for (let i = 0; i < w * h; i += 1) { ink[i] = px[i * 4 + 3] > 127 ? 1 : 0; nInk += ink[i]; }
   // Summed-area table of TRANSPARENT texels, for the 3 × 3 edge count.
   const sat = new Uint32Array((w + 1) * (h + 1));
   for (let y = 0; y < h; y += 1) {
@@ -366,15 +392,32 @@ export function speckleAlpha(
     v = Math.imul(v ^ (v >>> 13), 1274126177);
     return ((v ^ (v >>> 16)) >>> 0) / 4294967296;
   };
-  const vnoise = (x: number, y: number): number => {
-    const ix = Math.floor(x); const iy = Math.floor(y);
-    const fx = x - ix; const fy = y - iy;
-    const sx = fx * fx * (3 - 2 * fx); const sy = fy * fy * (3 - 2 * fy);
-    const a = hash(ix, iy); const b = hash(ix + 1, iy); const c = hash(ix, iy + 1); const d = hash(ix + 1, iy + 1);
-    return (a + (b - a) * sx) + ((c + (d - c) * sx) - (a + (b - a) * sx)) * sy;
+  /**
+   * The value-noise lattice, hashed ONCE per lattice point (sceneF r18, PERF18-F6: the speckle was
+   * one of the boot's long tasks, four hashes per octave per inked texel). The lattice covers every
+   * index `vnoise` can ask for at (x·s + ox, y·s + oy) on this w × h, so each value is the very
+   * number `hash` returns there: the output is bit-for-bit the per-texel version's.
+   */
+  const lattice = (s: number, ox: number, oy: number) => {
+    const ix0 = Math.floor(ox); const iy0 = Math.floor(oy);
+    const nx = Math.floor((w - 1) * s + ox) - ix0 + 2;
+    const ny = Math.floor((h - 1) * s + oy) - iy0 + 2;
+    const t = new Float64Array(nx * ny);
+    for (let j = 0; j < ny; j += 1) for (let i = 0; i < nx; i += 1) t[j * nx + i] = hash(ix0 + i, iy0 + j);
+    return (x: number, y: number): number => {
+      const ix = Math.floor(x); const iy = Math.floor(y);
+      const fx = x - ix; const fy = y - iy;
+      const sx = fx * fx * (3 - 2 * fx); const sy = fy * fy * (3 - 2 * fy);
+      const o = (iy - iy0) * nx + (ix - ix0);
+      const a = t[o]; const b = t[o + 1]; const c = t[o + nx]; const d = t[o + nx + 1];
+      return (a + (b - a) * sx) + ((c + (d - c) * sx) - (a + (b - a) * sx)) * sy;
+    };
   };
-  const idx: number[] = [];
-  const score: number[] = [];
+  const n1 = lattice(1 / cell, 0, 0);
+  const n2 = lattice(2 / cell, 17.3, 5.1);
+  const idx = new Uint32Array(nInk);
+  const score = new Float64Array(nInk);
+  let n = 0;
   for (let y = 0; y < h; y += 1) {
     for (let x = 0; x < w; x += 1) {
       const i = y * w + x;
@@ -383,18 +426,19 @@ export function speckleAlpha(
       const y0 = Math.max(0, y - 1); const y1 = Math.min(h, y + 2);
       const clear = sat[y1 * (w + 1) + x1] - sat[y0 * (w + 1) + x1] - sat[y1 * (w + 1) + x0] + sat[y0 * (w + 1) + x0];
       const edge = clear / ((x1 - x0) * (y1 - y0));
-      idx.push(i);
-      score.push(0.65 * vnoise(x / cell, y / cell) + 0.35 * vnoise((2 * x) / cell + 17.3, (2 * y) / cell + 5.1) - 0.6 * edge);
+      idx[n] = i;
+      score[n] = 0.65 * n1(x / cell, y / cell) + 0.35 * n2((2 * x) / cell + 17.3, (2 * y) / cell + 5.1) - 0.6 * edge;
+      n += 1;
     }
   }
-  if (idx.length === 0 || frac <= 0) return 0;
-  const sorted = Float64Array.from(score).sort();
-  const cut = sorted[Math.min(sorted.length - 1, Math.floor(frac * sorted.length))];
+  if (n === 0 || frac <= 0) return 0;
+  // The score's `frac` quantile: the k-th smallest, found by selection rather than a full sort.
+  const cut = kthSmallest(Float64Array.from(score), Math.min(n - 1, Math.floor(frac * n)));
   let dropped = 0;
-  for (let k = 0; k < idx.length; k += 1) {
+  for (let k = 0; k < n; k += 1) {
     if (score[k] < cut) { px[idx[k] * 4 + 3] = 0; dropped += 1; }
   }
-  return dropped / idx.length;
+  return dropped / n;
 }
 
 /**
@@ -909,7 +953,13 @@ export const createOldRoads = ((m: Mats, seed: number, opts: OldRoadsOpts = {}):
     map.needsUpdate = true;
     writeCells();
   };
-  void ensureCanvasFonts().then(redraw);
+  // sceneF r18 (PERF18-F6, the boot's long tasks): when the stencil face was already in at that
+  // first draw (the construction above runs synchronously, so nothing loads in between), the
+  // redraw would paint and speckle the same 2048 × 1024 atlas a second time. It runs only if the
+  // first paint could have used a fallback face.
+  const drewWithFace = typeof document !== 'undefined' && !!document.fonts
+    && document.fonts.check(canvasFont('stencil', 800, 100));
+  if (!drewWithFace) void ensureCanvasFonts().then(redraw);
   const setArtboard = (mobile: boolean) => {
     const next: StampLayout = mobile ? 'column' : 'along';
     if (next === layout) return;

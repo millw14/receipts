@@ -27,7 +27,7 @@ import { TIER_SHADOW_RES } from '@/stage/quality';
 import { peekStage } from '@/stage/Stage';
 import { createLadder } from '@/stage/timeline/ladder';
 import { GATE_RISE, buildWorldTimeline, pushData } from '@/stage/timeline/chapters';
-import { createCameraRig } from '@/stage/camera/rig';
+import { createCameraRig, setFrameExtension } from '@/stage/camera/rig';
 import { KEYS } from '@/stage/camera/keys';
 import {
   DRIFT_T0, SHADOW_BIAS, SHADOW_NORMAL_BIAS, SUN_COLOR, SUN_INTENSITY, fitShadow, sunAt, sunDirection,
@@ -50,7 +50,7 @@ import {
 import { createBoard } from '@/stage/kit/board';
 import { isExampleData } from '@/stage/kit/example';
 import { createPlumb } from '@/stage/kit/plumb';
-import { POP_T0, createCandles, type KitBCandlesProp } from '@/stage/kit/candles';
+import { POP_T0, createCandles, layAt, type KitBCandlesProp } from '@/stage/kit/candles';
 import { createFinishTapes, lineShownAt } from '@/stage/kit/finishTapes';
 import { SPIKE_SLIP_NAMES, createSpike, type KitBSpikeProp } from '@/stage/kit/spike';
 import { createHorizon } from '@/stage/kit/horizon';
@@ -654,6 +654,9 @@ export function createRoadWorld(opts: RoadWorldOpts = {}): RoadWorld {
     aimImprint();
     const spent = span(T, SPENT_T[0], SPENT_T[1]);
     candles?.setSpent(spent);
+    // sceneF r18: under the K6 aerial the chart lays itself on the tape (kit/candles.ts `LAY_T`),
+    // so each candle reads on its own minute; mobile's M6 is an oblique and keeps the heights.
+    candles?.setLay(layAt(T, mode === 'desktop'));
     finish.setSpent(spent);
     // scene10 (ERRATA 2026-12-06 18:06): the printed target line folds inside the 5c cut's shut window.
     finish.setLine(lineShownAt(T));
@@ -788,10 +791,13 @@ export function createRoadWorld(opts: RoadWorldOpts = {}): RoadWorld {
       r.render(scene, camera);
     },
 
-    resize(w: number, h: number, dpr: number) {
+    resize(w: number, h: number, dpr: number, _mode?: Mode, frameH?: number) {
       cssW = w;
       cssH = h;
-      camera.aspect = h > 0 ? w / h : 1440 / 900;
+      // sceneF r18 (WK18-01, viewport.ts): the lens is the FRAME's, the canvas may run past it.
+      const fh = frameH !== undefined && frameH > 0 ? frameH : h;
+      camera.aspect = fh > 0 ? w / fh : 1440 / 900;
+      setFrameExtension(camera, fh > 0 ? h / fh : 1);
       camera.updateProjectionMatrix();
       setLineResolution(w, h, dpr);
       apply(lastT);

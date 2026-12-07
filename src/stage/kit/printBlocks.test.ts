@@ -15,7 +15,7 @@ import { createMats } from '../materials/InkPaperMaterial';
 import {
   ATLAS_COLUMNS, ATLAS_GUTTER, ATLAS_MAX_PX, ATLAS_W, K6_CANDLE_BAND_X, NO_LIT_RECT, PERF, PERF4_GAP,
   PRINT_GRAZE, PRINT_INK_NEEDLES, PRINT_W, SPANS, TICK_COUNT, applyInkSelectors, atlasItems, fitLine, fitShared, grazeKeep,
-  RESULT_LINE_K1, lineAt, liveDecal, packAtlas, patchPrintInk, rowExtent, rowSpecs, type GateState, type LineSpec,
+  PRINT_VALUE_FACE, RESULT_LINE_K1, lineAt, liveDecal, valueGlyphFit, packAtlas, patchPrintInk, rowExtent, rowSpecs, type GateState, type LineSpec,
   type Measure,
 } from './printBlocks';
 import { FLAT_Z0, FLAT_Z1, TAPE_HALF } from './tape';
@@ -157,6 +157,46 @@ describe('the fit — ERRATA 04:38 (b): one cell between each label and its valu
     const gaps = lines.map((l) => { const f = lineAt(mono, l, px, 835); return f.gap / f.cell; });
     expect(Math.min(...gaps)).toBeCloseTo(1, 6);
     for (const g of gaps) expect(g).toBeGreaterThanOrEqual(1 - 1e-9);
+  });
+});
+
+describe('the values print in the labels\' ink (sceneF r18: an 8 read as a 9 at M6-m, faint value ink)', () => {
+  it('sets value glyphs in the labels\' face, condensed into Doto\'s advance and flush right in it', () => {
+    expect(PRINT_VALUE_FACE).toBe('mono');
+    // Martian Mono wider than the Doto advance: condensed to fit exactly, no offset
+    const a = valueGlyphFit(60, 75);
+    expect(a.sx).toBeCloseTo(0.8, 12);
+    expect(a.dx).toBeCloseTo(0, 12);
+    expect(75 * a.sx + a.dx).toBeCloseTo(60, 12);
+    // narrower: never widened, set flush right inside the advance (the column is flush right)
+    const b = valueGlyphFit(80, 70);
+    expect(b.sx).toBe(1);
+    expect(b.dx).toBeCloseTo(10, 12);
+    expect(70 * b.sx + b.dx).toBeCloseTo(80, 12);
+    // a font that has not measured: drawn as is
+    expect(valueGlyphFit(0, 70)).toEqual({ sx: 1, dx: 0 });
+    expect(valueGlyphFit(60, 0)).toEqual({ sx: 1, dx: 0 });
+    expect(valueGlyphFit(Number.NaN, 70)).toEqual({ sx: 1, dx: 0 });
+  });
+
+  it('keeps every fit: the value\'s width is still Doto\'s, so the one-cell gap is unchanged (POSITIVE CONTROL: a mono width would move it)', () => {
+    // Doto narrower than Martian Mono, as the faces are
+    const faces: Measure = (fam, _w, px, s) => (fam === 'doto' ? 0.55 : 0.7) * px * [...s].length;
+    const target: LineSpec = { label: 'TARGET', weight: 500, runs: splitDotoNum(153.69, { frac: 2 }) };
+    const fit = lineAt(faces, target, 40, 600);
+    const digits = target.runs.filter((r) => r.t === 'doto').reduce((n, r) => n + r.s.replace(/\s/g, '').length, 0);
+    expect(digits).toBe(5);
+    // every value glyph lands inside the advance the fit measured
+    for (const r of target.runs) {
+      if (r.t !== 'doto') continue;
+      const dw = faces('doto', 850, 40, r.s);
+      const mw = faces('mono', 500, 40, r.s);
+      const g = valueGlyphFit(dw, mw);
+      expect(mw * g.sx + g.dx).toBeCloseTo(dw, 9);
+      expect(g.sx).toBeLessThan(1);
+    }
+    const monoValue: Measure = (fam, w, px, s) => faces(fam === 'doto' ? 'mono' : fam, w, px, s);
+    expect(lineAt(monoValue, target, 40, 600).gap).toBeLessThan(fit.gap - 1);
   });
 });
 
