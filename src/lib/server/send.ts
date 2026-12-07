@@ -17,6 +17,13 @@ const SYSTEM_PROGRAM = "11111111111111111111111111111111";
 const TOKEN_PROGRAM = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
 const TOKEN_2022_PROGRAM = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PEnBqCXEpPxuEb";
 const ATA_PROGRAM = "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL";
+/**
+ * Lighthouse, the assertion program Phantom and Solflare add to a transaction when they sign
+ * it (it checks account state after the other instructions and fails the transaction if it
+ * changed unexpectedly; it moves nothing). Without it in the list, a call signed in Solflare
+ * was refused here with "unexpected program L2TExM…" (2026-12-07).
+ */
+export const LIGHTHOUSE_PROGRAM = "L2TExMFKdjpN9kozasaurPirfHy9P8sbXoAN1qA3S95";
 
 export interface DecodedTx {
   feePayer: string;
@@ -76,6 +83,7 @@ const ALLOWED = new Set([
   TOKEN_PROGRAM,
   TOKEN_2022_PROGRAM,
   ATA_PROGRAM,
+  LIGHTHOUSE_PROGRAM,
   ...(PROGRAM_ID ? [PROGRAM_ID as string] : []),
 ]);
 
