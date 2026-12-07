@@ -4,7 +4,8 @@ import { useCallback, useEffect, useId, useState, type KeyboardEvent } from "rea
 import { NumText } from "@/components/call/NumText";
 import { CHART_KEYSHORTCUTS, chartKeyStep } from "@/components/ui/chartKeys";
 import { DotoNum } from "@/design/DotoNum";
-import { fmtPct, marketLabel } from "@/lib/client/format";
+import { marketLabel } from "@/lib/client/format";
+import { closedFlat, FLAT_HOW, FLAT_WORD, fmtRet, retSign } from "@/lib/flat";
 import type { CallView } from "@/lib/types";
 import { s } from "./styles";
 
@@ -41,9 +42,13 @@ export function returnTick(maxAbs: number, h = H): number {
 
 /** The sentence a bar reads as, for the live readout and nothing else. */
 const barWords = (c: CallView) =>
-  `${marketLabel(c.market)} ${c.dir}, ${fmtPct(c.returnPct)}, ${
-    c.status === "target" ? "target hit" : c.status === "stopped" ? "stopped out" : "expired"
+  `${marketLabel(c.market)} ${c.dir}, ${fmtRet(c.returnPct)}, ${
+    c.status === "target" ? "target hit" : c.status === "stopped" ? "stopped out" : closedFlat(c) ? FLAT_HOW : "expired"
   }`;
+
+/** The slip's status word for a bar (the stamp's words, ERRATA 2026-12-07 16:31: a flat close is never "Expired"). */
+const barStatus = (c: CallView) =>
+  c.status === "target" ? "Target hit" : c.status === "stopped" ? "Stopped" : closedFlat(c) ? FLAT_WORD : "Expired";
 
 export function ReturnsChart({ calls, loading = false }: { calls: CallView[]; loading?: boolean }) {
   const [el, setEl] = useState<HTMLDivElement | null>(null);
@@ -141,7 +146,13 @@ export function ReturnsChart({ calls, loading = false }: { calls: CallView[]; lo
           const up = v >= 0;
           return (
             <g key={c.id} opacity={hover == null || hover === i ? 1 : 0.4}>
-              <rect x={xAt(i)} y={up ? mid - h : mid} width={BAR} height={h} fill={up ? "var(--r-long)" : "var(--r-short)"} />
+              {v === 0 ? (
+                // a flat call is neither a win nor a loss: an ink tick across the line, not a green
+                // 2 px bar above it (ERRATA 2026-12-07 16:31)
+                <rect x={xAt(i)} y={mid - 3} width={BAR} height={6} fill="var(--r-ink)" />
+              ) : (
+                <rect x={xAt(i)} y={up ? mid - h : mid} width={BAR} height={h} fill={up ? "var(--r-long)" : "var(--r-short)"} />
+              )}
               <rect
                 x={L + i * PITCH}
                 y={0}
@@ -190,11 +201,19 @@ export function ReturnsChart({ calls, loading = false }: { calls: CallView[]; lo
       </span>
       {hv && hover != null && (
         <div className={s.slip} style={{ left: Math.min(Math.max(xAt(hover) - 88, 0), w - 176) }}>
-          <DotoNum value={hv.returnPct ?? null} frac={2} sign="always" unit="%" size={20} burn={false} tone={hv.returnPct! >= 0 ? "long" : "short"} />
+          <DotoNum
+            value={hv.returnPct ?? null}
+            frac={2}
+            sign={retSign(hv.returnPct)}
+            unit="%"
+            size={20}
+            burn={false}
+            tone={hv.returnPct === 0 ? "ink" : hv.returnPct! > 0 ? "long" : "short"}
+          />
           <p className="mt-1">
             {hv.dir === "long" ? "LONG ▲" : "SHORT ▼"} {marketLabel(hv.market)}
           </p>
-          <p className="label mt-1.5">{hv.status === "target" ? "Target hit" : hv.status === "stopped" ? "Stopped" : "Expired"}</p>
+          <p className="label mt-1.5">{barStatus(hv)}</p>
         </div>
       )}
     </div>

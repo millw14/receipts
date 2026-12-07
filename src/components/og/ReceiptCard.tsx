@@ -14,6 +14,7 @@ import type { ReactNode } from "react";
 import { DOTO_MIN_PX, groupSeparator, groupsFrom1000, joinDotoRuns, splitDotoNum, type DotoRun } from "@/design/dotoSplit";
 import { GLYPH_CAPS, GLYPH_JOINS, GLYPH_PATHS, GLYPH_STROKE, GLYPH_VIEWBOX } from "@/design/glyphs/paths";
 import { priceDecimals } from "@/lib/client/format";
+import { closedFlat, FLAT_WORD } from "@/lib/flat";
 import type { CallStatus, CallView, CallerStats, Dir } from "@/lib/types";
 import { OG_FACE, type OgWeight } from "./fonts";
 
@@ -351,11 +352,15 @@ function LogoGlyph({ size = 24, color = T.print }: { size?: number; color?: stri
  */
 export const SEEDED_STAMP_TEXT = "SEEDED DEMO";
 
-/** `receipt/Stamp.tsx`'s map, in ink: target → long, stopped → short, closed → void, open → violet. */
-export function stampOf(s: PaperData["status"], demo = false): { text: string; ink: string } | null {
+/**
+ * `receipt/Stamp.tsx`'s map, in ink: target → long, stopped → short, closed → void, open → violet.
+ * `flat`: closed flat the moment its entry locked (lib/flat.ts), so FLAT, never EXPIRED, in the
+ * same void ink (ERRATA 2026-12-07 16:31).
+ */
+export function stampOf(s: PaperData["status"], demo = false, flat = false): { text: string; ink: string } | null {
   if (s === "target") return { text: "TARGET HIT", ink: T.long };
   if (s === "stopped") return { text: "STOPPED OUT", ink: T.short };
-  if (s === "closed") return { text: "EXPIRED", ink: T.void };
+  if (s === "closed") return { text: flat ? FLAT_WORD.toUpperCase() : "EXPIRED", ink: T.void };
   // a seeded open row was never put on record: the page's own open stamp (receipt/Stamp SEEDED_STAMP)
   if (s === "open") return demo ? { text: SEEDED_STAMP_TEXT, ink: T.violet } : { text: "ON RECORD", ink: T.violet };
   return null;
@@ -755,7 +760,7 @@ export function returnSize(ret: number | null, stamp: { text: string; rotate: nu
 /** Call card: the receipt at −2° on the left; market, side, PnL and stamp on the right; the violet band. */
 export function ReceiptCard({ call, caller, host }: { call: CallView; caller: CallerStats | null; host: string }) {
   const ret = call.returnPct;
-  const stamp = stampOf(call.status, call.demo === true);
+  const stamp = stampOf(call.status, call.demo === true, closedFlat(call));
   const words = cardWords(call);
   const mkt = `${call.market}-PERP`;
   // Doto's advance is 0.6 em: keep the market inside the 620 px column.

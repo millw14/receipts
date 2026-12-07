@@ -372,6 +372,52 @@
   padding: 14px 16px;
   background: repeating-linear-gradient(180deg, var(--r-rule) 0 3px, transparent 3px 6px) left top / 1px 100% no-repeat;
 }
+/* The fee copy needs the room: at 460px the stub takes 310px and the body wraps to a 149px column. */
+@media (min-width: 560px) {
+  .ru-earn {
+    max-width: 640px;
+  }
+}
+/* The owner's ticket (r21): its own line under the seal and the address, from the head's left edge
+   in both states (with `margin-left: auto` the slot wrapped right-aligned, a ragged edge that moved
+   between the register and the registered ticket). */
+.ru-slot[data-earn] {
+  flex: 1 1 100%;
+  flex-wrap: wrap;
+  margin-left: 0;
+}
+/* Beside the BUILDER stamp while 460px are left for it, else on its own line under the stamp, at
+   the same left edge as the register ticket (a registered owner at 1024 and 390). */
+.ru-earnBox {
+  flex: 1 1 460px;
+  min-width: 0;
+  container-type: inline-size;
+}
+/* The stub is as wide as what it holds, 180px at least: the BUILDER stamp. */
+.ru-earnBox .ru-earn {
+  grid-template-columns: minmax(0, 1fr) minmax(180px, auto);
+}
+/* The register ticket's stub holds a 280px button: beside the copy it took about half the ticket
+   around that one button (1440), and at 1024 the copy was a 196px column. Its stub tears along the
+   top instead, the button under the copy, read then pressed, at every width. */
+.ru-earnBox .ru-earn:has(.ru-earnText) {
+  grid-template-columns: 1fr;
+}
+.ru-earnBox .ru-earn:has(.ru-earnText) .ru-earnStub {
+  place-items: start;
+  background: repeating-linear-gradient(90deg, var(--r-rule) 0 3px, transparent 3px 6px) left top / 100% 1px no-repeat;
+}
+/* The ticket's own measure decides when the registered one stacks, not the window's: under 460px
+   its line of copy would be a column of a few words beside the stamp. */
+@container (max-width: 459.98px) {
+  .ru-earnBox .ru-earn {
+    grid-template-columns: 1fr;
+  }
+  .ru-earnBox .ru-earnStub {
+    place-items: start;
+    background: repeating-linear-gradient(90deg, var(--r-rule) 0 3px, transparent 3px 6px) left top / 100% 1px no-repeat;
+  }
+}
 @media (max-width: 559px) {
   .ru-earn {
     grid-template-columns: 1fr;

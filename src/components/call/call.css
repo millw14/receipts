@@ -227,6 +227,18 @@
   gap: 6px;
   min-height: 16px;
 }
+/* A flat close's one line (lib/flat.ts FLAT_NOTE): under the figures, in ink on a dotted ink rule,
+   the receipt's own voice for a settled fact, never the violet of a live one or a red of a loss. */
+.rc-flatNote {
+  margin: 14px 0 0;
+  max-width: 62ch;
+  padding-left: 14px;
+  background: repeating-linear-gradient(180deg, var(--r-ink-3) 0 1px, transparent 1px 3px) left top / 1px 100% no-repeat;
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--r-ink-2);
+  text-wrap: pretty;
+}
 .rc-figWord {
   font-family: var(--r-ff-stencil), Impact, sans-serif;
   font-weight: 800;

@@ -4,7 +4,7 @@ import { motion } from "motion/react";
 import type { CSSProperties } from "react";
 import { EASE } from "@/design/tokens";
 import { StampMark, type StampTone as MarkTone } from "@/design/StampMark";
-import { fmtPct } from "@/lib/client/format";
+import { closedFlat, FLAT_SUB, FLAT_WORD, fmtRet } from "@/lib/flat";
 import type { ReceiptData } from "./model";
 import "./receipt.css";
 
@@ -37,11 +37,14 @@ export const SEEDED_STAMP = { text: "Seeded demo", sub: "not on chain" } as cons
 export function stampFor(r: ReceiptData): StampSpec | null {
   switch (r.status) {
     case "target":
-      return { text: "Target hit", sub: `final ${fmtPct(r.returnPct)}`, tone: "green" };
+      return { text: "Target hit", sub: `final ${fmtRet(r.returnPct)}`, tone: "green" };
     case "stopped":
-      return { text: "Stopped out", sub: `final ${fmtPct(r.returnPct)}`, tone: "red" };
+      return { text: "Stopped out", sub: `final ${fmtRet(r.returnPct)}`, tone: "red" };
     case "closed":
-      return { text: "Expired", sub: `closed ${fmtPct(r.returnPct)}`, tone: "black" };
+      // closed flat the moment its entry locked (lib/flat.ts): not an expiry, whatever the date says,
+      // and never a win or a loss, so the void ink (ERRATA 2026-12-07 16:31)
+      if (closedFlat(r)) return { text: FLAT_WORD, sub: FLAT_SUB, tone: "black" };
+      return { text: "Expired", sub: `closed ${fmtRet(r.returnPct)}`, tone: "black" };
     case "open":
       // A seeded demo row was never put on record anywhere but this site's database: its stamp
       // says so instead of printing the seed's made-up slot (app8, ERRATA 2026-12-04 22:20).

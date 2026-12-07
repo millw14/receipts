@@ -3,7 +3,8 @@
 import { useCallback, useEffect, useId, useMemo, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { CHART_KEYSHORTCUTS, chartKeyStep } from "@/components/ui/chartKeys";
 import { DotoNum, groupsFrom1000 } from "@/design/DotoNum";
-import { directionalPct, fmtPct, fmtPrice, priceDecimals } from "@/lib/client/format";
+import { directionalPct, fmtPrice, priceDecimals } from "@/lib/client/format";
+import { closedFlat, fmtRet, retSign } from "@/lib/flat";
 import type { Bar, BarTimeframe, CallView } from "@/lib/types";
 import { candleWords, tfStepMs } from "./entryCheck";
 import { axisRoom, railRoom } from "./chartRoom";
@@ -361,9 +362,12 @@ export function CallChart({
   const endPrice = settled ? call.exitPrice : call.markPrice ?? last?.c ?? null;
   const endT = settled ? tExit ?? lastT : lastT;
 
-  // the settling candle: the bucket that holds the exit minute
+  // the settling candle: the bucket that holds the exit minute. A call closed flat at entry
+  // (lib/flat.ts) was settled by the entry rules at its stamp, not by a candle: no ring, and no
+  // return beside one (its 0.00 % is in the figures row), so nothing on the chart says a candle,
+  // the stamp's or a later one, decided it (r21 polish)
   const settleIdx =
-    settled && tExit != null && data.length
+    settled && !closedFlat(call) && tExit != null && data.length
       ? data.reduce((best, d, i) => (d.t <= tExit ? i : best), 0)
       : null;
   const settle = settleIdx != null ? data[settleIdx] : null;
@@ -460,7 +464,7 @@ export function CallChart({
           highY: y(settle.h),
           plot: { l: M.l, r: M.l + plotW, t: M.t, b: M.t + PLOT_H },
           tag: entryY != null ? entryTagBox(entryTagX, entryY, entryTagBelow, entryTagChars) : null,
-          w: fmtPct(call.returnPct).length * 13.2 + 2,
+          w: fmtRet(call.returnPct).length * 13.2 + 2,
           rails: [entryY, call.tp != null ? y(call.tp) : null, call.sl != null ? y(call.sl) : null].filter(
             (v): v is number => v != null,
           ),
@@ -513,8 +517,9 @@ export function CallChart({
             strokeDasharray="1 4"
           />
         ))}
-        {xTicks.map((t) => (
-          <line key={`gx${t}`} x1={x(t)} x2={x(t)} y1={M.t} y2={M.t + PLOT_H} stroke="var(--r-dot)" strokeDasharray="1 4" />
+        {xTicks.map((t, i) => (
+          // keyed by place: with a zero span (a flat close before any bar) the times repeat
+          <line key={`gx${i}`} x1={x(t)} x2={x(t)} y1={M.t} y2={M.t + PLOT_H} stroke="var(--r-dot)" strokeDasharray="1 4" />
         ))}
         <line x1={M.l} x2={M.l} y1={M.t} y2={M.t + PLOT_H} stroke="var(--r-ink)" strokeWidth={1} />
         <line x1={M.l} x2={M.l + plotW} y1={M.t + PLOT_H} y2={M.t + PLOT_H} stroke="var(--r-ink)" strokeWidth={1} />
@@ -600,7 +605,7 @@ export function CallChart({
       {/* x axis */}
       {xTicks.map((t, i, a) => (
         <span
-          key={`x${t}`}
+          key={`x${i}`}
           className={s.axisX}
           data-edge={i === 0 ? "start" : i === a.length - 1 ? "end" : undefined}
           style={{ left: x(t), top: M.t + PLOT_H + 10 }}
@@ -671,12 +676,12 @@ export function CallChart({
           <DotoNum
             value={call.returnPct}
             frac={2}
-            sign="always"
+            sign={retSign(call.returnPct)}
             unit="%"
             size={22}
             tone="violet"
             burn={false}
-            label={fmtPct(call.returnPct)}
+            label={fmtRet(call.returnPct)}
           />
         </span>
       )}
@@ -705,7 +710,7 @@ export function CallChart({
       <span className="sr-only" role="status">
         {hv
           ? `${timeLabel(hv.t, span)} UTC: close ${fmtPrice(hv.c)}, high ${fmtPrice(hv.h)}, low ${fmtPrice(hv.l)}${
-              hvRet != null ? `, ${fmtPct(hvRet)} from entry` : ""
+              hvRet != null ? `, ${fmtRet(hvRet)} from entry` : ""
             }`
           : ""}
       </span>
@@ -722,7 +727,7 @@ export function CallChart({
             <DotoNum
               value={hvRet ?? null}
               frac={2}
-              sign="always"
+              sign={retSign(hvRet)}
               unit="%"
               size={11}
               burn={false}
@@ -794,7 +799,7 @@ export function CallChartTable({ call, bars, timeframe }: { call: CallView; bars
                     <Price v={b.c} size={11.5} burn={false} />
                   </td>
                   <td className="text-right">
-                    <DotoNum value={vs ?? null} frac={2} sign="always" unit="%" size={11.5} tone="ink-2" burn={false} />
+                    <DotoNum value={vs ?? null} frac={2} sign={retSign(vs)} unit="%" size={11.5} tone="ink-2" burn={false} />
                   </td>
                 </tr>
               );
