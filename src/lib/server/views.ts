@@ -206,12 +206,22 @@ async function callHead(id: string) {
  * cold open receipt used to hold its whole body for a live Phoenix read (up to the page's 2.5 s
  * budget). The bars promise never rejects: a failed read is no bars, as callDetail has always said.
  */
-export async function callDetailParts(id: string): Promise<{ detail: Omit<CallDetail, "bars">; bars: Promise<Bar[]> }> {
+export async function callDetailParts(id: string): Promise<{
+  detail: Omit<CallDetail, "bars">;
+  /**
+   * An open or pending call's checked read (r19, PERF18-F3 follow-up): re-scored against Phoenix's
+   * candles and priced at its live mark. `detail` is then the row as it was last scored, with no
+   * mark (`markPrice` null, never a stand-in), so the receipt streams before Phoenix answers and
+   * the page says it is still reading the mark. null for a settled call, whose `detail` is final.
+   */
+  fresh: Promise<Omit<CallDetail, "bars">> | null;
+  bars: Promise<Bar[]>;
+}> {
   // The marks (Phoenix's stats feed, cached 10 s) are read beside the row, but only an open or
   // pending call waits for them: they are its live return and mark price. A settled call's view,
   // its caller's stats (settled calls only) and the re-score (which stores only a final result)
-  // never use a mark, so a settled receipt no longer waits on Phoenix at all, and an open one
-  // waits for the longer of the stats read and its re-score instead of one after the other.
+  // never use a mark, so a settled receipt never waits on Phoenix at all. An open one no longer
+  // does either: its stats read and its re-score run behind the receipt, on `fresh`.
   const mkP = marks();
   const head = await getCall(id);
   if (!head) throw notFound("Call not found");
@@ -222,23 +232,34 @@ export async function callDetailParts(id: string): Promise<{ detail: Omit<CallDe
   const to = Math.min(Date.now(), head.expiresAt.getTime() + pad);
   const timeframe = timeframeFor(to - from);
   const bars = getMarkBars(head.market, from, to, timeframe).catch((): Bar[] => []);
-  const [row, callerRows, takes, profiles] = await Promise.all([
-    freshen(head),
+  const checks = head.status === "open" || head.status === "pending";
+  // started before the database reads below, so Phoenix and the database answer side by side
+  const rowP = checks ? freshen(head) : null;
+  const [callerRows, takes, profiles] = await Promise.all([
     callsByCaller(head.caller, head.demo),
     takesForCall(head.id),
     getProfiles([head.caller]),
   ]);
-  const live = row.status === "open" || row.status === "pending";
-  const call = toCallView(row, live ? (await mkP).get(row.market) : undefined);
-  const registered = profiles.get(row.caller)?.builderRegistered ?? false;
-  const callerViews = callerRows.map((r) => (r.id === row.id ? call : toCallView(r)));
-  return { detail: { call, caller: callerStats(row.caller, callerViews, registered), takes, timeframe }, bars };
+  const registered = profiles.get(head.caller)?.builderRegistered ?? false;
+  const view = (row: CallRow, mark?: number): Omit<CallDetail, "bars"> => {
+    const call = toCallView(row, mark);
+    const callerViews = callerRows.map((r) => (r.id === row.id ? call : toCallView(r)));
+    return { call, caller: callerStats(row.caller, callerViews, registered), takes, timeframe };
+  };
+  if (!rowP) return { detail: view(head), fresh: null, bars };
+  const fresh = rowP.then(async (row) => {
+    const live = row.status === "open" || row.status === "pending";
+    return view(row, live ? (await mkP).get(row.market) : undefined);
+  });
+  // a reader that only races it (the page) must not leave a failed read unhandled
+  fresh.catch(() => {});
+  return { detail: view(head), fresh, bars };
 }
 
 /** The whole detail, bars included: what /api/calls/<id> serves (the client's poll). */
 export async function callDetail(id: string): Promise<CallDetail> {
-  const { detail, bars } = await callDetailParts(id);
-  return { ...detail, bars: await bars };
+  const { detail, fresh, bars } = await callDetailParts(id);
+  return { ...(fresh ? await fresh : detail), bars: await bars };
 }
 
 /**

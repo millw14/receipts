@@ -172,14 +172,40 @@
   width: 1px;
   background: repeating-linear-gradient(180deg, var(--r-rule) 0 1px, transparent 1px 4px);
 }
-.rc-figs[data-cols="2"] .rc-fig:nth-child(3)::before {
+.rc-figs[data-cols="2"] .rc-fig:nth-child(3)::before,
+.rc-figs[data-cols="0"] .rc-fig:nth-child(3)::before {
   content: none;
 }
-.rc-figs[data-cols="2"] .rc-fig:nth-child(n + 3) {
+.rc-figs[data-cols="2"] .rc-fig:nth-child(n + 3),
+.rc-figs[data-cols="0"] .rc-fig:nth-child(n + 3) {
   background: repeating-linear-gradient(90deg, var(--r-rule) 0 1px, transparent 1px 4px) left top / 100% 1px no-repeat;
 }
-.rc-figs[data-cols="2"] .rc-fig:nth-child(odd) {
+.rc-figs[data-cols="2"] .rc-fig:nth-child(odd),
+.rc-figs[data-cols="0"] .rc-fig:nth-child(odd) {
   padding-left: 0;
+}
+/*
+ * The row before it is measured (data-cols 0: the server's paint, until hydration; r19). Laid
+ * out from its container, two by two, each figure as Figures would size it: (half the row − 32)
+ * / --fig-em, 18–56 px, over DotoNum's own --r-fs (hence !important). Figures adds the one
+ * @container rule, with the row's own threshold, that prints it four across (figsFourRule).
+ */
+.rc-figsBox {
+  container: rc-figs / inline-size;
+}
+.rc-figs[data-cols="0"] {
+  --cols: 2;
+}
+.rc-figs[data-cols="0"] .rc-figVal .r-num {
+  --r-fs: clamp(18px, (50cqw - 32px) / var(--fig-em), 56px) !important;
+}
+/* Figures floors its size to a whole pixel (Math.floor); where CSS can round, so does the
+   stylesheet, so the hydration render prints the very size the server's paint did (r19: it moved
+   by under a pixel, CLS 0.0004 at 1440). */
+@supports (width: round(down, 1.5px, 1px)) {
+  .rc-figs[data-cols="0"] .rc-figVal .r-num {
+    --r-fs: round(down, clamp(18px, (50cqw - 32px) / var(--fig-em), 56px), 1px) !important;
+  }
 }
 .rc-figs[data-cols="4"] .rc-fig:first-child {
   padding-left: 0;

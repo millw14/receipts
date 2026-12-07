@@ -136,9 +136,16 @@ export function Receipt({
   variant = "full",
   stampDelay = null,
   className = "",
+  markReading = false,
 }: {
   data: ReceiptData;
   variant?: "full" | "compact";
+  /**
+   * An open receipt whose live mark is still being read (the /c page's first paint, r19): its MARK
+   * NOW and RETURN print the dashes, and a screen reader hears "reading", never "none" or
+   * "unavailable" (which would be a claim about Phoenix).
+   */
+  markReading?: boolean;
   /** seconds until the stamp lands (animated); null = already stamped */
   stampDelay?: number | null;
   className?: string;
@@ -360,7 +367,7 @@ export function Receipt({
           {settled ? (
             <Row k="Exit" v={<PriceNum p={r.exitPrice} />} strong />
           ) : (
-            <Row k="Mark now" v={pending ? "—" : <PriceNum p={r.markPrice} />} />
+            <Row k="Mark now" v={pending ? "—" : <PriceNum p={r.markPrice} label={markReading ? "reading Phoenix mark" : undefined} />} />
           )}
           {settled && r.exitAt && <Row k="Settled" v={fmtUtcShort(r.exitAt)} />}
           {!settled && !pending && (
@@ -374,7 +381,7 @@ export function Receipt({
                 <DotoNum value={null} absentWhole={1} frac={2} unit="%" size={44} label="pricing" />
               ) : (
                 <span className={hl}>
-                  <PctNum x={ret} size={44} />
+                  <PctNum x={ret} size={44} label={markReading ? "reading" : undefined} />
                 </span>
               )}
             </span>

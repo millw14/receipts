@@ -60,6 +60,24 @@ type Box = { l: number; r: number; t: number; b: number };
 export type RetSide = "above" | "right" | "left" | "below";
 const overlaps = (a: Box, c: Box, gap = 4) => a.l < c.r + gap && c.l < a.r + gap && a.t < c.b + gap && c.t < a.b + gap;
 
+/**
+ * Where the no-candles note ("Reading Phoenix's one-minute candles…", one 16 px label line) prints:
+ * mid-plot, but not on the ENTRY tag or its rail. With no candles the y range is the levels alone,
+ * so the entry rail often runs through the middle and the note printed on the tag (r19: an open
+ * receipt now paints before its candles land, so this is its first frame). When the middle is
+ * taken (8 px clear each side), the note sits mid-way in the larger space above or below the tag.
+ */
+export function noteTopFor(o: { top: number; height: number; entryY: number | null; tag: Box | null }): number {
+  const mid = o.top + o.height / 2 - 8;
+  if (o.entryY == null) return mid;
+  const lo = Math.min(o.tag?.t ?? o.entryY, o.entryY - 2);
+  const hi = Math.max(o.tag?.b ?? o.entryY, o.entryY + 2);
+  if (mid >= hi + 8 || mid + 16 <= lo - 8) return mid;
+  const up = lo - o.top;
+  const down = o.top + o.height - hi;
+  return up >= down ? o.top + up / 2 - 8 : hi + down / 2 - 8;
+}
+
 /** The ENTRY tag's box, from its text: 11 px mono at +.06em measures ~8.4 px a glyph plus 11 px of padding. */
 export function entryTagBox(x: number, entryY: number, below: boolean, chars: number): Box {
   const w = chars * 8.4 + 12;
@@ -92,13 +110,20 @@ export function entryTagSide(o: {
   return room(under) > room(above) ? "below" : "above";
 }
 
+/** The ENTRY tag's fallback print, the word alone: `ENTRY` (r19). */
+export const ENTRY_TAG_SHORT_CHARS = 5;
+
 /**
  * Where the ENTRY tag prints: its side (entryTagSide, by the rails) and its left edge. It starts
  * 8 px into the plot, where a call settled in its first candles has its ballpoint ring: the side
  * went by the rails alone, so the tag (paper-backed) printed over the ring (57WrnSjtrUKe at 1440,
  * 3R9t9afiDoNe, 65GWEMELfW4F; r18 appF polish). Over the ring, the tag takes the other side if that
  * one is clear of the rails and the ring, else it slides right past the ring on its side (the
- * rails run the plot's width, so they are as clear there), else it stays.
+ * rails run the plot's width, so they are as clear there). Where the whole tag fits nowhere clear
+ * of the ring (a phone's plot: 2rdjTHZA6J5K and 3k5SjiRkDPmc at 390 and 360, 2CuKa3zdwjes and
+ * 3gvLANgB4Sc8 at 360; r19), it drops the price and prints the word alone (`short`), placed by the
+ * same steps: the price is the figures' ENTRY above the chart, and the rail still says where it
+ * is. Only a ring the word alone cannot clear either leaves the tag where the rails put it.
  */
 export function entryTagPlace(o: {
   entryY: number;
@@ -109,25 +134,34 @@ export function entryTagPlace(o: {
   right: number;
   chars: number;
   ring: Box | null;
-}): { below: boolean; x: number } {
-  const at = (x: number) =>
-    entryTagSide({ entryY: o.entryY, top: o.top, bottom: o.bottom, rails: o.rails, box: (b) => entryTagBox(x, o.entryY, b, o.chars) }) === "below";
-  const below = at(o.x);
+}): { below: boolean; x: number; short?: true } {
   const ring = o.ring;
-  if (!ring || !overlaps(entryTagBox(o.x, o.entryY, below, o.chars), ring, 2)) return { below, x: o.x };
-  const other = entryTagBox(o.x, o.entryY, !below, o.chars);
-  const otherOk =
-    (below ? o.entryY - o.top >= 30 : other.b <= o.bottom - 2) &&
-    o.rails.every((ry) => ry < other.t - 6 || ry > other.b + 6) &&
-    !overlaps(other, ring, 2);
-  if (otherOk) return { below: !below, x: o.x };
-  // entryTagBox's 8.4 px a glyph is the wide end of what prints (7.9-8.3 measured at 1440 and 360),
-  // so the room past the ring is judged with 6 px of that slack: 3gvLANgB4Sc8 at 360 has 5 px
-  // more than the model says, and the tag then stayed on the ring
-  const past = ring.r + 6;
-  const box = entryTagBox(past, o.entryY, below, o.chars);
-  if (box.r <= o.right + 6) return { below: at(past), x: past };
-  return { below, x: o.x };
+  const place = (chars: number): { below: boolean; x: number } | null => {
+    const at = (x: number) =>
+      entryTagSide({ entryY: o.entryY, top: o.top, bottom: o.bottom, rails: o.rails, box: (b) => entryTagBox(x, o.entryY, b, chars) }) ===
+      "below";
+    const below = at(o.x);
+    if (!ring || !overlaps(entryTagBox(o.x, o.entryY, below, chars), ring, 2)) return { below, x: o.x };
+    const other = entryTagBox(o.x, o.entryY, !below, chars);
+    const otherOk =
+      (below ? o.entryY - o.top >= 30 : other.b <= o.bottom - 2) &&
+      o.rails.every((ry) => ry < other.t - 6 || ry > other.b + 6) &&
+      !overlaps(other, ring, 2);
+    if (otherOk) return { below: !below, x: o.x };
+    // entryTagBox's 8.4 px a glyph is the wide end of what prints (7.9-8.3 measured at 1440 and 360),
+    // so the room past the ring is judged with 6 px of that slack: 3gvLANgB4Sc8 at 360 has 5 px
+    // more than the model says, and the tag then stayed on the ring
+    const past = ring.r + 6;
+    const box = entryTagBox(past, o.entryY, below, chars);
+    if (box.r <= o.right + 6) return { below: at(past), x: past };
+    return null;
+  };
+  const whole = place(o.chars);
+  if (whole) return whole;
+  const word = o.chars > ENTRY_TAG_SHORT_CHARS ? place(ENTRY_TAG_SHORT_CHARS) : null;
+  if (word) return { ...word, short: true };
+  const side = entryTagSide({ entryY: o.entryY, top: o.top, bottom: o.bottom, rails: o.rails, box: (b) => entryTagBox(o.x, o.entryY, b, o.chars) });
+  return { below: side === "below", x: o.x };
 }
 
 /** The box a ballpoint ring is drawn in: ringPath's second pass runs 7 % wide of rx / ry. */
@@ -408,6 +442,16 @@ export function CallChart({
       : null;
   const entryTagBelow = entryTag?.below ?? false;
   const entryTagX = entryTag?.x ?? M.l + 8;
+  // the word alone where the whole tag would print over the ring (entryTagPlace, r19)
+  const entryTagShort = entryTag?.short === true;
+  const entryTagChars = entryTagShort ? ENTRY_TAG_SHORT_CHARS : entryChars;
+  // the no-candles note, mid-plot but off the ENTRY tag (noteTopFor, r19)
+  const noteTop = noteTopFor({
+    top: M.t,
+    height: PLOT_H,
+    entryY,
+    tag: entryY != null ? entryTagBox(entryTagX, entryY, entryTagBelow, entryTagChars) : null,
+  });
   // the return, written where it clears the ENTRY tag (placeReturn)
   const ret =
     settle && ring && call.returnPct != null
@@ -415,7 +459,7 @@ export function CallChart({
           ring,
           highY: y(settle.h),
           plot: { l: M.l, r: M.l + plotW, t: M.t, b: M.t + PLOT_H },
-          tag: entryY != null ? entryTagBox(entryTagX, entryY, entryTagBelow, entryChars) : null,
+          tag: entryY != null ? entryTagBox(entryTagX, entryY, entryTagBelow, entryTagChars) : null,
           w: fmtPct(call.returnPct).length * 13.2 + 2,
           rails: [entryY, call.tp != null ? y(call.tp) : null, call.sl != null ? y(call.sl) : null].filter(
             (v): v is number => v != null,
@@ -573,11 +617,17 @@ export function CallChart({
           style={{ left: entryTagX, top: entryTagBelow ? entryY + 26 : entryY }}
           aria-hidden="true"
         >
-          ENTRY <Price v={call.entry} size={11} tone="violet" />
+          ENTRY
+          {!entryTagShort && (
+            <>
+              {" "}
+              <Price v={call.entry} size={11} tone="violet" />
+            </>
+          )}
           {/* A seeded demo entry was chosen by the seed (inside the real candle of its minute),
               never stamped at a Phoenix slot: it is never paired with the word PHOENIX (18:15). */}
-          {!narrow && call.demo && " · SEEDED"}
-          {!narrow && !call.demo && (
+          {!narrow && !entryTagShort && call.demo && " · SEEDED"}
+          {!narrow && !entryTagShort && !call.demo && (
             <>
               {" "}
               · PHOENIX MARK
@@ -634,7 +684,7 @@ export function CallChart({
       {data.length === 0 && (
         <p
           className="label pointer-events-none absolute"
-          style={{ left: M.l, width: plotW, top: M.t + PLOT_H / 2 - 8, textAlign: "center" }}
+          style={{ left: M.l, width: plotW, top: noteTop, textAlign: "center" }}
         >
           {/* No bars two candles after the stamp is no longer "waiting": the detail's bar read
               failed (Phoenix unreachable), and the chart says so (app10, HON-06). */}

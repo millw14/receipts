@@ -199,7 +199,8 @@ describe("HON-05 / HON-06: live only while the answers keep coming", () => {
   });
   it("the receipt's mark chip, the chart head and the tape are gated on freshness", () => {
     const call = code("src/components/call/CallScreen.tsx");
-    expect(call).toMatch(/const live = now == null \? !detail\.error : isFresh\(detail, now, CALL_POLL_MS\);/);
+    // r19: and never before the open receipt's mark has been read once (markReading)
+    expect(call).toMatch(/const live = !markReading && \(now == null \? !detail\.error : isFresh\(detail, now, CALL_POLL_MS\)\);/);
     expect(call).toMatch(/call\.markPrice == null \? \(\s*"Phoenix mark unavailable"/);
     expect(code("src/components/feed/Tape.tsx")).toMatch(/live \? \(\s*<>\s*<span className="live-dot"/);
   });

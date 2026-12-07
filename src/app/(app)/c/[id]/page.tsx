@@ -34,11 +34,37 @@ const SERVER_READ_MS = 2_500;
  */
 const SERVER_BARS_MS = 6_000;
 
-/** The server's read: the receipt, and its chart bars streaming behind it. */
+/**
+ * How long an open receipt's checked read (its re-score and live mark, `fresh`) may take before the
+ * page hands it to the client, which then asks /api/calls/<id> (the same reads, cached by then).
+ */
+const SERVER_FRESH_MS = 6_000;
+
+/** The server's read: the receipt, and what streams behind it (its checked read, its chart bars). */
 interface ServerRead {
   initial: CallDetail;
+  /**
+   * An open or pending receipt's checked read (r19): re-scored, priced at Phoenix's live mark. null
+   * when the server stopped waiting (SERVER_FRESH_MS) or the read failed; the client asks itself.
+   */
+  fresh?: Promise<CallDetail | null>;
   /** null: the server stopped waiting (SERVER_BARS_MS); the client reads the bars itself. */
   bars: Promise<Bar[] | null>;
+  /**
+   * The server's clock when it read `initial` (r19): the screen's clock until its own first tick,
+   * so the server's paint and the hydration render agree on the time left, the open call's status
+   * and the chart's time axis, and none of them jumps when the client's clock starts.
+   */
+  at: number;
+}
+
+/** `p`, as JSON (the API's shape), or null once `ms` pass or if it fails. */
+function within<T>(p: Promise<T>, ms: number): Promise<T | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return Promise.race([p.catch(() => null), new Promise<null>((r) => (timer = setTimeout(() => r(null), ms)))]).then((v) => {
+    clearTimeout(timer);
+    return v == null ? null : (JSON.parse(JSON.stringify(v)) as T);
+  });
 }
 
 /**
@@ -51,6 +77,10 @@ interface ServerRead {
  * reads inside its own Suspense boundary, so the receipt streams at once and the chart follows in
  * the same response when Phoenix answers. The first render carries `bars: []` in `initial` only as
  * the shape; CallScreen reads the promise while the shown detail is still this one.
+ *
+ * Nor is an open receipt's Phoenix read (r19, the PERF18-F3 follow-up): its re-score and its live
+ * mark come as `fresh`, so its first paint is the row as last scored, printed with the mark still
+ * reading (never "unavailable" while it is only being read), and the checked read replaces it.
  */
 async function serverRead(id: string): Promise<ServerRead | undefined> {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -59,15 +89,9 @@ async function serverRead(id: string): Promise<ServerRead | undefined> {
     const parts = await Promise.race([callDetailParts(id).catch(() => undefined), late]);
     if (!parts) return undefined;
     const initial = JSON.parse(JSON.stringify({ ...parts.detail, bars: [] })) as CallDetail;
-    let barsTimer: ReturnType<typeof setTimeout> | undefined;
-    const bars = Promise.race([
-      parts.bars,
-      new Promise<null>((r) => (barsTimer = setTimeout(() => r(null), SERVER_BARS_MS))),
-    ]).then((b) => {
-      clearTimeout(barsTimer);
-      return b ? (JSON.parse(JSON.stringify(b)) as Bar[]) : null;
-    });
-    return { initial, bars };
+    const bars = within(parts.bars, SERVER_BARS_MS);
+    const fresh = parts.fresh ? within(parts.fresh.then((d): CallDetail => ({ ...d, bars: [] })), SERVER_FRESH_MS) : undefined;
+    return { initial, fresh, bars, at: Date.now() };
   } finally {
     clearTimeout(timer);
   }
@@ -119,7 +143,7 @@ async function Screen({ params }: { params: PageProps<"/c/[id]">["params"] }) {
   const row = await lookup(id);
   if (row === null) return <MissingReceipt id={id} />;
   const read = row === "unknown" ? undefined : await serverRead(id);
-  return <CallScreen id={id} initial={read?.initial} lateBars={read?.bars} />;
+  return <CallScreen id={id} initial={read?.initial} lateFresh={read?.fresh} lateBars={read?.bars} serverNow={read?.at} />;
 }
 
 export default function CallPage({ params }: PageProps<"/c/[id]">) {

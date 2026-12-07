@@ -3,7 +3,7 @@
 import { motion } from "motion/react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { type ReactNode, Suspense, use, useCallback, useEffect, useState } from "react";
+import { type ReactNode, Suspense, use, useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { fromCall } from "@/components/receipt/model";
 import { Printer } from "@/components/receipt/Printer";
 import { Receipt } from "@/components/receipt/Receipt";
@@ -21,6 +21,7 @@ import { StampMark } from "@/design/StampMark";
 import { fetchCall, fetchMarkets, type CallDetail } from "@/lib/client/api";
 import { fmtHorizon, fmtPct, fmtPrice, fmtUsd, shortAddr, timeAgo } from "@/lib/client/format";
 import { siteOrigin, xIntent } from "@/lib/client/links";
+import { siteUrl } from "@/lib/site";
 import { isFresh, useApi, useNow } from "@/lib/client/useApi";
 import type { Bar, CallView } from "@/lib/types";
 import { CallChart, CallChartTable } from "./CallChart";
@@ -50,7 +51,7 @@ const printedIds = new Set<string>();
 /** The API's words for "there is no such receipt": 404, and 400 for a malformed id (ERRATA 2026-12-04 05:34). */
 const NO_SUCH = /not.?found|404|invalid call id/i;
 
-function statusWord(c: CallView, left: number | null) {
+export function statusWord(c: CallView, left: number | null) {
   switch (c.status) {
     case "pending":
       return "Pricing";
@@ -88,7 +89,7 @@ export function shareText(c: CallView) {
  */
 function ShareRow({ call, className = "" }: { call: CallView; className?: string }) {
   const [state, copy] = useCopy();
-  const url = `${siteOrigin()}/c/${call.id}`;
+  const url = `${useShareOrigin()}/c/${call.id}`;
   return (
     <div className={`${s.share} ${className}`}>
       <PaperLinkButton className="r-hit" onClick={() => void copy(url)}>
@@ -105,6 +106,17 @@ function ShareRow({ call, className = "" }: { call: CallView; className?: string
       </span>
     </div>
   );
+}
+
+const noSubscribe = () => () => {};
+/**
+ * The origin the share row links with: the page's own (`siteOrigin`) once hydrated, and
+ * `siteUrl()` in the server's paint and the hydration render, so the server-rendered "Post on X"
+ * href hydrates unchanged and only then takes the page's origin (r19: an open receipt now hydrates
+ * from the server's HTML, and on a host other than the site URL its href mismatched).
+ */
+function useShareOrigin(): string {
+  return useSyncExternalStore(noSubscribe, siteOrigin, siteUrl);
 }
 
 /** "3h ago" with its numeral through DotoNum (sizes < 18 print in Martian). */
@@ -154,6 +166,32 @@ function usePinHeight() {
 }
 
 /**
+ * The numbers row before it is measured (r19): `useWidth` reads 0 on the server and in the
+ * hydration render, and an open receipt now paints well before its script runs (the mark streams
+ * in later), so the row is laid out by the stylesheet from its container. call.css prints it two by
+ * two, each figure at (half the row − 32) / em (18–56 px); this one rule, with this row's own
+ * threshold, prints it four across from the width at which Figures would (`fit(4) >= 44`, i.e.
+ * a row of 4 × (44 em + 32) px). Hydration then measures the same width and prints the same row.
+ */
+export function figsFourRule(em: number): string {
+  const four = (4 * (44 * em + 32)).toFixed(2);
+  const r = '.rc-figsBox > .rc-figs[data-cols="0"]';
+  return (
+    `@container rc-figs (min-width: ${four}px){` +
+    `${r}{--cols:4}` +
+    `${r} .rc-fig:nth-child(3)::before{content:""}` +
+    `${r} .rc-fig:nth-child(n + 3){background:none}` +
+    `${r} .rc-fig:nth-child(odd){padding-left:16px}` +
+    `${r} .rc-fig:first-child{padding-left:0}` +
+    `${r} .rc-figVal .r-num{--r-fs:clamp(18px, (25cqw - 32px) / var(--fig-em), 56px) !important}` +
+    `@supports (width: round(down, 1.5px, 1px)){` +
+    `${r} .rc-figVal .r-num{--r-fs:round(down, clamp(18px, (25cqw - 32px) / var(--fig-em), 56px), 1px) !important}` +
+    `}` +
+    `}`
+  );
+}
+
+/**
  * The numbers row: ENTRY · NOW/EXIT · PnL · TIME LEFT (§8.2), `DotoNum` at 56 px
  * in stamp ink. One size for the whole row, stepped down only as far as the
  * longest figure needs to fit its cell (BTC prints nine glyphs, SOL six), and
@@ -166,6 +204,7 @@ function Figures({
   left,
   now,
   live,
+  reading,
 }: {
   call: CallView;
   settled: boolean;
@@ -174,15 +213,23 @@ function Figures({
   now: number | null;
   /** The detail answered on its last poll and carries a mark: only then is the mark "live" (HON-05/06). */
   live: boolean;
+  /**
+   * The server is still reading this open call's live mark (r19): the mark and the return print
+   * the dashes, the line under the mark says it is being read (never "unavailable" while it is
+   * only being read), and the row is sized as it will be once the mark lands, so nothing moves.
+   */
+  reading: boolean;
 }) {
   const [ref, w] = useWidth();
   const cur = settled ? call.exitPrice : call.markPrice;
   const ret = call.returnPct;
   const retTone = ret == null || ret === 0 ? "ink" : ret > 0 ? "long" : "short";
+  // while the mark is read, its cell and the return's are sized for what they will print: the
+  // mark as wide as the entry (the same market), the return as "+0.00 %"
   const ems = [
     dotoEm(fmtPrice(call.entry)),
-    dotoEm(fmtPrice(cur)),
-    ret == null ? 2.4 : dotoEm(`+${Math.abs(ret).toFixed(2)}`, 1),
+    dotoEm(fmtPrice(reading && cur == null ? call.entry : cur)),
+    ret == null ? (reading ? dotoEm("+0.00", 1) : 2.4) : dotoEm(`+${Math.abs(ret).toFixed(2)}`, 1),
     !settled && left != null && left > 0 ? durationEm(left) : 2.4,
   ];
   const em = Math.max(2.4, ...ems);
@@ -191,10 +238,18 @@ function Figures({
   const cols = w === 0 || fit(4) >= 44 ? 4 : 2;
   const size = w === 0 ? 56 : Math.max(18, Math.min(56, Math.floor(fit(cols))));
   const stampTone = call.status === "target" ? "long" : call.status === "stopped" ? "short" : "void";
+  // unmeasured (the server's paint, until hydration measures the row): the stylesheet lays the row
+  // out from its container by the same rule, so the first paint is the measured layout (r19)
+  const measured = w > 0;
 
   return (
-    <div ref={ref}>
-      <dl className={s.figs} data-cols={cols} style={{ ["--cols" as string]: cols }}>
+    <div ref={ref} className={measured ? undefined : s.figsBox}>
+      {!measured && <style>{figsFourRule(em)}</style>}
+      <dl
+        className={s.figs}
+        data-cols={measured ? cols : 0}
+        style={{ ["--cols" as string]: measured ? cols : undefined, ["--fig-em" as string]: em }}
+      >
         <div className={s.fig}>
           {/* a seeded entry is no mark: the line under it says "seeded" (18:15) */}
           <dt className="label">{call.demo ? "Entry" : "Entry · mark"}</dt>
@@ -215,11 +270,14 @@ function Figures({
         <div className={s.fig}>
           <dt className="label">{settled ? "Exit" : "Mark now"}</dt>
           <dd className={s.figVal}>
-            <Price v={cur} size={size} />
+            <Price v={cur} size={size} label={reading ? "reading" : undefined} />
           </dd>
           <dd className={s.figSub}>
             {settled ? (
               "final"
+            ) : call.markPrice == null && reading ? (
+              // still reading it: not "unavailable", which would be a claim about Phoenix (r19)
+              "reading Phoenix mark…"
             ) : call.markPrice == null ? (
               // Phoenix gave no mark: dashes above, and the line says why (HON-06)
               "Phoenix mark unavailable"
@@ -236,7 +294,7 @@ function Figures({
         <div className={s.fig}>
           <dt className="label">Return</dt>
           <dd className={s.figVal}>
-            <DotoNum value={ret ?? null} frac={2} sign="always" unit="%" size={size} tone={retTone} />
+            <DotoNum value={ret ?? null} frac={2} sign="always" unit="%" size={size} tone={retTone} label={ret == null && reading ? "reading" : undefined} />
           </dd>
           <dd className={s.figSub}>unlevered</dd>
         </div>
@@ -246,7 +304,8 @@ function Figures({
             {settled ? (
               <StampMark label={word} tone={stampTone} size="sm" seed={call.id} className={s.cellStamp} />
             ) : left == null ? (
-              <DotoNum value={null} absentWhole={2} size={size} />
+              // no clock yet (no server time to stand in): the dashes, read as "reading" like the mark
+              <DotoNum value={null} absentWhole={2} size={size} label="reading" />
             ) : left > 0 ? (
               <Duration ms={left} size={size} />
             ) : (
@@ -261,7 +320,10 @@ function Figures({
                 settled&nbsp;
                 <Ago iso={call.exitAt} now={now} />
               </>
-            ) : left != null && left > 0 ? (
+            ) : left == null || left > 0 ? (
+              // with no clock yet (a client-fetched receipt before its first tick) the call is still
+              // open: never "awaiting final candle" for a call with days left (r19); the server's
+              // paint has the server's clock, so a call past its horizon prints Settling there too
               <NumText text={`${word} · ${fmtHorizon(call.horizonSecs)} horizon`} size={11} />
             ) : (
               "awaiting final candle"
@@ -323,20 +385,50 @@ function Bars({
 }
 
 /**
+ * An open receipt's checked read (r19, the PERF18-F3 follow-up): the server streams it behind the
+ * receipt, re-scored and priced at Phoenix's live mark, and the screen shows it in place of its
+ * first read (the row as last scored, the mark still reading). `null` is the server giving up on
+ * it; the screen then asks /api/calls/<id> once (`onLate`), as for the bars.
+ */
+function Fresh({
+  late,
+  onFresh,
+  onLate,
+}: {
+  late: Promise<CallDetail | null>;
+  onFresh: (d: CallDetail) => void;
+  onLate: () => void;
+}) {
+  const d = use(late);
+  useEffect(() => {
+    if (d) onFresh(d);
+    else onLate();
+  }, [d, onFresh, onLate]);
+  return null;
+}
+
+/**
  * `initial` is the server's read of this receipt (c/[id]/page.tsx, perf-01): with it the receipt is
  * in the server's HTML and paints before hydration, where it used to wait for hydration and then
  * its own /api/calls fetch. Without it (a slow or failed server read) the screen fetches as before.
  * `lateBars` is the chart's half of that read, streaming behind the receipt (PERF18-F3): it is read
  * while the shown detail is still `initial`; the first poll's answer carries its own bars.
+ * `lateFresh` is an open receipt's checked read (r19), shown in place of `initial` once it lands,
+ * until the first poll answers.
  */
 export function CallScreen({
   id,
   initial,
+  lateFresh,
   lateBars,
+  serverNow,
 }: {
   id: string;
   initial?: CallDetail;
+  lateFresh?: Promise<CallDetail | null>;
   lateBars?: Promise<Bar[] | null>;
+  /** The server's clock when it read `initial` (r19): the clock until the client's own first tick. */
+  serverNow?: number;
 }) {
   const params = useSearchParams();
   const fresh = params.get("fresh") === "1";
@@ -350,12 +442,23 @@ export function CallScreen({
     maxAgeMs: 2_000,
     initial,
   });
+  // the server's checked read of an open receipt, shown over its first read until the poll answers
+  const [served, setServed] = useState<CallDetail | null>(null);
+  const first = !!initial && detail.data === initial;
+  const data = first && served ? served : detail.data;
+  // still reading the mark: the checked read has not landed (or, given up on, the client's own
+  // read is in flight); a read that fails says so through `detail.error`, as any poll does
+  const markReading = !!lateFresh && first && !served && !detail.error;
   const failed = !!detail.error && !detail.data;
   const noSuch = !wellFormed || (failed && NO_SUCH.test(detail.error?.message ?? ""));
   if (noSuch && wellFormed && goneId !== id) setGoneId(id);
-  if (isSettled(detail.data?.call.status) && finalId !== id) setFinalId(id);
+  if (isSettled(data?.call.status) && finalId !== id) setFinalId(id);
   const markets = useApi("markets", fetchMarkets, { refreshMs: 30_000 });
   const now = useNow(1000);
+  // The clock the receipt is printed against: the client's, and before its first tick (the
+  // server's paint and the hydration render) the server's, so both print the same time left,
+  // status and chart axis (r19). "Live" and the stamp check read the client's own clock only.
+  const clock = now ?? serverNow ?? null;
   const pin = usePinHeight();
   const [firstView] = useState(() => !printedIds.has(id));
   const inDemoMode = useDemoOn();
@@ -375,11 +478,11 @@ export function CallScreen({
     );
   }
 
-  if (!detail.data) return <CallLoading id={id} />;
+  if (!data) return <CallLoading id={id} />;
 
-  const { call, caller, takes, bars } = detail.data;
+  const { call, caller, takes, bars } = data;
   const market = markets.data?.find((m) => m.symbol.toUpperCase() === call.market.toUpperCase());
-  const left = now != null ? new Date(call.expiresAt).getTime() - now : null;
+  const left = clock != null ? new Date(call.expiresAt).getTime() - clock : null;
   const settled = call.status === "target" || call.status === "stopped" || call.status === "closed";
   const word = statusWord(call, left);
   const print = fresh || firstView;
@@ -388,18 +491,19 @@ export function CallScreen({
   // the board): the page says what it is in its first frame, under the id row, before the receipt
   // (ERRATA 2026-12-04 22:20). In demo mode the demo note and its header tab already say it.
   const example = call.demo === true && !inDemoMode;
-  // "live" only while the 15 s poll is answering (HON-05): a dropped connection stops the dot.
-  const live = now == null ? !detail.error : isFresh(detail, now, CALL_POLL_MS);
-  const candles = `${candleWords(tfStepMs(detail.data.timeframe))} candles`;
-  const tf = detail.data.timeframe;
+  // "live" only while the 15 s poll is answering (HON-05): a dropped connection stops the dot; and
+  // not before the mark has been read at all (r19)
+  const live = !markReading && (now == null ? !detail.error : isFresh(detail, now, CALL_POLL_MS));
+  const candles = `${candleWords(tfStepMs(data.timeframe))} candles`;
+  const tf = data.timeframe;
   // the server's streamed bars, while the detail shown is still the server's (no bars of its own)
-  const late = lateBars && detail.data === initial ? lateBars : null;
+  const late = lateBars && first ? lateBars : null;
   // still reading: the server's stream, or (after it gave up) the client's own read, until that fails
   const reading = (b: Bar[] | null) => b === null && !detail.error;
   const chart = (b: Bar[] | null) => (
     <>
       <div className={s.sheetBody}>
-        <CallChart call={call} bars={b ?? []} now={now} timeframe={tf} pending={reading(b)} />
+        <CallChart call={call} bars={b ?? []} now={clock} timeframe={tf} pending={reading(b)} />
       </div>
       {b && <CallChartTable call={call} bars={b} timeframe={tf} />}
     </>
@@ -408,6 +512,11 @@ export function CallScreen({
 
   return (
     <div className="shell pt-8 lg:pt-12">
+      {lateFresh && first && !served && (
+        <Suspense fallback={null}>
+          <Fresh late={lateFresh} onFresh={setServed} onLate={detail.refresh} />
+        </Suspense>
+      )}
       {/* One line at 360: the word "Receipt" steps out below 400 px (the {R}
           ring already says it; a screen reader still hears it), the gap
           closes to 12 px, and the way back never breaks. At 360 the row needs
@@ -447,7 +556,7 @@ export function CallScreen({
         <div className="min-w-0 lg:col-span-5">
           <div ref={pin} className={s.pin}>
             <Printer printKey={call.id} duration={print ? 2.2 : 0.001} delay={print ? 0.25 : 0}>
-              <Receipt data={fromCall(call)} stampDelay={print ? 2.45 : null} />
+              <Receipt data={fromCall(call)} stampDelay={print ? 2.45 : null} markReading={markReading} />
             </Printer>
             {!fresh && <ShareRow call={call} className="-mt-6 justify-center" />}
           </div>
@@ -459,7 +568,7 @@ export function CallScreen({
             <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
               <StampMark label={long ? "Long" : "Short"} tone={long ? "long" : "short"} size="sm" seed={call.id} className={s.sideTag} />
               <span className="label">
-                Called <Ago iso={call.createdAt} now={now} />
+                Called <Ago iso={call.createdAt} now={clock} />
               </span>
               <span className="label">
                 <NumText text={`${fmtHorizon(call.horizonSecs)} horizon`} size={11} />
@@ -502,14 +611,14 @@ export function CallScreen({
           </header>
 
           <section className="space-y-8">
-            <Figures call={call} settled={settled} word={word} left={left} now={now} live={live} />
+            <Figures call={call} settled={settled} word={word} left={left} now={clock} live={live} reading={markReading} />
             <div className={s.sheet}>
               <div className={s.sheetHead}>
                 <span className="label">Phoenix mark · {candles}</span>
                 {!settled && (
                   <span className="label flex items-center gap-2 text-r-violet">
                     {live && <span className="live-dot" aria-hidden="true" />}
-                    {live ? word : "Not updating"}
+                    {live || markReading ? word : "Not updating"}
                   </span>
                 )}
               </div>
@@ -522,7 +631,13 @@ export function CallScreen({
           </section>
 
           <section id="copy">
-            <TakePanel call={call} market={market} onTaken={detail.refresh} />
+            <TakePanel
+              call={call}
+              market={market}
+              onTaken={detail.refresh}
+              markReading={markReading}
+              pastHorizon={left != null && left <= 0}
+            />
           </section>
 
           <section>
@@ -571,7 +686,7 @@ export function CallScreen({
                       <DotoNum value={t.leverage} frac={0} unit="×" size={18} tone="ink-2" />
                     </span>
                     <span className={`label w-20 text-right ${s.takeAge}`}>
-                      <Ago iso={t.createdAt} now={now} />
+                      <Ago iso={t.createdAt} now={clock} />
                     </span>
                   </li>
                 ))}
