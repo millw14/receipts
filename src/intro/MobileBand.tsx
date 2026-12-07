@@ -1124,7 +1124,13 @@ const BAND_CSS = `
   z-index: 40;
   display: flex;
   flex-direction: column;
-  max-height: 40dvh;
+  /* The 40 % guard, of the HELD height (r19, intro19): iOS's toolbar collapsing grows 40dvh by
+     ~33 px mid-read (664 → 746), and the band grew into it, moving its edge and the hole's foot
+     with it. \`--r-vh\` holds through any height change under RVH_MIN_DH (scroll.ts), so the guard
+     is a share of the layout the page was read in; never more than 40 % of what is visible. At
+     390 × 844 \`--r-vh\` is 844 px: 40dvh, to the pixel. */
+  --mb-cap: min(40dvh, calc(0.4 * var(--r-vh, 100vh)));
+  max-height: var(--mb-cap);
   color: var(--r-ink);
   transform: translate3d(0, calc(100% + 2px), 0);
   visibility: hidden;
@@ -1168,7 +1174,7 @@ const BAND_CSS = `
 .mb-serr { display: block; flex: none; width: 100%; height: 5px; margin-bottom: -1px; }
 .mb-sheet {
   flex: 0 1 auto;
-  min-height: min(var(--mb-fit, var(--mb-minh)), calc(40dvh - 4px));
+  min-height: min(var(--mb-fit, var(--mb-minh)), calc(var(--mb-cap, 40dvh) - 4px));
   display: flex;
   flex-direction: column;
   /* The last guard: if the content ever exceeds the cap, it overflows at the TOP, so the
@@ -1724,6 +1730,11 @@ ${Array.from({ length: ARRIVE_GLYPHS }, (_, i) => `.mb[data-motion="full"][data-
    5.5 px; introF r18). */
 @media (max-width: 340px) {
   .mb[data-tight] .mb-title:not(.mb-ac1) { font-size: 28px; }
+  /* There the column is 299 px, and two of the Auditor's lines at their 26 px floor ran off the
+     paper: '…not theirs.' to 331 px and '…on a live call.' to 337 px of a 320 px screen (r19,
+     intro19, measured). The pencil writes closer on every beat, so the five notes keep one hand:
+     each fits its column on one line, at the floor. */
+  .mb .r-hand.mb-hand { letter-spacing: -0.02em; word-spacing: -0.08em; }
 }
 
 /* ---- a phone held sideways (≤ 500 px tall): 40 % is ~156 px. The eyebrow, the body and

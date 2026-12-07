@@ -58,7 +58,7 @@ import {
 import { CH_VAR, RVH_VAR, anchorPx, entryPx, loaderHoldsDoc } from '@/intro/fx/scroll';
 import { setCommitSink } from '@/intro/fx/commitSink';
 import { firstPoll, type IntroEntry } from '@/intro/fx/introBoot';
-import { DOC_CSS, DocSection, SkipLink } from '@/intro/fx/IntroDoc';
+import { DOC_CSS, DocSection, SkipLink, landOnOpenApp } from '@/intro/fx/IntroDoc';
 import type { Booted } from '@/intro/fx/stageBoot';
 
 type StageMod = typeof import('@/intro/fx/stageBoot');
@@ -209,6 +209,19 @@ export function IntroExperience({ start, proofExplorer }: IntroExperienceProps) 
   // ERRATA 2026-12-04 04:40 (b), the keyboard half: the loader lets go of the document on the cue
   // that unlocks the scroll (`unlock`, or `done` for the short loader). See `docHeld` below.
   const [released, setReleased] = useState(false);
+  // r19 (intro19): "Skip intro → Open the app" was pressed — either link, at any phase. Its target
+  // is the nav card's button (§9.4), so the card comes in now, whatever the loader is doing, and
+  // focus lands on the button on its first visible frame; the loader ends at once (Loader `end`:
+  // it exits on the stage's first frame, fast). One Enter or click on the button is the hand-off.
+  const [ended, setEnded] = useState(false);
+  const landing = useRef<(() => void) | null>(null);
+  const onSkip = useCallback(() => {
+    setEnded(true);
+    setNavIn(true);
+    landing.current?.();
+    landing.current = landOnOpenApp();
+  }, []);
+  useEffect(() => () => { landing.current?.(); landing.current = null; }, []);
 
   const stageHost = useRef<HTMLDivElement | null>(null);
   // Elements the ladder is wired over, held as state (callback refs) so the wiring is derived
@@ -240,7 +253,9 @@ export function IntroExperience({ start, proofExplorer }: IntroExperienceProps) 
         const worldData = exampleData(data);
         setStageData(worldData);
         const mod = await modP;
-        if (cancelled) return;
+        // A hand-off pressed before the stage booted (the nav card is in from a skip) has torn
+        // the intro down already: build nothing that no teardown would reach.
+        if (cancelled || tornDown.current) return;
         stageMod.current = mod;
         setCommitSink(mod.noteCommit);
         // ERRATA 2026-12-04 04:30: the story the world prints is the EXAMPLE call — its own entry,
@@ -249,8 +264,9 @@ export function IntroExperience({ start, proofExplorer }: IntroExperienceProps) 
         // slot, the featured call, the top five and the ridge are today's.
         const b = await mod.bootStage({
           host, registry, story: exampleStory(), data: worldData, mode, shot,
-          dolly: !skipLoader && !short, isCancelled: () => cancelled,
+          dolly: !skipLoader && !short, isCancelled: () => cancelled || tornDown.current,
         });
+        if (tornDown.current) { mod.disposeStage(); return; }
         if (b && !cancelled) setBooted(b);
       } catch (e) {
         console.error('[intro] stage boot failed', e);
@@ -523,7 +539,7 @@ export function IntroExperience({ start, proofExplorer }: IntroExperienceProps) 
 
   return (
     <div className="r-intro" data-r-intro="">
-      <SkipLink />
+      <SkipLink onSkip={onSkip} />
       <style href="rcpt-intro-root" precedence="rcpt-intro">{ROOT_CSS}</style>
       <style href="rcpt-intro-doc" precedence="rcpt-intro">{DOC_CSS}</style>
       <div ref={stageHost} className="r-intro-stage" aria-hidden="true" />
@@ -538,6 +554,8 @@ export function IntroExperience({ start, proofExplorer }: IntroExperienceProps) 
           hero={heroWin}
           onCue={onCue}
           onOpen={onOpen}
+          onSkip={onSkip}
+          end={ended}
         />
       ) : null}
 

@@ -89,6 +89,12 @@ function createStage(opts: StageOpts): StageImpl {
   let shadowDirty = true;
   let lastShadowT = Number.NaN;
 
+  /**
+   * True while `compileAll` waits for its programs to link off the main thread (PERF18-F6): no
+   * frame is drawn then, because a draw would link every program synchronously on the spot.
+   */
+  let warming = false;
+
   let resolveFirst: () => void = () => {};
   const firstRender = new Promise<void>((r) => { resolveFirst = r; });
   let firstDone = false;
@@ -96,7 +102,7 @@ function createStage(opts: StageOpts): StageImpl {
   const projected = new THREE.Vector3();
 
   function render(): void {
-    if (!active || disposed) return;
+    if (!active || disposed || warming) return;
 
     if (shadowDirty || !Number.isFinite(lastShadowT) || Math.abs(T - lastShadowT) > SHADOW_DT) {
       renderer.shadowMap.needsUpdate = true;
@@ -205,7 +211,7 @@ function createStage(opts: StageOpts): StageImpl {
         isDirty: () => dirty,
         clearDirty: () => { dirty = false; },
         render,
-        enabled: () => !covered && !document.hidden && active !== null,
+        enabled: () => !covered && !document.hidden && active !== null && !warming,
       });
       for (const world of worlds) world.start();
       bus.emit('tier', tier);
@@ -270,8 +276,23 @@ function createStage(opts: StageOpts): StageImpl {
       // ERRATA 2026-12-05 15:40 "Frame pacing": every prop, hidden or not, compiled, uploaded and
       // drawn once here, behind the loader (prewarm.ts); the frame below overwrites that draw in
       // the same task, so it is never presented.
+      // PERF18-F6 (r19): first the programs, through `compileAsync` (KHR_parallel_shader_compile):
+      // the driver compiles and links them while the main thread runs the loader, and the warm
+      // draw below finds them linked instead of waiting ~105 ms for the link on the spot (three's
+      // first-use check). Then the warm draw, in its own task. The same programs, uploads and draw.
       warm.length = 0;
-      for (const world of worlds) warm.push(prewarm(renderer, world));
+      warming = true;
+      try {
+        for (const world of worlds) {
+          await compileOffThread(renderer, world);
+          if (disposed) return;
+        }
+        await nextTask();
+        if (disposed) return;
+        for (const world of worlds) warm.push(prewarm(renderer, world));
+      } finally {
+        warming = false;
+      }
       shadowDirty = true;
       dirty = true;
       render();
@@ -309,6 +330,54 @@ function createStage(opts: StageOpts): StageImpl {
   };
 
   return stage;
+}
+
+/**
+ * Compile every program a world can draw with, off the main thread where the driver can
+ * (`renderer.compileAsync`, KHR_parallel_shader_compile), with every object shown, unculled and
+ * casting exactly as prewarm.ts draws it, so its warm draw reuses these programs. The flags are
+ * put back as soon as the (synchronous) compile has read them; only the wait is async.
+ */
+async function compileOffThread(renderer: THREE.WebGLRenderer, world: World): Promise<void> {
+  const scenes = [world.scene, world.bgScene].filter((s): s is THREE.Scene => !!s);
+  const hidden: THREE.Object3D[] = [];
+  const culled: THREE.Object3D[] = [];
+  const casts: THREE.Object3D[] = [];
+  const waits: Promise<unknown>[] = [];
+  for (const s of scenes) {
+    s.traverse((o) => {
+      if (!o.visible) { hidden.push(o); o.visible = true; }
+      if (o.frustumCulled) { culled.push(o); o.frustumCulled = false; }
+      if ((o as THREE.Mesh).isMesh && !o.castShadow) { casts.push(o); o.castShadow = true; }
+    });
+  }
+  try {
+    for (const s of scenes) waits.push(renderer.compileAsync(s, world.camera));
+  } finally {
+    for (const o of hidden) o.visible = false;
+    for (const o of culled) o.frustumCulled = true;
+    for (const o of casts) o.castShadow = false;
+  }
+  // Never hang the boot on it: a context lost mid-compile reports no program ready, ever. Past the
+  // cap the warm draw links whatever is left synchronously, as it always did.
+  let cap: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([
+    Promise.all(waits),
+    new Promise<void>((resolve) => { cap = setTimeout(resolve, COMPILE_CAP_MS); }),
+  ]);
+  clearTimeout(cap);
+}
+
+/** The longest `compileOffThread` waits for the driver before the warm draw takes over. */
+export const COMPILE_CAP_MS = 4000;
+
+/** A fresh task, so the warm draw does not run in the task that finished the compile. */
+function nextTask(): Promise<void> {
+  return new Promise((resolve) => {
+    const c = new MessageChannel();
+    c.port1.onmessage = () => { c.port1.close(); resolve(); };
+    c.port2.postMessage(null);
+  });
 }
 
 /** BUILD-PLAN §4. Idempotent; a second call returns the same stage and ignores `opts`. */

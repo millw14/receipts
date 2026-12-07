@@ -30,6 +30,15 @@
  * `hold` prints every line at once and never exits (`?loaderhold=1`, a deterministic still with
  * the polyrhythm running). `short` is the re-entry form: PAPER, INK, CLOCK at 0.2 s each, then
  * cue `done` and the caller blinks to its target instead of opening to the hero.
+ *
+ * ENDED BY THE READER (r19, intro19). "Skip intro → Open the app" (§9.4: its target is `#open-app`,
+ * the nav card's primary button) used to focus a button the loader still hid, so a press during
+ * the print did nothing. Now the caller brings the nav card in at the press, lands focus on its
+ * button (IntroDoc `landOnOpenApp`) and sets `end`: the pointer's link lifts away at once, and the
+ * exit no longer waits for the print or the registry's slow lines, only for the stage's first
+ * frame (`gate`), so the window never opens on an empty hole. It then runs at `EXIT_FAST` of its
+ * length; a press during the exit plays what is left of it at that speed. A hand-off started from
+ * the nav before the exit (`html[data-r-ho]`) keeps the window shut: the exit never opens it.
  */
 import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from 'react';
 import { gsap } from 'gsap';
@@ -43,6 +52,8 @@ import { isExampleSlot } from './fx/exampleSlot';
 import type { PaperWindowEngine } from './paperWindow';
 import type { WindowState } from '@/stage/types';
 import { CLOSED_Y } from './paperWindow';
+/** Handoff.tsx's `HANDOFF_ATTR`, read, not imported (Handoff pulls in the app's skeletons). */
+const HANDOFF_ATTR = 'data-r-ho';
 import { markOf, useIntroFeed } from './useIntroData';
 import './intro.css';
 
@@ -56,6 +67,8 @@ export const LOADER_EXIT = {
   annotation: 1.7,
   unlock: 2.4,
 } as const;
+/** An exit the reader asked for runs at this share of its length (2.4 s → 0.96 s to `unlock`). */
+export const EXIT_FAST = 0.4;
 /** §4.1: each line stays at least this long; the short form prints at 0.2 s per line. */
 export const LINE_MIN_S = 0.25;
 export const SHORT_LINE_S = 0.2;
@@ -99,6 +112,8 @@ export interface LoaderProps {
   onOpen?: (p: number) => void;
   /** The skip link. Default: focus `#open-app`. */
   onSkip?: () => void;
+  /** The reader skipped (either skip link): end the loader at once. See ENDED BY THE READER. */
+  end?: boolean;
   /**
    * The state the window opens to: the ladder's H window (`hero` on the desktop artboard,
    * `mobileHero` below 1240 px). Opening to `hero` on a phone and letting the ladder correct it
@@ -116,7 +131,7 @@ type Row =
 const keyOf = (r: Row) => (r.k === 'line' ? r.line : r.k === 'rule' ? r.id : r.k);
 
 export function Loader({
-  registry, copy, hold = false, short = false, gate, paper, onCue, onOpen, onSkip, hero = 'hero',
+  registry, copy, hold = false, short = false, gate, paper, onCue, onOpen, onSkip, hero = 'hero', end = false,
 }: LoaderProps) {
   const feed = useIntroFeed();
   const expected = short ? SHORT_LINES : FULL_LINES;
@@ -141,6 +156,9 @@ export function Loader({
   const lipRef = useRef<SVGSVGElement | null>(null);
   const cues = useRef({ onCue, onOpen, hero });
   useEffect(() => { cues.current = { onCue, onOpen, hero }; }, [onCue, onOpen, hero]);
+  // Read by the print queue and the exit, which are not re-run for it.
+  const ended = useRef(end);
+  useEffect(() => { ended.current = end; }, [end]);
 
   // ---- the print queue --------------------------------------------------
   useEffect(() => {
@@ -195,51 +213,59 @@ export function Loader({
   // Started once; `phase` is NOT a dependency, because the exit sets it and a re-run would kill
   // the timeline it just built.
   const exitStarted = useRef(false);
+  // The running exit, kept across this effect's re-runs: `end` is a dependency (a skip starts the
+  // exit early), and a re-run must never kill the timeline the last run built. Killed on unmount.
+  const exitTl = useRef<gsap.core.Timeline | null>(null);
+  useEffect(() => () => { exitTl.current?.kill(); exitTl.current = null; }, []);
   useEffect(() => {
-    if (hold || !printed || exitStarted.current) return undefined;
+    if (hold || !(printed || end) || exitStarted.current) return undefined;
     let live = true;
-    let tl: gsap.core.Timeline | null = null;
-    void Promise.all([registry.all(), gate ?? Promise.resolve()]).then(() => {
+    // A skip no longer waits for the print or the registry's slow lines (ENDED BY THE READER),
+    // only for the stage's first frame, so the window opens on the scene.
+    void Promise.all([end ? null : registry.all(), gate ?? null]).then(() => {
       if (!live || exitStarted.current) return;
       exitStarted.current = true;
       if (short) {
         // Re-entry: no open. The caller blinks to its target; the loader lifts in 0.2 s.
-        tl = gsap.timeline({ onComplete: () => { setPhase('gone'); cues.current.onCue?.('done'); } });
-        if (rootRef.current) tl.to(rootRef.current, { opacity: 0, duration: 0.2, ease: 'none' });
+        const t = gsap.timeline({ onComplete: () => { setPhase('gone'); cues.current.onCue?.('done'); } });
+        if (rootRef.current) t.to(rootRef.current, { opacity: 0, duration: 0.2, ease: 'none' });
+        exitTl.current = t;
         setPhase('exit');
         return;
       }
       setPhase('exit');
-      tl = buildExit();
+      exitTl.current = buildExit(ended.current);
     });
 
-    const buildExit = () => {
+    const buildExit = (fast: boolean) => {
       const reduced = paper?.reduced ?? false;
       const t = gsap.timeline({ onComplete: () => { setPhase('gone'); } });
       const tape = tapeRef.current;
       const bar = barRef.current;
       const lip = lipRef.current;
       const E = LOADER_EXIT;
+      // A skipped loader plays the same exit at EXIT_FAST of its length, the nav card in at once.
+      const k = fast ? EXIT_FAST : 1;
 
       if (tape) {
         if (reduced) {
           t.to(tape, { opacity: 0, duration: 0.15, ease: 'none' }, E.tear);
         } else {
-          t.to(tape, { rotate: 4, duration: 0.12, ease: easeOf('pen') }, E.tear)
-            .to(tape, { y: () => window.innerHeight * 1.1, rotate: 11, duration: 0.7, ease: easeOf('toss') }, E.tear + 0.12);
+          t.to(tape, { rotate: 4, duration: 0.12 * k, ease: easeOf('pen') }, E.tear)
+            .to(tape, { y: () => window.innerHeight * 1.1, rotate: 11, duration: 0.7 * k, ease: easeOf('toss') }, E.tear + 0.12 * k);
         }
       }
 
       t.call(() => {
-        if (!paper) return;
+        if (!paper || document.documentElement.hasAttribute(HANDOFF_ATTR)) return;
         const m = paper.metrics();
         const slot = paper.insetsOf('slot');
         const y = m.h * CLOSED_Y;
         paper.tweenInsets(() => ({ top: y, right: slot.right, bottom: m.h - y, left: slot.left }), 'slot', {
-          dur: reduced ? 0 : 0.5,
+          dur: reduced ? 0 : 0.5 * k,
           ease: 'ink',
         });
-      }, undefined, E.widen);
+      }, undefined, E.widen * k);
       if (bar && !reduced) {
         t.to(bar, {
           scaleX: () => {
@@ -249,29 +275,40 @@ export function Loader({
             const s = paper!.insetsOf('slot');
             return (m.w - s.left - s.right) / w;
           },
-          duration: 0.5,
+          duration: 0.5 * k,
           ease: easeOf('ink'),
-        }, E.widen);
+        }, E.widen * k);
       }
-      if (lip) t.to(lip, { opacity: 0, duration: 0.2, ease: 'none' }, E.widen);
+      if (lip) t.to(lip, { opacity: 0, duration: 0.2 * k, ease: 'none' }, E.widen * k);
 
       t.call(() => {
-        paper?.tweenTo(cues.current.hero, { dur: DUR.loaderOpen, ease: 'ink', onProgress: (p) => cues.current.onOpen?.(p) });
-      }, undefined, E.open);
-      if (bar) t.to(bar, { opacity: 0, duration: 0.3, ease: 'none' }, E.open);
+        // A hand-off is closing the window (pressed from the nav a skip brought in): leave it shut.
+        if (document.documentElement.hasAttribute(HANDOFF_ATTR)) return;
+        // Read at the call: a skip during the exit's first 0.55 s opens fast too.
+        const open = DUR.loaderOpen * (ended.current ? EXIT_FAST : 1);
+        paper?.tweenTo(cues.current.hero, { dur: open, ease: 'ink', onProgress: (p) => cues.current.onOpen?.(p) });
+      }, undefined, E.open * k);
+      if (bar) t.to(bar, { opacity: 0, duration: 0.3 * k, ease: 'none' }, E.open * k);
 
-      t.call(() => cues.current.onCue?.('title'), undefined, E.title);
-      t.call(() => cues.current.onCue?.('nav'), undefined, E.nav);
-      t.call(() => cues.current.onCue?.('annotation'), undefined, E.annotation);
-      t.call(() => cues.current.onCue?.('unlock'), undefined, E.unlock);
+      t.call(() => cues.current.onCue?.('title'), undefined, E.title * k);
+      t.call(() => cues.current.onCue?.('nav'), undefined, fast ? 0 : E.nav);
+      t.call(() => cues.current.onCue?.('annotation'), undefined, E.annotation * k);
+      t.call(() => cues.current.onCue?.('unlock'), undefined, E.unlock * k);
       return t;
     };
 
-    return () => {
-      live = false;
-      tl?.kill();
-    };
-  }, [hold, printed, registry, gate, short, paper]);
+    return () => { live = false; };
+  }, [hold, printed, end, registry, gate, short, paper]);
+
+  // A skip while the exit is already running: what is left of it plays at the fast speed, and the
+  // nav card (the skip's target) comes in now rather than at 0.9 s.
+  useEffect(() => {
+    if (!end || hold || short) return;
+    const t = exitTl.current;
+    if (!t || t.progress() >= 1) return;
+    cues.current.onCue?.('nav');
+    t.timeScale(1 / EXIT_FAST);
+  }, [end, hold, short]);
 
   // The skip link is first in the tab order; its target is the nav card's primary button.
   const skip = (e: MouseEvent<HTMLAnchorElement>) => {
@@ -338,6 +375,7 @@ export function Loader({
       className="r-loader"
       data-phase={phase}
       data-hold={hold ? '1' : undefined}
+      data-ended={end && !hold ? '1' : undefined}
     >
       {/* The pointer's way out, printed beside the slot. Keyboard and screen-reader users have the
           page's SkipLink (§9.4: the first tab stop, the same label and target, drawn over the

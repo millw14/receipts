@@ -1352,6 +1352,9 @@ button.r-link[aria-expanded="true"] .r-navcard-chev { transform: rotate(180deg);
    leaves with the printer instead of sitting on the strap's band for the 2.4 s exit. */
 .r-loader-skip { transition: opacity 0.2s var(--r-ease-ink); }
 .r-loader[data-phase="exit"] .r-loader-skip { opacity: 0; pointer-events: none; }
+/* Pressed (r19): the link has done its work and lifts away at once, even while the exit waits
+   for the stage's first frame. */
+.r-loader[data-ended] .r-loader-skip { opacity: 0; pointer-events: none; }
 
 .r-loader[data-phase="gone"] { display: none; }
 
