@@ -177,6 +177,11 @@
   flex: none;
   margin-top: 2px;
 }
+/* A hint (NewCallForm `Note`): the message's place and type in ink, never the error's violet.
+   (Not `.rn-note`: that is the call's ruled note field.) */
+.rn-msgNote {
+  color: var(--r-ink-2);
+}
 
 /* ── ① market: the picker and its index-card drawer ──────────────────── */
 

@@ -15,6 +15,7 @@ import {
   shortAddr,
 } from "@/lib/client/format";
 import { useNow } from "@/lib/client/useApi";
+import { closedFlat } from "@/lib/flat";
 import { Barcode } from "./Barcode";
 import { isSettled, type ReceiptData } from "./model";
 import { IntNum, PctNum, PriceNum } from "./nums";
@@ -137,6 +138,7 @@ export function Receipt({
   stampDelay = null,
   className = "",
   markReading = false,
+  serverNow,
 }: {
   data: ReceiptData;
   variant?: "full" | "compact";
@@ -146,6 +148,12 @@ export function Receipt({
    * "unavailable" (which would be a claim about Phoenix).
    */
   markReading?: boolean;
+  /**
+   * The server's clock when it read this call (the /c page, r19 polish): TIME LEFT prints from it
+   * until this browser's clock ticks, so a past-horizon receipt reads SETTLING from the first paint
+   * instead of "…". Omitted everywhere else (home hero, feed, /new), which keep the "…".
+   */
+  serverNow?: number;
   /** seconds until the stamp lands (animated); null = already stamped */
   stampDelay?: number | null;
   className?: string;
@@ -159,7 +167,8 @@ export function Receipt({
   const ret =
     r.returnPct ?? (settled ? directionalPct(r.entry, r.exitPrice, r.dir) : directionalPct(r.entry, r.markPrice, r.dir));
   const rr = rewardRisk(r.entry, r.tp, r.sl);
-  const left = r.expiresAt && now != null ? new Date(r.expiresAt).getTime() - now : null;
+  const clock = now ?? serverNow ?? null;
+  const left = r.expiresAt && clock != null ? new Date(r.expiresAt).getTime() - clock : null;
   const url = r.id ? `${origin.replace(/\/$/, "")}/c/${r.id}` : origin;
   // §7.12: the same receipt always stamps at the same angle.
   const angle = stampRotation(r.id ?? undefined);
@@ -174,7 +183,9 @@ export function Receipt({
         ? "HIT TARGET"
         : r.status === "stopped"
           ? "HIT STOP"
-          : "EXPIRED"
+          : closedFlat(r)
+            ? "FLAT AT ENTRY"
+            : "EXPIRED"
       : left != null
         ? left > 0
           ? `${fmtDuration(left)} LEFT`

@@ -19,10 +19,11 @@ import { Hand } from "@/design/Hand";
 import { PaperButton } from "@/design/PaperButton";
 import { StampMark } from "@/design/StampMark";
 import { ApiErr, buildCall, confirmCall, fetchMarkets, type BuildCallResponse } from "@/lib/client/api";
-import { fmtPct, fmtUtcShort, priceDecimals, rewardRisk } from "@/lib/client/format";
+import { fmtUtcShort, priceDecimals, rewardRisk } from "@/lib/client/format";
 import { humanError, useSignAndSend, type SendStage } from "@/lib/client/tx";
 import { parseDecimal } from "@/lib/client/decimal";
 import { primeApi, useApi, useNow } from "@/lib/client/useApi";
+import { fmtRet, retSign } from "@/lib/flat";
 import { LEDGER_RENT_LAMPORTS } from "@/lib/ledger";
 import { HORIZONS, type Dir, type HorizonKey } from "@/lib/types";
 import { LogoSquare, MarketPicker, MarketLogo, POPULAR } from "./MarketPicker";
@@ -76,6 +77,33 @@ function Msg({ id, children }: { id?: string; children: ReactNode }) {
       <span>{children}</span>
     </p>
   );
+}
+
+/**
+ * A hint in a message's place and type, never an error (r21): ink, the footnote mark instead of the
+ * cross, and it blocks nothing. Polite, like `Msg`, and kept clear of the sticky bar the same way.
+ */
+function Note({ id, children }: { id?: string; children: ReactNode }) {
+  const ref = useIntoView<HTMLParagraphElement>();
+  return (
+    <p ref={ref} id={id} className={`${s.msg} ${s.msgNote}`} role="status">
+      <Glyph name="asterisk" size={13} className={s.msgIco} />
+      <span>{children}</span>
+    </p>
+  );
+}
+
+/**
+ * A level this close to the live mark may close flat (r21, ERRATA 2026-12-07 16:31): the entry locks
+ * at the mark when the call lands, a little after it is signed, and the index closes a call flat at
+ * 0 % when that entry has reached a level or sits under 0.25 % from it. Twice that bound gives the
+ * mark room to drift while the wallet signs.
+ */
+export const NEAR_MARK_PCT = 0.5;
+export const NEAR_MARK_HINT = "Within 0.5 % of the mark: it may close flat at 0 %.";
+/** True for a typed level, already on the right side of the mark, within `NEAR_MARK_PCT` of it. */
+export function nearMark(level: number | null, mark: number | null): boolean {
+  return level != null && mark != null && mark > 0 && (Math.abs(level - mark) / mark) * 100 < NEAR_MARK_PCT;
 }
 
 /** A typed exit price: a decimal comma is a decimal point ("64,5" is 64.5, never 645: WK-05). */
@@ -216,6 +244,10 @@ export function NewCallForm() {
         ? `Must be ${dir === "long" ? "below" : "above"} the mark.`
         : null;
   const noteErr = note.length > NOTE_MAX ? `Keep it under ${NOTE_MAX} characters.` : null;
+  // a level the mark may cross while the call is signed: said once under both fields, not an error
+  const nearTp = !tpErr && nearMark(tpN, mark);
+  const nearSl = !slErr && nearMark(slN, mark);
+  const near = nearTp || nearSl;
   const closed = market && !market.open;
   const busy = stage !== "idle" && stage !== "error";
   const canSubmit = !!market && !closed && !tpErr && !slErr && !noteErr && !busy;
@@ -424,11 +456,12 @@ export function NewCallForm() {
             <div className={s.exits}>
               {(
                 [
-                  ["tp", "Target", tp, setTp, tpErr, TP_STEPS, "long"],
-                  ["sl", "Stop", sl, setSl, slErr, SL_STEPS, "short"],
+                  ["tp", "Target", tp, setTp, tpErr, TP_STEPS, "long", nearTp],
+                  ["sl", "Stop", sl, setSl, slErr, SL_STEPS, "short", nearSl],
                 ] as const
-              ).map(([key, label, val, set, error, steps, tone]) => {
+              ).map(([key, label, val, set, error, steps, tone, close]) => {
                 const p = pctOf(num(val));
+                const described = [error ? `f-${key}-msg` : null, close ? "f-near-msg" : null].filter(Boolean).join(" ");
                 return (
                   <div key={key}>
                     <div className={s.exitHead}>
@@ -441,12 +474,12 @@ export function NewCallForm() {
                         <DotoNum
                           value={p}
                           frac={2}
-                          sign="always"
+                          sign={retSign(p)}
                           unit="%"
                           size={11}
                           burn={false}
                           tone={error ? "violet" : tone}
-                          label={fmtPct(p)}
+                          label={fmtRet(p)}
                         />
                       )}
                     </div>
@@ -460,7 +493,7 @@ export function NewCallForm() {
                       placeholder={mark ? `e.g. ${(mark * (1 + ((key === "tp" ? up : -up) * steps[1]) / 100)).toFixed(dp)}` : "a price"}
                       value={val}
                       aria-invalid={!!error}
-                      aria-describedby={error ? `f-${key}-msg` : undefined}
+                      aria-describedby={described || undefined}
                       onChange={(e) => set(e.target.value.replace(/[^0-9.,]/g, ""))}
                     />
                     {/* The reason sits right under its well, above the % chips, so it reads
@@ -489,6 +522,7 @@ export function NewCallForm() {
                 );
               })}
             </div>
+            {near && <Note id="f-near-msg">{NEAR_MARK_HINT}</Note>}
             <div className={s.rr}>
               <span className="label">Reward : risk</span>
               <span className={s.rrVal}>

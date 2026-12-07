@@ -3,7 +3,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { DotoNum } from "@/design/DotoNum";
 import { Glyph } from "@/design/glyphs/Glyph";
-import { fmtPct, fmtPrice, priceDecimals } from "@/lib/client/format";
+import { fmtPrice, priceDecimals } from "@/lib/client/format";
+import { fmtRet, retSign } from "@/lib/flat";
 import type { MarketView } from "@/lib/types";
 import { s } from "./styles";
 
@@ -67,12 +68,12 @@ function PctTone({ v, size }: { v: number | null | undefined; size: number }) {
       value={v ?? null}
       frac={size >= 18 ? 2 : 1}
       absentWhole={1}
-      sign="always"
+      sign={retSign(v)}
       unit="%"
       size={size}
       burn={false}
-      tone={v == null ? "ink-3" : v >= 0 ? "long" : "short"}
-      label={fmtPct(v ?? null, 1)}
+      tone={v == null ? "ink-3" : v === 0 ? "ink" : v > 0 ? "long" : "short"}
+      label={fmtRet(v ?? null, 1)}
     />
   );
 }

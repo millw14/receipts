@@ -1369,8 +1369,14 @@ button.r-link[aria-expanded="true"] .r-navcard-chev { transform: rotate(180deg);
    leaves with the printer instead of sitting on the strap's band for the 2.4 s exit. It fades with
    the tape's fall (tear 0.12 s + toss 0.7 s) and takes presses until the nav card's cue
    (`data-nav`, 0.9 s), so a pointer always has a way in (intro19 r19: it went dead at the tear). */
-.r-loader-skip { transition: opacity 0.2s var(--r-ease-ink); }
+.r-loader-skip { transition: opacity 0.2s var(--r-ease-ink), visibility 0.2s linear; }
 .r-loader[data-phase="exit"] .r-loader-skip { opacity: 0; transition-duration: 0.8s; }
+/* r21: and it stops taking presses the moment it has faded, not at data-nav (~0.4 s later), so a
+   tap on the blank paper where it was never skips the intro. visibility is the one property that
+   hit-testing obeys and a transition holds: going hidden over the exit's 0.8 s (the duration above
+   covers both properties) it stays visible for the whole fade, so a click mid-fade still skips
+   (focus on #open-app), and turns hidden as the fade ends. */
+.r-loader[data-phase="exit"] .r-loader-skip { visibility: hidden; }
 .r-loader[data-nav] .r-loader-skip { pointer-events: none; }
 /* Pressed (r19): the link has done its work and lifts away at once, even while the exit waits
    for the stage's first frame; the tape stops printing where it is, and so does its head. */

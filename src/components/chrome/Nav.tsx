@@ -120,14 +120,20 @@ async function fetchHud(): Promise<HudData> {
  * stale mark is never shown as live (§5.8 rule 2). `absent` (no answer yet, or
  * nothing real to print): `DotoNum`'s dash row.
  */
-function useHud(): HudData {
+function useHud(): HudData & { reading: boolean } {
   const r = useApi<HudData>("hud:intro", fetchHud, { refreshMs: HUD_POLL_MS, maxAgeMs: 4_000 });
   // The clock that lets an answer age into STALE between polls (`hudView`).
   const now = useNow(1_000);
-  return hudView(r, now);
+  // the first read has not answered either way (the server's paint, the first poll): the dashes are
+  // "reading", and "unavailable" is kept for a read that failed or a value the answer did not carry
+  return { ...hudView(r, now), reading: r.loading };
 }
 
-function HudSlot({ slot, state }: { slot: number | null; state: string }) {
+/** The HUD's words for its dashes (r21): "reading" until the first answer, "unavailable" only after a real failure. */
+export const hudAbsentLabel = (what: "Solana slot" | "SOL mark", reading: boolean) =>
+  `${what} ${reading ? "reading" : "unavailable"}`;
+
+function HudSlot({ slot, state, reading }: { slot: number | null; state: string; reading: boolean }) {
   return (
     <DotoNum
       value={slot}
@@ -136,12 +142,12 @@ function HudSlot({ slot, state }: { slot: number | null; state: string }) {
       frac={0}
       absentWhole={9}
       tone={state === "live" ? "ink" : "ink-3"}
-      label={slot == null ? "Solana slot unavailable" : `Solana slot ${slot.toLocaleString("en-US")}`}
+      label={slot == null ? hudAbsentLabel("Solana slot", reading) : `Solana slot ${slot.toLocaleString("en-US")}`}
     />
   );
 }
 
-function HudMark({ mark, state }: { mark: number | null; state: string }) {
+function HudMark({ mark, state, reading }: { mark: number | null; state: string; reading: boolean }) {
   return (
     <DotoNum
       value={mark}
@@ -150,7 +156,7 @@ function HudMark({ mark, state }: { mark: number | null; state: string }) {
       tone={state === "live" ? "ink" : "ink-3"}
       label={
         mark == null
-          ? "SOL mark unavailable"
+          ? hudAbsentLabel("SOL mark", reading)
           : `SOL mark ${mark.toFixed(2)} US dollars${state === "live" ? "" : ", stale"}`
       }
     />
@@ -158,7 +164,7 @@ function HudMark({ mark, state }: { mark: number | null; state: string }) {
 }
 
 function Hud() {
-  const { slot, mark, state } = useHud();
+  const { slot, mark, state, reading } = useHud();
   return (
     <div className="r-nav-hud" data-hud-state={state}>
       <div className="r-hud-col" data-col="slot">
@@ -166,7 +172,7 @@ function Hud() {
           Slot
         </span>
         <span className="r-hud-val">
-          <HudSlot slot={slot} state={state} />
+          <HudSlot slot={slot} state={state} reading={reading} />
         </span>
       </div>
       <div className="r-hud-col" data-col="mark">
@@ -180,7 +186,7 @@ function Hud() {
           SOL
         </span>
         <span className="r-hud-val">
-          <HudMark mark={mark} state={state} />
+          <HudMark mark={mark} state={state} reading={reading} />
           {state === "stale" && mark != null ? (
             <span className="r-hud-state" aria-hidden="true">
               Stale
@@ -292,7 +298,7 @@ function MenuPanel({
   menuBtn: RefObject<HTMLButtonElement | null>;
 }) {
   const panel = useRef<HTMLDivElement | null>(null);
-  const { slot, state } = useHud();
+  const { slot, state, reading } = useHud();
   const post = useNavClick("/new", closeNow);
 
   useEffect(() => {
@@ -365,7 +371,7 @@ function MenuPanel({
             <li>
               <div className="r-menu-row" data-readout="">
                 <span>Slot</span>
-                <HudSlot slot={slot} state={state} />
+                <HudSlot slot={slot} state={state} reading={reading} />
               </div>
             </li>
           </ul>

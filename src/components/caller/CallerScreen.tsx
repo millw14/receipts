@@ -18,7 +18,8 @@ import { PaperButton } from "@/design/PaperButton";
 import { PaperLink } from "@/design/PaperLink";
 import { StampMark } from "@/design/StampMark";
 import { fetchCaller, repairWallet, verifyWallet, type CallerDetail } from "@/lib/client/api";
-import { fmtInt, fmtPct, fmtUsd, shortAddr } from "@/lib/client/format";
+import { fmtInt, fmtUsd, shortAddr } from "@/lib/client/format";
+import { fmtRet, retSign, streakTone } from "@/lib/flat";
 import { solscanAccount } from "@/lib/client/links";
 import { useApi, useNow } from "@/lib/client/useApi";
 import type { VerifyResponse } from "@/lib/types";
@@ -309,7 +310,7 @@ export function CallerScreen({ wallet }: { wallet: string }) {
                   value={blank ? null : (st?.avgReturnPct ?? null)}
                   frac={2}
                   absentWhole={1}
-                  sign="always"
+                  sign={retSign(st?.avgReturnPct)}
                   unit="%"
                   size={STAT_PX}
                   tone={pctTone(st?.avgReturnPct)}
@@ -320,7 +321,7 @@ export function CallerScreen({ wallet }: { wallet: string }) {
                   value={blank ? null : (st?.totalReturnPct ?? null)}
                   frac={2}
                   absentWhole={1}
-                  sign="always"
+                  sign={retSign(st?.totalReturnPct)}
                   unit="%"
                   size={STAT_PX}
                   tone={pctTone(st?.totalReturnPct)}
@@ -330,7 +331,7 @@ export function CallerScreen({ wallet }: { wallet: string }) {
                 {!blank && st?.streak ? (
                   <>
                     <span className={s.affix}>{st.streak > 0 ? "W" : "L"}</span>
-                    <DotoNum value={Math.abs(st.streak)} size={STAT_PX} tone={st.streak > 0 ? "long" : "short"} />
+                    <DotoNum value={Math.abs(st.streak)} size={STAT_PX} tone={streakTone(st.streak, calls)} />
                   </>
                 ) : (
                   <DotoNum value={null} absentWhole={2} size={STAT_PX} />
@@ -340,7 +341,7 @@ export function CallerScreen({ wallet }: { wallet: string }) {
                 k="Best / worst"
                 sub={
                   !blank && st ? (
-                    <NumText text={`worst ${fmtPct(st.worstReturnPct, 2)}`} size={11} />
+                    <NumText text={`worst ${fmtRet(st.worstReturnPct, 2)}`} size={11} />
                   ) : (
                     "worst —"
                   )
@@ -351,7 +352,7 @@ export function CallerScreen({ wallet }: { wallet: string }) {
                   value={blank ? null : (st?.bestReturnPct ?? null)}
                   frac={2}
                   absentWhole={1}
-                  sign="always"
+                  sign={retSign(st?.bestReturnPct)}
                   unit="%"
                   size={STAT_PX}
                   tone={pctTone(st?.bestReturnPct)}

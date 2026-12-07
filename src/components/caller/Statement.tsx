@@ -3,7 +3,8 @@
 import { NumText } from "@/components/call/NumText";
 import { BarcodeStrip } from "@/components/receipt/Receipt";
 import { DotoNum } from "@/design/DotoNum";
-import { fmtPct, fmtUsd, marketLabel, shortAddr } from "@/lib/client/format";
+import { fmtUsd, marketLabel, shortAddr } from "@/lib/client/format";
+import { closedFlat, FLAT_HOW, fmtRet, retSign } from "@/lib/flat";
 import type { CallView, CallerStats } from "@/lib/types";
 import { s } from "./styles";
 
@@ -28,14 +29,22 @@ const STATUS_WORDS: Record<CallView["status"], string> = {
   closed: "expired",
 };
 
+/** A call closed flat at entry (lib/flat.ts) prints FLAT, never EXP (ERRATA 2026-12-07 16:31). */
+export const FLAT_CODE = "FLAT";
+type Row = Pick<CallView, "status" | "createdAt" | "exitAt">;
+export const statusCode = (c: Row) => (closedFlat(c) ? FLAT_CODE : STATUS[c.status]);
+const statusWords = (c: Row) => (closedFlat(c) ? FLAT_HOW : STATUS_WORDS[c.status]);
+
 /**
  * A statement line's accessible name (r18, A18-16): the same facts as its print, in words. Its
  * visible columns read glyph group by glyph group ("12 - 05 ETH L +1.2% TGT").
  */
-export function statementRowLabel(c: Pick<CallView, "createdAt" | "market" | "dir" | "returnPct" | "status">): string {
+export function statementRowLabel(
+  c: Pick<CallView, "createdAt" | "market" | "dir" | "returnPct" | "status"> & { exitAt?: string | null },
+): string {
   const day = new Date(c.createdAt).toLocaleDateString("en-GB", { day: "numeric", month: "long", timeZone: "UTC" });
-  const ret = c.returnPct != null && Number.isFinite(c.returnPct) ? `, ${fmtPct(c.returnPct)}` : "";
-  return `${day}: ${marketLabel(c.market)} ${c.dir === "long" ? "long" : "short"}${ret}, ${STATUS_WORDS[c.status]}`;
+  const ret = c.returnPct != null && Number.isFinite(c.returnPct) ? `, ${fmtRet(c.returnPct)}` : "";
+  return `${day}: ${marketLabel(c.market)} ${c.dir === "long" ? "long" : "short"}${ret}, ${statusWords({ ...c, exitAt: c.exitAt ?? null })}`;
 }
 
 /** A caller's whole record, printed as one long thermal statement. */
@@ -102,10 +111,10 @@ export function Statement({
             <span aria-hidden="true">{c.dir === "long" ? "L" : "S"}</span>
             <span className="text-right" aria-hidden="true">
               {/* two decimals, as every return on the receipt, the board and this page (r18, ART18-08) */}
-              <DotoNum value={c.returnPct ?? null} frac={2} absentWhole={1} sign="always" unit="%" size={11.5} tone="ink" burn={false} />
+              <DotoNum value={c.returnPct ?? null} frac={2} absentWhole={1} sign={retSign(c.returnPct)} unit="%" size={11.5} tone="ink" burn={false} />
             </span>
             <span className="text-right r-faint" aria-hidden="true">
-              {STATUS[c.status]}
+              {statusCode(c)}
             </span>
           </a>
         ))}
@@ -148,11 +157,11 @@ export function Statement({
             value={st ? st.totalReturnPct : null}
             frac={2}
             absentWhole={1}
-            sign="always"
+            sign={retSign(st?.totalReturnPct)}
             unit="%"
             size={44}
             tone={!st || st.totalReturnPct === 0 ? "ink" : st.totalReturnPct > 0 ? "long" : "short"}
-            label={st ? fmtPct(st.totalReturnPct) : undefined}
+            label={st ? fmtRet(st.totalReturnPct) : undefined}
           />
         </span>
       </div>

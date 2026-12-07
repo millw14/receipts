@@ -9,6 +9,7 @@ import { PaperLink } from "@/design/PaperLink";
 import { fetchCandles } from "@/lib/client/api";
 import { fmtUtc, horizonWords } from "@/lib/client/format";
 import { explorerTx, solscanTx } from "@/lib/client/links";
+import { closedFlat, FLAT_MIN_LEVEL_PCT, FLAT_MAX_LEVEL_FACTOR, flatWhy, type FlatWhy } from "@/lib/flat";
 import { useApi } from "@/lib/client/useApi";
 import type { Bar, BarTimeframe, CallView } from "@/lib/types";
 import { entryCandle, entryInCandle, firstTouch, needsStampFetch, stampMinute, touchBuckets } from "./entryCheck";
@@ -24,6 +25,18 @@ import { s } from "./styles";
 export const SEEDED_STATE = "Seeded demo row · not on chain";
 /** The edit check is the design, not a computed pass (honesty audit): it says so, with no tick. */
 export const NOTE_STATE = "By design · not a test";
+/**
+ * A flat close this page cannot re-run (r21): the receipt's levels pass the entry rules, so the
+ * index closed it on Phoenix's word that the market was not trading, which is not on the page.
+ */
+export const UNCHECKED_STATE = "Not checkable here";
+
+/** The rule a flat call's level broke, in words (lib/flat.ts `flatWhy`). */
+const FLAT_RULE: Record<FlatWhy["kind"], string> = {
+  past: "was already at or past",
+  close: `sat closer than ${FLAT_MIN_LEVEL_PCT} % to`,
+  far: `sat more than ${FLAT_MAX_LEVEL_FACTOR}x from`,
+};
 
 function Check({
   ok,
@@ -35,18 +48,30 @@ function Check({
    * `"seeded"`: the check is about the chain, and a seeded demo row was never on it. `"note"`: how
    * Receipts works, not a test this page ran, so it gets the footnote mark and no pass.
    */
-  ok: boolean | null | "seeded" | "note";
+  ok: boolean | null | "seeded" | "note" | "unchecked";
   title: string;
   /** Set when the sentence can be handed focus (see `useRetryFocus`). */
   bodyRef?: Ref<HTMLDivElement>;
   children: ReactNode;
 }) {
-  const k = ok === "seeded" || ok === "note" ? "d" : ok == null ? "-" : ok ? "1" : "0";
-  const word = ok === "seeded" ? SEEDED_STATE : ok === "note" ? NOTE_STATE : ok == null ? "pending" : ok ? "passes" : "fails";
+  const mark = ok === "seeded" || ok === "note" || ok === "unchecked";
+  const k = mark ? "d" : ok == null ? "-" : ok ? "1" : "0";
+  const word =
+    ok === "seeded"
+      ? SEEDED_STATE
+      : ok === "note"
+        ? NOTE_STATE
+        : ok === "unchecked"
+          ? UNCHECKED_STATE
+          : ok == null
+            ? "pending"
+            : ok
+              ? "passes"
+              : "fails";
   return (
     <li className={s.check}>
       <span className={s.hole} data-ok={k} aria-label={word} role="img">
-        {ok === "seeded" || ok === "note" ? (
+        {mark ? (
           <Glyph name="asterisk" size={14} />
         ) : ok == null ? (
           <Glyph name="ring" size={14} />
@@ -243,6 +268,10 @@ export function VerifyPanel({
   const touchState = useFirstTouch(call, sorted, timeframe, t0);
   const touch = touchState.touch;
   const touchMatches = touch ? touch.kind === call.status.replace("stopped", "stop") : null;
+  // closed flat the moment its entry locked (lib/flat.ts): no expiry and no touch settled it. The
+  // check re-runs the entry rules on the receipt's own entry and levels (ERRATA 2026-12-07 16:31).
+  const flat = closedFlat(call);
+  const why = flat ? flatWhy(call) : null;
 
   return (
     <ol className={s.spike}>
@@ -326,19 +355,49 @@ export function VerifyPanel({
         )}
       </Check>
       <Check
-        ok={call.status === "open" || call.status === "pending" ? null : call.status === "closed" ? true : touchMatches}
+        ok={
+          call.status === "open" || call.status === "pending"
+            ? null
+            : flat
+              ? why
+                ? true
+                : "unchecked"
+              : call.status === "closed"
+                ? true
+                : touchMatches
+        }
         title={
           call.status === "open"
             ? `Scoring: first touch within ${horizonWords(call.horizonSecs)}`
-            : call.status === "closed"
-              ? "Closed at expiry"
-              : `${call.status === "target" ? "Target" : "Stop"} touched first`
+            : flat
+              ? "Closed flat at entry"
+              : call.status === "closed"
+                ? "Closed at expiry"
+                : `${call.status === "target" ? "Target" : "Stop"} touched first`
         }
       >
         {call.status === "open" || call.status === "pending" ? (
           <>
             Settles on Phoenix one-minute mark candles: the first candle whose wick reaches the target or the stop
             decides it (both in one candle counts as the stop). Otherwise it closes at the mark when time runs out.
+          </>
+        ) : flat ? (
+          <>
+            {why ? (
+              <>
+                Its {why.level} at <P v={why.price} /> {FLAT_RULE[why.kind]} the <P v={call.entry} /> entry when the call
+                landed, so the entry rules closed it at once
+              </>
+            ) : (
+              <>
+                Its levels pass the entry rules against the <P v={call.entry} /> entry, so it closed because Phoenix
+                reported its market as not trading when the entry locked, which this page can’t re-read. It closed at once
+              </>
+            )}
+            {" "}
+            at its entry, <P v={call.exitPrice} /> (
+            <NumText text={fmtUtc(call.exitAt)} size={12.5} className="whitespace-nowrap" />
+            ): flat at 0 %, a settled non-win. Later candles don’t score it.
           </>
         ) : call.status === "closed" ? (
           <>

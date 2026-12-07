@@ -19,8 +19,9 @@ import { Hand } from "@/design/Hand";
 import { PaperLink, PaperLinkButton } from "@/design/PaperLink";
 import { StampMark } from "@/design/StampMark";
 import { fetchCall, fetchMarkets, type CallDetail } from "@/lib/client/api";
-import { fmtHorizon, fmtPct, fmtPrice, fmtUsd, shortAddr, timeAgo } from "@/lib/client/format";
+import { fmtHorizon, fmtPrice, fmtUsd, shortAddr, timeAgo } from "@/lib/client/format";
 import { siteOrigin, xIntent } from "@/lib/client/links";
+import { closedFlat, FLAT_HOW, FLAT_NOTE, FLAT_SUB, FLAT_WORD, fmtRet, retSign } from "@/lib/flat";
 import { siteUrl } from "@/lib/site";
 import { isFresh, useApi, useNow } from "@/lib/client/useApi";
 import type { Bar, CallView } from "@/lib/types";
@@ -63,7 +64,8 @@ export function statusWord(c: CallView, left: number | null) {
     case "stopped":
       return "Stopped out";
     case "closed":
-      return "Expired";
+      // closed flat the moment its entry locked (lib/flat.ts): never "Expired" (ERRATA 2026-12-07 16:31)
+      return closedFlat(c) ? FLAT_WORD : "Expired";
   }
 }
 
@@ -75,8 +77,9 @@ export function shareText(c: CallView) {
     .join(" / ");
   const demo = c.demo ? "DEMO (seeded example, not a real call): " : "";
   if (c.status === "target" || c.status === "stopped" || c.status === "closed") {
-    const how = c.status === "target" ? "target hit" : c.status === "stopped" ? "stopped out" : "closed at expiry";
-    return `${demo}Called ${side} $${c.market} at ${fmtPrice(c.entry)}: ${how}, ${fmtPct(c.returnPct)}. The receipt:`;
+    const how =
+      c.status === "target" ? "target hit" : c.status === "stopped" ? "stopped out" : closedFlat(c) ? FLAT_HOW : "closed at expiry";
+    return `${demo}Called ${side} $${c.market} at ${fmtPrice(c.entry)}: ${how}, ${fmtRet(c.returnPct)}. The receipt:`;
   }
   return `${demo}${side} $${c.market} at ${fmtPrice(c.entry)}${levels ? `, ${levels}` : ""}, ${fmtHorizon(c.horizonSecs)}. On the record:`;
 }
@@ -238,6 +241,7 @@ function Figures({
   const cols = w === 0 || fit(4) >= 44 ? 4 : 2;
   const size = w === 0 ? 56 : Math.max(18, Math.min(56, Math.floor(fit(cols))));
   const stampTone = call.status === "target" ? "long" : call.status === "stopped" ? "short" : "void";
+  const flat = closedFlat(call);
   // unmeasured (the server's paint, until hydration measures the row): the stylesheet lays the row
   // out from its container by the same rule, so the first paint is the measured layout (r19)
   const measured = w > 0;
@@ -273,7 +277,10 @@ function Figures({
             <Price v={cur} size={size} label={reading ? "reading" : undefined} />
           </dd>
           <dd className={s.figSub}>
-            {settled ? (
+            {flat ? (
+              // exit = entry: it closed where it was stamped
+              FLAT_SUB
+            ) : settled ? (
               "final"
             ) : call.markPrice == null && reading ? (
               // still reading it: not "unavailable", which would be a claim about Phoenix (r19)
@@ -294,7 +301,7 @@ function Figures({
         <div className={s.fig}>
           <dt className="label">Return</dt>
           <dd className={s.figVal}>
-            <DotoNum value={ret ?? null} frac={2} sign="always" unit="%" size={size} tone={retTone} label={ret == null && reading ? "reading" : undefined} />
+            <DotoNum value={ret ?? null} frac={2} sign={retSign(ret)} unit="%" size={size} tone={retTone} label={ret == null && reading ? "reading" : undefined} />
           </dd>
           <dd className={s.figSub}>unlevered</dd>
         </div>
@@ -331,6 +338,9 @@ function Figures({
           </dd>
         </div>
       </dl>
+      {/* A flat close explains itself where its 0.00 % is read, in ink: it is not an expiry and
+          not a loss (ERRATA 2026-12-07 16:31) */}
+      {flat && <p className={s.flatNote}>{FLAT_NOTE}</p>}
     </div>
   );
 }
@@ -556,7 +566,7 @@ export function CallScreen({
         <div className="min-w-0 lg:col-span-5">
           <div ref={pin} className={s.pin}>
             <Printer printKey={call.id} duration={print ? 2.2 : 0.001} delay={print ? 0.25 : 0}>
-              <Receipt data={fromCall(call)} stampDelay={print ? 2.45 : null} markReading={markReading} />
+              <Receipt data={fromCall(call)} stampDelay={print ? 2.45 : null} markReading={markReading} serverNow={serverNow} />
             </Printer>
             {!fresh && <ShareRow call={call} className="-mt-6 justify-center" />}
           </div>
