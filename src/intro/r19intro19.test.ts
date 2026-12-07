@@ -9,6 +9,9 @@
  *   boot        PERF18-F6: the boot yields between its long steps, and the stage's programs
  *               compile through `compileAsync` before the prewarm draws
  *   narrow      320 × 568 band notes, the footer title on short phones, the small print's sides
+ *   polish      (round 1) the tape stops at a skip; SLOT holds its line time before the tear; the
+ *               pointer's link takes presses until the nav cue; the landing does not prefetch;
+ *               the textures upload before the warm draw; the nav ring, 320 CTA and hero cue
  *
  * The measured halves (focus, rects, long tasks, frames) are the lane's harness's
  * (scr/out/intro19); this file pins the pure halves and the source contracts.
@@ -42,7 +45,7 @@ describe('the skip link ends the loader at any phase', () => {
   it('starts the exit on `end` without waiting for the print, and lifts the pointer link at once', () => {
     expect(loader).toContain("if (hold || !(printed || end) || exitStarted.current) return undefined;");
     expect(loader).toContain("data-ended={end && !hold ? '1' : undefined}");
-    expect(read('intro', 'intro.css')).toContain('.r-loader[data-ended] .r-loader-skip { opacity: 0; pointer-events: none; }');
+    expect(read('intro', 'intro.css')).toContain('.r-loader[data-ended] .r-loader-skip { opacity: 0; pointer-events: none; transition-duration: 0.2s; }');
   });
 
   it('brings the nav in and lands focus on the press, with one skip handler for both links', () => {
@@ -73,7 +76,9 @@ describe('landOnOpenApp lands only on a button the reader can see', () => {
     };
     const frames: Array<() => void> = [];
     const body = {};
-    const doc = { activeElement: body, body, querySelector: () => btn };
+    const attrs = new Set<string>();
+    const html = { setAttribute: (n: string) => { attrs.add(n); }, removeAttribute: (n: string) => { attrs.delete(n); }, hasAttribute: (n: string) => attrs.has(n) };
+    const doc = { activeElement: body, body, documentElement: html, querySelector: () => btn };
     Object.assign(g, {
       document: doc,
       window: { innerWidth: 390, innerHeight: 844 },
@@ -81,7 +86,7 @@ describe('landOnOpenApp lands only on a button the reader can see', () => {
       requestAnimationFrame: (fn: () => void) => { frames.push(fn); return frames.length; },
       cancelAnimationFrame: () => {},
     });
-    return { btn, frames, doc };
+    return { btn, frames, doc, attrs };
   }
 
   it('focuses a visible button at once, with the ring drawn', async () => {
@@ -90,6 +95,16 @@ describe('landOnOpenApp lands only on a button the reader can see', () => {
     landOnOpenApp();
     expect(btn.focus).toHaveBeenCalledWith({ preventScroll: true, focusVisible: true });
     expect(frames).toHaveLength(0);
+  });
+
+  it('marks <html> for the focus move only (Handoff lets that focus pass its prefetch)', async () => {
+    const { landOnOpenApp, LANDING_ATTR } = await import('./fx/IntroDoc');
+    const { btn, attrs } = setup('visible');
+    const during: boolean[] = [];
+    btn.focus.mockImplementation(() => { during.push(attrs.has(LANDING_ATTR)); });
+    landOnOpenApp();
+    expect(during).toEqual([true]);
+    expect(attrs.has(LANDING_ATTR)).toBe(false);
   });
 
   it('waits for a hidden button and lands on the first frame it shows', async () => {
@@ -194,5 +209,59 @@ describe('narrow layouts', () => {
   it('tucks the small print\'s knock-out sides in, so a line never runs past its column', () => {
     expect(foot).toContain("el.style.setProperty('--kl', `${tuck(left, -1).toFixed(2)}px`);");
     expect(foot).toContain("el.style.setProperty('--kr', `${tuck(right, 1).toFixed(2)}px`);");
+  });
+});
+
+describe('polish (round 1)', () => {
+  const loader = read('intro', 'Loader.tsx');
+  const css = read('intro', 'intro.css');
+
+  it('stops the tape where it is at a skip, its print head with it', () => {
+    expect(loader).toContain('if (busy || closed || ended.current) return;');
+    expect(css).toContain('.r-loader[data-ended] .r-loader-head { animation-play-state: paused; }');
+  });
+
+  it('holds the exit until SLOT has stayed its line time on the tape', () => {
+    expect(loader).toContain("if (next.k === 'foot') setFootHeld(true);");
+    expect(loader).toContain("const printed = (short || footHeld) && rows.some((r) => r.k === 'foot');");
+  });
+
+  it('keeps the pointer\'s skip link pressable through the tear, until the nav card\'s cue', () => {
+    expect(css).toContain('.r-loader[data-phase="exit"] .r-loader-skip { opacity: 0; transition-duration: 0.8s; }');
+    expect(css).toContain('.r-loader[data-nav] .r-loader-skip { pointer-events: none; }');
+    expect(css).not.toContain('.r-loader[data-phase="exit"] .r-loader-skip { opacity: 0; pointer-events: none; }');
+    // both nav cues (the exit's, and a skip's during the exit) mark the root
+    expect(loader.match(/cueNav\(rootRef\.current, cues\.current\.onCue\)/g)?.length).toBe(2);
+    expect(loader).not.toMatch(/onCue\?\.\('nav'\)(?![^\n]*\n\})/);
+  });
+
+  it('lets a skip\'s landing focus and the first Tab stop pass Handoff\'s intent prefetch', async () => {
+    const doc = read('intro', 'fx', 'IntroDoc.tsx');
+    const ho = read('intro', 'Handoff.tsx');
+    const { LANDING_ATTR } = await import('./fx/IntroDoc');
+    expect(LANDING_ATTR).toBe('data-r-landing');
+    expect(doc).toMatch(/html\.setAttribute\(LANDING_ATTR, ''\);\s+try \{\s+btn\.focus\(/);
+    expect(doc).toContain('html.removeAttribute(LANDING_ATTR);');
+    // passes without `off()`: the reader's own intent later still prefetches
+    expect(ho).toMatch(/if \(e\.type === 'focusin' && \(document\.documentElement\.hasAttribute\(LANDING_ATTR\) \|\| t\.closest\('\.r-skip'\)\)\) return;\s+off\(\);/);
+  });
+
+  it('uploads the warm draw\'s textures in their own tasks before it', () => {
+    const stage = read('stage', 'Stage.ts');
+    const i = stage.indexOf('await uploadTextures(renderer, world, () => disposed);');
+    const j = stage.indexOf('for (const world of worlds) warm.push(prewarm(renderer, world));');
+    expect(i).toBeGreaterThan(0);
+    expect(j).toBeGreaterThan(i);
+    expect(stage).toMatch(/if \(performance\.now\(\) - t0 > UPLOAD_SLICE_MS\) \{\s+await nextTask\(\);/);
+  });
+
+  it('sets the phone nav CTA\'s ring inside its own border, and drops its arrow cell below 360', () => {
+    expect(css).toContain('.r-navcard-cta .btn:focus-visible { outline-offset: -5px; }');
+    expect(css).toMatch(/@media \(max-width: 359\.98px\) \{\s+\.r-navcard-cta \.btn-ico \{ display: none; \}\s+\}/);
+  });
+
+  it('drops the hero cue where the band cannot hold it (320 × 568), never at 390 × 844', () => {
+    const q = '@media (max-width: 339.98px) and (max-height: 599.98px), (max-width: 430px) and (max-height: 551.98px) {';
+    expect(css).toContain(`${q}\n  .r-hero-cue { display: none; }`);
   });
 });

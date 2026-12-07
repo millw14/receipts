@@ -147,6 +147,8 @@ export function Loader({
     ]
     : []));
   const [phase, setPhase] = useState<'print' | 'exit' | 'gone'>('print');
+  // The SLOT row (the last) has stayed its line time on the tape: see the print queue.
+  const [footHeld, setFootHeld] = useState(false);
 
   const rootRef = useRef<HTMLDivElement | null>(null);
   const paperRef = useRef<HTMLDivElement | null>(null);
@@ -171,7 +173,8 @@ export function Loader({
     let timer = 0;
 
     const pump = () => {
-      if (busy || closed) return;
+      // Ended by the reader: the tape stops where it is at the press (r19); the exit tears it there.
+      if (busy || closed || ended.current) return;
       const next = queue.shift();
       if (!next) return;
       busy = true;
@@ -182,7 +185,14 @@ export function Loader({
       if (next.k === 'line' && printedLines === expected.length) {
         queue.push({ k: 'rule', id: 'r2' }, { k: 'foot' });
       }
-      timer = window.setTimeout(() => { busy = false; pump(); }, perLine * 1000);
+      timer = window.setTimeout(() => {
+        busy = false;
+        // SLOT stays its line's time on the tape too (§4.1, ≥ 0.25 s) before the exit may tear it:
+        // the tear came on the frame the row was added, so the tape fell with SLOT still printing
+        // and on a fast boot left before it showed (intro19 r19).
+        if (next.k === 'foot') setFootHeld(true);
+        pump();
+      }, perLine * 1000);
     };
 
     const un = registry.onSettle((line, ok, label) => {
@@ -207,7 +217,9 @@ export function Loader({
     paperEl.style.setProperty('--r-tape-h', `${rows.length === 0 ? 0 : rowsEl.scrollHeight}px`);
   }, [rows]);
 
-  const printed = rows.some((r) => r.k === 'foot');
+  // Every row printed, the last (SLOT) held its line time before a tear (the re-entry form does not
+  // tear: it lifts in 0.2 s, as before). `hold` prints all at once and never exits.
+  const printed = (short || footHeld) && rows.some((r) => r.k === 'foot');
 
   // ---- the exit -----------------------------------------------------------
   // Started once; `phase` is NOT a dependency, because the exit sets it and a re-run would kill
@@ -291,7 +303,7 @@ export function Loader({
       if (bar) t.to(bar, { opacity: 0, duration: 0.3 * k, ease: 'none' }, E.open * k);
 
       t.call(() => cues.current.onCue?.('title'), undefined, E.title * k);
-      t.call(() => cues.current.onCue?.('nav'), undefined, fast ? 0 : E.nav);
+      t.call(() => cueNav(rootRef.current, cues.current.onCue), undefined, fast ? 0 : E.nav);
       t.call(() => cues.current.onCue?.('annotation'), undefined, E.annotation * k);
       t.call(() => cues.current.onCue?.('unlock'), undefined, E.unlock * k);
       return t;
@@ -306,7 +318,7 @@ export function Loader({
     if (!end || hold || short) return;
     const t = exitTl.current;
     if (!t || t.progress() >= 1) return;
-    cues.current.onCue?.('nav');
+    cueNav(rootRef.current, cues.current.onCue);
     t.timeScale(1 / EXIT_FAST);
   }, [end, hold, short]);
 
@@ -434,6 +446,16 @@ export function Loader({
       </div>
     </div>
   );
+}
+
+/**
+ * The nav card's cue. From it the card's own CTA is the way in, so the pointer's skip link, which
+ * fades with the falling tape, stops taking presses only now (`data-nav`): at the tear it went dead
+ * with nothing else to press for 0.9 s (intro19 r19).
+ */
+function cueNav(root: HTMLElement | null, onCue: ((cue: LoaderCue) => void) | undefined): void {
+  root?.setAttribute('data-nav', '');
+  onCue?.('nav');
 }
 
 /** The loader's skip link is the pointer's only: out of the tab order (PaperLink takes no tabIndex). */

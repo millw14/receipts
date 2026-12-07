@@ -16,7 +16,7 @@
 import * as THREE from 'three';
 import { createBus, type StageBus } from './bus';
 import { configureLoop, startLoop, stopLoop } from './loop';
-import { prewarm, type PrewarmReport } from './prewarm';
+import { prewarm, texturesOf, type PrewarmReport } from './prewarm';
 import { detectMode, detectTier, markWebglLost, resolveDpr, TIER_SHADOW_RES } from './quality';
 import { createLadder } from './timeline/ladder';
 import { ANCHOR_ALIASES, type AnchorPoint, type Mode, type Stage, type Tier, type World, type WorldId } from './types';
@@ -280,11 +280,19 @@ function createStage(opts: StageOpts): StageImpl {
       // the driver compiles and links them while the main thread runs the loader, and the warm
       // draw below finds them linked instead of waiting ~105 ms for the link on the spot (three's
       // first-use check). Then the warm draw, in its own task. The same programs, uploads and draw.
+      // r19 polish: between the two, every texture the warm draw uploads is uploaded a slice of
+      // tasks at a time (`uploadTextures`), so the warm draw's task carries the draw and its shadow
+      // pass only (it ran 190–239 ms at 390 with 4x CPU under load); prewarm's own `initTexture`
+      // then finds each one current and only binds it.
       warm.length = 0;
       warming = true;
       try {
         for (const world of worlds) {
           await compileOffThread(renderer, world);
+          if (disposed) return;
+        }
+        for (const world of worlds) {
+          await uploadTextures(renderer, world, () => disposed);
           if (disposed) return;
         }
         await nextTask();
@@ -367,6 +375,36 @@ async function compileOffThread(renderer: THREE.WebGLRenderer, world: World): Pr
   ]);
   clearTimeout(cap);
 }
+
+/**
+ * Upload every texture a world's materials carry (prewarm.ts `texturesOf`, every object, hidden or
+ * not: the set the warm draw uploads), each in a task of its own once the slice is spent, so no
+ * upload task runs past UPLOAD_SLICE_MS by more than one texture. The same textures, the same
+ * `initTexture`, only earlier and split.
+ */
+async function uploadTextures(renderer: THREE.WebGLRenderer, world: World, gone: () => boolean): Promise<void> {
+  const textures = new Set<THREE.Texture>();
+  for (const s of [world.scene, world.bgScene]) {
+    s?.traverse((o) => {
+      const mat = (o as THREE.Mesh).material as THREE.Material | THREE.Material[] | undefined;
+      if (mat) for (const m of Array.isArray(mat) ? mat : [mat]) texturesOf(m, textures);
+    });
+  }
+  await nextTask();
+  let t0 = performance.now();
+  for (const t of textures) {
+    if (gone()) return;
+    if (performance.now() - t0 > UPLOAD_SLICE_MS) {
+      await nextTask();
+      if (gone()) return;
+      t0 = performance.now();
+    }
+    renderer.initTexture(t);
+  }
+}
+
+/** A texture-upload task yields once it has run this long (`uploadTextures`). */
+export const UPLOAD_SLICE_MS = 24;
 
 /** The longest `compileOffThread` waits for the driver before the warm draw takes over. */
 export const COMPILE_CAP_MS = 4000;

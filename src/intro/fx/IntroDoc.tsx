@@ -80,6 +80,13 @@ export function shownForFocus(el: HTMLElement): boolean {
 export const LAND_WAIT_MS = 20000;
 
 /**
+ * On `<html>` for the instant `landOnOpenApp` moves focus. Handoff's intent prefetch lets that
+ * focus pass (the reader did not move it): the button's press prefetches `/app`, so a reader who
+ * lands and reads on gets no "preloaded but not used" warnings for /app's CSS and font.
+ */
+export const LANDING_ATTR = 'data-r-landing';
+
+/**
  * r19 (intro19): land keyboard focus on `#open-app` once the reader can see it — at once when the
  * nav card is up (after the loader, mid-story), else on the first frame the loader's ending brings
  * it in. The ring is drawn even after a pointer press (`focusVisible`), so the reader sees where
@@ -92,7 +99,13 @@ export function landOnOpenApp(): () => void {
   const land = (): boolean => {
     const btn = document.querySelector<HTMLElement>(OPEN_APP_SEL);
     if (!btn || !shownForFocus(btn)) return false;
-    btn.focus({ preventScroll: true, focusVisible: true } as FocusOptions);
+    const html = document.documentElement;
+    html.setAttribute(LANDING_ATTR, '');
+    try {
+      btn.focus({ preventScroll: true, focusVisible: true } as FocusOptions);
+    } finally {
+      html.removeAttribute(LANDING_ATTR);
+    }
     return true;
   };
   const tick = () => {
