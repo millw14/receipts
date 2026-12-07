@@ -241,7 +241,8 @@ export interface World {
   setTime(T: number): void;                       // pure in T: camera, light, props, figures. Continuous across feed cuts
   update(dt: number, norm: number, pointer: BusMap['pointer']): boolean; // wall-clock only; returns true if anything moved
   render(r: THREE.WebGLRenderer): void;           // bg pass, clear depth, main pass
-  resize(w: number, h: number, dpr: number, mode: Mode): void;
+  /** `w × h` is the canvas, CSS px; `frameH` (default `h`) the height the frame is composed in (viewport.ts). */
+  resize(w: number, h: number, dpr: number, mode: Mode, frameH?: number): void;
   setTier(t: Tier): void;
   setData(d: IntroData): void;                    // live digits, slot imprint text
   start(): void; stop(): void; dispose(): void;

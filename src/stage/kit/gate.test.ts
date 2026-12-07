@@ -17,7 +17,8 @@ import { INKPAPER_FRAG } from '../materials/inkpaper.glsl';
 import { INTRO_SHOT } from '../types';
 import { PRINT_INK } from '../textures/canvasText';
 import {
-  COUNTER_DOT_HEX, COUNTER_DOT_NEEDLE, COUNTER_DROP, COUNTER_DROP_T, COUNTER_H, COUNTER_W, COUNTER_Y, DOT_DIGITS, LEG_W, LEG_X,
+  COUNTER_DOT_HEX, COUNTER_DOT_NEEDLE, COUNTER_DROP, COUNTER_DROP_T, COUNTER_H, COUNTER_W, COUNTER_Y, DOT_DIGITS, LEG_EDGE_PARK_Y, LEG_H, LEG_W, LEG_X,
+  legEdgeSpans,
   LINE_GROUP, LINE_GROUP_ATTRIBUTE, counterDigits, counterDropFromBoard, counterFadeAt, counterSlideRows, createGate, inPlateBox, inPlateDepth, paperLineMaterial, patchCounterDots, patchPlateDepth,
   patchPlateDissolve, EXAMPLE_LABEL, EXAMPLE_ROWS, COUNTER_WINDOW_W, COUNTER_WINDOW_H, COUNTER_PX_PER_M,
 } from './gate';
@@ -259,6 +260,7 @@ describe('the counter stands down while the board rises (kitB6 polish, K3 \'9SOL
     expect(G.count).toBe(S.count);
     let out = 0;
     let inn = 0;
+    let inEdge = 0;
     for (let i = 0; i < G.count; i += 1) {
       const g = G.getX(i);
       const mid = [(S.getX(i) + E.getX(i)) / 2, (S.getY(i) + E.getY(i)) / 2, (S.getZ(i) + E.getZ(i)) / 2];
@@ -268,9 +270,11 @@ describe('the counter stands down while the board rises (kitB6 polish, K3 \'9SOL
         expect(inPlateDepth(S.getX(i), S.getY(i), S.getZ(i))).toBe(true);
         expect(inPlateDepth(E.getX(i), E.getY(i), E.getZ(i))).toBe(true);
       } else if (g === LINE_GROUP.in) {
-        inn += 1;
-        // on the left leg's front face, across the plate's height
-        expect(mid[0]).toBeCloseTo(-LEG_X, 6);
+        // on the left leg's front face, across the plate's height: a score dash down its middle,
+        // or the stretch of one of its two front edges the plate covers (sceneF r18)
+        const edge = Math.abs(Math.abs(mid[0] + LEG_X) - LEG_W / 2) < 1e-6;
+        if (edge) inEdge += 1; else inn += 1;
+        if (!edge) expect(mid[0]).toBeCloseTo(-LEG_X, 6);
         expect(mid[2]).toBeCloseTo(LEG_W / 2, 6);
         expect(Math.abs(mid[1] - COUNTER_Y)).toBeLessThan(COUNTER_H / 2 + 0.4);
       } else {
@@ -280,6 +284,7 @@ describe('the counter stands down while the board rises (kitB6 polish, K3 \'9SOL
     expect(out).toBe(12);
     // 1.4 m of plate + 2 × 0.12 m clearance at a 0.34 m period: at least 4 dashes come in
     expect(inn).toBeGreaterThanOrEqual(4);
+    expect(inEdge).toBe(2);
     // the line shader carries the groups (vertex attribute, fragment discard)
     const m = paperLineMaterial();
     expect(m.vertexShader).toContain(`attribute float ${LINE_GROUP_ATTRIBUTE};`);
@@ -321,6 +326,10 @@ describe('the counter leaves by MOTION (ERRATA 2026-12-05 05:15, 3a ghosts: "the
     const g0 = Array.from({ length: G.count }, (_, i) => G.getX(i));
     const outs = g0.flatMap((g, i) => (g === LINE_GROUP.out ? [i] : []));
     const ins = g0.flatMap((g, i) => (g === LINE_GROUP.in ? [i] : []));
+    const onEdgeLine = (i: number) => Math.abs(Math.abs(S.getX(i) + LEG_X) - LEG_W / 2) < 1e-6 && Math.abs(S.getX(i) - E.getX(i)) < 1e-6
+      && Math.abs(S.getZ(i) - LEG_W / 2) < 1e-6 && Math.abs(E.getZ(i) - LEG_W / 2) < 1e-6;
+    const legEdges = Array.from({ length: S.count }, (_, i) => i).filter(onEdgeLine);
+    expect(legEdges).toHaveLength(6);
     expect(outs).toHaveLength(12);
     expect(gate.counter()).toMatchObject({ drop: 0, fade: 1, drawn: true });
     for (const k of [0.25, 0.6, 1]) {
@@ -331,6 +340,7 @@ describe('the counter leaves by MOTION (ERRATA 2026-12-05 05:15, 3a ghosts: "the
         expect(P.getY(i)).toBeCloseTo(want, 5);
       }
       for (let i = 0; i < S.count; i += 1) {
+        if (legEdges.includes(i)) continue;   // the split front edges: their own test below
         const plate = outs.includes(i);
         expect(S.getY(i)).toBeCloseTo(plate ? sy0[i][0] - dy : sy0[i][0], 5);
         expect(E.getY(i)).toBeCloseTo(plate ? sy0[i][1] - dy : sy0[i][1], 5);
@@ -346,6 +356,7 @@ describe('the counter leaves by MOTION (ERRATA 2026-12-05 05:15, 3a ghosts: "the
       let covered = 0;
       for (let i = 0; i < G.count; i += 1) {
         if (g0[i] === LINE_GROUP.out) continue;
+        if (legEdges.includes(i)) { expect(G.getX(i)).toBe(g0[i]); continue; }
         const onLegFront = Math.abs((S.getX(i) + E.getX(i)) / 2 + LEG_X) < 1e-6 && Math.abs((S.getZ(i) + E.getZ(i)) / 2 - LEG_W / 2) < 1e-6
           && Math.abs(S.getX(i) - E.getX(i)) < 1e-6;
         if (!onLegFront) { expect(G.getX(i)).toBe(g0[i]); continue; }
@@ -369,8 +380,102 @@ describe('the counter leaves by MOTION (ERRATA 2026-12-05 05:15, 3a ghosts: "the
     // Positive control: back at 0 everything is where it was built, and the covered dashes are held again.
     gate.setCounterDrop(0);
     for (let i = 0; i < P.count; i += 1) expect(P.getY(i)).toBeCloseTo(y0[i], 6);
+    for (let i = 0; i < S.count; i += 1) {
+      expect(S.getY(i)).toBeCloseTo(sy0[i][0], 6);
+      expect(E.getY(i)).toBeCloseTo(sy0[i][1], 6);
+    }
     for (let i = 0; i < G.count; i += 1) expect(G.getX(i)).toBe(g0[i]);
     expect(ins.length).toBeGreaterThanOrEqual(4);
+    gate.dispose();
+  });
+});
+
+describe('the leg\'s two front edges stop at the plate (sceneF r18: "the gate post\'s outline lines drawn across the plate", M2 390 and K2)', () => {
+  /** The drawn (group none) pieces and the held-back (group in) pieces on the vertical line x, z. */
+  const piecesOn = (gate: ReturnType<typeof createGate>, x: number, z: number) => {
+    const lines = gate.root.getObjectByName('gate.outline.solid') as THREE.Mesh;
+    const G = lines.geometry.getAttribute(LINE_GROUP_ATTRIBUTE) as THREE.InstancedBufferAttribute;
+    const S = lines.geometry.getAttribute('instanceStart') as THREE.InterleavedBufferAttribute;
+    const E = lines.geometry.getAttribute('instanceEnd') as THREE.InterleavedBufferAttribute;
+    const drawn: Array<[number, number]> = [];
+    const held: Array<[number, number]> = [];
+    for (let i = 0; i < S.count; i += 1) {
+      const on = Math.abs(S.getX(i) - x) < 1e-6 && Math.abs(E.getX(i) - x) < 1e-6 && Math.abs(S.getZ(i) - z) < 1e-6 && Math.abs(E.getZ(i) - z) < 1e-6;
+      if (!on) continue;
+      const span: [number, number] = [Math.min(S.getY(i), E.getY(i)), Math.max(S.getY(i), E.getY(i))];
+      if (span[1] <= 0) continue;   // parked under the road
+      (G.getX(i) === LINE_GROUP.in ? held : drawn).push(span);
+    }
+    return { drawn: drawn.sort((a, b) => a[0] - b[0]), held };
+  };
+
+  it('the spans: below, covered, above the plate; the covered stretch IS the plate\'s height; whole again under the road', () => {
+    const s0 = legEdgeSpans(0);
+    expect(s0.below![0]).toBe(0);
+    expect(s0.below![1]).toBeCloseTo(COUNTER_Y - COUNTER_H / 2, 12);
+    expect(s0.covered![0]).toBeCloseTo(COUNTER_Y - COUNTER_H / 2, 12);
+    expect(s0.covered![1]).toBeCloseTo(COUNTER_Y + COUNTER_H / 2, 12);
+    expect(s0.above).toEqual([COUNTER_Y + COUNTER_H / 2, LEG_H]);
+    // halfway down the leg the split rides with the plate
+    const h = legEdgeSpans(0.5);
+    expect(h.covered![1] - h.covered![0]).toBeCloseTo(COUNTER_H, 12);
+    expect(h.covered![0]).toBeCloseTo(COUNTER_Y - COUNTER_H / 2 - COUNTER_DROP / 2, 12);
+    // under the road: nothing below or covered, the edge drawn whole
+    const s1 = legEdgeSpans(1);
+    expect(s1.below).toBeNull();
+    expect(s1.covered).toBeNull();
+    expect(s1.above).toEqual([0, LEG_H]);
+    // nonsense in, the built pose out
+    expect(legEdgeSpans(Number.NaN)).toEqual(s0);
+    expect(LEG_EDGE_PARK_Y).toBeLessThan(0);
+  });
+
+  it('standing, each left front edge is drawn below and above the plate and held back across it; the right leg is whole (POSITIVE CONTROL)', () => {
+    const gate = createGate(createMats());
+    const b = COUNTER_Y - COUNTER_H / 2;
+    const t = COUNTER_Y + COUNTER_H / 2;
+    for (const x of [-LEG_X - LEG_W / 2, -LEG_X + LEG_W / 2]) {
+      const { drawn, held } = piecesOn(gate, x, LEG_W / 2);
+      expect(drawn).toHaveLength(2);
+      expect(drawn[0][0]).toBeCloseTo(0, 6);
+      expect(drawn[0][1]).toBeCloseTo(b, 6);
+      expect(drawn[1][0]).toBeCloseTo(t, 6);
+      expect(drawn[1][1]).toBeCloseTo(LEG_H, 6);
+      // no drawn ink crosses the plate
+      for (const [lo, hi] of drawn) expect(hi <= b + 1e-6 || lo >= t - 1e-6).toBe(true);
+      expect(held).toHaveLength(1);
+      expect(held[0][0]).toBeCloseTo(b, 6);
+      expect(held[0][1]).toBeCloseTo(t, 6);
+    }
+    // the right leg carries no plate: its front edges are the single whole cut they always were
+    for (const x of [LEG_X - LEG_W / 2, LEG_X + LEG_W / 2]) {
+      const { drawn, held } = piecesOn(gate, x, LEG_W / 2);
+      expect(drawn).toEqual([[expect.closeTo(0, 6), expect.closeTo(LEG_H, 6)]]);
+      expect(held).toHaveLength(0);
+    }
+    // the left leg's back edges are not split either
+    expect(piecesOn(gate, -LEG_X - LEG_W / 2, -LEG_W / 2).drawn).toHaveLength(1);
+    gate.dispose();
+  });
+
+  it('the split rides the counter down, and the edge is whole once the plate is under the road', () => {
+    const gate = createGate(createMats());
+    gate.setRaise(1);
+    for (const k of [0.3, 0.75]) {
+      gate.setCounterDrop(k);
+      const sp = legEdgeSpans(k);
+      const { drawn, held } = piecesOn(gate, -LEG_X - LEG_W / 2, LEG_W / 2);
+      const want = [sp.below, sp.above].filter((v): v is readonly [number, number] => v !== null && v[1] > 0);
+      expect(drawn).toHaveLength(want.length);
+      drawn.forEach((d, i) => { expect(d[0]).toBeCloseTo(want[i][0], 6); expect(d[1]).toBeCloseTo(want[i][1], 6); });
+      expect(held).toHaveLength(sp.covered ? 1 : 0);
+    }
+    gate.setCounterDrop(1);
+    for (const x of [-LEG_X - LEG_W / 2, -LEG_X + LEG_W / 2]) {
+      const { drawn, held } = piecesOn(gate, x, LEG_W / 2);
+      expect(drawn).toEqual([[expect.closeTo(0, 6), expect.closeTo(LEG_H, 6)]]);
+      expect(held).toHaveLength(0);
+    }
     gate.dispose();
   });
 });

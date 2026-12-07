@@ -96,6 +96,8 @@ export interface RoadRow {
   label: OutcomeLabel; ink: string;
   /** Metres from this road's nearest footprint corner to the hero road's edge. */
   clearance: number;
+  /** The desktop (`'along'`) stamp's centre down the road, metres (+dz, the far end); 0 = centred. */
+  stampDz: number;
 }
 
 /**
@@ -149,9 +151,23 @@ export interface RoadRow {
  * both tapes and both stamps share the top right at 1366 / 1920, the two read as one crowded strip
  * (r1 checker POLISH). Row 3 now runs PARALLEL to row 5, 3.03 m off it along its whole length
  * (`polyGap`), its hero clearance 15.30 m (>= 14); `oldRoads.test.ts` pins the pair at >= 3 m.
+ *
+ * ROAD 0'S STAMP SLIDES 7 m TOWARD ITS FAR END (sceneF polish r1; the r18 art pass's carried K4
+ * item). Centred, ON RECORD straddled the K4 hole's left edge through the whole 4b hold, so the
+ * payoff frame and the K4-d still read 'N RECORD': its box ran 91 / 94 / 67 / 80 CSS px past the
+ * edge at 1440 / 1920 / 1366 / 1280. It cannot go wholly OUT by sliding (that needs the centre
+ * 14-15 m toward the near end, past the 44 m tape's own end), so it goes wholly IN: at `stampDz`
+ * 7 the box clears the hole by >= 50 / 30 / 21 / 44 px across 4b, and it stays inside the 6h nav
+ * hole (>= 80 / 85 / 60 / 71) and the 7b hole (>= 19 / 44 / 31 / 17, where centred it ran 34 / 4 /
+ * 3 / 30). 7 rather than more: past ~8 m the stamp's far end walks toward the 7b frame's edge
+ * (2 px at 10 m). Only the stamp moves (the footprint, so every K0 rule, is the table's), only
+ * the desktop set's (the mobile column is 40 % of the tape and has no room to slide; M6 is
+ * unchanged), and the folds keep clear of it where it now lies (`scoreLinesAt`): road 0 keeps
+ * the near-end fold at −11 m, and the stamp covers the two it centred between. `oldRoads.test.ts`
+ * grades all of it through the shipped rig.
  */
-const TABLE: ReadonlyArray<{ x: number; z: number; len: number; yawDeg: number; label: OutcomeLabel }> = [
-  { x: -25.9, z: 33.2, len: 44, yawDeg: 8.2, label: 'ON RECORD' },
+const TABLE: ReadonlyArray<{ x: number; z: number; len: number; yawDeg: number; label: OutcomeLabel; stampDz?: number }> = [
+  { x: -25.9, z: 33.2, len: 44, yawDeg: 8.2, label: 'ON RECORD', stampDz: 7 },
   { x: 40.7, z: 22.2, len: 45, yawDeg: -10.5, label: 'STOPPED OUT' },
   { x: -27.2, z: 98.5, len: 75, yawDeg: -5.9, label: 'TARGET HIT' },
   { x: 25.2, z: 98.0, len: 50, yawDeg: 3.7, label: 'EXPIRED' },
@@ -211,7 +227,13 @@ export function roadRows(): RoadRow[] {
     label: r.label,
     ink: OUTCOME_INKS[r.label],
     clearance: roadClearance(r.x, r.len, r.yawDeg),
+    stampDz: r.stampDz ?? 0,
   }));
+}
+
+/** Where road `r`'s stamp is centred down its length in `layout`: the table's slide on the desktop set, 0 on the column. */
+export function stampCentre(r: { stampDz: number }, layout: StampLayout): number {
+  return layout === 'along' ? r.stampDz : 0;
 }
 
 // ---------------------------------------------------------------------------
@@ -347,11 +369,37 @@ export function mobileArtboard(): boolean {
  * score's `frac` quantile, so the dropped share is exact rather than tuned. Pure and
  * deterministic in `seed`, so vitest runs it with no canvas. Returns the share dropped.
  */
+/** The k-th smallest value of `a` (0-based), in place (Hoare quickselect, median-of-three). */
+export function kthSmallest(a: Float64Array, k: number): number {
+  let lo = 0;
+  let hi = a.length - 1;
+  while (hi > lo) {
+    const mid = (lo + hi) >>> 1;
+    // median of three as the pivot
+    if (a[mid] < a[lo]) { const t = a[mid]; a[mid] = a[lo]; a[lo] = t; }
+    if (a[hi] < a[lo]) { const t = a[hi]; a[hi] = a[lo]; a[lo] = t; }
+    if (a[hi] < a[mid]) { const t = a[hi]; a[hi] = a[mid]; a[mid] = t; }
+    const pivot = a[mid];
+    let i = lo;
+    let j = hi;
+    while (i <= j) {
+      while (a[i] < pivot) i += 1;
+      while (a[j] > pivot) j -= 1;
+      if (i <= j) { const t = a[i]; a[i] = a[j]; a[j] = t; i += 1; j -= 1; }
+    }
+    if (k <= j) hi = j;
+    else if (k >= i) lo = i;
+    else return a[k];
+  }
+  return a[k];
+}
+
 export function speckleAlpha(
   px: Uint8ClampedArray, w: number, h: number, seed: number, frac: number, cell = 6,
 ): number {
   const ink = new Uint8Array(w * h);
-  for (let i = 0; i < w * h; i += 1) ink[i] = px[i * 4 + 3] > 127 ? 1 : 0;
+  let nInk = 0;
+  for (let i = 0; i < w * h; i += 1) { ink[i] = px[i * 4 + 3] > 127 ? 1 : 0; nInk += ink[i]; }
   // Summed-area table of TRANSPARENT texels, for the 3 × 3 edge count.
   const sat = new Uint32Array((w + 1) * (h + 1));
   for (let y = 0; y < h; y += 1) {
@@ -366,15 +414,32 @@ export function speckleAlpha(
     v = Math.imul(v ^ (v >>> 13), 1274126177);
     return ((v ^ (v >>> 16)) >>> 0) / 4294967296;
   };
-  const vnoise = (x: number, y: number): number => {
-    const ix = Math.floor(x); const iy = Math.floor(y);
-    const fx = x - ix; const fy = y - iy;
-    const sx = fx * fx * (3 - 2 * fx); const sy = fy * fy * (3 - 2 * fy);
-    const a = hash(ix, iy); const b = hash(ix + 1, iy); const c = hash(ix, iy + 1); const d = hash(ix + 1, iy + 1);
-    return (a + (b - a) * sx) + ((c + (d - c) * sx) - (a + (b - a) * sx)) * sy;
+  /**
+   * The value-noise lattice, hashed ONCE per lattice point (sceneF r18, PERF18-F6: the speckle was
+   * one of the boot's long tasks, four hashes per octave per inked texel). The lattice covers every
+   * index `vnoise` can ask for at (x·s + ox, y·s + oy) on this w × h, so each value is the very
+   * number `hash` returns there: the output is bit-for-bit the per-texel version's.
+   */
+  const lattice = (s: number, ox: number, oy: number) => {
+    const ix0 = Math.floor(ox); const iy0 = Math.floor(oy);
+    const nx = Math.floor((w - 1) * s + ox) - ix0 + 2;
+    const ny = Math.floor((h - 1) * s + oy) - iy0 + 2;
+    const t = new Float64Array(nx * ny);
+    for (let j = 0; j < ny; j += 1) for (let i = 0; i < nx; i += 1) t[j * nx + i] = hash(ix0 + i, iy0 + j);
+    return (x: number, y: number): number => {
+      const ix = Math.floor(x); const iy = Math.floor(y);
+      const fx = x - ix; const fy = y - iy;
+      const sx = fx * fx * (3 - 2 * fx); const sy = fy * fy * (3 - 2 * fy);
+      const o = (iy - iy0) * nx + (ix - ix0);
+      const a = t[o]; const b = t[o + 1]; const c = t[o + nx]; const d = t[o + nx + 1];
+      return (a + (b - a) * sx) + ((c + (d - c) * sx) - (a + (b - a) * sx)) * sy;
+    };
   };
-  const idx: number[] = [];
-  const score: number[] = [];
+  const n1 = lattice(1 / cell, 0, 0);
+  const n2 = lattice(2 / cell, 17.3, 5.1);
+  const idx = new Uint32Array(nInk);
+  const score = new Float64Array(nInk);
+  let n = 0;
   for (let y = 0; y < h; y += 1) {
     for (let x = 0; x < w; x += 1) {
       const i = y * w + x;
@@ -383,18 +448,19 @@ export function speckleAlpha(
       const y0 = Math.max(0, y - 1); const y1 = Math.min(h, y + 2);
       const clear = sat[y1 * (w + 1) + x1] - sat[y0 * (w + 1) + x1] - sat[y1 * (w + 1) + x0] + sat[y0 * (w + 1) + x0];
       const edge = clear / ((x1 - x0) * (y1 - y0));
-      idx.push(i);
-      score.push(0.65 * vnoise(x / cell, y / cell) + 0.35 * vnoise((2 * x) / cell + 17.3, (2 * y) / cell + 5.1) - 0.6 * edge);
+      idx[n] = i;
+      score[n] = 0.65 * n1(x / cell, y / cell) + 0.35 * n2((2 * x) / cell + 17.3, (2 * y) / cell + 5.1) - 0.6 * edge;
+      n += 1;
     }
   }
-  if (idx.length === 0 || frac <= 0) return 0;
-  const sorted = Float64Array.from(score).sort();
-  const cut = sorted[Math.min(sorted.length - 1, Math.floor(frac * sorted.length))];
+  if (n === 0 || frac <= 0) return 0;
+  // The score's `frac` quantile: the k-th smallest, found by selection rather than a full sort.
+  const cut = kthSmallest(Float64Array.from(score), Math.min(n - 1, Math.floor(frac * n)));
   let dropped = 0;
-  for (let k = 0; k < idx.length; k += 1) {
+  for (let k = 0; k < n; k += 1) {
     if (score[k] < cut) { px[idx[k] * 4 + 3] = 0; dropped += 1; }
   }
-  return dropped / idx.length;
+  return dropped / n;
 }
 
 /**
@@ -631,14 +697,15 @@ export const SCORE_ALPHA = 0.34;
 
 /**
  * Where a road's folds lie, as dz in its own frame: the same rule the fragment shader draws
- * (multiples of SCORE_PITCH from the near end, clear of both tears and of the stamp).
+ * (multiples of SCORE_PITCH from the near end, clear of both tears and of the stamp, which is
+ * centred `stampDz` down the road).
  */
-export function scoreLinesAt(len: number, stampHalfL: number): number[] {
+export function scoreLinesAt(len: number, stampHalfL: number, stampDz = 0): number[] {
   const out: number[] = [];
   for (let along = SCORE_PITCH; along < len; along += SCORE_PITCH) {
     const dz = along - len / 2;
     if (Math.min(along, len - along) < SCORE_END_CLEAR) continue;
-    if (Math.abs(dz) < stampHalfL + SCORE_STAMP_CLEAR) continue;
+    if (Math.abs(dz - stampDz) < stampHalfL + SCORE_STAMP_CLEAR) continue;
     out.push(dz);
   }
   return out;
@@ -704,8 +771,8 @@ export function patchRoadShader(vertexShader: string, fragmentShader: string): {
     }
     return out;
   };
-  const vary = 'varying vec2 vRoadP;\nvarying vec2 vRoadDim;\nvarying vec4 vRoadCell;\nvarying vec3 vRoadInk;\nvarying float vRoadShow;\n';
-  let vs = swap(vertexShader, 'vertexMain', `attribute vec2 aRoad;\nattribute vec4 aCell;\nattribute vec3 aInk;\nattribute float aShow;\n${vary}void main() {`);
+  const vary = 'varying vec2 vRoadP;\nvarying vec3 vRoadDim;\nvarying vec4 vRoadCell;\nvarying vec3 vRoadInk;\nvarying float vRoadShow;\n';
+  let vs = swap(vertexShader, 'vertexMain', `attribute vec3 aRoad;\nattribute vec4 aCell;\nattribute vec3 aInk;\nattribute float aShow;\n${vary}void main() {`);
   vs = swap(
     vs,
     'beginVertex',
@@ -726,8 +793,10 @@ export function patchRoadShader(vertexShader: string, fragmentShader: string): {
     `vec3 lit_lin = uLit;
   {
     // --- the stamp: the atlas cell's u runs ALONG the tape (dz) and its v ACROSS it (dx), so the word reads down the road ---
+    // (len, half length, centre dz): the stamp is centred vRoadDim.z down the road (stampCentre).
     float halfL = vRoadDim.y;
-    vec2 q = vec2((vRoadP.y + halfL) / (2.0 * halfL), (vRoadP.x + ${num(IMPRINT_ACROSS / 2)}) / ${num(IMPRINT_ACROSS)});
+    float sDz = vRoadP.y - vRoadDim.z;
+    vec2 q = vec2((sDz + halfL) / (2.0 * halfL), (vRoadP.x + ${num(IMPRINT_ACROSS / 2)}) / ${num(IMPRINT_ACROSS)});
     float inStamp = step(0.0, q.x) * step(q.x, 1.0) * step(0.0, q.y) * step(q.y, 1.0);
     float ia = texture2D(uRoadMap, mix(vRoadCell.xy, vRoadCell.zw, clamp(q, 0.0, 1.0))).a;
     float aw = clamp(fwidth(ia) * 0.75, 0.03, 0.45);
@@ -739,7 +808,7 @@ export function patchRoadShader(vertexShader: string, fragmentShader: string): {
     float mPerPx = max(length(vec2(dFdx(along), dFdy(along))), 1e-6);
     float foldPx = abs(fract(along / ${num(SCORE_PITCH)} + 0.5) - 0.5) * ${num(SCORE_PITCH)} / mPerPx;
     float fold = 1.0 - smoothstep(${num(WIDTH.prop * 0.5 - 0.5)}, ${num(WIDTH.prop * 0.5 + 0.5)}, foldPx);
-    fold *= step(${num(SCORE_END_CLEAR)}, inEnd) * step(halfL + ${num(SCORE_STAMP_CLEAR)}, abs(vRoadP.y));
+    fold *= step(${num(SCORE_END_CLEAR)}, inEnd) * step(halfL + ${num(SCORE_STAMP_CLEAR)}, abs(sDz));
     // Folds nearer than 12 px to each other fade, and are gone by 4 px: a comb of lines would shimmer.
     fold *= clamp(${num(SCORE_PITCH)} / mPerPx * 0.125 - 0.5, 0.0, 1.0);
 
@@ -821,7 +890,7 @@ export interface KitCOldRoadsProp extends OldRoadsProp {
   stampsShown(): boolean[];
   state(): {
     outcomeInk: number; roads: number; draws: number; foothillDraws: number; triangles: number; minClearance: number;
-    layout: StampLayout; capM: number[]; stampHalfL: number[];
+    layout: StampLayout; capM: number[]; stampHalfL: number[]; stampDz: number[];
   };
 }
 
@@ -859,7 +928,7 @@ export const createOldRoads = ((m: Mats, seed: number, opts: OldRoadsOpts = {}):
   roads.castShadow = false;
   roads.receiveShadow = true;
   roads.userData.noOutline = true;      // the cut edge is drawn by the tape's own shader
-  const aRoad = new THREE.InstancedBufferAttribute(new Float32Array(ROAD_COUNT * 2), 2);
+  const aRoad = new THREE.InstancedBufferAttribute(new Float32Array(ROAD_COUNT * 3), 3);
   const aCell = new THREE.InstancedBufferAttribute(new Float32Array(ROAD_COUNT * 4), 4);
   const aInk = new THREE.InstancedBufferAttribute(new Float32Array(ROAD_COUNT * 3), 3);
   // ERRATA 2026-12-05 22:45: a stamp can be lifted off its tape (`setStampShown`); 1 = printed.
@@ -878,13 +947,13 @@ export const createOldRoads = ((m: Mats, seed: number, opts: OldRoadsOpts = {}):
   const writeCells = () => {
     for (const r of rows) {
       const c = cells[r.i];
-      aRoad.setXY(r.i, r.len, stampHalfLength(r.len, c.px, STAMP_HALF_SHARE[layout]));
+      aRoad.setXYZ(r.i, r.len, stampHalfLength(r.len, c.px, STAMP_HALF_SHARE[layout]), stampCentre(r, layout));
       aCell.setXYZW(r.i, c.u0, c.v0, c.u1, c.v1);
     }
     aRoad.needsUpdate = true;
     aCell.needsUpdate = true;
     // For a shot's --eval: which set is drawn, each stamp's cap height and half length, metres.
-    roads.userData.stamp = { layout, capM: cells.map((c) => c.capM), halfL: rows.map((r) => aRoad.getY(r.i)) };
+    roads.userData.stamp = { layout, capM: cells.map((c) => c.capM), halfL: rows.map((r) => aRoad.getY(r.i)), dz: rows.map((r) => aRoad.getZ(r.i)) };
   };
   writeCells();
   geo.setAttribute('aRoad', aRoad);
@@ -909,7 +978,13 @@ export const createOldRoads = ((m: Mats, seed: number, opts: OldRoadsOpts = {}):
     map.needsUpdate = true;
     writeCells();
   };
-  void ensureCanvasFonts().then(redraw);
+  // sceneF r18 (PERF18-F6, the boot's long tasks): when the stencil face was already in at that
+  // first draw (the construction above runs synchronously, so nothing loads in between), the
+  // redraw would paint and speckle the same 2048 × 1024 atlas a second time. It runs only if the
+  // first paint could have used a fallback face.
+  const drewWithFace = typeof document !== 'undefined' && !!document.fonts
+    && document.fonts.check(canvasFont('stencil', 800, 100));
+  if (!drewWithFace) void ensureCanvasFonts().then(redraw);
   const setArtboard = (mobile: boolean) => {
     const next: StampLayout = mobile ? 'column' : 'along';
     if (next === layout) return;
@@ -954,6 +1029,7 @@ export const createOldRoads = ((m: Mats, seed: number, opts: OldRoadsOpts = {}):
       layout,
       capM: cells.map((c) => c.capM),
       stampHalfL: rows.map((r) => stampHalfLength(r.len, cells[r.i].px, STAMP_HALF_SHARE[layout])),
+      stampDz: rows.map((r) => stampCentre(r, layout)),
     }),
     dispose() {
       geo.dispose();

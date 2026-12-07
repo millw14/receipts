@@ -1572,10 +1572,10 @@ describe('oldRoads: the score lines (ERRATA 2026-12-04 04:41)', () => {
   // A stamp's half length: the atlas ink boxes are ~2.9:1 at most, never over 34 % of the tape.
   const half = (len: number) => stampHalfLength(len, { w: 600, h: 220 });
 
-  it('folds every road at least twice, a whole number of pitches from its near end', () => {
+  it('folds every road, a whole number of pitches from its near end: twice where the stamp is centred, once on road 0 whose stamp slid (sceneF polish r1)', () => {
     for (const r of roadRows()) {
-      const lines = scoreLinesAt(r.len, half(r.len));
-      expect(lines.length).toBeGreaterThanOrEqual(2);
+      const lines = scoreLinesAt(r.len, half(r.len), r.stampDz);
+      expect(lines.length, `road ${r.i}`).toBeGreaterThanOrEqual(r.stampDz === 0 ? 2 : 1);
       for (const dz of lines) {
         const along = dz + r.len / 2;
         expect(along / SCORE_PITCH).toBeCloseTo(Math.round(along / SCORE_PITCH), 9);
@@ -1583,13 +1583,20 @@ describe('oldRoads: the score lines (ERRATA 2026-12-04 04:41)', () => {
     }
   });
 
-  it('scores no fold through a stamp or within 3 m of a tear', () => {
+  it('scores no fold through a stamp, where the stamp lies, or within 3 m of a tear', () => {
     for (const r of roadRows()) {
-      for (const dz of scoreLinesAt(r.len, half(r.len))) {
-        expect(Math.abs(dz)).toBeGreaterThanOrEqual(half(r.len) + SCORE_STAMP_CLEAR);
+      for (const dz of scoreLinesAt(r.len, half(r.len), r.stampDz)) {
+        expect(Math.abs(dz - r.stampDz)).toBeGreaterThanOrEqual(half(r.len) + SCORE_STAMP_CLEAR);
         expect(r.len / 2 - Math.abs(dz)).toBeGreaterThanOrEqual(SCORE_END_CLEAR);
       }
     }
+  });
+
+  it('follows a slid stamp: road 0 (stamp 7 m toward its far end) keeps only the near-end fold; POSITIVE CONTROL: centred it kept two', () => {
+    const r0 = roadRows()[0];
+    expect(r0.stampDz).toBe(7);
+    expect(scoreLinesAt(r0.len, half(r0.len), r0.stampDz)).toEqual([-11]);
+    expect(scoreLinesAt(r0.len, half(r0.len))).toEqual([-11, 11]);
   });
 
   it('POSITIVE CONTROL: a stamp 20 m long would swallow both folds of a 44 m road', () => {
@@ -1964,7 +1971,9 @@ describe('oldRoads: the shader patch cannot be dropped silently (kitC4 polish)',
 
   it('patches InkPaper\'s shipped shaders: every one of the five replacements lands', () => {
     const p = patchRoadShader(INKPAPER_VERT, INKPAPER_FRAG);
-    for (const m of ['attribute vec2 aRoad;', 'attribute vec4 aCell;', 'attribute vec3 aInk;', 'varying vec2 vRoadP;']) expect(p.vertexShader).toContain(m);
+    // aRoad is (len, stamp half length, stamp centre dz): sceneF polish r1 slides road 0's stamp.
+    for (const m of ['attribute vec3 aRoad;', 'attribute vec4 aCell;', 'attribute vec3 aInk;', 'varying vec2 vRoadP;', 'varying vec3 vRoadDim;']) expect(p.vertexShader).toContain(m);
+    expect(p.fragmentShader).toContain('float sDz = vRoadP.y - vRoadDim.z;');
     for (const m of ['uniform sampler2D uRoadMap;', 'uniform vec3 uRoadStandIn;', 'uniform float uRoadOutcome;', 'uniform vec3 uRoadLine;', 'float gRoadEdge = 0.0;']) expect(p.fragmentShader).toContain(m);
     // The tape's line is mixed in on the line before the output, which is kept.
     const mixAt = p.fragmentShader.indexOf('color = mix(color, uRoadLine, gRoadEdge);');

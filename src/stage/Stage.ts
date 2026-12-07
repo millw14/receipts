@@ -17,8 +17,10 @@ import * as THREE from 'three';
 import { createBus, type StageBus } from './bus';
 import { configureLoop, startLoop, stopLoop } from './loop';
 import { prewarm, type PrewarmReport } from './prewarm';
-import { detectMode, detectTier, resolveDpr, TIER_SHADOW_RES } from './quality';
+import { detectMode, detectTier, markWebglLost, resolveDpr, TIER_SHADOW_RES } from './quality';
+import { createLadder } from './timeline/ladder';
 import { ANCHOR_ALIASES, type AnchorPoint, type Mode, type Stage, type Tier, type World, type WorldId } from './types';
+import { createContextWatch, frameHeight, lossEntry, releaseContext } from './viewport';
 
 /** DESIGN §3.4: the shadow map is re-rendered only past this much path-time movement. */
 export const SHADOW_DT = 0.004;
@@ -48,6 +50,9 @@ function createStage(opts: StageOpts): StageImpl {
 
   let w = typeof window === 'undefined' ? 1440 : window.innerWidth;
   let h = typeof window === 'undefined' ? 900 : window.innerHeight;
+  /** The height the frame is composed in (viewport.ts `frameHeight`); the canvas is `h`. */
+  const measureFrame = () => frameHeight(h, typeof document === 'undefined' ? 0 : document.documentElement.clientHeight);
+  let fh = measureFrame();
   let dpr = resolveDpr(tier, w, h);
 
   const canvas = document.createElement('canvas');
@@ -112,7 +117,7 @@ function createStage(opts: StageOpts): StageImpl {
     dpr = resolveDpr(tier, w, h);
     renderer.setPixelRatio(dpr);
     renderer.setSize(w, h, false);
-    for (const world of worlds) world.resize(w, h, dpr, mode);
+    for (const world of worlds) world.resize(w, h, dpr, mode, fh);
     shadowDirty = true;
     dirty = true;
     bus.emit('resize', { w, h, dpr, mobile: mode === 'mobile' });
@@ -121,8 +126,37 @@ function createStage(opts: StageOpts): StageImpl {
   const onResize = () => {
     w = window.innerWidth;
     h = window.innerHeight;
+    fh = measureFrame();
     applySize();
   };
+
+  /**
+   * WK18-03 (viewport.ts): a lost context is three's to restore — it re-inits its GL state and
+   * re-uploads lazily, but the shadow map (autoUpdate off) and the held frame need a redraw. One
+   * that stays lost renews the visit onto the stills path. The modules that do that are the
+   * intro's, loaded only then: `director` imports this file, so a static import would be a cycle.
+   */
+  const contextWatch = createContextWatch({
+    hidden: () => document.hidden,
+    onGone: () => {
+      if (disposed) return;
+      markWebglLost();
+      void Promise.all([import('@/intro/director'), import('@/intro/fx/introBoot')]).then(([d, b]) => {
+        const s = d.getDirector().state;
+        b.renewIntroBoot(lossEntry({ chapter: s.chapter, p: s.p }, createLadder('desktop')));
+      });
+    },
+  });
+  const onContextLost = () => { if (!disposed) contextWatch.lost(); };
+  const onContextRestored = () => {
+    if (disposed) return;
+    contextWatch.restored();
+    lastShadowT = Number.NaN;
+    shadowDirty = true;
+    dirty = true;
+  };
+  canvas.addEventListener('webglcontextlost', onContextLost);
+  canvas.addEventListener('webglcontextrestored', onContextRestored);
 
   const onPointer = (e: PointerEvent) => {
     pointer = { x: e.clientX, y: e.clientY };
@@ -139,7 +173,7 @@ function createStage(opts: StageOpts): StageImpl {
     });
   };
 
-  const onVisibility = () => { if (!document.hidden) { dirty = true; shadowDirty = true; } };
+  const onVisibility = () => { if (!document.hidden) { dirty = true; shadowDirty = true; contextWatch.visible(); } };
 
   const stage: StageImpl = {
     renderer,
@@ -160,6 +194,7 @@ function createStage(opts: StageOpts): StageImpl {
       nextHost.appendChild(canvas);
       w = window.innerWidth;
       h = window.innerHeight;
+      fh = measureFrame();
       applySize();
       window.addEventListener('resize', onResize, { passive: true });
       window.addEventListener('pointermove', onPointer, { passive: true });
@@ -188,7 +223,7 @@ function createStage(opts: StageOpts): StageImpl {
     addWorld(world: World) {
       if (!worlds.includes(world)) worlds.push(world);
       if (!active) active = world;
-      world.resize(w, h, dpr, mode);
+      world.resize(w, h, dpr, mode, fh);
       dirty = true;
       shadowDirty = true;
     },
@@ -256,12 +291,16 @@ function createStage(opts: StageOpts): StageImpl {
       window.removeEventListener('resize', onResize);
       window.removeEventListener('pointermove', onPointer);
       document.removeEventListener('visibilitychange', onVisibility);
+      // Before `releaseContext` below: that loss is ours, not the device's.
+      canvas.removeEventListener('webglcontextlost', onContextLost);
+      canvas.removeEventListener('webglcontextrestored', onContextRestored);
+      contextWatch.dispose();
       for (const world of worlds) world.dispose();
       worlds.length = 0;
       active = null;
       bus.clear();
       renderer.dispose();
-      renderer.forceContextLoss();
+      releaseContext(renderer);
       canvas.remove();
       host = null;
       refs = 0;

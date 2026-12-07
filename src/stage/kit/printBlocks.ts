@@ -651,11 +651,28 @@ export function rowExtent(row: RowSpec, s: GateState): { along: number; across: 
 /** Width of `s` set in `fam` at `wght` and `px`. The canvas measures; a test passes a fake. */
 export type Measure = (fam: CanvasFamily, wght: number, px: number, s: string) => number;
 
-/** §7.13's run metrics: `dp` is a square of 0.16 em advancing 1.35 × its side; symbols are 0.62 em mono after 0.08 em. */
+/**
+ * THE TAPE'S DECIMAL POINT (sceneF polish r1). §7.13 sets `dp` as a square of 0.16 em advancing
+ * 1.35 × its side, the DOM's Doto dot. On the stage tape the values are set in Martian Mono's solid
+ * strokes (PRINT_VALUE_FACE), and at the K6 aerial a 0.16 em square is under two CSS px: at 1440,
+ * by pixel phase, the trilinear minification spread it below the ink threshold and the tape read
+ * 'ENTRY 7241' while TARGET and STOP kept their points (the r18 sceneF check, 6h and K6 T 43.3; 1920
+ * and T 45.3 kept it). A square under two px can miss every whole pixel; at two it always inks one.
+ * The tape's point is DP_SIDE_EM square — Martian Mono's own period is 0.205 × 0.21 em, so it is
+ * the face's point, set square — advancing DP_ADVANCE × its side, centred in that advance. At the
+ * K6 aerial at 1440 it is >= 2 CSS px on TARGET, STOP and ENTRY (1.44 / 1.44 / 1.58 at 0.16) and
+ * wider than a value stem on every line (`printBlocks.test.ts`, from the faces' measured advances).
+ * The wider advance costs the fitted lines about 1.8 % of size (RESULT's K6 cap at 1440 measured
+ * 7.04 CSS px, REPIN P5's >= 7 kept). The DOM, the OG card and the desk pad keep §7.13's 0.16.
+ */
+export const DP_SIDE_EM = 0.225;
+export const DP_ADVANCE = 1.6;
+
+/** §7.13's run metrics, with the tape's own point (DP_SIDE_EM, DP_ADVANCE); symbols are 0.62 em mono after 0.08 em. */
 export function runsWidth(measure: Measure, runs: readonly DotoRun[], px: number): number {
   let w = 0;
   for (const run of runs) {
-    if (run.t === 'dp') { w += 0.16 * px * 1.35; continue; }
+    if (run.t === 'dp') { w += DP_SIDE_EM * px * DP_ADVANCE; continue; }
     if (run.t === 'mono' || run.t === 'dash') {
       w += 0.08 * px + measure('mono', 500, 0.62 * px, run.s);
       continue;
@@ -673,6 +690,24 @@ export function runsWidth(measure: Measure, runs: readonly DotoRun[], px: number
  * labels and lost the values.
  */
 export const PRINT_DOTO_WEIGHT = dotoWeight(8);
+
+/**
+ * THE VALUES PRINT IN THE LABELS' INK (sceneF r18, the orchestrator's "baked stage tape values
+ * print in faint value ink"; at M6-m the TARGET value's 8 read as a 9). A Doto figure is a matrix
+ * of round dots; on the tape it minifies (6–8 CSS px of cap at the K6 aerial, ~9 at M6 390) to a pale
+ * grey of about half a stroke's coverage, so TARGET / STOP / ENTRY read a shade lighter than
+ * their labels and the dot-matrix 8 closes into a 9. The run keeps Doto's ADVANCE — every
+ * width `runsWidth` measures, every fit and every `layout()` x is unchanged — but its glyphs
+ * are set in Martian Mono at the line's own weight, x-condensed into that advance (never
+ * widened) and flush right in it: solid strokes, the labels' ink, the column's alignment.
+ */
+export const PRINT_VALUE_FACE = 'mono' as const;
+/** The x scale and offset that set a value glyph run `monoW` wide into Doto's `dotoW` advance. */
+export function valueGlyphFit(dotoW: number, monoW: number): { sx: number; dx: number } {
+  if (!(dotoW > 0) || !(monoW > 0)) return { sx: 1, dx: 0 };
+  const sx = Math.min(1, dotoW / monoW);
+  return { sx, dx: dotoW - monoW * sx };
+}
 
 /** Doto with §5.8's thin-space groups: the space is 0.28 em, not whatever the fallback face says. */
 function measureDoto(measure: Measure, s: string, px: number): number {
@@ -888,13 +923,14 @@ export function createPrintBlocksKit(
   };
 
   /** Draw runs at `px` from x, baseline y. §5.10/§7.13: no raw Doto `.` or `%` ever reaches the canvas. */
-  const drawRuns = (runs: readonly DotoRun[], x0: number, y: number, px: number): number => {
+  const drawRuns = (runs: readonly DotoRun[], x0: number, y: number, px: number, weight = 500): number => {
     let x = x0;
     for (const run of runs) {
       if (run.t === 'dp') {
-        const side = 0.16 * px;
-        ctx.fillRect(x, y - side, side, side);
-        x += side * 1.35;
+        // Centred in its advance, so it sits as far off the figure after it as off the one before.
+        const side = DP_SIDE_EM * px;
+        ctx.fillRect(x + (side * (DP_ADVANCE - 1)) / 2, y - side, side, side);
+        x += side * DP_ADVANCE;
         continue;
       }
       if (run.t === 'mono' || run.t === 'dash') {
@@ -904,12 +940,19 @@ export function createPrintBlocksKit(
         x += ctx.measureText(run.s).width;
         continue;
       }
-      ctx.font = canvasFont('doto', PRINT_DOTO_WEIGHT, px);
       run.s.split(THIN_SPACE).forEach((part, i) => {
         if (i > 0) x += 0.28 * px;
         if (!part) return;
-        ctx.fillText(part, x, y);
-        x += ctx.measureText(part).width;
+        ctx.font = canvasFont('doto', PRINT_DOTO_WEIGHT, px);
+        const dw = ctx.measureText(part).width;
+        ctx.font = canvasFont(PRINT_VALUE_FACE, weight, px);
+        const { sx, dx } = valueGlyphFit(dw, ctx.measureText(part).width);
+        ctx.save();
+        ctx.translate(x + dx, y);
+        ctx.scale(sx, 1);
+        ctx.fillText(part, 0, 0);
+        ctx.restore();
+        x += dw;
       });
     }
     return x - x0;
@@ -950,7 +993,7 @@ export function createPrintBlocksKit(
       if (line.runs.length) {
         const xv = wv - fit.valueW;
         if (fit.gap >= 2 * fit.cell) leader(fit.labelW + 0.5 * fit.cell, xv - 0.5 * fit.cell, base, px);
-        drawRuns(line.runs, xv, base, px);
+        drawRuns(line.runs, xv, base, px, line.weight);
       }
       ctx.restore();
       const x1 = (line.runs.length ? wv : fit.labelW) * k;
@@ -1164,7 +1207,7 @@ export function createPrintBlocksKit(
       const base = (h + cap) / 2;
       ctx.font = canvasFont('mono', 600, px);
       ctx.fillText('SLOT', pad, base);
-      drawRuns(runs, pad + inner - fit.valueW, base, px);
+      drawRuns(runs, pad + inner - fit.valueW, base, px, 600);
       record('imprint', imprintLine(dd), base - cap, base, pad, pad + inner,
         px, fit.gap / fit.cell, 'violet');
     }

@@ -892,10 +892,11 @@ function ridgeRing(R: number, edge: RidgeEdge): THREE.BufferGeometry {
  * where screen-left is the larger θ.
  *
  * ITS HEIGHT is bound from both sides. The crest has to clear the HUD TAPES that hang in the hole's
- * top (`SLOT` left, `SOL-PERP … LOCKED` right; their bottom edge at hole.y + 35 CSS px at 1280–1440
- * and + 46 at 1920, measured from the DOM at ?shot=1), not just the serrated edge above them: the
- * first cut's h 1–12 m put the stretch's last close (its rally, at the hole's right edge) 1.1 px
- * under the LOCKED chip at 1366 and 5.2 px under it at 1920 (kitA7v), and kitA7's h −2 … 9 m
+ * top (`SLOT` left, the LIVE tape right — its chip never locks since ERRATA 2026-12-06 21:36; their
+ * bottom edge at hole.y + 35 CSS px at 1280–1440 and + 46 at 1920, measured from the DOM at
+ * ?shot=1), not just the serrated edge above them: the first cut's h 1–12 m put the stretch's last
+ * close (its rally, at the hole's right edge) 1.1 px under the right tape's chip at 1366 and 5.2 px
+ * under it at 1920 (kitA7v, measured when that chip still read LOCKED), and kitA7's h −2 … 9 m
  * cleared the strip by >= 18.2 px at rest but only 0.9 px at the corner of §3.3's pointer
  * parallax (1366). ERRATA 2026-12-05 10:40 makes the 12 px binding "at every pointer position", so
  * the band stands 2.5 m lower again, h −4.5 … 6.5 m: through the shipped rig over the whole 4b
