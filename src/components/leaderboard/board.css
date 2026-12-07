@@ -269,6 +269,23 @@
 .lb-last > i[data-r="l"] {
   color: var(--r-short);
 }
+/* A flat close (0 %, a settled non-win): the same mini stamp in ink with a
+   dash, never green or red (ERRATA 2026-12-07 16:31). */
+.lb-last > i[data-r="f"] {
+  color: var(--r-ink);
+  box-shadow: inset 0 0 0 1.5px currentColor;
+  border-radius: 1px;
+  -webkit-mask-image: var(--r-speckle-sm);
+  mask-image: var(--r-speckle-sm);
+  -webkit-mask-size: 180px 180px;
+  mask-size: 180px 180px;
+}
+.lb-last > i[data-r="f"]::before {
+  content: "";
+  width: 5px;
+  height: 1.5px;
+  background: currentColor;
+}
 .lb-last > i:nth-child(odd) {
   rotate: -4deg;
 }

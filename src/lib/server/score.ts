@@ -2,8 +2,10 @@
 // No I/O here — everything is deterministic given the bars, so anyone can re-run it.
 //
 // Rules (also shown to users):
-//  • Only bars that open at or after the receipt's block time count, and only bars that
-//    close by the expiry (a bar that straddles the receipt is skipped: no look-back).
+//  • Only bars that open at or after the minute after the receipt's stamp minute count, and
+//    only bars that close by the expiry. The stamp minute's own bar is never scored, even for a
+//    receipt whose block time falls exactly on the minute: it is the bar whose close is the
+//    bar-path entry and inside which the live mark is read (no look-back).
 //  • The first bar whose mark high/low touches TP or SL settles the call.
 //    If one bar touches both, the stop wins (conservative).
 //  • A stop that gaps (bar opens beyond SL) exits at the bar open, not at SL.
@@ -44,9 +46,23 @@ export function returnPct(dir: Dir, entry: number, exit: number): number {
   return Math.round(r * 100 * 1e6) / 1e6;
 }
 
-/** Bars eligible for scoring: open at/after the receipt and fully closed by expiry. */
+/**
+ * The open time of the first bar that is scored: the bar after the one the receipt's block time
+ * falls in. A receipt landing mid-minute skipped its straddling bar this way all along; one whose
+ * block time falls exactly on a minute (Solana's block time has 1 s grain, so about one call in
+ * sixty) used to have that minute's bar scored, the very bar whose close is its bar-path entry and
+ * inside which its live mark is read. Its wick, from before the entry was locked, could settle the
+ * call: a long already past its target when it landed settled 'target', a WIN (r20 checker P1a,
+ * P1b). Now no bar that began before the entry was locked is ever scored.
+ */
+export function firstScoredMs(startMs: number, tfMs = MINUTE): number {
+  return Math.floor(startMs / tfMs) * tfMs + tfMs;
+}
+
+/** Bars eligible for scoring: open at or after `firstScoredMs` and fully closed by expiry. */
 export function eligibleBars(bars: Bar[], startMs: number, expiresMs: number, tfMs = MINUTE): Bar[] {
-  return bars.filter((b) => b.t >= startMs && b.t + tfMs <= expiresMs).sort((a, b) => a.t - b.t);
+  const from = firstScoredMs(startMs, tfMs);
+  return bars.filter((b) => b.t >= from && b.t + tfMs <= expiresMs).sort((a, b) => a.t - b.t);
 }
 
 /**
@@ -129,13 +145,19 @@ export function callerStats(wallet: string, calls: CallView[], builderRegistered
     .sort((a, b) => Date.parse(b.exitAt ?? b.createdAt) - Date.parse(a.exitAt ?? a.createdAt) || b.slot - a.slot);
   const rets = settled.map((c) => c.returnPct as number);
   const wins = rets.filter((r) => r > 0).length;
+  // The run, newest first: +n wins or -n losses in a row. A flat close (exactly 0 %, the flat-at-0
+  // rule's result) is a settled non-win in the win rate, but neither a win nor a loss here (ERRATA
+  // 2026-12-07 16:31: flat reads in ink, never as a loss): it ends a run, and a newest flat leaves
+  // none (0). `streakEndsFlat` tells the board the result that ended the run was a flat.
   let streak = 0;
-  if (rets.length) {
-    const win = rets[0] > 0;
-    for (const r of rets) {
-      if (r > 0 !== win) break;
-      streak += win ? 1 : -1;
+  let streakEndsFlat = false;
+  for (const r of rets) {
+    if (r === 0) {
+      streakEndsFlat = streak !== 0;
+      break;
     }
+    if (streak !== 0 && r > 0 !== streak > 0) break;
+    streak += r > 0 ? 1 : -1;
   }
   const total = rets.reduce((a, r) => a + r, 0);
   return {
@@ -149,6 +171,7 @@ export function callerStats(wallet: string, calls: CallView[], builderRegistered
     bestReturnPct: rets.length ? round(Math.max(...rets)) : null,
     worstReturnPct: rets.length ? round(Math.min(...rets)) : null,
     streak,
+    ...(streakEndsFlat ? { streakEndsFlat: true } : {}),
     takes: mine.reduce((a, c) => a + (c.takes ?? 0), 0),
     followersVolumeUsd: round(mine.reduce((a, c) => a + (c.takersVolumeUsd ?? 0), 0), 2),
     builderRegistered,

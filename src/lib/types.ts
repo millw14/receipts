@@ -68,7 +68,9 @@ export interface CallerStats {
   totalReturnPct: number;
   bestReturnPct: number | null;
   worstReturnPct: number | null;
-  streak: number; // +n consecutive wins / -n consecutive losses, newest first
+  streak: number; // +n consecutive wins / -n consecutive losses, newest first; a flat 0 % close is neither, it ends a run (0 when the newest is flat)
+  /** present (true) when the settled call just older than the run closed flat at 0 %: the run ended on a flat, not on the opposite result */
+  streakEndsFlat?: boolean;
   takes: number;
   followersVolumeUsd: number;
   builderRegistered: boolean;

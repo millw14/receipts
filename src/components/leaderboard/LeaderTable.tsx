@@ -102,30 +102,35 @@ function WinBar({ rate }: { rate: number | null }) {
  * The last ten settled calls as ✓ / ✕ mini stamps, oldest left, newest right.
  *
  * The board reports a caller's run, not their history: `streak` is the count of
- * consecutive same-sign results newest-first (a flat result is a non-win), and
- * the result that ended the run is by construction the other sign. So the last
- * `min(|streak|, 10)` results are known, plus that one, and anything older is
- * printed as a hollow ring at 40 % ink — settled, outcome not on this board —
- * never guessed and never filled; a slot with no call yet stays blank. Only a
- * real outcome carries ink.
+ * consecutive wins or losses newest-first, and the result that ended the run is
+ * by construction the other one, or a flat close (`streakEndsFlat`). A flat
+ * close (0 %, a settled non-win) is neither a win nor a loss: it prints as an
+ * ink stamp with a dash, never red (ERRATA 2026-12-07 16:31), and a caller whose
+ * newest result is flat has no run (streak 0 with calls settled). So the last
+ * `min(|streak|, 10)` results are known, plus the one that ended the run, and
+ * anything older is printed as a hollow ring at 40 % ink — settled, outcome not
+ * on this board — never guessed and never filled; a slot with no call yet stays
+ * blank. Only a real outcome carries ink.
  */
-type Mark = "w" | "l" | "u" | "n";
+type Mark = "w" | "l" | "f" | "u" | "n";
 function lastTen(s: CallerStats): Mark[] {
   const newest: Mark[] = [];
   const run = Math.min(Math.abs(s.streak), 10);
   const win = s.streak > 0;
   for (let i = 0; i < run; i++) newest.push(win ? "w" : "l");
-  if (s.streak !== 0 && s.settled > run && newest.length < 10) newest.push(win ? "l" : "w");
+  if (s.settled > run && newest.length < 10) newest.push(s.streak === 0 || s.streakEndsFlat ? "f" : win ? "l" : "w");
   while (newest.length < Math.min(s.settled, 10)) newest.push("u");
   while (newest.length < 10) newest.push("n");
   return newest.reverse();
 }
 
 function lastTenWords(s: CallerStats) {
-  if (!s.streak) return "No settled calls";
+  if (!s.settled) return "No settled calls";
+  if (!s.streak) return "the newest closed flat at entry";
   const n = Math.abs(s.streak);
   const run = `${n} ${s.streak > 0 ? (n === 1 ? "win" : "wins") : n === 1 ? "loss" : "losses"} in a row`;
-  return s.settled > n ? `${run}, after a ${s.streak > 0 ? "loss" : "win"}` : run;
+  if (s.settled <= n) return run;
+  return `${run}, after a ${s.streakEndsFlat ? "flat close" : s.streak > 0 ? "loss" : "win"}`;
 }
 
 function Streak({ s, showLast = true, none = "—" }: { s: CallerStats; showLast?: boolean; none?: string }) {

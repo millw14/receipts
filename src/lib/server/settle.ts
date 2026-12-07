@@ -2,7 +2,7 @@
 // Runs lazily (after list/detail requests, throttled) and from GET /api/settle (cron-friendly).
 import { mapLimit } from "./cache";
 import { getCachedMarks, getMarkBars, getMarketConfig, isTrading } from "./phoenix";
-import { flatReason, settle, voidIfPastLevels } from "./score";
+import { firstScoredMs, flatReason, settle, voidIfPastLevels } from "./score";
 import { getCall, markChecked, openCallsDue, pendingCalls, saveSettlement, setEntry, type CallRow } from "./store";
 
 const MINUTE = 60_000;
@@ -39,10 +39,12 @@ export async function settleRow(r: CallRow, nowMs = Date.now(), mark?: number | 
     await saveSettlement(r.id, { status: s.status, exitPrice: s.exitPrice, exitAt, returnPct: s.returnPct });
     return { ...r, status: s.status, exitPrice: s.exitPrice, exitAt, returnPct: s.returnPct, settledAt: new Date() };
   }
-  // No touch so far: remember the end of the last bar that is certainly final.
+  // No touch so far: remember the end of the last scored bar that is certainly final (the stamp
+  // minute's own bar is never scored, so it never counts as scanned).
+  const firstMs = firstScoredMs(startMs);
   let until: number | null = null;
   for (const b of bars) {
-    if (b.t < startMs || b.t + MINUTE > expiresMs) continue;
+    if (b.t < firstMs || b.t + MINUTE > expiresMs) continue;
     if (b.t + MINUTE <= nowMs - FINAL_LAG_MS) until = Math.max(until ?? 0, b.t + MINUTE);
   }
   await markChecked(r.id, until != null ? new Date(until) : null);

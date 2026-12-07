@@ -27,7 +27,7 @@ import {
   type VerifyResponse,
 } from "@/lib/types";
 import { cached, invalidate, mapLimit, sleep } from "./cache";
-import { badRequest, conflict, HttpError, notFound } from "./http";
+import { background, badRequest, conflict, HttpError, notFound } from "./http";
 import { checkLevels, cleanNote, encodeCallMemo, NOTE_MAX, parseMemo, rcptMemosFromSignatureField, roundPrice, type CallMemo } from "./memo";
 import { getCachedMarks, getMarkBars, getMarkPrice, getMarketConfig, isTrading } from "./phoenix";
 import { flatReason } from "./score";
@@ -175,7 +175,9 @@ function findCallMemo(tx: ParsedTx): { text: string; memo: CallMemo } | null {
  * stamp minute closed. The window used to be 90 s of wall clock, so a confirm posted by hand could
  * pick its entry moment inside it, and could watch the first scored candle (scoring starts at the
  * minute after the stamp) touch the target before locking a lower entry. Inside the stamp minute no
- * scored candle has begun, and the entry stays inside that minute's candle, which the receipt checks.
+ * scored candle has begun (scoring starts at the minute after the stamp minute for every call, even
+ * one stamped exactly on the minute: score.ts `firstScoredMs`), and the entry stays inside that
+ * minute's candle, which the receipt checks.
  */
 export function liveEntryCounts(txSlot: number, markSlot: number, blockMs: number, readMs: number): boolean {
   const minuteEnd = Math.floor(blockMs / 60_000) * 60_000 + 60_000;
@@ -220,8 +222,12 @@ function ledgerRefOf(tx: ParsedTx): string | null {
  * the entry (score.ts `flatReason`): a signed call that fails it is still indexed, since it is on
  * chain and Verify must find it, but closes at once, flat at 0 %, a non-win. A call left pending
  * meets the same guard when the settle runner prices it (settle.ts `lockPendingEntry`).
+ *
+ * `sweep` (POST /api/calls/confirm sets it): once this confirm has indexed a NEW call, sweep its
+ * wallet in the background (`sweepWallet`), so confirming one call also indexes the other calls that
+ * wallet has signed: a wallet that confirms only its winners gets its losers indexed with them.
  */
-export async function confirmCall(sig: string, opts: { waitMs?: number } = {}): Promise<CallView> {
+export async function confirmCall(sig: string, opts: { waitMs?: number; sweep?: boolean } = {}): Promise<CallView> {
   const existing = await getCallBySig(sig);
   if (existing) return viewWithMark(existing);
   const tx = opts.waitMs === 0 ? await getParsedTx(sig) : await waitForParsedTx(sig, opts.waitMs ?? 20_000);
@@ -258,12 +264,13 @@ export async function confirmCall(sig: string, opts: { waitMs?: number } = {}): 
     expiresAt,
     ledger: ledgerRefOf(tx),
   };
+  let inserted: boolean;
   if (!priced) {
-    await insertCall({ ...base, entry: null, entrySlot: null, entrySource: null, status: "pending" });
+    inserted = await insertCall({ ...base, entry: null, entrySlot: null, entrySource: null, status: "pending" });
   } else if (flatReason(found.memo.dir, priced.entry, found.memo.tp, found.memo.sl, trading)) {
     // priced at or beyond its own TP/SL (confirmed late into a fast move, say), levels buildCallTx
     // would refuse against this entry, or a market not trading: flat at 0 %, never a win
-    await insertCall({
+    inserted = await insertCall({
       ...base,
       entry: priced.entry,
       entrySlot: priced.entrySlot,
@@ -275,10 +282,14 @@ export async function confirmCall(sig: string, opts: { waitMs?: number } = {}): 
       settledAt: new Date(),
     });
   } else {
-    await insertCall({ ...base, entry: priced.entry, entrySlot: priced.entrySlot, entrySource: priced.source, status: "open" });
+    inserted = await insertCall({ ...base, entry: priced.entry, entrySlot: priced.entrySlot, entrySource: priced.source, status: "open" });
   }
   const row = await getCallBySig(sig);
   if (!row) throw new HttpError(500, "Indexed call vanished");
+  if (opts.sweep && inserted) {
+    const wallet = row.caller;
+    background(() => sweepWallet(wallet));
+  }
   return viewWithMark(row);
 }
 
@@ -314,7 +325,11 @@ export function verifyWallet(wallet: string): Promise<VerifyResult> {
   return cached(`verify:${wallet}`, 30_000, () => verifyWalletUncached(wallet));
 }
 
-async function verifyWalletUncached(wallet: string): Promise<VerifyResult> {
+/**
+ * The wallet's recent signatures (up to VERIFY_MAX_PAGES pages of 1,000) whose memo field holds an
+ * RCPT1 call memo and that did not fail: the candidates Verify and the sweep read back from chain.
+ */
+async function scanCallSignatures(wallet: string) {
   let before: string | undefined;
   let scanned = 0;
   let complete = false;
@@ -335,6 +350,11 @@ async function verifyWalletUncached(wallet: string): Promise<VerifyResult> {
     }
     before = sigs[sigs.length - 1].signature;
   }
+  return { candidates, scanned, complete, oldestSlot };
+}
+
+async function verifyWalletUncached(wallet: string): Promise<VerifyResult> {
+  const { candidates, scanned, complete, oldestSlot } = await scanCallSignatures(wallet);
 
   const indexedRows = await callsByCaller(wallet, false);
   const bySig = new Map(indexedRows.map((r) => [r.sig, r]));
@@ -413,6 +433,45 @@ async function verifyWalletUncached(wallet: string): Promise<VerifyResult> {
     calls,
     ledger,
   };
+}
+
+const g = globalThis as unknown as { __rcptSweeps?: Map<string, Promise<string[]>> };
+const sweeps = (g.__rcptSweeps ??= new Map());
+
+/**
+ * Index every call `wallet` paid for and signed that the index lacks, as Verify counts them (r20,
+ * checker probe P4). POST /api/calls/confirm runs it in the background after each call it newly
+ * indexes, so a wallet that confirms only its winners still gets its withheld losers indexed. Each
+ * goes through confirmCall, so through the same entry rules. Reads back from chain only the
+ * signatures not yet indexed, newest first, up to 50 a sweep; one sweep per wallet at a time. Best
+ * effort: what a sweep misses waits for the wallet's next confirm or for Verify's repair. Returns
+ * the signatures it indexed.
+ */
+export function sweepWallet(wallet: string): Promise<string[]> {
+  const running = sweeps.get(wallet);
+  if (running) return running;
+  const run = sweepWalletOnce(wallet).finally(() => sweeps.delete(wallet));
+  sweeps.set(wallet, run);
+  return run;
+}
+
+async function sweepWalletOnce(wallet: string): Promise<string[]> {
+  const { candidates } = await scanCallSignatures(wallet);
+  const indexed = new Set((await callsByCaller(wallet, false)).map((r) => r.sig));
+  const swept: string[] = [];
+  // newest first, at most 50 per sweep (as repairWallet): the next confirm, or Verify, takes the rest
+  for (const c of candidates.filter((x) => !indexed.has(x.sig)).slice(0, 50)) {
+    const tx = await getParsedTx(c.sig).catch(() => null);
+    if (!tx || tx.err || tx.feePayer !== wallet || !findCallMemo(tx)) continue;
+    try {
+      await confirmCall(c.sig, { waitMs: 0 });
+      swept.push(c.sig);
+    } catch (e) {
+      console.warn("[sweep]", wallet, c.sig, (e as Error).message);
+    }
+  }
+  if (swept.length) invalidate(`verify:${wallet}`);
+  return swept;
 }
 
 /** Index any on-chain calls the verifier found missing (anyone may trigger this; it only reads chain). */
