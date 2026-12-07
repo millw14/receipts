@@ -199,6 +199,14 @@
 .rc-figs[data-cols="0"] .rc-figVal .r-num {
   --r-fs: clamp(18px, (50cqw - 32px) / var(--fig-em), 56px) !important;
 }
+/* Figures floors its size to a whole pixel (Math.floor); where CSS can round, so does the
+   stylesheet, so the hydration render prints the very size the server's paint did (r19: it moved
+   by under a pixel, CLS 0.0004 at 1440). */
+@supports (width: round(down, 1.5px, 1px)) {
+  .rc-figs[data-cols="0"] .rc-figVal .r-num {
+    --r-fs: round(down, clamp(18px, (50cqw - 32px) / var(--fig-em), 56px), 1px) !important;
+  }
+}
 .rc-figs[data-cols="4"] .rc-fig:first-child {
   padding-left: 0;
 }

@@ -98,6 +98,26 @@ function localQuote(call: CallView, mark: number | null, margin: number, lev: nu
   };
 }
 
+/**
+ * What the Est. entry line stands on (r19): a quote's price, else Phoenix's mark ("≈ mark"); with
+ * neither, `reading` while the receipt's own mark is still being read (its first paint, before the
+ * checked read lands), else `none`. Only `none` says "no Phoenix mark": that is a claim about
+ * Phoenix, never printed while the mark is merely on its way.
+ */
+export type EntryBasis = "quoted" | "mark" | "reading" | "none";
+export function entryBasis(quoted: boolean, mark: number | null | undefined, reading: boolean): EntryBasis {
+  if (quoted) return "quoted";
+  if (mark != null && Number.isFinite(mark)) return "mark";
+  return reading ? "reading" : "none";
+}
+/** The line under the Est. entry figure, by its basis. */
+export const ENTRY_SUB: Record<EntryBasis, string> = {
+  quoted: "quoted",
+  mark: "≈ mark",
+  reading: "reading Phoenix mark…",
+  none: "no Phoenix mark",
+};
+
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /**
@@ -175,10 +195,24 @@ export function TakePanel({
   call,
   market,
   onTaken,
+  markReading = false,
+  pastHorizon = false,
 }: {
   call: CallView;
   market: MarketView | undefined;
   onTaken?: () => void;
+  /**
+   * The receipt's live mark is still being read (CallScreen's first paint of an open call, r19):
+   * the ticket prints its entry as reading, never "no Phoenix mark", and asks for no quote until
+   * the checked read says the call is still open and what Phoenix's mark is.
+   */
+  markReading?: boolean;
+  /**
+   * The call's horizon has passed on the screen's clock but it is not re-scored yet (r19 polish):
+   * the server refuses a take past expiry, so the ticket asks for no quote and, with no copy under
+   * way, closes as a settled one does while the final candle is awaited.
+   */
+  pastHorizon?: boolean;
 }) {
   const { publicKey } = useWallet();
   const { open: openWallet } = useWalletModal();
@@ -244,8 +278,11 @@ export function TakePanel({
   );
   const q = quote && quote.marginUsd === marginN && quote.leverage === lev ? quote : null;
   const shown = q ?? est;
-  // No quote and no Phoenix mark: the estimate has no price to stand on, so it prints dashes.
-  const markless = !q && (market?.markPrice ?? call.markPrice) == null;
+  // No quote and no Phoenix mark: the estimate has no price to stand on, so it prints dashes, over
+  // "reading Phoenix mark…" while the receipt's mark is on its way, else "no Phoenix mark" (r19).
+  const basis = entryBasis(!!q, market?.markPrice ?? call.markPrice, markReading);
+  const markless = basis === "none";
+  const priceless = basis === "none" || basis === "reading";
 
   // Live server quote from /api/takes/quote. Works before a wallet connects; with one it also
   // says whether the taker needs a Phoenix account or a USDC deposit first.
@@ -253,7 +290,10 @@ export function TakePanel({
   const quoteKey = `${call.id}|${taker ?? ""}|${marginN}|${lev}`;
   const quoteErrMsg = quoteErr?.key === quoteKey ? quoteErr.msg : null;
   useEffect(() => {
-    if (!valid || settled || closed) return;
+    // no quote while the mark is read: the checked read may find the call settled (a horizon that
+    // passed before it was re-scored), and the server would refuse the quote (r19); nor once the
+    // horizon has passed, which the server refuses too ("This call has expired")
+    if (!valid || settled || closed || markReading || pastHorizon) return;
     const id = ++reqId.current;
     const t = setTimeout(async () => {
       // the request starts: an earlier failure no longer describes it
@@ -266,7 +306,7 @@ export function TakePanel({
       }
     }, 350);
     return () => clearTimeout(t);
-  }, [taker, call.id, marginN, lev, valid, settled, closed, quoteKey]);
+  }, [taker, call.id, marginN, lev, valid, settled, closed, markReading, pastHorizon, quoteKey]);
 
   async function copy() {
     // An example ticket never submits (its button is disabled; this is the belt to that brace).
@@ -327,7 +367,9 @@ export function TakePanel({
   // base58 is case-sensitive: the ticket stub keeps the id's own case (ART-03)
   const ticketNo = call.id.slice(0, 4);
 
-  if (settled) {
+  // past the horizon and nothing under way: closed for copying, though the call is not stamped yet
+  const awaiting = !settled && pastHorizon && stage === "idle";
+  if (settled || awaiting) {
     return (
       <div className={s.ticketWrap}>
         <div className={s.ticket} data-closed="1">
@@ -337,7 +379,10 @@ export function TakePanel({
           </div>
           <div className="perf" />
           <p className="px-5 pb-5 pt-4 text-[15px] leading-[22px] text-r-ink-2">
-            This call is settled, so it can’t be copied any more. Follow{" "}
+            {awaiting
+              ? "This call’s horizon has passed, so it can’t be copied any more. It settles on the final candle. "
+              : "This call is settled, so it can’t be copied any more. "}
+            Follow{" "}
             <PaperLink href={`/u/${call.caller}`} onClick={toCaller} className="r-hit">
               {shortAddr(call.caller)}
             </PaperLink>{" "}
@@ -551,13 +596,17 @@ export function TakePanel({
                       text={`≈ ${(shown.notionalUsd / shown.estEntry).toLocaleString("en-US", { maximumFractionDigits: 4 })} ${call.market}`}
                       size={11}
                     />
+                  ) : basis === "reading" ? (
+                    // the size's line holds its place while the mark is read, so nothing under it
+                    // moves when the mark lands; Est. entry says what is being read
+                    <span aria-hidden="true">≈ — {call.market}</span>
                   ) : undefined
                 }
               />
               <Line
                 k="Est. entry"
-                v={<Price v={markless ? null : shown.estEntry} size={13} burn={false} />}
-                sub={q ? "quoted" : markless ? "no Phoenix mark" : "≈ mark"}
+                v={<Price v={priceless ? null : shown.estEntry} size={13} burn={false} label={basis === "reading" ? "reading" : undefined} />}
+                sub={ENTRY_SUB[basis]}
               />
               <Line
                 k="Liquidation"

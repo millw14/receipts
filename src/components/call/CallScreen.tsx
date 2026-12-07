@@ -3,7 +3,7 @@
 import { motion } from "motion/react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { type ReactNode, Suspense, use, useCallback, useEffect, useState } from "react";
+import { type ReactNode, Suspense, use, useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { fromCall } from "@/components/receipt/model";
 import { Printer } from "@/components/receipt/Printer";
 import { Receipt } from "@/components/receipt/Receipt";
@@ -21,6 +21,7 @@ import { StampMark } from "@/design/StampMark";
 import { fetchCall, fetchMarkets, type CallDetail } from "@/lib/client/api";
 import { fmtHorizon, fmtPct, fmtPrice, fmtUsd, shortAddr, timeAgo } from "@/lib/client/format";
 import { siteOrigin, xIntent } from "@/lib/client/links";
+import { siteUrl } from "@/lib/site";
 import { isFresh, useApi, useNow } from "@/lib/client/useApi";
 import type { Bar, CallView } from "@/lib/types";
 import { CallChart, CallChartTable } from "./CallChart";
@@ -50,7 +51,7 @@ const printedIds = new Set<string>();
 /** The API's words for "there is no such receipt": 404, and 400 for a malformed id (ERRATA 2026-12-04 05:34). */
 const NO_SUCH = /not.?found|404|invalid call id/i;
 
-function statusWord(c: CallView, left: number | null) {
+export function statusWord(c: CallView, left: number | null) {
   switch (c.status) {
     case "pending":
       return "Pricing";
@@ -88,7 +89,7 @@ export function shareText(c: CallView) {
  */
 function ShareRow({ call, className = "" }: { call: CallView; className?: string }) {
   const [state, copy] = useCopy();
-  const url = `${siteOrigin()}/c/${call.id}`;
+  const url = `${useShareOrigin()}/c/${call.id}`;
   return (
     <div className={`${s.share} ${className}`}>
       <PaperLinkButton className="r-hit" onClick={() => void copy(url)}>
@@ -105,6 +106,17 @@ function ShareRow({ call, className = "" }: { call: CallView; className?: string
       </span>
     </div>
   );
+}
+
+const noSubscribe = () => () => {};
+/**
+ * The origin the share row links with: the page's own (`siteOrigin`) once hydrated, and
+ * `siteUrl()` in the server's paint and the hydration render, so the server-rendered "Post on X"
+ * href hydrates unchanged and only then takes the page's origin (r19: an open receipt now hydrates
+ * from the server's HTML, and on a host other than the site URL its href mismatched).
+ */
+function useShareOrigin(): string {
+  return useSyncExternalStore(noSubscribe, siteOrigin, siteUrl);
 }
 
 /** "3h ago" with its numeral through DotoNum (sizes < 18 print in Martian). */
@@ -172,6 +184,9 @@ export function figsFourRule(em: number): string {
     `${r} .rc-fig:nth-child(odd){padding-left:16px}` +
     `${r} .rc-fig:first-child{padding-left:0}` +
     `${r} .rc-figVal .r-num{--r-fs:clamp(18px, (25cqw - 32px) / var(--fig-em), 56px) !important}` +
+    `@supports (width: round(down, 1.5px, 1px)){` +
+    `${r} .rc-figVal .r-num{--r-fs:round(down, clamp(18px, (25cqw - 32px) / var(--fig-em), 56px), 1px) !important}` +
+    `}` +
     `}`
   );
 }
@@ -289,7 +304,8 @@ function Figures({
             {settled ? (
               <StampMark label={word} tone={stampTone} size="sm" seed={call.id} className={s.cellStamp} />
             ) : left == null ? (
-              <DotoNum value={null} absentWhole={2} size={size} />
+              // no clock yet (no server time to stand in): the dashes, read as "reading" like the mark
+              <DotoNum value={null} absentWhole={2} size={size} label="reading" />
             ) : left > 0 ? (
               <Duration ms={left} size={size} />
             ) : (
@@ -305,8 +321,9 @@ function Figures({
                 <Ago iso={call.exitAt} now={now} />
               </>
             ) : left == null || left > 0 ? (
-              // before the clock is known (the server's first paint) the call is still open: never
-              // "awaiting final candle" for a call with days left (r19)
+              // with no clock yet (a client-fetched receipt before its first tick) the call is still
+              // open: never "awaiting final candle" for a call with days left (r19); the server's
+              // paint has the server's clock, so a call past its horizon prints Settling there too
               <NumText text={`${word} · ${fmtHorizon(call.horizonSecs)} horizon`} size={11} />
             ) : (
               "awaiting final candle"
@@ -404,11 +421,14 @@ export function CallScreen({
   initial,
   lateFresh,
   lateBars,
+  serverNow,
 }: {
   id: string;
   initial?: CallDetail;
   lateFresh?: Promise<CallDetail | null>;
   lateBars?: Promise<Bar[] | null>;
+  /** The server's clock when it read `initial` (r19): the clock until the client's own first tick. */
+  serverNow?: number;
 }) {
   const params = useSearchParams();
   const fresh = params.get("fresh") === "1";
@@ -435,6 +455,10 @@ export function CallScreen({
   if (isSettled(data?.call.status) && finalId !== id) setFinalId(id);
   const markets = useApi("markets", fetchMarkets, { refreshMs: 30_000 });
   const now = useNow(1000);
+  // The clock the receipt is printed against: the client's, and before its first tick (the
+  // server's paint and the hydration render) the server's, so both print the same time left,
+  // status and chart axis (r19). "Live" and the stamp check read the client's own clock only.
+  const clock = now ?? serverNow ?? null;
   const pin = usePinHeight();
   const [firstView] = useState(() => !printedIds.has(id));
   const inDemoMode = useDemoOn();
@@ -458,7 +482,7 @@ export function CallScreen({
 
   const { call, caller, takes, bars } = data;
   const market = markets.data?.find((m) => m.symbol.toUpperCase() === call.market.toUpperCase());
-  const left = now != null ? new Date(call.expiresAt).getTime() - now : null;
+  const left = clock != null ? new Date(call.expiresAt).getTime() - clock : null;
   const settled = call.status === "target" || call.status === "stopped" || call.status === "closed";
   const word = statusWord(call, left);
   const print = fresh || firstView;
@@ -479,7 +503,7 @@ export function CallScreen({
   const chart = (b: Bar[] | null) => (
     <>
       <div className={s.sheetBody}>
-        <CallChart call={call} bars={b ?? []} now={now} timeframe={tf} pending={reading(b)} />
+        <CallChart call={call} bars={b ?? []} now={clock} timeframe={tf} pending={reading(b)} />
       </div>
       {b && <CallChartTable call={call} bars={b} timeframe={tf} />}
     </>
@@ -544,7 +568,7 @@ export function CallScreen({
             <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
               <StampMark label={long ? "Long" : "Short"} tone={long ? "long" : "short"} size="sm" seed={call.id} className={s.sideTag} />
               <span className="label">
-                Called <Ago iso={call.createdAt} now={now} />
+                Called <Ago iso={call.createdAt} now={clock} />
               </span>
               <span className="label">
                 <NumText text={`${fmtHorizon(call.horizonSecs)} horizon`} size={11} />
@@ -587,7 +611,7 @@ export function CallScreen({
           </header>
 
           <section className="space-y-8">
-            <Figures call={call} settled={settled} word={word} left={left} now={now} live={live} reading={markReading} />
+            <Figures call={call} settled={settled} word={word} left={left} now={clock} live={live} reading={markReading} />
             <div className={s.sheet}>
               <div className={s.sheetHead}>
                 <span className="label">Phoenix mark · {candles}</span>
@@ -607,7 +631,13 @@ export function CallScreen({
           </section>
 
           <section id="copy">
-            <TakePanel call={call} market={market} onTaken={detail.refresh} />
+            <TakePanel
+              call={call}
+              market={market}
+              onTaken={detail.refresh}
+              markReading={markReading}
+              pastHorizon={left != null && left <= 0}
+            />
           </section>
 
           <section>
@@ -656,7 +686,7 @@ export function CallScreen({
                       <DotoNum value={t.leverage} frac={0} unit="×" size={18} tone="ink-2" />
                     </span>
                     <span className={`label w-20 text-right ${s.takeAge}`}>
-                      <Ago iso={t.createdAt} now={now} />
+                      <Ago iso={t.createdAt} now={clock} />
                     </span>
                   </li>
                 ))}

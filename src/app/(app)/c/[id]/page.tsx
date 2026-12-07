@@ -50,6 +50,12 @@ interface ServerRead {
   fresh?: Promise<CallDetail | null>;
   /** null: the server stopped waiting (SERVER_BARS_MS); the client reads the bars itself. */
   bars: Promise<Bar[] | null>;
+  /**
+   * The server's clock when it read `initial` (r19): the screen's clock until its own first tick,
+   * so the server's paint and the hydration render agree on the time left, the open call's status
+   * and the chart's time axis, and none of them jumps when the client's clock starts.
+   */
+  at: number;
 }
 
 /** `p`, as JSON (the API's shape), or null once `ms` pass or if it fails. */
@@ -85,7 +91,7 @@ async function serverRead(id: string): Promise<ServerRead | undefined> {
     const initial = JSON.parse(JSON.stringify({ ...parts.detail, bars: [] })) as CallDetail;
     const bars = within(parts.bars, SERVER_BARS_MS);
     const fresh = parts.fresh ? within(parts.fresh.then((d): CallDetail => ({ ...d, bars: [] })), SERVER_FRESH_MS) : undefined;
-    return { initial, fresh, bars };
+    return { initial, fresh, bars, at: Date.now() };
   } finally {
     clearTimeout(timer);
   }
@@ -137,7 +143,7 @@ async function Screen({ params }: { params: PageProps<"/c/[id]">["params"] }) {
   const row = await lookup(id);
   if (row === null) return <MissingReceipt id={id} />;
   const read = row === "unknown" ? undefined : await serverRead(id);
-  return <CallScreen id={id} initial={read?.initial} lateFresh={read?.fresh} lateBars={read?.bars} />;
+  return <CallScreen id={id} initial={read?.initial} lateFresh={read?.fresh} lateBars={read?.bars} serverNow={read?.at} />;
 }
 
 export default function CallPage({ params }: PageProps<"/c/[id]">) {

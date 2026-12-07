@@ -321,3 +321,149 @@ describe("the no-candles note prints mid-plot but never on the ENTRY tag (noteTo
     expect(chart).toMatch(/style=\{\{ left: M\.l, width: plotW, top: noteTop, textAlign: "center" \}\}/);
   });
 });
+
+// ── r19 polish (app19, round 1): the checker's must-fix and its POLISH items ──────────────────
+describe("the copy ticket while the receipt's mark is read: 'reading', never 'no Phoenix mark' (r19 must-fix)", async () => {
+  const { ENTRY_SUB, entryBasis } = await import("@/components/call/TakePanel");
+  const panel = read("src/components/call/TakePanel.tsx");
+  const screen = read("src/components/call/CallScreen.tsx");
+
+  it("no quote and no mark yet: reading while the mark is on its way; the control, no mark at all, says so", () => {
+    expect(entryBasis(false, null, true)).toBe("reading");
+    expect(ENTRY_SUB.reading).toBe("reading Phoenix mark…");
+    // the control: the same ticket once the read is over and Phoenix gave no mark
+    expect(entryBasis(false, null, false)).toBe("none");
+    expect(ENTRY_SUB.none).toBe("no Phoenix mark");
+    expect(entryBasis(false, undefined, false)).toBe("none");
+    expect(entryBasis(false, Number.NaN, true)).toBe("reading");
+  });
+
+  it("a mark or a quote is printed as before, reading or not", () => {
+    expect(entryBasis(false, 1476.2, true)).toBe("mark");
+    expect(entryBasis(false, 1476.2, false)).toBe("mark");
+    expect(entryBasis(true, null, true)).toBe("quoted");
+    expect(ENTRY_SUB.mark).toBe("≈ mark");
+    expect(ENTRY_SUB.quoted).toBe("quoted");
+  });
+
+  it("is what the ticket prints: the dashes read as 'reading', the line by its basis, fees dashed only with no mark", () => {
+    expect(panel).toMatch(/const basis = entryBasis\(!!q, market\?\.markPrice \?\? call\.markPrice, markReading\);/);
+    expect(panel).toMatch(/const markless = basis === "none";/);
+    expect(panel).toMatch(
+      /<Price v=\{priceless \? null : shown\.estEntry\} size=\{13\} burn=\{false\} label=\{basis === "reading" \? "reading" : undefined\} \/>\}\s*sub=\{ENTRY_SUB\[basis\]\}/,
+    );
+    // the old line printed "no Phoenix mark" whenever there was no mark yet
+    expect(panel).not.toMatch(/markless \? "no Phoenix mark"/);
+    expect(panel).toMatch(/<Line k="Fees" v=\{markless \? "—" :/);
+  });
+
+  it("asks for no quote while the mark is read or past the horizon; CallScreen hands the ticket both flags", () => {
+    expect(panel).toMatch(/if \(!valid \|\| settled \|\| closed \|\| markReading \|\| pastHorizon\) return;/);
+    expect(panel).toMatch(/\[taker, call\.id, marginN, lev, valid, settled, closed, markReading, pastHorizon, quoteKey\]/);
+    expect(screen).toMatch(
+      /<TakePanel\s+call=\{call\}\s+market=\{market\}\s+onTaken=\{detail\.refresh\}\s+markReading=\{markReading\}\s+pastHorizon=\{left != null && left <= 0\}\s+\/>/,
+    );
+  });
+
+  it("past the horizon with no copy under way the ticket closes; a copy already under way keeps its flow", () => {
+    expect(panel).toMatch(/const awaiting = !settled && pastHorizon && stage === "idle";\s+if \(settled \|\| awaiting\) \{/);
+    expect(panel).toMatch(/"This call’s horizon has passed, so it can’t be copied any more\. It settles on the final candle\. "/);
+    // the server refuses past expiry, which is what the quote's 409 was (the control: the route's rule)
+    expect(read("src/lib/server/take.ts")).toMatch(/call\.expiresAt\.getTime\(\) <= Date\.now\(\)\) throw conflict\("This call has expired"\)/);
+    // the settled sentence is unchanged
+    expect(panel).toMatch(/: "This call is settled, so it can’t be copied any more\. "\}/);
+  });
+});
+
+describe("the server's clock until the client's first tick (r19 polish: chart axis, past-horizon status)", async () => {
+  const { statusWord } = await import("@/components/call/CallScreen");
+  const screen = read("src/components/call/CallScreen.tsx");
+  const page = read("src/app/(app)/c/[id]/page.tsx");
+  const call = { status: "open", demo: false, expiresAt: "2026-12-07T10:52:00Z" } as Parameters<typeof statusWord>[0];
+  const serverNow = Date.parse("2026-12-07T11:22:00Z"); // the horizon passed 30 min before the read
+
+  it("a call past its horizon, not yet re-scored, prints Settling in the server's paint; the control, no clock, did not", () => {
+    const clock = (now: number | null, server?: number) => now ?? server ?? null;
+    const left = (c: number | null) => (c != null ? Date.parse(call.expiresAt) - c : null);
+    expect(statusWord(call, left(clock(null, serverNow)))).toBe("Settling");
+    // the control: the r19 owner's first paint had no clock and printed it as live
+    expect(statusWord(call, left(clock(null)))).toBe("Live");
+    // a call with time left is live either way
+    expect(statusWord(call, left(clock(null, Date.parse("2026-12-07T09:00:00Z"))))).toBe("Live");
+  });
+
+  it("the page sends the read's time; the screen prints against it until useNow ticks", () => {
+    expect(page).toMatch(/return \{ initial, fresh, bars, at: Date\.now\(\) \};/);
+    expect(page).toMatch(/serverNow=\{read\?\.at\}/);
+    expect(screen).toMatch(/const clock = now \?\? serverNow \?\? null;/);
+    expect(screen).toMatch(/const left = clock != null \? new Date\(call\.expiresAt\)\.getTime\(\) - clock : null;/);
+    expect(screen).toMatch(/<CallChart call=\{call\} bars=\{b \?\? \[\]\} now=\{clock\}/);
+    // "live" and the stamp check stay on the client's own clock: never live on the server's word
+    expect(screen).toMatch(/isFresh\(detail, now, CALL_POLL_MS\)/);
+    expect(screen).toMatch(/<VerifyPanel call=\{call\} bars=\{b \?\? \[\]\} timeframe=\{tf\} now=\{now\}/);
+  });
+
+  it("TIME LEFT with no clock at all reads 'reading', as the mark and the return do", () => {
+    expect(screen).toMatch(/<DotoNum value=\{null\} absentWhole=\{2\} size=\{size\} label="reading" \/>/);
+  });
+
+  it("the slip keeps its own clock and its honest '…' (it ships in the home bundle the recording plays)", () => {
+    const receipt = read("src/components/receipt/Receipt.tsx");
+    expect(receipt).toMatch(/const left = r\.expiresAt && now != null \? new Date\(r\.expiresAt\)\.getTime\(\) - now : null;/);
+    expect(receipt).toMatch(/left == null \? "…" : left > 0 \? fmtDuration\(left\) : "SETTLING"/);
+    expect(receipt).not.toMatch(/serverNow/);
+    expect(screen).toMatch(/<Receipt data=\{fromCall\(call\)\} stampDelay=\{print \? 2\.45 : null\} markReading=\{markReading\} \/>/);
+    // the control: the hero mounts the same component, so a change here would change "/"'s chunks
+    expect(read("src/components/home/Hero.tsx")).toMatch(/<Receipt data=\{data\} stampDelay=\{2\.5\} \/>/);
+  });
+});
+
+describe("the share row's href hydrates unchanged (r19 polish)", () => {
+  const screen = read("src/components/call/CallScreen.tsx");
+  it("server paint and hydration use siteUrl(); the page's own origin only after", () => {
+    expect(screen).toMatch(/return useSyncExternalStore\(noSubscribe, siteOrigin, siteUrl\);/);
+    expect(screen).toMatch(/const url = `\$\{useShareOrigin\(\)\}\/c\/\$\{call\.id\}`;/);
+    // the control: the old read took window.location.origin in the hydration render itself
+    expect(screen).not.toMatch(/const url = `\$\{siteOrigin\(\)\}/);
+  });
+});
+
+describe("the unmeasured figures floor their size as Figures does (r19 polish, CLS)", async () => {
+  const { figsFourRule } = await import("@/components/call/CallScreen");
+  const css = read("src/components/call/call.css");
+  it("round(down, …, 1px) where supported, over the same clamp", () => {
+    expect(css).toMatch(
+      /@supports \(width: round\(down, 1\.5px, 1px\)\) \{\s*\.rc-figs\[data-cols="0"\] \.rc-figVal \.r-num \{\s*--r-fs: round\(down, clamp\(18px, \(50cqw - 32px\) \/ var\(--fig-em\), 56px\), 1px\) !important;/,
+    );
+    expect(figsFourRule(4.49)).toContain(
+      "@supports (width: round(down, 1.5px, 1px)){.rc-figsBox > .rc-figs[data-cols=\"0\"] .rc-figVal .r-num{--r-fs:round(down, clamp(18px, (25cqw - 32px) / var(--fig-em), 56px), 1px) !important}}",
+    );
+    // without round() support the unrounded clamp still holds (declared first, outside @supports)
+    expect(css.indexOf("--r-fs: clamp(18px, (50cqw - 32px)")).toBeLessThan(css.indexOf("@supports (width: round(down"));
+  });
+});
+
+describe("/new below 360: the market card's ticker on one line, the side labels inside their buttons (r19 polish)", () => {
+  const css = read("src/components/new/new.css");
+  it("the logo square steps out below 360, which gives the ticker the room SOL-PERP needs at 320", () => {
+    expect(css).toMatch(
+      /@media \(max-width: 359\.98px\) \{\s*\.rn-pickBtn \{\s*grid-template-columns: minmax\(0, 1fr\) auto 14px;\s*\}\s*\.rn-pickBtn > \.rn-logoSq,\s*\.rn-pickBtn > \.rn-skel\[data-w="sq"\] \{\s*display: none;/,
+    );
+    // measured at 320 on the dev build (newcss.mjs): a 256 px card, 14 + 10 padding, a 14 px chevron,
+    // 10 px gaps, SOL's price column 69.3; SOL-PERP needs 92.2 px on one line
+    const col = (logo: boolean) => 256 - 24 - 14 - 69.3 - (logo ? 40 + 3 * 10 : 2 * 10);
+    expect(col(true)).toBeLessThan(92.2); // the control: 78.7, it broke "SOL- / PERP"
+    expect(col(false)).toBeGreaterThanOrEqual(92.2);
+    // the blank loading card steps its square out the same way, after its own rule
+    expect(css.indexOf(".rn-blankCard > .rn-skel[data-w=\"sq\"]")).toBeGreaterThan(css.indexOf(".rn-blankCard {\n  display: grid;"));
+  });
+
+  it("the side line may break below 390, and the stamp is 30 px below 360", () => {
+    expect(css).toMatch(/@media \(max-width: 389\.98px\) \{\s*\.rn-sideSub \{\s*align-items: flex-start;\s*white-space: normal;/);
+    expect(css).toMatch(/@media \(max-width: 359\.98px\) \{\s*\.rn-sideStamp \.stamp \{\s*font-size: 30px;/);
+    // "▼ PRICE GOES DOWN" is 141 px on one line; the button's inner width (sides.mjs)
+    const inner = { 320: 102, 360: 122, 375: 129, 390: 137 + 10 };
+    expect([inner[320], inner[360], inner[375]].every((w) => w < 141)).toBe(true);
+    expect(inner[390]).toBeGreaterThanOrEqual(141); // the control: 390 keeps its one line, inside the border
+  });
+});
