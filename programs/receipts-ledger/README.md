@@ -123,7 +123,7 @@ The suite covers:
 - create + Init in one transaction, and Init alone
 - re-init, including an attacker re-initializing someone else's ledger
 - Post, then checks on every entry field
-- 18 rejection cases:
+- 17 rejection cases:
   - unsigned authority with a sponsor paying (MissingRequiredSignature)
   - attacker (Custom 2)
   - fake Clock (UnsupportedSysvar)

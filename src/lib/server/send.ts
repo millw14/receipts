@@ -1,8 +1,9 @@
 // Relay for wallet-signed transactions (POST /api/send).
 // Only relays transactions that belong to Receipts flows (RCPT1 memo, Phoenix, Flight).
 // Onboarding txs still missing Phoenix's onboarder signature go to Phoenix's send-register-ixs,
-// which co-signs and lands them; everything else is broadcast via our RPC and rebroadcast until
-// confirmed (or the blockhash expires).
+// which co-signs and lands them; everything else is broadcast via our RPC and rebroadcast every ~2 s
+// for a fixed 45 s window (solana.ts confirmSignature), not until the blockhash expires. A tx still
+// unconfirmed when the window closes answers 504 with its signature, though it may yet land.
 import { getBase58Decoder, getBase64Encoder, getCompiledTransactionMessageDecoder, getTransactionDecoder } from "@solana/kit";
 import { PROGRAM_ID } from "@/lib/ledger";
 import type { SendResponse } from "@/lib/types";

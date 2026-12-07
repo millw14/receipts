@@ -4,7 +4,7 @@ import Link from "next/link";
 import { Fragment, useMemo, useState, type ReactNode } from "react";
 import { IntNum, PctNum } from "@/components/receipt/nums";
 import { ErrorVoid } from "@/components/ui/ErrorVoid";
-import { ExampleRule, exampleStart, rankOf, sortSegments } from "@/components/ui/ExampleRule";
+import { ExampleRule, exampleStart, rankOf } from "@/components/ui/ExampleRule";
 import { couldntLoad } from "@/components/ui/errorCopy";
 import { Glyph } from "@/components/ui/Glyph";
 import { LoadingSlot } from "@/components/ui/LoadingSlot";
@@ -14,6 +14,7 @@ import { fetchLeaderboard } from "@/lib/client/api";
 import { shortAddr } from "@/lib/client/format";
 import { useApi } from "@/lib/client/useApi";
 import type { CallerStats } from "@/lib/types";
+import { orderBoard, SORTS, type SortKey } from "./boardSort";
 import "@/components/receipt/receipt.css";
 import "./board.css";
 
@@ -34,14 +35,11 @@ import "./board.css";
  * holds live callers only (or, with none, the example three under the rule), and the example rule
  * (`ui/ExampleRule`) sits above the first demo caller in the deal, the field or the rail. Each
  * demo caller keeps its DEMO tag.
+ *
+ * Every sort keeps the server's first rule: a caller with a settled call ranks above callers with
+ * none (`./boardSort`, ERRATA 2026-12-07 15:19).
  */
-const SORTS = [
-  { key: "total", label: "Total return", get: (s: CallerStats) => s.totalReturnPct },
-  { key: "win", label: "Win rate", get: (s: CallerStats) => s.winRate ?? -1 },
-  { key: "avg", label: "Avg / call", get: (s: CallerStats) => s.avgReturnPct ?? -1e9 },
-  { key: "volume", label: "Copied volume", get: (s: CallerStats) => s.followersVolumeUsd },
-] as const;
-export type SortKey = (typeof SORTS)[number]["key"];
+export type { SortKey };
 
 const HEADS = ["#", "Caller", "Calls", "Win rate", "Avg / call", "Total", "Best", "Streak", "Copied vol."];
 /**
@@ -71,6 +69,16 @@ function CallsCount({ s }: { s: CallerStats }) {
   );
 }
 
+/**
+ * A caller's TOTAL: the sum of its settled returns, or, with nothing settled, the absent dash
+ * (read "no settled calls"), as AVG / CALL and BEST already print. Nothing settled is not a 0 %
+ * return, and a real flat 0.00 % (a call closed flat at entry) must not look like it (r20).
+ */
+function TotalNum({ s, size }: { s: CallerStats; size: number }) {
+  if (s.settled > 0) return <PctNum x={s.totalReturnPct} size={size} />;
+  return <DotoNum value={null} absentWhole={1} frac={2} unit="%" size={size} label="no settled calls" />;
+}
+
 /** The dagger that points copied volume at its note. */
 const Dagger = () => (
   <sup className="lb-dagger" aria-hidden="true">
@@ -94,33 +102,38 @@ function WinBar({ rate }: { rate: number | null }) {
  * The last ten settled calls as ✓ / ✕ mini stamps, oldest left, newest right.
  *
  * The board reports a caller's run, not their history: `streak` is the count of
- * consecutive same-sign results newest-first (a flat result is a non-win), and
- * the result that ended the run is by construction the other sign. So the last
- * `min(|streak|, 10)` results are known, plus that one, and anything older is
- * printed as a hollow ring at 40 % ink — settled, outcome not on this board —
- * never guessed and never filled; a slot with no call yet stays blank. Only a
- * real outcome carries ink.
+ * consecutive wins or losses newest-first, and the result that ended the run is
+ * by construction the other one, or a flat close (`streakEndsFlat`). A flat
+ * close (0 %, a settled non-win) is neither a win nor a loss: it prints as an
+ * ink stamp with a dash, never red (ERRATA 2026-12-07 16:31), and a caller whose
+ * newest result is flat has no run (streak 0 with calls settled). So the last
+ * `min(|streak|, 10)` results are known, plus the one that ended the run, and
+ * anything older is printed as a hollow ring at 40 % ink — settled, outcome not
+ * on this board — never guessed and never filled; a slot with no call yet stays
+ * blank. Only a real outcome carries ink.
  */
-type Mark = "w" | "l" | "u" | "n";
+type Mark = "w" | "l" | "f" | "u" | "n";
 function lastTen(s: CallerStats): Mark[] {
   const newest: Mark[] = [];
   const run = Math.min(Math.abs(s.streak), 10);
   const win = s.streak > 0;
   for (let i = 0; i < run; i++) newest.push(win ? "w" : "l");
-  if (s.streak !== 0 && s.settled > run && newest.length < 10) newest.push(win ? "l" : "w");
+  if (s.settled > run && newest.length < 10) newest.push(s.streak === 0 || s.streakEndsFlat ? "f" : win ? "l" : "w");
   while (newest.length < Math.min(s.settled, 10)) newest.push("u");
   while (newest.length < 10) newest.push("n");
   return newest.reverse();
 }
 
 function lastTenWords(s: CallerStats) {
-  if (!s.streak) return "No settled calls";
+  if (!s.settled) return "No settled calls";
+  if (!s.streak) return "the newest closed flat at entry";
   const n = Math.abs(s.streak);
   const run = `${n} ${s.streak > 0 ? (n === 1 ? "win" : "wins") : n === 1 ? "loss" : "losses"} in a row`;
-  return s.settled > n ? `${run}, after a ${s.streak > 0 ? "loss" : "win"}` : run;
+  if (s.settled <= n) return run;
+  return `${run}, after a ${s.streakEndsFlat ? "flat close" : s.streak > 0 ? "loss" : "win"}`;
 }
 
-function Streak({ s, showLast = true }: { s: CallerStats; showLast?: boolean }) {
+function Streak({ s, showLast = true, none = "—" }: { s: CallerStats; showLast?: boolean; none?: string }) {
   const n = s.streak;
   return (
     <span className="lb-streak">
@@ -139,7 +152,7 @@ function Streak({ s, showLast = true }: { s: CallerStats; showLast?: boolean }) 
           {Math.abs(n)}
         </span>
       ) : (
-        <span className="lb-streak-n lb-none">—</span>
+        <span className="lb-streak-n lb-none">{none}</span>
       )}
     </span>
   );
@@ -242,7 +255,7 @@ function ListFigure({ s, sort }: { s: CallerStats; sort: SortKey }) {
   }
   if (sort === "avg") return <PctNum x={s.avgReturnPct} size={18} />;
   if (sort === "volume") return <Usd x={s.followersVolumeUsd} size={18} />;
-  return <PctNum x={s.totalReturnPct} size={18} />;
+  return <TotalNum s={s} size={18} />;
 }
 
 /**
@@ -273,10 +286,13 @@ export function ListRow({ s, rank, sort }: { s: CallerStats; rank: number | null
             <ListFigure s={s} sort={sort} />
           </>
         ) : (
-          <PctNum x={s.totalReturnPct} size={18} />
+          <TotalNum s={s} size={18} />
         )}
       </span>
-      <Streak s={s} />
+      {/* The short board prints no CALLS column, so a caller with nothing settled says so where its
+          streak would be: under any sort it ranks below every settled caller (boardSort), and
+          "0 settled" is why a big figure can sit under a small one. */}
+      <Streak s={s} none={s.settled === 0 ? "0 settled" : undefined} />
     </li>
   );
 }
@@ -317,7 +333,7 @@ function Dealt({ s, pos, example = false }: { s: CallerStats; pos: number; examp
           </span>
           <span className="lb-card-total">
             <span className="rc-label">Total</span>
-            <PctNum x={s.totalReturnPct} size={30} />
+            <TotalNum s={s} size={30} />
           </span>
         </div>
         <div className="lb-card-who">
@@ -350,9 +366,9 @@ export function LeaderTable({ limit, showSorts = true, minSettled = 0 }: { limit
   const [sort, setSort] = useState<SortKey>("total");
   const fill = data?.fill ?? false;
   const rows = useMemo(() => {
-    const get = SORTS.find((s) => s.key === sort)!.get;
     const xs = (data?.callers ?? []).filter((s) => s.settled >= minSettled);
-    return sortSegments(xs, fill, (a, b) => get(b) - get(a)).slice(0, limit ?? xs.length);
+    // Settled callers above callers with none, on every sort, as the server ranks them (boardSort).
+    return orderBoard(xs, fill, sort).slice(0, limit ?? xs.length);
   }, [data, fill, sort, limit, minSettled]);
   // The first example caller (every one after every live caller), or -1.
   const ex = exampleStart(rows, fill);
@@ -490,7 +506,7 @@ export function LeaderTable({ limit, showSorts = true, minSettled = 0 }: { limit
                             <PctNum x={s.avgReturnPct} size={12} />
                           </td>
                           <td data-num>
-                            <PctNum x={s.totalReturnPct} size={18} />
+                            <TotalNum s={s} size={18} />
                           </td>
                           <td data-num>
                             <PctNum x={s.bestReturnPct} size={12} tone="ink-3" />

@@ -332,8 +332,8 @@ export async function sendRawBase64(base64: string, skipPreflight = false): Prom
 }
 
 /**
- * Wait until `sig` is confirmed, re-broadcasting the signed tx every ~2 s (the
- * standard "rebroadcast until expiry" pattern). Returns {confirmed:false} on timeout.
+ * Wait until `sig` is confirmed, re-broadcasting the signed tx every ~2 s, for at most
+ * `timeoutMs` (45 s by default; the blockhash may outlive it). Returns {confirmed:false} on timeout.
  */
 export async function confirmSignature(
   sig: string,

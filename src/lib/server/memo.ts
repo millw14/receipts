@@ -126,20 +126,30 @@ export interface LevelCheck {
 /** Minimum distance between the mark and TP/SL, in % (stops micro-targets that farm win rate). */
 export const MIN_LEVEL_DISTANCE_PCT = Number(process.env.MIN_LEVEL_DISTANCE_PCT ?? 0.25);
 
-/** TP/SL must sit on the correct side of the current mark for the direction. */
+/** A level more than this many times the mark, or less than its reciprocal, is too far to be a call. */
+export const MAX_LEVEL_FACTOR = 20;
+
+/**
+ * TP/SL must sit on the correct side of the reference price for the direction, at least
+ * MIN_LEVEL_DISTANCE_PCT from it and within MAX_LEVEL_FACTOR of it either way (more than 20x OR
+ * less than 1/20 is too far: a short's target at 1/100 of the mark is as unreal as a long's at 100x).
+ * buildCallTx refuses a call that fails it; the index runs it again against the call's entry
+ * (`flatReason` in score.ts).
+ */
 export function checkLevels(dir: Dir, mark: number, tp: number | null, sl: number | null): LevelCheck {
   const pct = (p: number) => (Math.abs(p - mark) / mark) * 100;
+  const tooFar = (p: number) => p > mark * MAX_LEVEL_FACTOR || p < mark / MAX_LEVEL_FACTOR;
   if (tp != null) {
     if (dir === "long" && !(tp > mark)) return { ok: false, error: `Take-profit must be above the mark (${mark}) for a long` };
     if (dir === "short" && !(tp < mark)) return { ok: false, error: `Take-profit must be below the mark (${mark}) for a short` };
     if (pct(tp) < MIN_LEVEL_DISTANCE_PCT) return { ok: false, error: `Take-profit must be at least ${MIN_LEVEL_DISTANCE_PCT}% from the mark` };
-    if (tp > mark * 20) return { ok: false, error: "Take-profit is unrealistically far from the mark" };
+    if (tooFar(tp)) return { ok: false, error: "Take-profit is unrealistically far from the mark" };
   }
   if (sl != null) {
     if (dir === "long" && !(sl < mark)) return { ok: false, error: `Stop-loss must be below the mark (${mark}) for a long` };
     if (dir === "short" && !(sl > mark)) return { ok: false, error: `Stop-loss must be above the mark (${mark}) for a short` };
     if (pct(sl) < MIN_LEVEL_DISTANCE_PCT) return { ok: false, error: `Stop-loss must be at least ${MIN_LEVEL_DISTANCE_PCT}% from the mark` };
-    if (sl > mark * 20) return { ok: false, error: "Stop-loss is unrealistically far from the mark" };
+    if (tooFar(sl)) return { ok: false, error: "Stop-loss is unrealistically far from the mark" };
   }
   return { ok: true };
 }

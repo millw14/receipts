@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Bar, CallView } from "@/lib/types";
-import { callerStats, eligibleBars, rankCallers, returnPct, settle, voidIfPastLevels, type ScoreInput } from "./score";
+import { callerStats, eligibleBars, firstScoredMs, rankCallers, returnPct, settle, voidIfPastLevels, type ScoreInput } from "./score";
 
 const M = 60_000;
 const T0 = Date.UTC(2026, 11, 1, 12, 0, 0); // minute-aligned
@@ -26,6 +26,19 @@ describe("settle", () => {
     const s = settle(long(), bars, START + 2 * M);
     expect(s.status).toBe("open");
     expect(s.final).toBe(false);
+  });
+
+  it("never scores the stamp minute's own bar, even for a receipt stamped exactly on the minute", () => {
+    // r20 checker P1a/P1b: block time on :00 used to score the bar whose close is the bar-path entry.
+    expect(firstScoredMs(T0)).toBe(T0 + M);
+    expect(firstScoredMs(T0 + 1_000)).toBe(T0 + M);
+    expect(firstScoredMs(T0 + 59_999)).toBe(T0 + M);
+    const bars = [bar(0, 101, 111, 100.2, 100.3), bar(1, 100.3, 100.5, 100.1, 100.4)];
+    expect(eligibleBars(bars, T0, T0 + 10 * M).map((b) => b.t)).toEqual([T0 + M]);
+    expect(settle(long({ startMs: T0, expiresMs: T0 + 10 * M }), bars, T0 + 3 * M)).toMatchObject({ status: "open", final: false });
+    // the last bar still closes at expiry: a call stamped on the minute keeps its full horizon after the stamp minute
+    const all = Array.from({ length: 11 }, (_, i) => bar(i, 100, 102, 98, 100 + i * 0.1));
+    expect(eligibleBars(all, T0, T0 + 10 * M).map((b) => (b.t - T0) / M)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
   });
 
   it("long hits target at TP", () => {
@@ -139,8 +152,13 @@ describe("callerStats", () => {
   });
 
   it("negative streaks and empty records", () => {
-    const s = callerStats("W", [call(1, "target", 2), call(2, "stopped", -1), call(3, "closed", 0)]);
-    expect(s.streak).toBe(-2); // flat counts as a non-win
+    const s = callerStats("W", [call(1, "target", 2), call(2, "stopped", -1), call(3, "closed", -0.4)]);
+    expect(s.streak).toBe(-2);
+    // A flat 0 % close is a settled non-win in the win rate, but neither a win nor a loss in the run
+    // (ERRATA 2026-12-07 16:31): a newest flat leaves no run. It used to count here as a loss (-2).
+    const flat = callerStats("W", [call(1, "target", 2), call(2, "stopped", -1), call(3, "closed", 0)]);
+    expect(flat).toMatchObject({ settled: 3, wins: 1, streak: 0 });
+    expect(flat.winRate).toBeCloseTo(1 / 3, 6);
     const empty = callerStats("Z", []);
     expect(empty).toMatchObject({ calls: 0, settled: 0, winRate: null, avgReturnPct: null, totalReturnPct: 0, streak: 0 });
   });

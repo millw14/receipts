@@ -42,7 +42,9 @@ export function EarnCard({ wallet, onChange }: { wallet: string; onChange?: () =
         <div className={s.earnBody}>
           <p className={s.earnTitle}>You earn on every copy.</p>
           <p className={s.earnSmall}>
-            <NumText text={`Flight builder · ${b.feeBps} bps of copied notional, paid by Phoenix`} size={12} />
+            {/* "paid by the copier" is bound (no-break spaces): at 1440 the line wrapped and left
+                "copier" alone on line 2; now it breaks at the comma. */}
+            <NumText text={`Flight builder · ${b.feeBps} bps of copied notional, paid\u00a0by\u00a0the\u00a0copier`} size={12} />
           </p>
         </div>
         <div className={s.earnStub}>
@@ -87,8 +89,8 @@ export function EarnCard({ wallet, onChange }: { wallet: string; onChange?: () =
           <span className="label-idx">{"{E}"}</span>&nbsp;&nbsp;Earn from your calls
         </p>
         <p className={s.earnText}>
-          Every copy of your calls is a Phoenix order with a builder fee on it. Register this wallet as a Flight builder
-          and that fee is paid to you, by Phoenix, on every copy from then on.
+          Every copy of your calls is a Phoenix order. Register this wallet as a Flight builder and from then on each
+          copier pays you a builder fee, on top of Phoenix’s taker fee, into your Phoenix trader account.
         </p>
         <p className={s.earnSmall}>
           One-time setup: a Phoenix trader account if you don’t have one, plus network fees. Your wallet shows the exact

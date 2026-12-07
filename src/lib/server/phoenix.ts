@@ -113,6 +113,15 @@ export function assetClassOf(m: Pick<RawMarket, "symbol" | "metadata">): MarketV
   return "other";
 }
 
+/**
+ * The market-hours check: Phoenix trades a market only while its status is "active" (postOnly,
+ * paused, closed and the rest take no market orders). buildCallTx and the copy ticket refuse a market
+ * that fails it; the index closes a call flat when its market fails it as the entry is locked.
+ */
+export function isTrading(m: Pick<RawMarket, "marketStatus">): boolean {
+  return m.marketStatus === "active";
+}
+
 export function maxLeverageOf(m: Pick<RawMarket, "leverageTiers">): number {
   return m.leverageTiers.reduce((a, t) => Math.max(a, t.maxLeverage), 1);
 }
@@ -152,7 +161,7 @@ export function toMarketView(m: RawMarket, s?: RawStat): MarketView {
     markPrice: mark,
     change24hPct: mark != null && prev ? ((mark - prev) / prev) * 100 : null,
     maxLeverage: maxLeverageOf(m),
-    open: m.marketStatus === "active",
+    open: isTrading(m),
     afterHours,
     volume24hUsd: s?.day_volume_usd ?? null,
   };

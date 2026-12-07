@@ -52,4 +52,16 @@ describe("checkLevels", () => {
     expect(checkLevels("long", 100, 100.1, null).ok).toBe(false);
     expect(checkLevels("long", 100, 100.3, null).ok).toBe(true);
   });
+  it("rejects a level more than 20x OR less than 1/20 of the mark, on both sides (r20: two-sided)", () => {
+    // more than 20x: a long's target, a short's stop
+    expect(checkLevels("long", 100, 2001, null).ok).toBe(false);
+    expect(checkLevels("short", 100, null, 2001).ok).toBe(false);
+    // less than 1/20: a short's target, a long's stop (passed before r20: only `> mark * 20` was checked)
+    expect(checkLevels("short", 100, 1, null)).toEqual({ ok: false, error: "Take-profit is unrealistically far from the mark" });
+    expect(checkLevels("short", 100, 4.99, null).ok).toBe(false);
+    expect(checkLevels("long", 100, null, 1)).toEqual({ ok: false, error: "Stop-loss is unrealistically far from the mark" });
+    // the bounds themselves are inside
+    expect(checkLevels("short", 100, 5, 2000).ok).toBe(true);
+    expect(checkLevels("long", 100, 2000, 5).ok).toBe(true);
+  });
 });

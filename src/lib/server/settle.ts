@@ -1,8 +1,8 @@
 // Settlement runner: scores open calls against Phoenix 1m mark bars and persists final results.
 // Runs lazily (after list/detail requests, throttled) and from GET /api/settle (cron-friendly).
 import { mapLimit } from "./cache";
-import { getCachedMarks, getMarkBars } from "./phoenix";
-import { settle } from "./score";
+import { getCachedMarks, getMarkBars, getMarketConfig, isTrading } from "./phoenix";
+import { firstScoredMs, flatReason, settle, voidIfPastLevels } from "./score";
 import { getCall, markChecked, openCallsDue, pendingCalls, saveSettlement, setEntry, type CallRow } from "./store";
 
 const MINUTE = 60_000;
@@ -21,6 +21,12 @@ export interface SettleOutcome {
 /** Score one open call now. Persists a final result, or records how far it has been scanned. */
 export async function settleRow(r: CallRow, nowMs = Date.now(), mark?: number | null): Promise<CallRow> {
   if (r.status !== "open" || r.entry == null) return r;
+  if (voidIfPastLevels(r.dir, r.entry, r.tp, r.sl)) {
+    // Belt and braces for a row opened before the guard ran on the pending path (r20): an entry at
+    // or past its own target or stop is never scored on bars. It closes flat at 0 %, a non-win.
+    await saveSettlement(r.id, { status: "closed", exitPrice: r.entry, exitAt: r.createdAt, returnPct: 0 });
+    return { ...r, status: "closed", exitPrice: r.entry, exitAt: r.createdAt, returnPct: 0, settledAt: new Date() };
+  }
   const startMs = r.createdAt.getTime();
   const expiresMs = r.expiresAt.getTime();
   const scanFrom = r.scannedUntil ? Math.max(startMs, r.scannedUntil.getTime() - OVERLAP_MS) : startMs;
@@ -33,10 +39,12 @@ export async function settleRow(r: CallRow, nowMs = Date.now(), mark?: number | 
     await saveSettlement(r.id, { status: s.status, exitPrice: s.exitPrice, exitAt, returnPct: s.returnPct });
     return { ...r, status: s.status, exitPrice: s.exitPrice, exitAt, returnPct: s.returnPct, settledAt: new Date() };
   }
-  // No touch so far: remember the end of the last bar that is certainly final.
+  // No touch so far: remember the end of the last scored bar that is certainly final (the stamp
+  // minute's own bar is never scored, so it never counts as scanned).
+  const firstMs = firstScoredMs(startMs);
   let until: number | null = null;
   for (const b of bars) {
-    if (b.t < startMs || b.t + MINUTE > expiresMs) continue;
+    if (b.t < firstMs || b.t + MINUTE > expiresMs) continue;
     if (b.t + MINUTE <= nowMs - FINAL_LAG_MS) until = Math.max(until ?? 0, b.t + MINUTE);
   }
   await markChecked(r.id, until != null ? new Date(until) : null);
@@ -51,6 +59,20 @@ export async function priceFromBars(r: CallRow): Promise<number | null> {
   const bars = await getMarkBars(r.market, minute - MINUTE, minute + 2 * MINUTE, "1m");
   // Entry = close of the minute that contains the receipt (never earlier than the receipt).
   return bars.find((b) => b.t === minute)?.c ?? null;
+}
+
+/**
+ * Lock a pending call's entry (the minute bar's close) through the index guard, BEFORE any scoring
+ * and in the same statement (store.setEntry): an entry at or past its own target or stop, a level
+ * that fails the build-time check against it, or a market Phoenix reports as not trading now closes
+ * the call flat at 0 %, a non-win. Otherwise it opens for the settle runner. The only way a pending
+ * call gets an entry: the runner and the detail view both come through here.
+ */
+export async function lockPendingEntry(r: CallRow, entry: number): Promise<CallRow["status"]> {
+  const m = await getMarketConfig(r.market);
+  const flat = flatReason(r.dir, entry, r.tp, r.sl, !!m && isTrading(m)) != null;
+  await setEntry(r.id, entry, null, "bar", flat);
+  return flat ? "closed" : "open";
 }
 
 const g = globalThis as unknown as { __rcptSettleAt?: number; __rcptSettleRun?: Promise<SettleOutcome[]> };
@@ -69,7 +91,7 @@ export async function refreshOpenCalls(opts: { force?: boolean; max?: number } =
     for (const p of await pendingCalls(20)) {
       try {
         const entry = await priceFromBars(p);
-        if (entry != null) await setEntry(p.id, entry, null, "bar");
+        if (entry != null) await lockPendingEntry(p, entry);
       } catch (e) {
         out.push({ id: p.id, status: p.status, final: false, error: (e as Error).message });
       }
@@ -105,11 +127,14 @@ export async function freshen(r: CallRow, mark?: number | null): Promise<CallRow
   const id = r.id;
   if (r.status === "pending") {
     const entry = await priceFromBars(r).catch(() => null);
-    if (entry != null) {
-      await setEntry(r.id, entry, null, "bar");
-      return (await freshCall(id, mark)) ?? r;
+    if (entry == null) return r;
+    try {
+      await lockPendingEntry(r, entry);
+    } catch (e) {
+      console.warn("[settle]", id, (e as Error).message);
+      return r;
     }
-    return r;
+    return (await freshCall(id, mark)) ?? r;
   }
   if (r.status !== "open") return r;
   if (r.checkedAt && Date.now() - r.checkedAt.getTime() < 30_000 && Date.now() < r.expiresAt.getTime()) return r;

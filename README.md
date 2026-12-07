@@ -19,6 +19,8 @@ Built on [Phoenix](https://phoenix.trade) perps for the Solana Foundation's Perp
 
 To make a call, open `/new` with Solflare or any Solana wallet holding a little SOL for the fee. Each receipt lives at `/c/<id>` and each caller's scorecard at `/u/<wallet>`. While the live tape holds fewer than six calls, seeded example rows follow the live ones, overprinted DEMO (see [the honesty model](#the-honesty-model)).
 
+Receipts supports current Chrome, Firefox, Safari and Edge, and Safari on iOS 16.4 or newer.
+
 ### For the judges
 
 | Judge | Where to look | What is claimed |
@@ -39,7 +41,7 @@ To make a call, open `/new` with Solflare or any Solana wallet holding a little 
 
 Phoenix is the price, the score and the venue, and Receipts sends it traders: every shared receipt ends in **Copy on Phoenix**, and a first-time trader is onboarded inside the ticket. The server talks to Phoenix's perps REST API (`https://perp-api.phoenix.trade` by default) and uses the Rise SDK (`@ellipsis-labs/rise`) for deposits and Flight builder lookups.
 
-- **Entry: Phoenix's mark when the call lands.** When a call is indexed, normally seconds after it confirms, the server reads Phoenix's mark price (`/v1/market/<symbol>/mark-price`) up to six times, 0.7 s apart, and takes the first reading whose update slot is at or after the call transaction's slot. That reading is the entry, and the receipt prints its slot. With no such reading, or when the call is indexed more than 90 s after its block time, the entry is the close of Phoenix's one-minute mark candle for the call's minute. See `priceEntry` in [`receipts.ts`](src/lib/server/receipts.ts).
+- **Entry: Phoenix's mark when the call lands.** When a call is indexed, normally seconds after it confirms, the server reads Phoenix's mark price (`/v1/market/<symbol>/mark-price`) up to six times, 0.7 s apart, and takes the first reading whose update slot is at or after the call transaction's slot. That reading is the entry (the receipt prints its slot) if it is at most 25 slots (about 10 s) after the call's and is read before the call's minute closes. Otherwise the entry is the close of Phoenix's one-minute mark candle for the call's minute, so the time a confirm is posted cannot pick the entry. Either way, no scored candle has begun before the entry is locked: scoring starts at the minute after the call's. See `priceEntry` and `liveEntryCounts` in [`receipts.ts`](src/lib/server/receipts.ts).
 - **Score: Phoenix's one-minute mark candles.** Calls settle on Phoenix's one-minute candles (`/v1/candles_v2`), read from their mark-price fields (the trade fields only when a candle has no mark fields). The scorer, [`score.ts`](src/lib/server/score.ts), is a pure function, so anyone can rerun it on the same candles.
 - **Copy: one Phoenix isolated order, target and stop attached.** Copy builds a Phoenix isolated-margin market order (`/v1/ix/place-isolated-market-order-enhanced`). The call's target and stop ride on it as full-position trigger orders with 1 % worst-case slippage by default, and an `RCPT1` take memo makes the copy traceable on-chain. See [`take.ts`](src/lib/server/take.ts).
 - **New traders are onboarded in the ticket.** For a first-time Phoenix trader, one wallet approval signs Phoenix's account registration (built by `/v1/exchange/build-register-ixs`; Phoenix's onboarder co-signs when `/api/send` hands it to `/v1/exchange/send-register-ixs`) together with the USDC margin deposit (Rise SDK). A second approval places the order. An existing trader short of collateral approves a deposit, then the order.
@@ -79,9 +81,9 @@ Receipts counts only what it can show.
   RCPT1 {"m":"SOL","d":"long","tp":180,"sl":140,"h":86400,"n":"breakout retest"}
   ```
   The server indexes a call by reading its transaction back from the chain and keeping only an `RCPT1` memo signed by the fee payer, so what gets indexed is what was signed, and the time and slot are Solana's.
-- **Entry rules.** The caller never types an entry. It is Phoenix's mark, as described above. When Receipts builds the call, a target or stop must sit on the correct side of the mark and at least 0.25 % away from it (`MIN_LEVEL_DISTANCE_PCT`).
-- **Voids.** If the entry read at confirmation already lies beyond the call's own target or stop (a call confirmed late into a fast move, say), the call closes at once, flat at 0 %, and counts as a non-win.
-- **No look-back scoring.** Only candles that open at or after the call's block time and close by its expiry count; a candle that straddles the receipt is skipped.
+- **Entry rules.** The caller never types an entry. It is Phoenix's mark, as described above. When Receipts builds the call, a target or stop must sit on the correct side of the mark, at least 0.25 % away from it (`MIN_LEVEL_DISTANCE_PCT`) and within 20x of it either way (no more than 20 times the mark, no less than a twentieth), and the market must be trading.
+- **Flat at 0 %, a non-win.** The same rules run again on every call that enters the index, including calls indexed straight from chain (`/api/calls/confirm`, and Verify's repair) and calls priced later from the minute candle, this time against the call's own entry. If the entry already lies at or beyond the call's target or stop (a call confirmed late into a fast move, say), a level fails the check against the entry, or Phoenix reports the market as not trading, the call is still indexed but closes at once, flat at 0 %, and counts as a settled non-win. See `flatReason` in [`score.ts`](src/lib/server/score.ts).
+- **No look-back scoring.** Only candles that open at or after the minute after the call's minute, and close by its expiry, count. The call's own minute candle, which holds the entry, is never scored, even when the block time falls exactly on the minute. See `firstScoredMs` in [`score.ts`](src/lib/server/score.ts).
   - The first candle to touch the target or the stop settles the call. If one candle touches both, the stop wins.
   - A stop that gaps exits at the candle's open. A target exits exactly at the target.
   - If nothing is touched by expiry, the call closes at the last candle's close. With no candle data at all for the horizon, it closes flat.
@@ -94,6 +96,7 @@ Receipts counts only what it can show.
 - **Verify from chain.**
   - Every receipt shows its checks: signed by the caller on Solana (with Solscan and Explorer links), the entry against the high and low of Phoenix's one-minute candle for the stamp minute, the candle that touched first, and where the record is rebuilt from.
   - Every live scorecard has a **Verify from chain** button. `GET /api/verify/<wallet>` scans up to 5,000 of the wallet's recent signatures (`VERIFY_MAX_PAGES`) for `RCPT1` call memos the wallet paid for and signed, and reads its ledger pages when the ledger is on. It compares each call's signed fields (market, side, target, stop, horizon, note) with the index and lists missing, extra and mismatched calls; `POST` indexes what is missing. It does not recompute entries or outcomes.
+  - **Confirming one call indexes the wallet's others.** Anyone can post a call's signature to `/api/calls/confirm`, so a wallet could confirm only its winners. Each confirm that indexes a new call therefore also sweeps that wallet after the response (`sweepWallet` in [`receipts.ts`](src/lib/server/receipts.ts)): every call the wallet paid for and signed that the index lacks is indexed, through the same rules. Losers are indexed along with the winner.
   - The signed calls are on the chain. The database holds them, plus the entries and scores computed from Phoenix.
 
 ## The ledger: Lean 4, with proofs
@@ -125,15 +128,15 @@ You don't have to trust Receipts for:
 
 You do trust:
 - **Phoenix's mark price and candles.** They are the reference price for entries and outcomes.
-- **Receipts' entry reading.** A live-mark entry is the server's reading of Phoenix's mark at index time. The receipt can check it only against the range of the stamp minute's candle, and verify doesn't recompute it.
+- **Receipts' entry reading.** A live-mark entry is the server's reading of Phoenix's mark at index time, within 25 slots of the call and inside its minute. The receipt can check it only against the range of the stamp minute's candle, and verify doesn't recompute it.
 - **lean-svm's lowering and memory model**, for the ledger. See the ledger's [trust base](programs/receipts-ledger/README.md#what-the-proofs-do-not-cover-trust-base).
 - **Unaudited code.** Nothing here has been audited.
 
 Known limits:
 - **One wallet per scorecard.** Someone can spread calls across many wallets and promote only the winners. Receipts makes each wallet's record complete, but it can't tie wallets to a person; that is the [World ID roadmap item](#world).
-- **The level rule binds only calls Receipts builds.** The 0.25 % check runs when `/api/calls/build` builds a call. A hand-made `RCPT1` memo signed outside the composer is still indexed, close levels and all.
-- **Late-priced calls skip the void check.** A call left pending at indexing (its minute still open, or Phoenix unreachable) is priced later from the minute candle without it, so it can settle as target or stopped with a return that contradicts the label.
-- **The receipt's entry check can misfire.** A live-mark entry read after the stamp minute closed (up to 90 s after block time) can fall outside that minute's candle, and the check then prints "fails" on a genuine call.
+- **Market status is read when the entry is locked.** Phoenix publishes no history of a market's status, so the trading check reads the status when the call's entry is locked: seconds after the call for one confirmed from the composer, later for a call indexed by Verify's repair, priced late from its minute candle, or confirmed late by hand (anyone can post a call's signature to `/api/calls/confirm`). A call signed while its market was not trading but indexed after it reopened passes the check: its entry is the close of its stamp minute's candle and it is scored on the candles after it, if Phoenix published that candle; if not, it stays pending.
+- **The sweep is best effort.** It runs after the confirm's response, reads the same 5,000 recent signatures as Verify and indexes up to 50 calls at a time. A call signed after the wallet's last confirm, or one a failed sweep missed, waits for the wallet's next confirm or for anyone's **Verify from chain**.
+- **The receipt's entry check rests on two clocks.** A live-mark entry is read before the stamp minute closes by the server's clock, and Phoenix's candles keep their own, so a reading in the minute's last instant could still fall outside that minute's candle and print "fails" on a genuine call.
 - **Unlevered scores.** They ignore fees and funding, so they measure the call, not anyone's account.
 - **Region.** Phoenix isn't available to persons in the US or other restricted regions.
 
@@ -142,7 +145,7 @@ Known limits:
 - **App:** Next.js 16 (App Router, Cache Components), React 19, Tailwind CSS 4. [`src/app/(app)/`](<src/app/(app)>) holds the product: `/app` (the tape), `/new`, `/c/[id]` (a receipt), `/u/[wallet]` (a scorecard) and `/leaderboard`. Share cards are `opengraph-image.tsx` routes rendered with `next/og`.
 - **Server:** [`src/lib/server/`](src/lib/server) holds Phoenix, Solana RPC, the memo format, scoring, settlement, Flight and the store. [`src/lib/types.ts`](src/lib/types.ts) is the API contract both sides import.
 - **Wallet side:** [`src/lib/client/`](src/lib/client) holds the API client, signing and relay; [`src/components/`](src/components) and [`src/design/`](src/design) hold the product UI.
-- **Solana:** `@solana/kit` on the server and the wallet adapter in the browser. `/api/send` relays only Receipts transactions (an `RCPT1` memo, Phoenix or Flight) and rebroadcasts them until they confirm.
+- **Solana:** `@solana/kit` on the server and the wallet adapter in the browser. `/api/send` relays only Receipts transactions (an `RCPT1` memo, Phoenix or Flight) and rebroadcasts each one every 2 s for up to 45 s while it confirms.
 - **Data:** Postgres when `DATABASE_URL` is set, otherwise embedded [PGlite](https://pglite.dev) in `.data/pglite`. Migrations run on first connection.
 - **Intro:** [`src/intro/`](src/intro) (the DOM layer: copy, cards, autoplay, hand-off into the app) and [`src/stage/`](src/stage) (the three.js scene). three.js, GSAP and Lenis load on the home page only; [`scripts/check-boundary.mjs`](scripts/check-boundary.mjs) fails if any of them reaches a product route's bundle. With reduced motion, or on a low-end device, the intro shows the still frames in [`public/intro/stills/`](public/intro/stills).
 - **Host split:** [`src/proxy.ts`](src/proxy.ts) rewrites `/` to `/app` on a host that begins `app.`, and answers 404 for a receipt that doesn't exist.
@@ -278,7 +281,7 @@ pnpm lint
 Build, then check that the intro's libraries stayed out of the product's bundles:
 
 ```bash
-pnpm build && node scripts/check-boundary.mjs
+pnpm build && pnpm check:boundary
 ```
 
 The ledger has its own LiteSVM suite and an end-to-end run on a local validator; see [its tests](programs/receipts-ledger/README.md#tests).
