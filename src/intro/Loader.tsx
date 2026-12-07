@@ -338,14 +338,16 @@ export function Loader({
       className="r-loader"
       data-phase={phase}
       data-hold={hold ? '1' : undefined}
-      role="status"
-      aria-label={copy.status}
-      aria-busy={phase === 'print'}
     >
-      <div className="r-loader-skip">
+      {/* The pointer's way out, printed beside the slot. Keyboard and screen-reader users have the
+          page's SkipLink (§9.4: the first tab stop, the same label and target, drawn over the
+          loader when focused), so this one is out of the tab order and the accessibility tree,
+          and outside the status region below: the live region carries the tape, not a link, and
+          no reader meets "Skip intro" twice (A18 a11y, introFc r18). */}
+      <div className="r-loader-skip" aria-hidden="true" ref={pointerOnly}>
         <PaperLink href="#open-app" onClick={skip}>{copy.skip}</PaperLink>
       </div>
-      <div className="r-loader-machine">
+      <div className="r-loader-machine" role="status" aria-label={copy.status} aria-busy={phase === 'print'}>
         <div ref={barRef} className="r-loader-bar" aria-hidden="true">
           <span className="r-loader-slit"><i className="r-loader-head" /></span>
           <i className="r-loader-led" />
@@ -394,6 +396,11 @@ export function Loader({
       </div>
     </div>
   );
+}
+
+/** The loader's skip link is the pointer's only: out of the tab order (PaperLink takes no tabIndex). */
+function pointerOnly(el: HTMLDivElement | null): void {
+  el?.querySelector('a')?.setAttribute('tabindex', '-1');
 }
 
 /** Ten teeth across the lip, in a 100 × 6 box stretched to the tape slot. */

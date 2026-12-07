@@ -168,7 +168,7 @@ export function IntroFooter({ copy, onOpenApp, href = '/app' }: IntroFooterProps
           </div>
         </div>
         <div className="r-foot-print r-gcut">
-          {copy.smallPrint.map((line) => <p key={line}>{keepHyphens(bindSeparators(line))}</p>)}
+          {copy.smallPrint.map((line) => <p key={line}>{printLine(line)}</p>)}
         </div>
         <div className="r-foot-end" aria-hidden="true" data-label={end}>
           <i className="r-foot-end-perf" />
@@ -182,11 +182,22 @@ export function IntroFooter({ copy, onOpenApp, href = '/app' }: IntroFooterProps
 }
 
 /**
- * Each " · " separator is bound to the item before it with a no-break space, so a wrapped line
- * ends on "·" and never opens with one.
+ * A small-print line, clause by clause (introF r18 polish). Each " · " separator is bound to the
+ * clause before it with a no-break space, so a wrapped line ends on "·" and never opens with one;
+ * and each clause, with its "·", is one `inline-block` (`.r-foot-cl`), so a line of clauses wraps
+ * only BETWEEN them: 'Lean 4 ledger not deployed here' is never split into '…not deployed' /
+ * 'here ·' (measured at 1440, 1920 and 390). A clause wider than the line (the hackathon's name on
+ * a phone) still wraps inside its own block, on a line of its own. The text content is unchanged:
+ * the spaces between clauses stay real spaces. A line with no separator prints as before.
  */
-function bindSeparators(line: string): string {
-  return line.replace(/ · /g, '\u00a0· ');
+function printLine(line: string): ReactNode {
+  const parts = line.split(' · ');
+  if (parts.length < 2) return keepHyphens(line);
+  return parts.flatMap((part, i) => {
+    const last = i === parts.length - 1;
+    const cl = <span key={`c${i}`} className="r-foot-cl">{keepHyphens(last ? part : `${part}\u00a0·`)}</span>;
+    return last ? [cl] : [cl, ' '];
+  });
 }
 
 /**
@@ -359,6 +370,17 @@ const CSS = String.raw`
   background: var(--r-paper);
 }
 .r-foot-nb { white-space: nowrap; }
+/* One " · " clause (printLine): the line breaks between clauses, never inside one that fits. */
+.r-foot-cl { display: inline-block; }
+/* The small print is set at its 11 px floor, so on a phone it takes the phone's own measure (16 px
+   gutters, at most the artboard's 358 px), never less than the artboard's: 358u_m scales with the
+   HEIGHT on a short phone (235 px at 375 x 553, 271 px at 360 x 640), and 11 px lines of ~23
+   characters split 'Lean 4 ledger not deployed here' and stacked seven lines. Measured with the
+   clauses kept whole, the title's rest at the document's end moves DOWN on every short phone
+   (360 x 640: 95 -> 111 px; 375 x 553: -44 -> 4; 390 x 664: 132 -> 148; introF r18 polish). */
+@media (max-width: 1239.98px) {
+  .r-foot-print { width: max(var(--r-content-w), min(100% - 32px, 358px)); }
+}
 /* Short phones (introO r6): the footer IS the end of the page, so at max scroll its title sits
    (its height from the title to the core) above the viewport's bottom. At 360 × 640 that put
    'Make the' under the nav strip (title top 29 px against the gutter line at 52 px, motion and

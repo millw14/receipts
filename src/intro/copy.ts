@@ -375,7 +375,7 @@ export const PLIES = {
 export const FAQ = [
   {
     q: 'Do you hold my funds?',
-    a: "No. We build every transaction for you and simulate all but the Phoenix deposit, and you sign each one in your own wallet. A copy is an order on your own Phoenix account. **Works in Solflare's in-app browser on mobile.**",
+    a: "No. We build every transaction for you and simulate all but the first Phoenix deposit, and you sign each one in your own wallet. A copy is an order on your own Phoenix account. **Works in Solflare's in-app browser on mobile.**",
   },
   { q: 'Do I have to trade to post a call?', a: 'No. A call is one signed memo. Trading is optional.' },
   { q: 'What happens when my call loses?', a: "It stays on your scorecard. That's the point." },

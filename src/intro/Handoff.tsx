@@ -7,7 +7,11 @@
  *         never overprints it (ERRATA 2026-12-04 22:20, art pass: at +300 ms the two words
  *         printed over each other). It prints square into the label's cell, fitted inside it, a
  *         raster row at a time (`steps(6)`, printMark.ts): no rubber-stamp slam (ERRATA
- *         2026-12-06 21:36)
+ *         2026-12-06 21:36). It is the button's new label, so it LEAVES WITH ITS BUTTON
+ *         (introFc r18): pressed on a card it is clipped with the card into the slot, pressed on
+ *         a phone band it feeds down with the band, pressed on the hero it fades with the hero;
+ *         on the nav, the plies and the footer (which stay seated) it stays until the sheet
+ *         covers it, as the button does (`markLeaves`)
  *   0.12  the paper window closes to the slot line, 0.45 s on `toss`, and every card on the
  *         paper (the beat cards with the composer, scorer and ticket they carry, the proof card,
  *         the manifesto) is swallowed with it: `html[data-r-ho]` clips them to the window's
@@ -58,6 +62,17 @@ import type { PaperWindowEngine } from '@/intro/paperWindow';
 export const HANDOFF_T = { stamp: 0, close: 0.12, slit: 0.45, teardown: 0.57, feed: 0.72, push: 1.22 } as const;
 /** The `OPENING` mark's print: it starts at `close` and its last raster row lands this long after. */
 export const HANDOFF_STAMP_S = 0.18;
+/**
+ * §4.15 on a phone: the band feeds down with the window as it closes (IntroExperience's
+ * `html[data-r-ho] .r-intro .mb`). One string, so a band's `OPENING` rides down on the same curve.
+ */
+export const HO_BAND_FEED = 'transform .45s cubic-bezier(.7,0,.84,.3)';
+/** The layers the close swallows into the slot (IntroExperience's `html[data-r-ho]` clip). */
+export const HO_SWALLOWED = '.r-bc, .r-spike, .r-mf';
+/** The hero's roots, which fade at the close (IntroExperience's `html[data-r-ho]` opacity). */
+export const HO_FADED = '.r-hero, .r-hero-over, .r-hero-strap, .r-ac-dock';
+/** And how they fade. */
+export const HO_FADE_S = 0.3;
 /** The pressed CTA's label has cleared (opacity 0) by this time: ~80 ms before the stamp lands. */
 export const HANDOFF_LABEL_CLEAR_S = HANDOFF_T.close + HANDOFF_STAMP_S - 0.08;
 /** §4.15: the receipt feeds for 0.5 s on `feed(12)`; the push lands on its last frame. */
@@ -175,10 +190,31 @@ const SLIT_STYLE: CSSProperties = {
   whiteSpace: 'pre',
 };
 
+/** The `OPENING` mark's own full-viewport layer: what the button's layer does at the close, it does. */
+const MARK_LAYER: CSSProperties = { position: 'fixed', inset: 0, pointerEvents: 'none', zIndex: 2 };
+
+/**
+ * Where the pressed button goes at the close, so its `OPENING` goes there too: into the slot with
+ * a card (`card`, the layer whose clip it takes), down with a phone band (`band`), out with the
+ * hero (`hero`); null where the button stays seated (the nav card, the plies, the footer, a
+ * document link) until the sheet covers it. Pure but for `closest`.
+ */
+export function markLeaves(from: HTMLElement): { kind: 'card' | 'band' | 'hero'; el: HTMLElement } | null {
+  if (typeof from.closest !== 'function' || from === from.ownerDocument?.body) return null;
+  const band = from.closest<HTMLElement>('.r-intro .mb');
+  if (band) return { kind: 'band', el: band };
+  const card = from.closest<HTMLElement>(HO_SWALLOWED);
+  if (card) return { kind: 'card', el: card };
+  const hero = from.closest<HTMLElement>(HO_FADED);
+  if (hero) return { kind: 'hero', el: hero };
+  return null;
+}
+
 export function Handoff({ from, engine, reduced, readV, onTeardown }: HandoffProps) {
   const router = useRouter();
   const rootRef = useRef<HTMLDivElement | null>(null);
   const stampRef = useRef<HTMLDivElement | null>(null);
+  const markRef = useRef<HTMLDivElement | null>(null);
   const slitRef = useRef<HTMLDivElement | null>(null);
   const sheetRef = useRef<HTMLDivElement | null>(null);
   const fired = useRef<HTMLElement | null>(null);
@@ -249,11 +285,38 @@ export function Handoff({ from, engine, reduced, readV, onTeardown }: HandoffPro
       gsap.set(stamp, { left: box.x + box.w / 2, top: box.y + box.h / 2, xPercent: -50, yPercent: -50, rotate: 0 });
       printMarkIn(tl, stamp, T.close, HANDOFF_STAMP_S);
     }
+    // The mark leaves with its button (introFc r18: it floated, position: fixed, over the shut
+    // paper and the /app skeleton once the card or band it labelled had gone). Its full-viewport
+    // layer takes what the button's own layer takes at the close.
+    const mark = markRef.current;
+    const leaves = mark ? markLeaves(from) : null;
     // 0.12: the window closes to the slot line, and the cards on the paper go with it.
     tl.call(() => {
       html.setAttribute(HANDOFF_ATTR, '1');
       engine.tweenTo('slot', { dur: 0.45, ease: 'toss' });
+      if (mark && leaves?.kind === 'band') {
+        // The band feeds down by its own height + 2 px on HO_BAND_FEED; so does the mark.
+        mark.style.transition = HO_BAND_FEED;
+        mark.style.transform = `translate3d(0, ${(leaves.el.getBoundingClientRect().height + 2).toFixed(1)}px, 0)`;
+      } else if (mark && leaves?.kind === 'hero') {
+        mark.style.transition = `opacity ${HO_FADE_S}s linear`;
+        mark.style.opacity = '0';
+      }
     }, undefined, T.close);
+    // The card's layer is full-viewport (position: fixed; inset: 0), as the mark's is, so its
+    // computed clip (the window's four edges, never above the gutter) IS the mark's, every frame,
+    // until the window is shut; then the mark is gone with the card. Read on the ticker AFTER the
+    // timelines have rendered (a listener added now runs after GSAP's root update), so the mark
+    // takes the edges the window wrote on this frame, not the last one. Not left on the card's
+    // last clip: the teardown hands the window's edges back to their defaults, and a mark still
+    // following them reprinted half of itself at +800 ms (measured).
+    const follow = mark && leaves?.kind === 'card'
+      ? () => { mark.style.clipPath = getComputedStyle(leaves.el).clipPath; }
+      : null;
+    if (follow && mark) {
+      tl.call(() => { follow(); gsap.ticker.add(follow); }, undefined, T.close);
+      tl.call(() => { gsap.ticker.remove(follow); mark.style.visibility = 'hidden'; }, undefined, T.teardown);
+    }
     // The flow (the plies with their stub tabs, the footer) stays seated: it is paper over the
     // shut window, and the sheet feeds down over it at 0.72 like over everything else. Dropping
     // it uncovered the window's last WebGL frame for 100–200 ms. The FAQ tab used to be left alone
@@ -313,7 +376,9 @@ export function Handoff({ from, engine, reduced, readV, onTeardown }: HandoffPro
 
     return () => {
       tl.kill();
+      if (follow) gsap.ticker.remove(follow);
       if (lifted.length) gsap.set(lifted, { clearProps: 'opacity' });
+      if (mark) for (const k of ['transition', 'transform', 'opacity', 'clipPath', 'visibility'] as const) mark.style[k] = '';
       html.removeAttribute(HANDOFF_ATTR);
     };
   }, [from, engine, reduced, router]);
@@ -323,16 +388,17 @@ export function Handoff({ from, engine, reduced, readV, onTeardown }: HandoffPro
   const host: CSSProperties = { position: 'fixed', inset: 0, zIndex: 80, pointerEvents: 'auto' };
   return (
     <div ref={rootRef} className="r-handoff" style={host} aria-live="polite" data-r-handoff="">
-      <div
-        ref={stampRef}
-        aria-hidden="true"
-        style={{
-          position: 'fixed', opacity: 0, padding: '2px 12px', border: '3px solid var(--r-stamp-violet, #443493)',
-          color: 'var(--r-stamp-violet, #443493)', fontFamily: 'var(--font-stencil)', fontSize: 'var(--r-fs-stamp, 40px)',
-          lineHeight: 1, letterSpacing: '0.04em', mixBlendMode: 'multiply', pointerEvents: 'none', zIndex: 2,
-        }}
-      >
-        {HANDOFF.stamp}
+      <div ref={markRef} className="r-ho-mark" style={MARK_LAYER} aria-hidden="true">
+        <div
+          ref={stampRef}
+          style={{
+            position: 'fixed', opacity: 0, padding: '2px 12px', border: '3px solid var(--r-stamp-violet, #443493)',
+            color: 'var(--r-stamp-violet, #443493)', fontFamily: 'var(--font-stencil)', fontSize: 'var(--r-fs-stamp, 40px)',
+            lineHeight: 1, letterSpacing: '0.04em', mixBlendMode: 'multiply', pointerEvents: 'none', zIndex: 2,
+          }}
+        >
+          {HANDOFF.stamp}
+        </div>
       </div>
       <div ref={slitRef} style={SLIT_STYLE} />
       <style href="rcpt-handoff" precedence="rcpt-intro">{SHEET_CSS}</style>

@@ -49,7 +49,7 @@ import { Plies } from '@/intro/Plies';
 import { ScorerSlip } from '@/intro/ScorerSlip';
 import { SpikeCard } from '@/intro/SpikeCard';
 import { INITIAL_FEED, getIntroFeed, startIntroFeed, subscribeIntro } from '@/intro/useIntroData';
-import { Handoff, delegateHandoff } from '@/intro/Handoff';
+import { HO_BAND_FEED, Handoff, delegateHandoff } from '@/intro/Handoff';
 import { useLadder, type LadderControls, type LadderWiring } from '@/intro/useLadder';
 import {
   BEATS, EXAMPLE_TAG, FEEDING, FOOTER_COPY, HERO, HUD, LOADER, MANIFESTO_LINES, NAV_CHAPTERS, NAV_COPY, PLIES_COPY, SPIKE_COPY,
@@ -137,7 +137,7 @@ html[data-r-ho] .r-intro :is(.r-hero, .r-hero-over, .r-hero-strap, .r-ac-dock) {
 .r-intro .mb { z-index: calc(var(--r-z-hud, 14) + 1); }
 @media (min-width: 1240px) { .r-intro .mb { display: none; } }
 /* §4.15 on a phone: the band feeds down with the window as it closes, on the same 0.45 s toss. */
-html[data-r-ho] .r-intro .mb { transform: translate3d(0, calc(100% + 2px), 0) !important; transition: transform .45s cubic-bezier(.7,0,.84,.3) !important; }
+html[data-r-ho] .r-intro .mb { transform: translate3d(0, calc(100% + 2px), 0) !important; transition: ${HO_BAND_FEED} !important; }
 `;
 
 /**
@@ -513,7 +513,8 @@ export function IntroExperience({ start, proofExplorer }: IntroExperienceProps) 
   // not a scroll key: focus walked into the sections of the spacer column and the plies, and the
   // browser scrolled each one into view under the loader (9 090 px after six Tabs, measured). So
   // the two document layers are `inert` for exactly as long as the loader holds the page; the skip
-  // link, the loader's own skip and the nav card stay in the tab order. The server render and the
+  // link and the nav card stay in the tab order (the loader's own skip is the pointer's: out of the
+  // tab order since introF r18 polish, the SkipLink is the keyboard's). The server render and the
   // first client render carry no `inert` (`start` is null), so a reader with no script keeps the
   // whole document.
   const docHeld = loaderHoldsDoc({ started: start !== null && registry !== null, skipLoader, released });

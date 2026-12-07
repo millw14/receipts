@@ -1256,6 +1256,12 @@ const BAND_CSS = `
 }
 .mb[data-nobody] .mb-body { display: none; }
 .mb[data-tight] .mb-eyebrow { display: none; }
+/* B5's COPIED is set at −7° on the title's second line, so its lower-left corner hangs below the
+   line. With no body between the title and the ticket it overprinted the ticket's perforated top
+   edge by ~2 px (375 × 553, tight: introFc r18). Wherever B5 prints no body, the mark sits 4 px
+   higher; the band's height is unchanged. */
+.mb[data-beat="5"][data-nobody] .mb-outcome,
+.mb[data-beat="5"][data-tight] .mb-outcome { bottom: calc(0.08em + 4px); }
 /* A body on its third line buys it back from the proof block under it: the ticket's top margin,
    padding and row gap give up 10u in all, so B5 stays under the 40 % cap at 360–390 px. */
 .mb[data-body-lines="3"] .mb-ticket {
@@ -1708,6 +1714,16 @@ ${Array.from({ length: ARRIVE_GLYPHS }, (_, i) => `.mb[data-motion="full"][data-
 @media (max-height: 700px) {
   .mb { --mb-minh: calc(294 * var(--r-um)); }
   .mb-body { display: none; }
+  .mb[data-beat="5"] .mb-outcome { bottom: calc(0.08em + 4px); }
+}
+/* ≤ 340 px wide and still over the cap with every eyebrow and body gone (TIGHT; 320 × 568): B5's
+   natural sheet was 235 px against its 223.2 px, so its title rode up flush into the serrated edge.
+   There the band titles step down from §9.1's 34 px floor to 28 px, all of them, so the beats keep
+   one size: the size at which B5 sits in its sheet like every other band (--mb-fit 219 px, the
+   title 5.4 px under the edge as on B1–B4; at 30 px B5 was still 1.7 px over its sheet, at 32 px
+   5.5 px; introF r18). */
+@media (max-width: 340px) {
+  .mb[data-tight] .mb-title:not(.mb-ac1) { font-size: 28px; }
 }
 
 /* ---- a phone held sideways (≤ 500 px tall): 40 % is ~156 px. The eyebrow, the body and

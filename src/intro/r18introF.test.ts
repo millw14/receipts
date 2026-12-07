@@ -265,7 +265,7 @@ describe('copy that says only what is true (H18-01, H18-04, H18-05)', () => {
     const all = FAQ.map((f) => f.a).join(' ');
     expect(all).not.toContain('built and simulated');
     expect(all).not.toContain('one price everyone can check');
-    expect(all).toContain('simulate all but the Phoenix deposit');
+    expect(all).toContain('simulate all but the first Phoenix deposit');
   });
 });
 

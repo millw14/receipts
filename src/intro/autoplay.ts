@@ -86,10 +86,12 @@
  *            and SIGNED, before the slip tears), 2b 6.72, 3b 8.82, 4b 10.793 (RESULT and TARGET HIT
  *            printed), 5b 12.18 (before the ticket tears). The phone's band note writes on the wall
  *            clock, so the pause sits at the same hold p and HOLDS at rest while the open band's
- *            note still writes (`bandHandWriting`, `holdAtPauses`): the counted 1.3 s rest starts
- *            once it is written, so every frame of it shows the whole note; the hold is capped at
- *            2.5 s. Moving the pauses costs no run time; the phone's holds add theirs (73.08 s
- *            planned at 390 × 844, ≈ 74.7 s with its 3b and 4b holds).
+ *            note still writes, or its outcome mark (B4's, B5's COPIED at `COPIED_MARK.at`) is
+ *            still to print (`bandHandWriting`, `holdAtPauses`): the counted 1.3 s rest starts
+ *            once both are down, so every frame of it shows the whole note and the mark; the hold
+ *            is capped at 2.5 s. Moving the pauses costs no run time; the phone's holds add theirs
+ *            (73.08 s planned at 390 × 844; one local take after the COPIED wait (introF r18
+ *            polish, load 19.4 → 29.7) held 1b 0.20, 3b 0.46, 4b 0.86, 5b 0.33 s and ran 74.96 s).
  *   reduced  the stills path (`prefers-reduced-motion`, `?reduced=1`, the low-end gate) has no
  *            scrubbed entries at all: each reduced chapter is one jump, so every change is the
  *            still's own 0.15 s blink, and it stays on screen as long as its hold does in full
@@ -200,7 +202,9 @@ export type NoteSchedule = Partial<Record<ChapterId, PauseRest>>;
  * both     1b's call is typed by scroll over the same hold (ComposerCard / MobileComposer, on
  *          `COMPOSER_TIMING`): the field ends "· 24H" at p 0.85 and SIGNED has printed by p 0.894;
  *          the slip tears from p 0.94. Resting at the note's p 0.80 caught the field at "· 2", so
- *          1b rests between the stamp and the tear. 5b rests before its ticket tears (p 0.90).
+ *          1b rests between the stamp and the tear. 5b rests before its ticket tears (p 0.90); on
+ *          the phone its band's COPIED prints on the wall clock 2.85 s after the band opens, so the
+ *          run's hold waits for that mark as well (`bandHandWriting`, `markPrinted`).
  * reduced  none: the stills path draws no hand notes (IntroStills / StillLayer), so no pause waits.
  * 6h carries no hand note; it keeps its midpoint.
  */
@@ -934,23 +938,45 @@ export function beatOfHold(chapter: ChapterId): number | null {
 /**
  * The DOM glue's `noteWriting`: true while the OPEN mobile band of `chapter`'s beat has a hand note
  * that is still to write (MobileBand's `.mb-hand`, written on the wall clock after its band is out,
- * or held under `data-pend` until 4b's result releases). Desktop draws no band (its marginalia is
+ * or held under `data-pend` until 4b's result releases), or a mark beside its title still to print
+ * (`.mb-outcome`: B4's outcome, B5's COPIED; `markPrinted`). Desktop draws no band (its marginalia is
  * scrubbed by scroll and is placed before the pause), a hold that is not a beat's waits on nothing,
- * and a band that is not this beat's, or has no note, is not waited for.
+ * and a band that is not this beat's, or has neither, is not waited for.
+ *
+ * The mark (introFc r18, QA A5): B5's COPIED prints 2.85 s into its band (`COPIED_MARK.at`), after
+ * its note has written (1.4 s + 0.72 s), so a rest that waited on the note alone ended before it:
+ * neither the first nor the last frame of the 5b pause showed COPIED at 390 × 844.
  */
 export function bandHandWriting(
   chapter: ChapterId,
   root: Pick<ParentNode, 'querySelector'> = document,
   clipOf: (el: Element) => string = (el) => getComputedStyle(el).clipPath,
+  opacityOf: (el: Element) => string = (el) => getComputedStyle(el).opacity,
 ): boolean {
   const n = beatOfHold(chapter);
   if (n === null) return false;
   const band = root.querySelector(`[data-r-mobile-band][data-open="1"][data-beat="${n}"]`);
-  const wipe = band?.querySelector('.mb-hand .r-hand-wipe');
-  if (!band || !wipe || band.getBoundingClientRect().height <= 0) return false;
-  const running = typeof wipe.getAnimations === 'function'
-    && wipe.getAnimations().some((a) => a.playState === 'running' || a.pending);
-  return !wipeWritten(clipOf(wipe), running);
+  if (!band || band.getBoundingClientRect().height <= 0) return false;
+  const wipe = band.querySelector('.mb-hand .r-hand-wipe');
+  if (wipe && !wipeWritten(clipOf(wipe), inFlight(wipe))) return true;
+  const mark = band.querySelector('.mb-outcome');
+  return !!mark && !markPrinted(opacityOf(mark), inFlight(mark));
+}
+
+/** A transition or animation on `el` is running, or waiting on its delay. */
+function inFlight(el: Element): boolean {
+  return typeof el.getAnimations === 'function' && el.getAnimations().some((a) => a.playState === 'running' || a.pending);
+}
+
+/**
+ * Whether a band's mark (`.mb-outcome`, MobileBand `.mb-stamp`) has printed, from its computed
+ * opacity and whether its print still runs. Pure. Printed: nothing in flight and fully inked. A
+ * mark held under `data-pend` (opacity 0) or one in its delay or mid-print is not.
+ */
+export function markPrinted(opacity: string, running: boolean): boolean {
+  if (running) return false;
+  const o = parseFloat(opacity);
+  return !Number.isFinite(o) || o >= 0.999;
 }
 
 /**

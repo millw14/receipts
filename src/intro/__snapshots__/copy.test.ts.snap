@@ -211,7 +211,7 @@ exports[`copy.ts — DESIGN §4 verbatim > pins the whole object 1`] = `
   },
   "faq": [
     {
-      "a": "No. We build every transaction for you and simulate all but the Phoenix deposit, and you sign each one in your own wallet. A copy is an order on your own Phoenix account. **Works in Solflare's in-app browser on mobile.**",
+      "a": "No. We build every transaction for you and simulate all but the first Phoenix deposit, and you sign each one in your own wallet. A copy is an order on your own Phoenix account. **Works in Solflare's in-app browser on mobile.**",
       "q": "Do you hold my funds?",
     },
     {
