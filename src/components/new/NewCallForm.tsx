@@ -227,8 +227,11 @@ export function NewCallForm() {
     (which === "tp" ? setTp : setSl)(v.toFixed(dp));
   };
 
+  // set by the reader's first switch: the chosen face inks in place from then on, never on load (ART18-02)
+  const [inked, setInked] = useState(false);
   const switchDir = (d: Dir) => {
     if (d === dir) return;
+    setInked(true);
     setDir(d);
     // mirror the exits so they stay on the correct sides of the mark
     setTp(sl);
@@ -393,6 +396,7 @@ export function NewCallForm() {
                     onClick={() => switchDir(d)}
                     aria-pressed={on}
                     data-dir={d}
+                    data-ink={inked && on ? "" : undefined}
                     className={s.side}
                   >
                     <StampMark
@@ -501,7 +505,8 @@ export function NewCallForm() {
                       className={s.rrLab}
                       style={{ left: `${(i / RR_MAX) * 100}%`, translate: i === 0 ? "0 0" : i === RR_MAX ? "-100% 0" : undefined }}
                     >
-                      <NumText text={`${i}R`} size={10} />
+                      {/* 11 px, the type floor (§9.4): at 10 the ruler's labels sat under it (r18) */}
+                      <NumText text={`${i}R`} size={11} />
                     </span>
                   </span>
                 ))}
@@ -650,11 +655,13 @@ export function NewCallForm() {
         </div>
       </div>
 
-      <aside className="min-w-0">
+      {/* named, with its index mark hidden: a landmark list read a nameless "complementary" and
+          then "left brace right brace" (r18, A18-11) */}
+      <aside className="min-w-0" aria-label="Live preview">
         <div className={s.asideCol}>
           <div className={s.asideHead}>
             <span className="label">
-              <span className="label-idx">{"{ }"}</span>&nbsp;&nbsp;Live preview
+              <span className="label-idx" aria-hidden="true">{"{ }"}</span>&nbsp;&nbsp;Live preview
             </span>
             <span className="label">Entry locks on confirm</span>
           </div>

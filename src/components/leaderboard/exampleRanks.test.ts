@@ -51,6 +51,15 @@ const render = (props: { limit?: number; showSorts?: boolean }) =>
 /** Every rank the markup states: a rank cell's DotoNum reading ("Rank N"), or a dealt slip's "Rank N: wallet". */
 const ranks = (html: string) => [...html.matchAll(/aria-label="Rank (\d+):|>Rank (\d+)</g)].map((m) => Number(m[1] ?? m[2]));
 const unranked = (html: string) => html.split("Example, not ranked").length - 1;
+/**
+ * The full board prints its field twice, one shown per width (board.css: the ledger table from
+ * 600 px, the short board's list under it; r18 ART18-12). Each is read on its own.
+ */
+const fieldTable = (html: string) => html.slice(0, html.indexOf('class="lb-sheet lb-field-list"'));
+const fieldList = (html: string) => {
+  const deal = html.slice(0, html.indexOf('class="lb-sheet lb-field-table"'));
+  return deal + html.slice(html.indexOf('class="lb-sheet lb-field-list"'));
+};
 
 describe("the /app rail (limit, no sorts)", () => {
   it.each([1, 3, 5])("at %i live: live ranks 1..n, the three examples unranked", (n) => {
@@ -68,8 +77,10 @@ describe("/leaderboard", () => {
     const html = render({});
     expect(html.match(/Ranked by receipts/g)?.length).toBe(3);
     expect(html).not.toContain("lb-card-over");
-    expect(ranks(html)).toEqual([1, 2, 3]); // the dealt slips' numerals, read as "Rank N"
-    expect(unranked(html)).toBe(3);
+    for (const view of [fieldTable(html), fieldList(html)]) {
+      expect(ranks(view)).toEqual([1, 2, 3]); // the dealt slips' numerals, read as "Rank N"
+      expect(unranked(view)).toBe(3);
+    }
   });
   it("at 0 live: the dealt slips are examples — EXAMPLE in the head, the DEMO overprint, no rank", () => {
     h.board = board(0);

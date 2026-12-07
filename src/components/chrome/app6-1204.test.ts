@@ -82,10 +82,12 @@ describe("item 13: the DEMO overprint is struck into the barcode, never over a f
     expect(code("src/components/caller/caller.css")).not.toMatch(/\.ru-demoOver/);
   });
 
-  it("the bars part round the mark, and the mark stays violet at 30 %", () => {
+  it("the bars part round the mark, and the mark is violet in the DEMO ink (80 %, r18 A18-03; it was 30 %)", () => {
     const css = code("src/components/receipt/receipt.css");
     expect(rule(css, '.rc-code[data-over] .rc-barcode')).toMatch(/mask-image: linear-gradient\(90deg, #000 var\(--rc-gap-l\), transparent var\(--rc-gap-l\)/);
-    expect(rule(css, ".rc-over-mark")).toMatch(/--rc-over: color-mix\(in srgb, var\(--r-violet\) 30%, transparent\)/);
+    expect(rule(css, ".rc-over-mark")).toMatch(/--rc-over: color-mix\(in srgb, var\(--r-violet\) 80%, transparent\)/);
+    // 80 % reads 4.5:1 and more on paper-hi; the old 30 % did not reach 3:1
+    expect(contrastOver("#443493", 0.8, "#FAF9F4")).toBeGreaterThanOrEqual(4.5);
     // the gap clears the widest word at each size (measured: DEMO 73 / 98 px, SPECIMEN 118 / 159 px)
     const gap = (sel: string) => Number(rule(css, sel)?.match(/--rc-gap:\s*(\d+)px/)?.[1]);
     expect(gap('.rc-code[data-size="sm"]') * 2).toBeGreaterThan(73);

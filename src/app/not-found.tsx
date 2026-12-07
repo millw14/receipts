@@ -39,8 +39,11 @@ export default function NotFound() {
     <div className="r-app flex flex-1 flex-col" data-route="not-found">
       {/* NAV.h / NAV.padX from 1240 px, NAV.hCompact / NAV.padXMobile below it (chrome.css's breakpoint). */}
       <header className="mx-auto flex h-12 w-full max-w-[1440px] shrink-0 items-center px-4 min-[1240px]:h-16 min-[1240px]:px-6">
+        {/* No prefetch into the intro (r18, PERF18-F7), as Nav.tsx's brand link: prefetching `/` from
+            a 404 pulled the intro's whole world (three, gsap, lenis; 733 KB) 230 ms after load. */}
         <Link
           href="/"
+          prefetch={false}
           aria-label="Receipts — home"
           className="inline-flex min-h-11 items-center gap-[9px] text-(--r-ink) no-underline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-(--r-ink)"
         >
@@ -55,7 +58,7 @@ export default function NotFound() {
       </main>
       <footer className="r-nf-foot">
         <div className="r-nf-foot-row mx-auto w-full max-w-[1440px] px-4 min-[1240px]:px-6">
-          <Link href="/" className="r-nf-link r-nf-brand">
+          <Link href="/" prefetch={false} className="r-nf-link r-nf-brand">
             {/* Doto's floor is 18 px (ART-12): the footer mark sits one step under the header's 20. */}
             <Glyph name="logo" size={18} />
             <span className="whitespace-nowrap leading-none" style={{ ...WORDMARK, fontSize: 18 }}>

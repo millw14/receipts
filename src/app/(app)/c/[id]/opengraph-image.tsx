@@ -7,8 +7,10 @@ import { HttpError, zCallId } from "@/lib/server/http";
 import { callCard } from "@/lib/server/views";
 
 // Neutral on purpose (HON-07): the alt is one static string for every receipt, seeded demo rows
-// included, so it makes no "stamped on Solana" claim; the card itself says which kind it is.
-export const alt = "A trade call receipt card from Receipts: market, side, levels and return";
+// included, so it makes no "stamped on Solana" claim; the card itself says which kind it is. It
+// also names the NO SUCH RECEIPT card (r18, A18-13): a dead link's page carries this same alt, and
+// file-based metadata cannot be overridden per page, so the one string says both cards.
+export const alt = "A Receipts card: the call’s market, side, levels and return, or NO SUCH RECEIPT when no call has this number";
 export const size = { width: 1200, height: 630 };
 export const contentType = "image/png";
 

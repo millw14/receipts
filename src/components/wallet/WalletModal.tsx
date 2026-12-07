@@ -12,13 +12,17 @@
 
 import { WalletReadyState, type WalletName } from "@solana/wallet-adapter-base";
 import { useWallet } from "@solana/wallet-adapter-react";
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Glyph } from "@/design/glyphs/Glyph";
 import { Sheet } from "@/design/Sheet";
 import { isMobileUa, phantomBrowse, solflareBrowse, solflareFirst } from "@/lib/client/links";
 import "./wallet.css";
 
-const Ctx = createContext<{ open: () => void; close: () => void; isOpen: boolean } | null>(null);
+/**
+ * `open(back)`: `back` is where focus lands when the sheet closes if the control that opened it has
+ * left the page meanwhile (the phone menu's CONNECT, A18-04). Omitted, focus returns to the opener.
+ */
+const Ctx = createContext<{ open: (back?: HTMLElement | null) => void; close: () => void; isOpen: boolean } | null>(null);
 
 export function useWalletModal() {
   const c = useContext(Ctx);
@@ -43,13 +47,28 @@ function isMobile() {
 
 export function WalletModalProvider({ children }: { children: ReactNode }) {
   const [isOpen, setOpen] = useState(false);
-  const open = useCallback(() => setOpen(true), []);
+  const back = useRef<HTMLElement | null>(null);
+  const open = useCallback((to?: HTMLElement | null) => {
+    // only an element: an `onClick={open}` would hand it the click event
+    back.current = to instanceof HTMLElement ? to : null;
+    setOpen(true);
+  }, []);
   const close = useCallback(() => setOpen(false), []);
   const value = useMemo(() => ({ open, close, isOpen }), [open, close, isOpen]);
+  const backTo = useCallback(() => back.current, []);
   return (
     <Ctx.Provider value={value}>
       {children}
-      <Sheet open={isOpen} onClose={close} title="Connect a wallet" hideTitle size="sm" lockScroll className="r-wallet-sheet">
+      <Sheet
+        open={isOpen}
+        onClose={close}
+        title="Connect a wallet"
+        hideTitle
+        size="sm"
+        lockScroll
+        returnFocus={backTo}
+        className="r-wallet-sheet"
+      >
         <WalletPicker onDone={close} />
       </Sheet>
     </Ctx.Provider>

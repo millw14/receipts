@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useId, useState, type KeyboardEvent } from "react";
 import { NumText } from "@/components/call/NumText";
 import { DotoNum } from "@/design/DotoNum";
 import { fmtPct, marketLabel } from "@/lib/client/format";
@@ -22,11 +22,33 @@ const L = 52;
 const R = 8;
 /** Below this printed width, OLDEST and NEWEST cannot both sit under the bars. */
 const BRACKET_MIN = 150;
+/** The least room between two axis labels, in px (11 px type on a 14 px line, plus air). */
+const TICK_GAP = 18;
+const NICE = [1, 2, 5, 10, 20, 25, 50];
+
+/**
+ * The axis step for a record whose largest return is `maxAbs` %, chosen from the room (r18,
+ * ART18-06): each half of the plot holds at most floor((H/2 − 8) / TICK_GAP) labels, so labels
+ * stay TICK_GAP px apart however large a return is. It was capped at 10 %, and a ±99.99 % record
+ * printed 19 labels over each other in 180 px.
+ */
+export function returnTick(maxAbs: number, h = H): number {
+  const per = Math.max(1, Math.floor((h / 2 - 8) / TICK_GAP));
+  const raw = Math.max(maxAbs, 1) / per;
+  for (let mag = 1; ; mag *= 10) for (const n of NICE) if (n * mag >= raw) return n * mag;
+}
+
+/** The sentence a bar reads as, for the live readout and nothing else. */
+const barWords = (c: CallView) =>
+  `${marketLabel(c.market)} ${c.dir}, ${fmtPct(c.returnPct)}, ${
+    c.status === "target" ? "target hit" : c.status === "stopped" ? "stopped out" : "expired"
+  }`;
 
 export function ReturnsChart({ calls, loading = false }: { calls: CallView[]; loading?: boolean }) {
   const [el, setEl] = useState<HTMLDivElement | null>(null);
   const [w, setW] = useState(640);
   const [hover, setHover] = useState<number | null>(null);
+  const hintId = useId();
   // measured as the strip attaches (in the commit), so the first paint is
   // already at the column's width; the observer follows it after that
   const ref = useCallback((node: HTMLDivElement | null) => {
@@ -68,27 +90,48 @@ export function ReturnsChart({ calls, loading = false }: { calls: CallView[]; lo
   const clipped = rows.length - shown.length;
   const mid = H / 2;
   const scale = (H / 2 - 8) / maxAbs;
-  const tick = maxAbs >= 20 ? 10 : maxAbs >= 8 ? 5 : maxAbs >= 4 ? 2 : 1;
+  const tick = returnTick(maxAbs);
   const ticks: number[] = [];
   for (let v = -Math.floor(maxAbs / tick) * tick; v <= maxAbs; v += tick) if (v !== 0) ticks.push(v);
   const xAt = (i: number) => L + i * PITCH + (PITCH - BAR) / 2;
   const hv = hover != null ? shown[hover] : null;
   const lastX = xAt(shown.length - 1) + BAR;
+  // One tab stop for the whole strip (r18, A18-08): every bar was its own, dozens of stops for an
+  // active caller. The arrows walk the bars (Home / End to the ends, Esc lets go), and the slip and
+  // the readout below follow; the statement beside the chart carries the same rows.
+  const onKey = (e: KeyboardEvent<SVGSVGElement>) => {
+    const last = shown.length - 1;
+    const step: Record<string, number | undefined> = {
+      ArrowRight: Math.min(last, (hover ?? last) + 1),
+      ArrowLeft: Math.max(0, (hover ?? last + 1) - 1),
+      Home: 0,
+      End: last,
+    };
+    if (e.key in step) {
+      e.preventDefault();
+      setHover(step[e.key]!);
+    } else if (e.key === "Escape") setHover(null);
+  };
 
   return (
     <div ref={ref} className={s.bars}>
       <svg
         width={w}
         height={H}
-        // a group, not an img: role=img makes its children presentational, and the bars below
-        // are focus stops with names of their own (A11Y-05, axe aria-prohibited-attr)
+        // a group, not an img: an img's children are presentational, and this one is a control
         role="group"
+        aria-roledescription="chart"
         aria-label={
           clipped > 0
             ? `Returns of the last ${shown.length} of ${rows.length} settled calls`
             : `Returns of ${rows.length} settled calls`
         }
-        className="block"
+        aria-describedby={hintId}
+        aria-keyshortcuts="ArrowLeft ArrowRight Home End"
+        tabIndex={0}
+        onKeyDown={onKey}
+        onBlur={() => setHover(null)}
+        className={`block ${s.barsSvg}`}
       >
         {ticks.map((v) => (
           <line key={v} x1={L} x2={w - R} y1={mid - v * scale} y2={mid - v * scale} stroke="var(--r-dot)" strokeDasharray="1 4" />
@@ -112,12 +155,6 @@ export function ReturnsChart({ calls, loading = false }: { calls: CallView[]; lo
                 fill="transparent"
                 onPointerEnter={() => setHover(i)}
                 onPointerLeave={() => setHover(null)}
-                onFocus={() => setHover(i)}
-                onBlur={() => setHover(null)}
-                tabIndex={0}
-                role="img"
-                aria-label={`${marketLabel(c.market)} ${c.dir}: ${fmtPct(v)}`}
-                className={s.barHit}
               />
             </g>
           );
@@ -147,6 +184,14 @@ export function ReturnsChart({ calls, loading = false }: { calls: CallView[]; lo
           />
         </div>
       )}
+      <span id={hintId} className="sr-only">
+        Left and right arrows step through the calls, oldest to newest; each one is read out below.
+      </span>
+      {/* mounted from the first frame, so a reader announces the first step too (a status region
+          inserted with its text already in it often is not) */}
+      <span className="sr-only" role="status">
+        {hv ? barWords(hv) : ""}
+      </span>
       {hv && hover != null && (
         <div className={s.slip} style={{ left: Math.min(Math.max(xAt(hover) - 88, 0), w - 176) }}>
           <DotoNum value={hv.returnPct ?? null} frac={2} sign="always" unit="%" size={20} burn={false} tone={hv.returnPct! >= 0 ? "long" : "short"} />

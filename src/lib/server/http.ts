@@ -42,6 +42,36 @@ export function errorResponse(e: unknown) {
   return json({ error: "A service behind this page didn’t answer" }, { status: 502 });
 }
 
+/** What /api/health says about a failed check: a code, never the error's own words. */
+export type HealthError = "timeout" | "unreachable" | "misconfigured" | "error";
+
+/**
+ * A failed health check, as a code (r18, H18-06). The raw message can carry a host path, a
+ * connection string or a user name (it printed the PGlite data directory's absolute path), so it
+ * goes to the log only, as `errorResponse` does with every other route's (HON-09).
+ */
+export function healthError(e: unknown): HealthError {
+  const err = e as { name?: unknown; code?: unknown; status?: unknown; message?: unknown } | null | undefined;
+  const name = typeof err?.name === "string" ? err.name : "";
+  const code = typeof err?.code === "string" ? err.code : "";
+  const msg = typeof err?.message === "string" ? err.message : String(e);
+  if (name === "TimeoutError" || name === "AbortError" || code === "ETIMEDOUT" || /timed? ?out/i.test(msg)) return "timeout";
+  if (
+    ["ENOENT", "EEXIST", "EACCES", "EPERM", "ENOTDIR", "EISDIR", "ERR_INVALID_URL"].includes(code) ||
+    /EEXIST|ENOENT|EACCES|ENOTDIR|invalid url|password authentication|does not exist|not set/i.test(msg)
+  ) {
+    return "misconfigured";
+  }
+  if (
+    err?.status === 503 ||
+    ["ECONNREFUSED", "ECONNRESET", "ENOTFOUND", "EAI_AGAIN", "EHOSTUNREACH"].includes(code) ||
+    /unreachable|ECONNREFUSED|ENOTFOUND|fetch failed|network/i.test(msg)
+  ) {
+    return "unreachable";
+  }
+  return "error";
+}
+
 /** Wrap a handler body: any thrown error becomes a JSON `{error}` response. */
 export async function handle(fn: () => Promise<Response>): Promise<Response> {
   try {

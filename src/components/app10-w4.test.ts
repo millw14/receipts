@@ -343,10 +343,12 @@ describe("the a11y names and roles", () => {
     expect(src).toMatch(/<Link href=\{`\/c\/\$\{call\.id\}`\} className="cc-link">/);
     expect(src).toMatch(/aria-label=\{`\$\{marketLabel\(c\.market\)\} · /);
   });
-  it("A11Y-05: the returns chart is a group of named bars", () => {
+  it("A11Y-05 (r18 A18-08): the returns chart is one named group, one tab stop, stepped by the arrows", () => {
     const src = code("src/components/caller/ReturnsChart.tsx");
     expect(src).toMatch(/role="group"/);
-    expect(src).toMatch(/tabIndex=\{0\}\s*role="img"/);
+    expect(src).toMatch(/aria-keyshortcuts="ArrowLeft ArrowRight Home End"\s*tabIndex=\{0\}/);
+    // the bars are no longer tab stops of their own
+    expect(src).not.toMatch(/tabIndex=\{0\}\s*role="img"/);
   });
   it("A11Y-12: the brace indices are not read aloud", () => {
     expect(code("src/components/call/CallScreen.tsx").match(/className="label-idx" aria-hidden="true"/g)?.length).toBe(2);

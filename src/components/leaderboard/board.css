@@ -15,11 +15,12 @@
 }
 
 /* ── sort stubs ───────────────────────────────────────────────────────── */
+/* wrapped rows of chips 16 px apart, so each chip's 44 px slop is its own (r18, A18-09) */
 .lb-sorts {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 16px 8px;
   margin-bottom: 26px;
 }
 .lb-sorts-k {
@@ -148,9 +149,11 @@
 }
 /* An example slip (no live caller to deal) is not ranked: where the numeral would be, the DEMO
    overprint the tape strikes into a demo receipt's barcode (receipt.css `.rc-over-mark`, md),
-   at the same overprint strength, never stamp-red (ERRATA 03:54). Ink, not a control. */
+   in the same DEMO ink, never stamp-red (ERRATA 03:54). Ink, not a control. The DEMO ink is violet
+   at 80 % app-wide, as the intro's `.r-ply-demo` (r18, A18-03): at 30 % it measured 1.7:1, and DEMO
+   is the honesty mark a reader has to be able to read; 80 % is 5.5:1 on paper-hi. */
 .lb-card-over {
-  --lb-over: color-mix(in srgb, var(--r-violet) 30%, transparent);
+  --lb-over: color-mix(in srgb, var(--r-violet) 80%, transparent);
   display: inline-block;
   margin: 0 0 4px 2px;
   rotate: -3deg;
@@ -216,7 +219,8 @@
   font-size: 12px;
   line-height: 1;
   letter-spacing: 0.08em;
-  color: color-mix(in srgb, var(--r-violet) 30%, transparent);
+  /* the DEMO ink: 80 %, as `.lb-card-over` and the intro's `.r-ply-demo` (A18-03) */
+  color: color-mix(in srgb, var(--r-violet) 80%, transparent);
   border: 2px double currentColor;
   border-radius: 2px;
   rotate: -4deg;
@@ -369,8 +373,43 @@
 .lb-rank {
   width: 56px;
 }
+/* The spare width goes to CALLER (r18, ART18-11): every other column takes its own width (cells
+   are nowrap) and CALLER takes the rest. Left to auto layout it was shared out by content width,
+   and STREAK's ten stamps took ~250 px of empty paper between BEST and its own ink at 1440. */
+.lb-table col.lb-c-who {
+  width: 100%;
+}
 .lb-of {
   color: var(--r-ink-3);
+}
+.lb-dagger {
+  margin-left: 1px;
+  font-size: 0.85em;
+  vertical-align: 0.35em;
+  line-height: 0;
+}
+/* The copied-volume note, under the board (r18, honesty): where the figure comes from. */
+.lb-note {
+  max-width: 72ch;
+  margin: 14px 2px 0;
+  font-family: var(--r-ff-mono), ui-monospace, monospace;
+  font-variation-settings: "wdth" 100;
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--r-ink-3);
+}
+/* The field as the short board's list under 600 px (r18, ART18-12): the 900 px ledger scrolled
+   sideways with TOTAL, the column it ranks by, off-screen. One or the other is in the page. */
+.lb-field-list {
+  display: none;
+}
+@container lb (max-width: 599.98px) {
+  .lb-field-list {
+    display: block;
+  }
+  .lb-field-table:has(+ .lb-field-list) {
+    display: none;
+  }
 }
 .lb-win {
   display: inline-flex;

@@ -416,8 +416,10 @@
 .rc-code[data-size="md"][data-over="specimen"] {
   --rc-gap: 87px;
 }
+/* DEMO / SPECIMEN in the DEMO ink: violet at 80 % (r18, A18-03; 5.5:1 on paper-hi), the strength
+   of every DEMO mark in the product, the intro's included. At 30 % it read 1.7:1. */
 .rc-over-mark {
-  --rc-over: color-mix(in srgb, var(--r-violet) 30%, transparent);
+  --rc-over: color-mix(in srgb, var(--r-violet) 80%, transparent);
   position: absolute;
   top: 50%;
   left: 50%;
@@ -571,10 +573,9 @@
   rotate: var(--rc-stamp-rot, -8deg);
   pointer-events: none;
 }
-.rc-stamp-slam {
+.rc-stamp-ink {
   display: inline-block;
   pointer-events: none;
-  transform-origin: 50% 60%;
 }
 
 /* ── the printer (receipt/Printer.tsx) ─────────────────────────────────── */
@@ -613,8 +614,9 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .rc-stamp-slam {
-    transform: none !important;
+  /* the stamp is simply there, as the paper is */
+  .rc-stamp-ink {
+    clip-path: none !important;
   }
   /* The paper is simply there: never fed, not even for the frames between
      the server's HTML (which prints it unfed, at y −101 %) and MotionConfig

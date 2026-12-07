@@ -549,9 +549,16 @@
   align-items: center;
   height: 50%;
 }
-.btn:hover .btn-roll,
 .btn[data-force~="hover"] .btn-roll {
   transform: translateY(-50%);
+}
+/* Hover effects only where there is a hover (r18, WK18-08): on a touch screen a tap leaves :hover
+   on the button until the next tap elsewhere, and the roll, the tape and the swipe stayed on
+   like a stuck selected state. Focus and press keep their own rules, outside these queries. */
+@media (hover: hover) and (pointer: fine) {
+  .btn:hover .btn-roll {
+    transform: translateY(-50%);
+  }
 }
 
 /* Print-on-hover: the icon square feeds out a 3-row mini tape, `feed(4)` 0.4s.
@@ -578,13 +585,21 @@
     transform 0.35s var(--r-ease-toss),
     opacity 0.35s var(--r-ease-toss);
 }
-.btn:hover .btn-tape,
 .btn[data-force~="hover"] .btn-tape {
   transform: translateY(0) rotate(0deg);
   opacity: 1;
   transition:
     transform 0.4s var(--r-ease-feed-4),
     opacity 0.12s linear;
+}
+@media (hover: hover) and (pointer: fine) {
+  .btn:hover .btn-tape {
+    transform: translateY(0) rotate(0deg);
+    opacity: 1;
+    transition:
+      transform 0.4s var(--r-ease-feed-4),
+      opacity 0.12s linear;
+  }
 }
 
 /* Press: `--r-sh-press` (none) with translate(3px, 3px) — §5.4, §7.3. */
@@ -631,9 +646,13 @@
   transition: transform 0.6s var(--r-ease-pen);
   font-size: calc(10 * var(--r-k));
 }
-.btn[data-variant="secondary"]:hover .btn-stub,
 .btn[data-variant="secondary"][data-force~="hover"] .btn-stub {
   transform: rotateX(14deg);
+}
+@media (hover: hover) and (pointer: fine) {
+  .btn[data-variant="secondary"]:hover .btn-stub {
+    transform: rotateX(14deg);
+  }
 }
 
 .btn[data-variant="inverse"] {
@@ -999,8 +1018,11 @@
   transition: transform 0.35s var(--r-ease-pen);
   z-index: -1;
 }
-.r-link:hover::before,
 .r-link[data-force~="hover"]::before { transform: scaleX(1) rotate(-1deg); }
+/* the swipe only where there is a hover (WK18-08): a tapped link kept it on */
+@media (hover: hover) and (pointer: fine) {
+  .r-link:hover::before { transform: scaleX(1) rotate(-1deg); }
+}
 .r-link:focus-visible { outline: 2px solid var(--r-ink); outline-offset: 2px; }
 .r-link-ico { margin-left: 0.3em; }
 
@@ -1090,9 +1112,13 @@
   left: 0;
   right: 0;
 }
-.r-link:hover .r-link-roll,
 .r-link[data-force~="hover"] .r-link-roll {
   transform: translateY(-100%);
+}
+@media (hover: hover) and (pointer: fine) {
+  .r-link:hover .r-link-roll {
+    transform: translateY(-100%);
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

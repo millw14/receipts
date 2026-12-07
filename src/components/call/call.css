@@ -415,6 +415,19 @@
   padding-block: 8px;
   background: repeating-linear-gradient(90deg, var(--r-rule) 0 1px, transparent 1px 4px) left bottom / 100% 1px no-repeat;
 }
+/* Under 360 (400 % zoom of a 1280 window is 320) the age column gives up its fixed 80 px and the
+   gaps close to 6: the row ran 7 px past the page and scrolled it sideways (r18, A18-10); at 8 the
+   age still printed 3 px past the row's edge. */
+@media (max-width: 359.98px) {
+  .rc-takeRow {
+    gap: 6px;
+  }
+  .rc-takeAge {
+    width: auto;
+    margin-left: auto;
+    flex: none;
+  }
+}
 
 /* ── verify: checks stacked on one vertical rule (the spike, in 2D) ──── */
 
@@ -757,6 +770,8 @@
   transform: translateX(-50%);
   background: var(--r-violet);
 }
+/* The range input is the control for the keyboard and assistive tech; presses land on
+   .rc-rulerHit above it, which maps x to leverage as the drawn thumb does (r18, WK18-10). */
 .rc-rulerInput {
   position: absolute;
   inset: -10px 0 auto;
@@ -764,7 +779,15 @@
   height: 44px;
   margin: 0;
   opacity: 0;
+  pointer-events: none;
+}
+/* The scale, its thumb and its labels: 10 px above the track to the labels' foot (64 px). A
+   vertical swipe still scrolls the page; a horizontal one drags. */
+.rc-rulerHit {
+  position: absolute;
+  inset: -10px 0 0;
   cursor: ew-resize;
+  touch-action: pan-y;
 }
 .rc-rulerInput:focus-visible + .rc-rulerFocus {
   outline: 2px solid var(--r-ink);

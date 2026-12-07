@@ -10,7 +10,7 @@
 
 import { useWallet } from "@solana/wallet-adapter-react";
 import Link from "next/link";
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from "react";
 import { Glyph as Seal } from "@/components/ui/Glyph";
 import { Glyph } from "@/design/glyphs/Glyph";
 import { PaperButton } from "@/design/PaperButton";
@@ -23,12 +23,18 @@ export function ConnectButton({
   className = "",
   block = false,
   onBeforeOpen,
+  returnFocus,
 }: {
   className?: string;
   /** Fill the container (the mobile tape menu's stacked CTAs). */
   block?: boolean;
   /** Called before the wallet sheet opens, so a host panel can step aside. */
   onBeforeOpen?: () => void;
+  /**
+   * Where focus goes when the wallet sheet closes, for a host that unmounts this button as the
+   * sheet opens (the phone menu, A18-04): its Menu button, never <body>.
+   */
+  returnFocus?: RefObject<HTMLElement | null>;
 }) {
   const { publicKey, connecting, disconnect, connected } = useWallet();
   const { open } = useWalletModal();
@@ -68,7 +74,7 @@ export function ConnectButton({
           disabled={connecting}
           onClick={() => {
             onBeforeOpen?.();
-            open();
+            open(returnFocus?.current);
           }}
         />
       </div>

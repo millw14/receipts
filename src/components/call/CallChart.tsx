@@ -1,11 +1,11 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState, type KeyboardEvent, type PointerEvent } from "react";
+import { useCallback, useEffect, useId, useMemo, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { DotoNum, groupsFrom1000 } from "@/design/DotoNum";
 import { directionalPct, fmtPct, fmtPrice, priceDecimals } from "@/lib/client/format";
 import type { Bar, BarTimeframe, CallView } from "@/lib/types";
 import { candleWords, tfStepMs } from "./entryCheck";
-import { railRoom } from "./chartRoom";
+import { axisRoom, railRoom } from "./chartRoom";
 import { NumText, Price } from "./NumText";
 import { s } from "./styles";
 
@@ -64,6 +64,25 @@ export function entryTagBox(x: number, entryY: number, below: boolean, chars: nu
   const w = chars * 8.4 + 12;
   const t = below ? entryY + 4 : entryY - 22;
   return { l: x, r: x + w, t, b: t + 17 };
+}
+
+/**
+ * Which side of its rail the ENTRY tag prints on. Above by default; below when there is no room
+ * above (within 30 px of the plot's top), or when a TARGET or STOP rail would run within 6 px of
+ * the tag above and below is clear of both and inside the plot (r18, ART18-16).
+ */
+export function entryTagSide(o: {
+  entryY: number;
+  top: number;
+  bottom: number;
+  rails: readonly number[];
+  box: (below: boolean) => Box;
+}): "above" | "below" {
+  if (o.entryY - o.top < 30) return "below";
+  const clear = (b: Box) => o.rails.every((ry) => ry < b.t - 6 || ry > b.b + 6);
+  if (clear(o.box(false))) return "above";
+  const under = o.box(true);
+  return under.b <= o.bottom - 2 && clear(under) ? "below" : "above";
 }
 
 /**
@@ -161,16 +180,20 @@ export function CallChart({
   bars,
   now,
   timeframe,
+  pending = false,
 }: {
   call: CallView;
   bars: Bar[];
   now: number | null;
   /** The detail's bar width ("1m", "5m", …): the chart names its candles by it (app10, HON-03). */
   timeframe?: BarTimeframe;
+  /** The bars are still streaming from the server (r18, PERF18-F3): the empty plot says it is reading. */
+  pending?: boolean;
 }) {
   const [wrap, setWrap] = useState<HTMLDivElement | null>(null);
   const [w, setW] = useState(720);
   const [hover, setHover] = useState<number | null>(null);
+  const hintId = useId();
 
   // measured as the wrapper attaches (in the commit), so the first paint is
   // already at the column's width and never a 720 px chart overflowing a phone
@@ -186,11 +209,32 @@ export function CallChart({
   }, [wrap]);
 
   const narrow = w < 560;
-  const M = { l: narrow ? 54 : 64, r: railRoom([call.tp, call.sl], narrow), t: 16 };
   const settled = call.status === "target" || call.status === "stopped" || call.status === "closed";
   const t0 = new Date(call.createdAt).getTime();
   const tExp = new Date(call.expiresAt).getTime();
   const sorted = useMemo(() => [...bars].filter((b) => b.t >= t0 - 60_000).sort((a, b) => a.t - b.t), [bars, t0]);
+
+  // The price range and its ticks come first: the left margin is sized to the widest tick label
+  // (ART18-05). Bucketing keeps every high and low, so the raw bars' range is the plotted one.
+  const levels = [call.entry, call.tp, call.sl, call.markPrice, call.exitPrice].filter((x): x is number => x != null);
+  const lo = Math.min(...sorted.map((d) => d.l), ...levels);
+  const hi = Math.max(...sorted.map((d) => d.h), ...levels);
+  const padY = (hi - lo || Math.abs(hi) * 0.01 || 1) * 0.1;
+  const y0 = lo - padY;
+  const y1 = hi + padY;
+  const step = niceStep(y1 - y0);
+  const ticks: number[] = [];
+  for (let v = Math.ceil(y0 / step) * step; v <= y1; v += step) ticks.push(+v.toPrecision(12));
+  const dp = Math.min(priceDecimals(call.entry ?? hi), Math.max(0, -Math.floor(Math.log10(step)) + 1));
+
+  const M = {
+    l: axisRoom(
+      ticks.map((v) => v.toFixed(dp)),
+      narrow,
+    ),
+    r: railRoom([call.tp, call.sl], narrow),
+    t: 16,
+  };
   const plotW = w - M.l - M.r;
   const data = useMemo(() => bucketize(sorted, Math.max(24, Math.floor(plotW / 7))), [sorted, plotW]);
 
@@ -201,20 +245,8 @@ export function CallChart({
     : Math.min(tExp, Math.max(lastT + Math.max((lastT - t0) * 0.35, 20 * 60_000), t0 + 30 * 60_000));
   const showExpiry = !settled && tExp <= t1 + 1;
 
-  const levels = [call.entry, call.tp, call.sl, call.markPrice, call.exitPrice].filter((x): x is number => x != null);
-  const lo = Math.min(...data.map((d) => d.l), ...levels);
-  const hi = Math.max(...data.map((d) => d.h), ...levels);
-  const padY = (hi - lo || Math.abs(hi) * 0.01 || 1) * 0.1;
-  const y0 = lo - padY;
-  const y1 = hi + padY;
-
   const x = (t: number) => M.l + ((t - t0) / Math.max(1, t1 - t0)) * plotW;
   const y = (v: number) => M.t + (1 - (v - y0) / (y1 - y0)) * PLOT_H;
-
-  const step = niceStep(y1 - y0);
-  const ticks: number[] = [];
-  for (let v = Math.ceil(y0 / step) * step; v <= y1; v += step) ticks.push(+v.toPrecision(12));
-  const dp = Math.min(priceDecimals(call.entry ?? hi), Math.max(0, -Math.floor(Math.log10(step)) + 1));
 
   const span = t1 - t0;
   const nX = narrow ? 3 : 5;
@@ -288,12 +320,21 @@ export function CallChart({
   const cx = (d: Bucket) => x(d.t) + pitch / 2;
   const futureX = x(lastT);
   const entryY = call.entry != null ? y(call.entry) : null;
-  // keep the ENTRY tag inside the plot: above its rail, or below it near the top
-  const entryTagBelow = entryY != null && entryY - M.t < 30;
   const entryChars =
     6 +
     fmtPrice(call.entry).length +
     (narrow ? 0 : call.demo ? 9 : 15 + (call.entrySlot ? 8 + call.entrySlot.toLocaleString("en-US").length : 0));
+  // keep the ENTRY tag inside the plot: above its rail, or below it near the top; and off the
+  // TARGET and STOP rails (ART18-16: a short call's STOP ran along the tag's top edge)
+  const entryTagBelow =
+    entryY != null &&
+    entryTagSide({
+      entryY,
+      top: M.t,
+      bottom: M.t + PLOT_H,
+      rails: [call.tp, call.sl].filter((v): v is number => v != null).map(y),
+      box: (below) => entryTagBox(M.l + 8, entryY, below, entryChars),
+    }) === "below";
   // the return, written where it clears the ENTRY tag (placeReturn)
   const ret =
     settle && ring && call.returnPct != null
@@ -318,10 +359,14 @@ export function CallChart({
       <svg
         width={w}
         height={PLOT_H + M.t + AXIS_H}
-        role="img"
+        // A control, so not an img (r18, A18-07): a chart group that says which keys step it.
+        role="group"
+        aria-roledescription="chart"
         aria-label={`Phoenix mark price for ${call.market} since the call. Entry ${fmtPrice(call.entry)}, ${
           settled ? `exit ${fmtPrice(call.exitPrice)}` : `now ${fmtPrice(call.markPrice)}`
         }.`}
+        aria-describedby={data.length ? hintId : undefined}
+        aria-keyshortcuts={data.length ? "ArrowLeft ArrowRight" : undefined}
         tabIndex={0}
         onKeyDown={onKey}
         onBlur={() => setHover(null)}
@@ -520,14 +565,28 @@ export function CallChart({
         >
           {/* No bars two candles after the stamp is no longer "waiting": the detail's bar read
               failed (Phoenix unreachable), and the chart says so (app10, HON-06). */}
-          {now != null && now - new Date(call.createdAt).getTime() > 2 * tfStepMs(timeframe) + 60_000
+          {pending
+            ? `Reading Phoenix’s ${candleWords(tfStepMs(timeframe))} candles…`
+            : now != null && now - new Date(call.createdAt).getTime() > 2 * tfStepMs(timeframe) + 60_000
             ? "Phoenix candles unavailable right now"
             : `Waiting for the first ${candleWords(tfStepMs(timeframe))} candle…`}
         </p>
       )}
 
+      <span id={hintId} className="sr-only">
+        Left and right arrows step through the candles, Shift for ten at a time; each one is read out below.
+      </span>
+      {/* the readout, mounted from the first frame and changed in place, so the first step is
+          announced too; a plain sentence, without the dot-matrix digits' layers */}
+      <span className="sr-only" role="status">
+        {hv
+          ? `${timeLabel(hv.t, span)} UTC: close ${fmtPrice(hv.c)}, high ${fmtPrice(hv.h)}, low ${fmtPrice(hv.l)}${
+              hvRet != null ? `, ${fmtPct(hvRet)} from entry` : ""
+            }`
+          : ""}
+      </span>
       {hv && (
-        <div className={s.tip} style={{ left: tipLeft }} role="status">
+        <div className={s.tip} style={{ left: tipLeft }} aria-hidden="true">
           <Price v={hv.c} size={20} burn={false} />
           <p className="mt-1.5">
             H <Price v={hv.h} size={11} tone="ink-2" burn={false} /> · L <Price v={hv.l} size={11} tone="ink-2" burn={false} />

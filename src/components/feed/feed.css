@@ -404,7 +404,7 @@
   line-height: 1;
   letter-spacing: 0.02em;
 }
-/* DEMO on a ledger row: violet at overprint strength, struck like a small
+/* DEMO on a ledger row: the DEMO ink (violet at 80 %, legible: r18 A18-03), struck like a small
    stamp, never red (ERRATA 03:54) — the receipt view's overprint, row-sized. */
 .fl-demo {
   display: inline-block;
@@ -416,7 +416,7 @@
   line-height: 1;
   letter-spacing: 0.08em;
   vertical-align: 2px;
-  color: color-mix(in srgb, var(--r-violet) 30%, transparent);
+  color: color-mix(in srgb, var(--r-violet) 80%, transparent);
   border: 2px double currentColor;
   border-radius: 2px;
   rotate: -4deg;

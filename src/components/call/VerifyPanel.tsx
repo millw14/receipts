@@ -109,12 +109,12 @@ const TF_MS: Record<BarTimeframe, number> = {
  * no one-minute candle for a stamp minute that has closed, that candle is read from the candles
  * route, and the check says so while it reads and, with a Retry, when it could not.
  */
-function useStampCandle(call: CallView, bars: Bar[], timeframe: BarTimeframe | undefined, now: number | null) {
+function useStampCandle(call: CallView, bars: Bar[], timeframe: BarTimeframe | undefined, now: number | null, pending: boolean) {
   const t0 = new Date(call.createdAt).getTime();
   const m = stampMinute(t0);
   const detail = stepOf(bars, timeframe) === 60_000 ? bars : [];
   const { data, error, refresh } = useApi<Bar[]>(
-    needsStampFetch(t0, now, detail) ? `candle1m:${call.market}:${m}` : null,
+    !pending && needsStampFetch(t0, now, detail) ? `candle1m:${call.market}:${m}` : null,
     () => fetchCandles(call.market, m, m + 60_000),
     { maxAgeMs: 10 * 60_000 },
   );
@@ -216,12 +216,18 @@ export function VerifyPanel({
   bars,
   timeframe,
   now,
+  pending = false,
 }: {
   call: CallView;
   bars: Bar[];
   timeframe?: BarTimeframe;
   /** The screen's clock (`useNow`), null before it first ticks. */
   now: number | null;
+  /**
+   * The detail's bars are still streaming from the server (r18, PERF18-F3): the checks that need
+   * them read as reading, and nothing is asked of the candles route that the bars may answer.
+   */
+  pending?: boolean;
 }) {
   const toCaller = useNavClick(`/u/${call.caller}`);
   // A seeded demo row (scripts/seed-demo.ts): the two checks about the chain say it was never on it.
@@ -229,7 +235,7 @@ export function VerifyPanel({
   const seeded = call.demo === true;
   const t0 = new Date(call.createdAt).getTime();
   const sorted = [...bars].sort((a, b) => a.t - b.t);
-  const stamp = useStampCandle(call, sorted, timeframe, now);
+  const stamp = useStampCandle(call, sorted, timeframe, now, pending);
   const entryBar = stamp.state.kind === "bar" ? stamp.state.bar : null;
   const { retryRef, bodyRef, markRetry } = useRetryFocus(entryBar != null);
   const entryInBar = call.entry != null && entryBar ? entryInCandle(call.entry, entryBar) : null;

@@ -3,7 +3,7 @@
 import { NumText } from "@/components/call/NumText";
 import { BarcodeStrip } from "@/components/receipt/Receipt";
 import { DotoNum } from "@/design/DotoNum";
-import { fmtPct, fmtUsd, shortAddr } from "@/lib/client/format";
+import { fmtPct, fmtUsd, marketLabel, shortAddr } from "@/lib/client/format";
 import type { CallView, CallerStats } from "@/lib/types";
 import { s } from "./styles";
 
@@ -19,6 +19,24 @@ const d = (iso: string) => {
   const x = new Date(iso);
   return `${String(x.getUTCMonth() + 1).padStart(2, "0")}-${String(x.getUTCDate()).padStart(2, "0")}`;
 };
+
+const STATUS_WORDS: Record<CallView["status"], string> = {
+  pending: "pending",
+  open: "open",
+  target: "hit target",
+  stopped: "stopped out",
+  closed: "expired",
+};
+
+/**
+ * A statement line's accessible name (r18, A18-16): the same facts as its print, in words. Its
+ * visible columns read glyph group by glyph group ("12 - 05 ETH L +1.2% TGT").
+ */
+export function statementRowLabel(c: Pick<CallView, "createdAt" | "market" | "dir" | "returnPct" | "status">): string {
+  const day = new Date(c.createdAt).toLocaleDateString("en-GB", { day: "numeric", month: "long", timeZone: "UTC" });
+  const ret = c.returnPct != null && Number.isFinite(c.returnPct) ? `, ${fmtPct(c.returnPct)}` : "";
+  return `${day}: ${marketLabel(c.market)} ${c.dir === "long" ? "long" : "short"}${ret}, ${STATUS_WORDS[c.status]}`;
+}
 
 /** A caller's whole record, printed as one long thermal statement. */
 export function Statement({
@@ -71,15 +89,24 @@ export function Statement({
         {rows.length === 0 && <div className="py-3 text-center r-faint">{loading ? "PRINTING…" : "NO CALLS ON RECORD"}</div>}
         {rows.slice(0, 40).map((c) => (
           <a key={c.id} href={`/c/${c.id}`} className={`${s.cols} ${s.line}`}>
-            <span className="r-faint">
+            {/* the line in words is its name (A18-16); the printed columns are for the eye. Content,
+                not an aria-label, so the name is never at odds with the line's own text (axe
+                label-content-name-mismatch). sr-only is absolute: it takes no grid cell. */}
+            <span className="sr-only">{statementRowLabel(c)}</span>
+            <span className="r-faint" aria-hidden="true">
               <NumText text={d(c.createdAt)} size={11.5} />
             </span>
-            <span className="truncate font-bold">{c.market}</span>
-            <span>{c.dir === "long" ? "L" : "S"}</span>
-            <span className="text-right">
-              <DotoNum value={c.returnPct ?? null} frac={1} absentWhole={1} sign="always" unit="%" size={11.5} tone="ink" burn={false} />
+            <span className="truncate font-bold" aria-hidden="true">
+              {c.market}
             </span>
-            <span className="text-right r-faint">{STATUS[c.status]}</span>
+            <span aria-hidden="true">{c.dir === "long" ? "L" : "S"}</span>
+            <span className="text-right" aria-hidden="true">
+              {/* two decimals, as every return on the receipt, the board and this page (r18, ART18-08) */}
+              <DotoNum value={c.returnPct ?? null} frac={2} absentWhole={1} sign="always" unit="%" size={11.5} tone="ink" burn={false} />
+            </span>
+            <span className="text-right r-faint" aria-hidden="true">
+              {STATUS[c.status]}
+            </span>
           </a>
         ))}
         {rows.length > 40 && (

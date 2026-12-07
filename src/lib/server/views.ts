@@ -198,25 +198,47 @@ async function callHead(id: string) {
   return { head, mk };
 }
 
-export async function callDetail(id: string): Promise<CallDetail> {
-  const { head, mk } = await callHead(id);
+/**
+ * The receipt without its chart bars, and the bars as a promise of their own (r18, PERF18-F3). The
+ * bar read starts as soon as the call's range is known and runs beside the receipt's own reads, as
+ * before, but nothing here waits on it: the /c page streams the receipt as soon as these reads land
+ * and the chart in its own boundary when the bars do. Non-final candle chunks are cached 15 s, so a
+ * cold open receipt used to hold its whole body for a live Phoenix read (up to the page's 2.5 s
+ * budget). The bars promise never rejects: a failed read is no bars, as callDetail has always said.
+ */
+export async function callDetailParts(id: string): Promise<{ detail: Omit<CallDetail, "bars">; bars: Promise<Bar[]> }> {
+  // The marks (Phoenix's stats feed, cached 10 s) are read beside the row, but only an open or
+  // pending call waits for them: they are its live return and mark price. A settled call's view,
+  // its caller's stats (settled calls only) and the re-score (which stores only a final result)
+  // never use a mark, so a settled receipt no longer waits on Phoenix at all, and an open one
+  // waits for the longer of the stats read and its re-score instead of one after the other.
+  const mkP = marks();
+  const head = await getCall(id);
+  if (!head) throw notFound("Call not found");
   const start = head.createdAt.getTime();
   const span = head.expiresAt.getTime() - start;
   const pad = Math.max(30 * 60_000, span * 0.1);
   const from = start - pad;
   const to = Math.min(Date.now(), head.expiresAt.getTime() + pad);
   const timeframe = timeframeFor(to - from);
-  const [row, callerRows, takes, bars, profiles] = await Promise.all([
-    freshen(head, mk.get(head.market)),
+  const bars = getMarkBars(head.market, from, to, timeframe).catch((): Bar[] => []);
+  const [row, callerRows, takes, profiles] = await Promise.all([
+    freshen(head),
     callsByCaller(head.caller, head.demo),
     takesForCall(head.id),
-    getMarkBars(head.market, from, to, timeframe).catch((): Bar[] => []),
     getProfiles([head.caller]),
   ]);
-  const call = toCallView(row, mk.get(row.market));
+  const live = row.status === "open" || row.status === "pending";
+  const call = toCallView(row, live ? (await mkP).get(row.market) : undefined);
   const registered = profiles.get(row.caller)?.builderRegistered ?? false;
-  const callerViews = callerRows.map((r) => (r.id === row.id ? call : toCallView(r, mk.get(r.market))));
-  return { call, caller: callerStats(row.caller, callerViews, registered), takes, bars, timeframe };
+  const callerViews = callerRows.map((r) => (r.id === row.id ? call : toCallView(r)));
+  return { detail: { call, caller: callerStats(row.caller, callerViews, registered), takes, timeframe }, bars };
+}
+
+/** The whole detail, bars included: what /api/calls/<id> serves (the client's poll). */
+export async function callDetail(id: string): Promise<CallDetail> {
+  const { detail, bars } = await callDetailParts(id);
+  return { ...detail, bars: await bars };
 }
 
 /**
