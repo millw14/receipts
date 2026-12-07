@@ -230,9 +230,11 @@ export const B5: BeatCopy = beat({
   body: "Copy any call on Phoenix perps: an isolated-margin market order with the caller's target and stop attached. Callers registered as Phoenix Flight builders earn a builder fee, 5 bps by default, on every copy.",
   lines: [
     { label: 'ORDER', value: 'ISOLATED · TP/SL ATTACHED' },
-    { label: 'BUILDER FEE', value: '5 BPS → CALLER' },
+    // H18-01: the fee reaches the caller only when they are a registered Flight builder (else the
+    // platform's builder, else nobody); the body says so, and the line says it too.
+    { label: 'BUILDER FEE', value: '5 BPS → REGISTERED CALLER' },
   ],
-  raw: ['ORDER ....... ISOLATED · TP/SL ATTACHED', 'BUILDER FEE . 5 BPS → CALLER'],
+  raw: ['ORDER ....... ISOLATED · TP/SL ATTACHED', 'BUILDER FEE . 5 BPS → REGISTERED CALLER'],
   cta: { label: 'Open the app', handoff: true },
   marginalia: { text: '…copying it.', anchor: 'phone' },
 });
@@ -280,7 +282,7 @@ export const TICKET = {
   ruler: '1× · 2× · 3× · 5× · 10×',
   ticks: ['1×', '2×', '3×', '5×', '10×'],
   lev: 3,
-  rows: ['LONG SOL-PERP · TP {tp} · SL {sl}', 'BUILDER FEE · 5 BPS → CALLER'],
+  rows: ['LONG SOL-PERP · TP {tp} · SL {sl}', 'BUILDER FEE · 5 BPS → REGISTERED CALLER'],
   button: 'Copy on Phoenix',
   stamp: 'COPIED',
 } as const;
@@ -373,7 +375,7 @@ export const PLIES = {
 export const FAQ = [
   {
     q: 'Do you hold my funds?',
-    a: "No. Every transaction is built and simulated for you, and you sign it in your own wallet. A copy is an order on your own Phoenix account. **Works in Solflare's in-app browser on mobile.**",
+    a: "No. We build every transaction for you and simulate all but the first Phoenix deposit, and you sign each one in your own wallet. A copy is an order on your own Phoenix account. **Works in Solflare's in-app browser on mobile.**",
   },
   { q: 'Do I have to trade to post a call?', a: 'No. A call is one signed memo. Trading is optional.' },
   { q: 'What happens when my call loses?', a: "It stays on your scorecard. That's the point." },
@@ -387,7 +389,7 @@ export const FAQ = [
   },
   {
     q: "Why Phoenix's mark and not my fill?",
-    a: "It's one price everyone can check: the mark at your slot is the entry for you and every reader.",
+    a: "It's one reference for everyone: the entry is our server's reading of Phoenix's mark at your slot, the same for you and every reader, and anyone can check it against that minute's public candle.",
   },
   {
     q: 'How is a call scored?',
@@ -402,13 +404,17 @@ export const FAQ = [
 // ---------------------------------------------------------------------------
 // §4.14 End-of-roll footer
 // ---------------------------------------------------------------------------
+/** The caller ledger is written only when its program id is set (the app's Footer, lib/ledger). */
+const LEDGER_ON = !!process.env.NEXT_PUBLIC_RECEIPTS_PROGRAM_ID;
+
 export const FOOTER = {
   title: 'Make the call.',
   cta: 'Open the app',
   smallPrint: [
     'RETURN POLICY: NONE. ALL CALLS ARE FINAL.',
     'People make the calls. The chain keeps them.',
-    'Built on Phoenix perps · stamped on Solana · ledger in Lean 4 via lean-svm · Solana Foundation Perps & Prediction Markets Hackathon, Dec 2026.',
+    // H18-04: as the app's Footer says it — the ledger is named only where its program is set.
+    `Built on Phoenix perps · stamped on Solana · ${LEDGER_ON ? 'ledger in Lean 4 via lean-svm' : 'Lean 4 ledger not deployed here'} · Solana Foundation Perps & Prediction Markets Hackathon, Dec 2026.`,
     'Calls are opinions, not financial advice. Copies are your own trades on Phoenix, which is not offered to US persons.',
   ],
 } as const;

@@ -97,7 +97,8 @@ describe('pause points rest on the written note (ERRATA 2026-12-06 01:55 "Autopl
   });
 
   it('mobile: the same rule on the 15.65 V ladder (exact V)', () => {
-    expect(pausePoints(mobile.chapters, notesM).map((p) => p.v)).toEqual([3.564, 5.96, 7.96, 9.48, 10.92, 13.85]);
+    // r18 (a18-m4-pause-midsnap): 4b rests once candle 31's snap has landed, V 9.6012, not mid-snap at 9.48.
+    expect(pausePoints(mobile.chapters, notesM).map((p) => p.v)).toEqual([3.564, 5.96, 7.96, 9.6012, 10.92, 13.85]);
   });
 
   it('every beat pause is at or past its note\'s last stroke and still on its hold', () => {

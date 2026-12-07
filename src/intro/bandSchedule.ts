@@ -105,7 +105,9 @@ export const pOfIn = (ld: ReturnType<typeof createLadder>, id: ChapterId, T: num
 export const B4_RESULT_DESKTOP = (() => {
   const p0 = pOfIn(DESKTOP_LADDER, '4b', CANDLE_31_T);
   const p1 = pOfIn(DESKTOP_LADDER, '4b', CANDLE_31_T + SNAP_DUR);
-  return { line: 1 as const, typeP: [p0, p0 + 0.1] as const, writeP: [p0 + 0.1, Math.min(0.99, p1 + 0.11)] as const };
+  // BAR (row 0) is held with RESULT (r18, a18-4b-bar-spoiler): its HIGH, above the target,
+  // printed the touch before candle 31 had made it. The two type in order over `typeP`, BAR first.
+  return { line: 1 as const, also: 0 as const, typeP: [p0, p0 + 0.1] as const, writeP: [p0 + 0.1, Math.min(0.99, p1 + 0.11)] as const };
 })();
 /** The mobile result band's release: the snap's V on the mobile ladder (≈ 9.386). */
 export const B4_RESULT_MOBILE_V = vOfT(MOBILE_LADDER, CANDLE_31_T);

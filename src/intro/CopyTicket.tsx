@@ -9,7 +9,7 @@
  *   header   `COPY ORDER · TICKET 7Q2X`
  *   amounts  four stubs `10 · 25 · 50 · 100 USDC`, 100 pre-selected with a hand tick
  *   ruler    `1× · 2× · 3× · 5× · 10×`, evenly spaced, the thumb at 3×
- *   rows     `LONG SOL-PERP · TP {tp} · SL {sl}` / `BUILDER FEE · 5 BPS → CALLER`
+ *   rows     `LONG SOL-PERP · TP {tp} · SL {sl}` / `BUILDER FEE · 5 BPS → REGISTERED CALLER`
  *   action   PaperButton primary `Copy on Phoenix`
  *
  * The presets and the 3× default are the app's real `PRESETS = [10, 25, 50, 100]` and its
@@ -17,7 +17,8 @@
  *
  *   hold p 0.00 – 0.04   prints up into the hole
  *   hold p 0.05 – 0.45   values type on
- *   hold p 0.50 (T 35.4) the button sinks and `COPIED` slams (−7°), on the Auditor's tap,
+ *   hold p 0.50 (T 35.4) the button sinks and `COPIED` prints (−7°; a raster row at a time, no
+ *                        slam: ERRATA 2026-12-06 21:36, printMark.ts), on the Auditor's tap,
  *                        struck in the top-right corner clear of every glyph (`seatStamp`)
  *   hold p 0.90 – 1.00   the ticket tears: rot +5°, y +115 %, on toss
  *
@@ -39,6 +40,7 @@ import type { ChapterId } from '@/stage/types';
 import { TICKET, fill } from './copy';
 import { ExampleTag } from './ExampleTag';
 import { feedEase } from './eases';
+import { printMarkIn } from './printMark';
 import { HoleLayer, clamp, seatStamp, useCard, useChapterTrack, useDock, useLayoutKey } from './Marginalia';
 
 /** BUILD-PLAN's `CopyTicketProps`, verbatim. */
@@ -204,10 +206,9 @@ export function CopyTicket({ presets, lev, tp, sl, typeP, copyP, tearP, example 
       tl.fromTo(thumb, { scale: 0 }, { scale: 1, duration: 0.02, ease: 'ink' }, typeP[0] + span * 0.55);
     }
     if (btn) tl.set(btn, { attr: { 'data-force': 'press' } }, copyP);
-    if (stamp) {
-      gsap.set(stamp, { opacity: 0, scale: 1.45 });
-      tl.fromTo(stamp, { opacity: 0, scale: 1.45 }, { opacity: 1, scale: 1, duration: 0.012, ease: 'slam' }, copyP);
-    }
+    // Printed, not slammed (ERRATA 2026-12-06 21:36): the head lays COPIED down a raster row at a
+    // time over the slam's old window, at its seat and size (printMark.ts).
+    if (stamp) printMarkIn(tl, stamp, copyP, 0.012);
     tl.fromTo(el, { rotate: 0, yPercent: 0 }, { rotate: 5, yPercent: 115, duration: 1 - tearP, ease: 'toss' }, tearP);
     tl.fromTo(el, { opacity: 1 }, { opacity: 0, duration: (1 - tearP) * 0.35, ease: 'none' }, 1 - (1 - tearP) * 0.35);
     tl.set({}, {}, 1);

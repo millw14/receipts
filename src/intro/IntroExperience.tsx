@@ -19,10 +19,10 @@ import ScrollTrigger from 'gsap/ScrollTrigger';
 import { LEDGER_LEAN_PATH } from '@/design/tokens';
 import { EXAMPLE_SOURCE, isExampleData } from '@/stage/kit/example';
 import { createLadder } from '@/stage/timeline/ladder';
-import type { ChapterId, IntroData, LeaderRow, Mode } from '@/stage/types';
+import type { ChapterId, IntroData, LeaderRow, Mode, WindowState } from '@/stage/types';
 import { BUS_PRIORITY, INTRO_SHOT } from '@/stage/types';
 import { COMPOSER, SPIKE, fill, plainText, type BeatCopy } from '@/intro/copy';
-import { MobileAerialBand, MobileBand, MobileComposer, MobileTicket, readMobileBandInset, readOpenBandHeight, type BeatCardProps } from '@/intro/MobileBand';
+import { COPIED_MARK, MobileAerialBand, MobileBand, MobileComposer, MobileTicket, readMobileBandInset, readOpenBandHeight, type BeatCardProps } from '@/intro/MobileBand';
 import { disposeDirector, getDirector } from '@/intro/director';
 import { AerialCaption } from '@/intro/AerialCaption';
 import { BeatCard } from '@/intro/BeatCard';
@@ -49,7 +49,7 @@ import { Plies } from '@/intro/Plies';
 import { ScorerSlip } from '@/intro/ScorerSlip';
 import { SpikeCard } from '@/intro/SpikeCard';
 import { INITIAL_FEED, getIntroFeed, startIntroFeed, subscribeIntro } from '@/intro/useIntroData';
-import { Handoff, delegateHandoff } from '@/intro/Handoff';
+import { HO_BAND_FEED, Handoff, delegateHandoff } from '@/intro/Handoff';
 import { useLadder, type LadderControls, type LadderWiring } from '@/intro/useLadder';
 import {
   BEATS, EXAMPLE_TAG, FEEDING, FOOTER_COPY, HERO, HUD, LOADER, MANIFESTO_LINES, NAV_CHAPTERS, NAV_COPY, PLIES_COPY, SPIKE_COPY,
@@ -137,7 +137,7 @@ html[data-r-ho] .r-intro :is(.r-hero, .r-hero-over, .r-hero-strap, .r-ac-dock) {
 .r-intro .mb { z-index: calc(var(--r-z-hud, 14) + 1); }
 @media (min-width: 1240px) { .r-intro .mb { display: none; } }
 /* §4.15 on a phone: the band feeds down with the window as it closes, on the same 0.45 s toss. */
-html[data-r-ho] .r-intro .mb { transform: translate3d(0, calc(100% + 2px), 0) !important; transition: transform .45s cubic-bezier(.7,0,.84,.3) !important; }
+html[data-r-ho] .r-intro .mb { transform: translate3d(0, calc(100% + 2px), 0) !important; transition: ${HO_BAND_FEED} !important; }
 `;
 
 /**
@@ -187,6 +187,8 @@ export function IntroExperience({ start, proofExplorer }: IntroExperienceProps) 
   const top5Key = useSyncExternalStore(subscribeIntro, top5KeyOf, top5Server);
   const mode: Mode = start?.mode ?? 'desktop';
   const ladder = useMemo(() => createLadder(mode), [mode]);
+  // The window H opens to on this artboard: `hero`, or `mobileHero` below 1240 px (PERF18-F1).
+  const heroWin: WindowState = ladder.chapters[0]?.window[0]?.to ?? 'hero';
   const shot = start?.shot ?? false;
   const entry = start?.entry ?? null;
   const skipLoader = shot && entry?.kind === 'cold';
@@ -225,6 +227,11 @@ export function IntroExperience({ start, proofExplorer }: IntroExperienceProps) 
     if (!start || !registry || !stageHost.current) return undefined;
     let cancelled = false;
     const host = stageHost.current;
+    // The stage's chunk downloads while the first poll is in flight, not after it (PERF18-F5).
+    // A failed import rejects on the await below, inside the try; the catch here only keeps an
+    // early rejection from reporting as unhandled before that await is reached.
+    const modP = import('@/intro/fx/stageBoot');
+    modP.catch(() => undefined);
     void (async () => {
       try {
         const data = shot ? INTRO_SHOT : (await firstPoll(), getIntroFeed().data);
@@ -232,7 +239,7 @@ export function IntroExperience({ start, proofExplorer }: IntroExperienceProps) 
         setStorySrc(data);
         const worldData = exampleData(data);
         setStageData(worldData);
-        const mod = await import('@/intro/fx/stageBoot');
+        const mod = await modP;
         if (cancelled) return;
         stageMod.current = mod;
         setCommitSink(mod.noteCommit);
@@ -379,8 +386,8 @@ export function IntroExperience({ start, proofExplorer }: IntroExperienceProps) 
   // ---- shot mode with no loader: the window starts on the ladder -----------------------------
   useEffect(() => {
     if (!skipLoader || !engine) return;
-    engine.set('hero');
-  }, [skipLoader, engine]);
+    engine.set(heroWin);
+  }, [skipLoader, engine, heroWin]);
 
   // ---- loader cues -----------------------------------------------------------------------------
   const jumpToEntry = useCallback(() => {
@@ -506,7 +513,8 @@ export function IntroExperience({ start, proofExplorer }: IntroExperienceProps) 
   // not a scroll key: focus walked into the sections of the spacer column and the plies, and the
   // browser scrolled each one into view under the loader (9 090 px after six Tabs, measured). So
   // the two document layers are `inert` for exactly as long as the loader holds the page; the skip
-  // link, the loader's own skip and the nav card stay in the tab order. The server render and the
+  // link and the nav card stay in the tab order (the loader's own skip is the pointer's: out of the
+  // tab order since introF r18 polish, the SkipLink is the keyboard's). The server render and the
   // first client render carry no `inert` (`start` is null), so a reader with no script keeps the
   // whole document.
   const docHeld = loaderHoldsDoc({ started: start !== null && registry !== null, skipLoader, released });
@@ -527,6 +535,7 @@ export function IntroExperience({ start, proofExplorer }: IntroExperienceProps) 
           short={short}
           gate={start.stageGate.p}
           paper={engine}
+          hero={heroWin}
           onCue={onCue}
           onOpen={onOpen}
         />
@@ -579,7 +588,7 @@ export function IntroExperience({ start, proofExplorer }: IntroExperienceProps) 
               <MobileBand trigger={['4c', '4b', '5c']} openAt={B4_WINDOW} resultAt={B4_RESULT_MOBILE_V} beat={bandProps(B4, 'L', '4c', '4b', v, featuredId)} />
               {/* The band's ticket prints the order's amounts, leverage and fee, none of the example's
                   numbers, so it carries no EXAMPLE caption (ERRATA 04:30 tags what quotes the call). */}
-              <MobileBand trigger={['5c', '5b']} openAt={B5_WINDOW} beat={bandProps(B5, 'L', '5c', '5b', v, featuredId, undefined, <MobileTicket />)} />
+              <MobileBand trigger={['5c', '5b']} openAt={B5_WINDOW} mark={COPIED_MARK} beat={bandProps(B5, 'L', '5c', '5b', v, featuredId, undefined, <MobileTicket />)} />
               <MobileAerialBand trigger={['6h', '7c']} openAt={AERIAL_WINDOW} />
               <MobileBand trigger={['7c', '7b']} openAt={spikeBandOpen} yieldAt={spikeBandYield} freezeFrom="7b" beat={SPIKE_BAND} />
             </>

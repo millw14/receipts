@@ -22,7 +22,7 @@
  */
 import { gsap } from 'gsap';
 import ScrollTrigger from 'gsap/ScrollTrigger';
-import { Fragment, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { Fragment, useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { DotoNum, assertDotoText } from '@/design/DotoNum';
 import { PaperButton } from '@/design/PaperButton';
@@ -123,7 +123,7 @@ export const STUB_HOLE = { cx: 48, cy: 24, r: 7 } as const;
  * three labels share one size (a set of tabs from one pad), not three sizes fitted each to
  * its own word.
  */
-function Stub({ n, label, left, fit }: { n: number; label: string; left: string; fit: number }) {
+function Stub({ n, label, left, fit, id }: { n: number; label: string; left: string; fit: number; id: string }) {
   return (
     <div className="r-ply-stub" style={{ left } as CSSProperties} data-ply-stub={n}>
       <svg className="r-ply-stub-svg" viewBox="0 0 224 48" preserveAspectRatio="none" aria-hidden="true">
@@ -133,10 +133,12 @@ function Stub({ n, label, left, fit }: { n: number; label: string; left: string;
       {/* The punched hole is a true circle at any stub width (the 31 % clamp squeezes the
           SVG on mobile; a hole drawn inside it would turn into an ellipse). */}
       <span className="r-ply-stub-hole" aria-hidden="true" />
-      <span className="r-ply-stub-text r-gcut">
+      {/* The ply's heading (A18-15): its section is labelled by it, so a screen reader's heading
+          list carries LEADERBOARD · PROOFS · QUESTIONS between the story and the footer. */}
+      <h2 className="r-ply-stub-text r-gcut" id={id}>
         <span className="r-ply-stub-num" aria-hidden="true"><DotoNum value={n} size={20} burn={false} /></span>
         <span className="r-ply-stub-label" style={{ '--n': fit } as CSSProperties}>{label}</span>
-      </span>
+      </h2>
     </div>
   );
 }
@@ -571,14 +573,15 @@ export function Plies({ leaderboard, copy, proofExplorer, sheetHost }: PliesProp
   const stubs = [copy.leaderboard.stub, copy.proofs.stub, copy.questions.stub];
   const lefts = ['5%', '35%', '65%'];
   const fit = Math.max(...stubs.map((s) => s.length));
+  const uid = useId();
 
   return (
     <div className="r-plies" ref={rootRef}>
       <style href="rcpt-domc-plies" precedence="rcpt-intro">{CSS}</style>
       {[0, 1, 2].map((i) => (
-        <section className="r-ply" data-ply={i + 1} key={i} aria-label={stubs[i]}>
+        <section className="r-ply" data-ply={i + 1} key={i} aria-labelledby={`${uid}-stub-${i + 1}`}>
           <div className="r-ply-form">
-            <Stub n={i + 1} label={stubs[i]} left={lefts[i]} fit={fit} />
+            <Stub n={i + 1} label={stubs[i]} left={lefts[i]} fit={fit} id={`${uid}-stub-${i + 1}`} />
             <div className="r-ply-perf" aria-hidden="true" />
             <div className="r-ply-field">
               <div className="r-ply-col r-gcut">
@@ -699,6 +702,8 @@ const CSS = `
   left: calc(var(--left) - 4px);
   right: calc(var(--right) - 4px);
   padding-inline: 4px;
+  margin: 0;
+  font: inherit;
   display: flex;
   align-items: center;
   justify-content: center;

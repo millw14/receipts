@@ -34,7 +34,7 @@ import { useEffect, useLayoutEffect, useRef } from 'react';
 import { createLadder } from '@/stage/timeline/ladder';
 import type { ChapterId, KeyId } from '@/stage/types';
 import { getDirector } from './director';
-import { LANDSCAPE_MQ, stillUrl, type StillsMode } from './gate';
+import { LANDSCAPE_MQ, SHORT_LANDSCAPE_MQ, stillUrl, type StillsMode } from './gate';
 
 export interface StillsFallbackProps {
   mode: StillsMode;
@@ -191,5 +191,38 @@ const STILLS_CSS = `
 @media (orientation: portrait) and (max-height: 700px) {
   .sf[data-still="K3"] img { object-position: 50% 0%; }
   .sf[data-still="K5"] img { object-position: 50% 20%; }
+}
+/* The framings below move the PICTURE inside the layer (object-position, the image's offset in its
+   box), never the box: a translated <img> takes its object-fit clip with it, and on a desktop a box
+   moved left uncovered the hole's right edge. \`data-still\` is re-pointed at the blink's dark
+   instant, so a framing changes with its still, never on screen.
+
+   K4's chart (K4-d: the poles at x 740 and 1810 of 1920, the touch, the hatched post-touch candles
+   and the ring at x 1790, y 500–835 of 1080). Cover-fit on a viewport narrower than 16 : 9 crops
+   the still's sides, and centred it cut the ring and the post-touch candles at the hole's right
+   edge (1280 x 800, 1440 x 900; 1024 x 768 too). The still slides left so the chart is centred in
+   the hole, never so far that x 1820 leaves it (desktop), nor that its right edge comes inside the
+   hole (a landscape tablet, whose band also takes the chart's foot: there the still also rises, to
+   centre y 500–835 between the HUD tape and the band). Height-fit, the still is 177.78vh wide. */
+@media (min-width: 1240px) and (orientation: landscape) and (max-aspect-ratio: 1599/900) {
+  .sf[data-still="K4"] img { object-position: calc(50% + min(15vw - 30.09vh, 46.67vw - 79.63vh - 2px)) 50%; }
+}
+@media (max-width: 1239.98px) and (orientation: landscape) and (max-aspect-ratio: 1599/900) {
+  .sf[data-still="K4"] img { object-position: calc(50% + max(-30.09vh, 50vw - 88.89vh - 12px)) calc(52px - 33.37vh); }
+}
+/* A phone held sideways (SHORT_LANDSCAPE_MQ, >= 16 : 9, so the still is width-fit: 56.25vw tall
+   and its top sits at the offset given). The hole is ~150 px between the nav and the band, and the
+   HUD tape straddles its top edge (intro.css, y 52–80). Each still rises so its subject starts just
+   under the tape: K4's chart top (y 500 of 1080) at 82 px, which keeps the touch and the post-touch
+   candles above the band at every width (the ring at the tape's far end reaches the band's edge
+   past 2 : 1); K5's RECEIPTS header (y 150) at 86 px; K6's STOPPED OUT (y 190) at 88 px, but only
+   up to 1.85 : 1 — wider, the stamp sits above the hole, hidden, and rising would push the strip
+   under the band. */
+@media ${SHORT_LANDSCAPE_MQ} {
+  .sf[data-still="K4"] img { object-position: 50% calc(82px - 26.04vw); }
+  .sf[data-still="K5"] img { object-position: 50% calc(86px - 7.81vw); }
+}
+@media ${SHORT_LANDSCAPE_MQ} and (max-aspect-ratio: 185/100) {
+  .sf[data-still="K6"] img { object-position: 50% calc(88px - 9.9vw); }
 }
 `;

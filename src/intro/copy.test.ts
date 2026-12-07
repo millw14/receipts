@@ -8,10 +8,17 @@
  * The verbatim comparison against DESIGN.md itself is a script outside the repo, because
  * DESIGN.md is not in the repo; this file pins what that script verified.
  */
-import { describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it, vi } from 'vitest';
 import { COMPOSER_TIMING, composerSchedule } from './ComposerCard';
 import { AERIAL, B1, B2, B3, B4, B5, BOARD, COMPOSER, COPY, HERO, IMPRINT, SCORER, TICKET, fill, inlineRuns } from './copy';
 import { exampleValues } from './fx/introCopy';
+
+// The footer's ledger clause is chosen by NEXT_PUBLIC_RECEIPTS_PROGRAM_ID when copy.ts loads (H18-04).
+// The snapshot pins the UNSET branch whatever the environment the suite runs in: the variable is
+// cleared before the import below is evaluated (vi.hoisted runs ahead of every import), and the
+// SET branch is pinned by re-importing the module with it stubbed (the last describe).
+vi.hoisted(() => { vi.stubEnv('NEXT_PUBLIC_RECEIPTS_PROGRAM_ID', ''); });
+afterAll(() => { vi.unstubAllEnvs(); });
 
 /** True when `s` contains the code point `cp` (written as a number, so no editor can retype it). */
 const hasCp = (s: string, cp: number): boolean => [...s].some((c) => c.codePointAt(0) === cp);
@@ -90,6 +97,8 @@ describe('copy.ts — DESIGN §4 verbatim', () => {
  * fails here until a human edits BOTH files, which is the check the snapshot alone never was.
  * Amended by ERRATA 2026-12-06 16:50 (intro10, r17): the strap's last item, and the composer
  * footer's second line and the scorer caption deleted (neither printed anywhere).
+ * Amended r18 (H18-01, ERRATA row requested by introF): B5's fee value and the ticket's fee row
+ * read `5 BPS → REGISTERED CALLER` — the fee reaches the caller only as a registered Flight builder.
  */
 const DESIGN_S4 = {
   "beats": [
@@ -157,7 +166,7 @@ const DESIGN_S4 = {
       "body": "Copy any call on Phoenix perps: an isolated-margin market order with the caller's target and stop attached. Callers registered as Phoenix Flight builders earn a builder fee, 5 bps by default, on every copy.",
       "raw": [
         "ORDER ....... ISOLATED · TP/SL ATTACHED",
-        "BUILDER FEE . 5 BPS → CALLER"
+        "BUILDER FEE . 5 BPS → REGISTERED CALLER"
       ],
       "cta": "Open the app",
       "marginalia": "…copying it."
@@ -190,7 +199,7 @@ const DESIGN_S4 = {
     "ruler": "1× · 2× · 3× · 5× · 10×",
     "rows": [
       "LONG SOL-PERP · TP {tp} · SL {sl}",
-      "BUILDER FEE · 5 BPS → CALLER"
+      "BUILDER FEE · 5 BPS → REGISTERED CALLER"
     ],
     "button": "Copy on Phoenix"
   },
@@ -300,5 +309,24 @@ describe('ComposerCardProps timing (DESIGN §4.5)', () => {
     expect(sch.glyphAt[n - 1]).toBeLessThan(sch.sign);
     expect(sch.sign + sch.slamS).toBeLessThan(sch.tear[0]);
     expect(sch.tear).toEqual(COMPOSER_TIMING.tearP);
+  });
+});
+
+describe('the footer\'s ledger clause, both branches (H18-04)', () => {
+  const clause = (s: string) => s.split(' · ')[2];
+  it('unset: the ledger is named as not deployed here', async () => {
+    vi.resetModules();
+    vi.stubEnv('NEXT_PUBLIC_RECEIPTS_PROGRAM_ID', '');
+    const { FOOTER } = await import('./copy');
+    expect(clause(FOOTER.smallPrint[2])).toBe('Lean 4 ledger not deployed here');
+  });
+  it('set: the ledger is named as the program it is', async () => {
+    vi.resetModules();
+    vi.stubEnv('NEXT_PUBLIC_RECEIPTS_PROGRAM_ID', 'Rcpt1111111111111111111111111111111111111111');
+    const { FOOTER } = await import('./copy');
+    expect(clause(FOOTER.smallPrint[2])).toBe('ledger in Lean 4 via lean-svm');
+    expect(FOOTER.smallPrint[2]).toBe(
+      'Built on Phoenix perps · stamped on Solana · ledger in Lean 4 via lean-svm · Solana Foundation Perps & Prediction Markets Hackathon, Dec 2026.',
+    );
   });
 });

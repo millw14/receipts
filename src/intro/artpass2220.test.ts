@@ -193,7 +193,9 @@ describe('the hand-off (art pass 22:20)', () => {
     expect(land - HANDOFF_LABEL_CLEAR_S).toBeCloseTo(0.08, 9);
     const src = read('intro', 'Handoff.tsx');
     expect(src).toContain("from.querySelectorAll<HTMLElement>('.btn-label')");
-    expect(src).toContain('duration: HANDOFF_STAMP_S, ease: easeOf(\'slam\') }, T.close);');
+    // Printed over the slam's old window (ERRATA 2026-12-06 21:36), not slammed.
+    expect(src).toContain('printMarkIn(tl, stamp, T.close, HANDOFF_STAMP_S);');
+    expect(src).not.toMatch(/easeOf\('slam'\)/);
   });
   it('keeps the flow seated (no drop uncovering the stale window) and never reverts a ply under its stub', () => {
     const src = read('intro', 'Handoff.tsx');

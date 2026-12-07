@@ -7,8 +7,10 @@
  *
  *   p 0.00 – 0.045   the slip prints up into the hole (stepped clip, feed(6))
  *   p 0.05 – 0.85    `LONG SOL · TP {tp} · SL {sl} · 24H` types, one glyph per step
- *   p 0.88           Sign takes `--r-sh-press`; `SIGNED` slams (stencil, −8°, speckle) on
- *                    the signature block, the slip's lower-left corner: the signer label
+ *   p 0.88           Sign takes `--r-sh-press`; `SIGNED` (stencil, −8°, speckle) PRINTS on
+ *                    the signature block, the slip's lower-left corner: the thermal head lays
+ *                    it down a raster row at a time, at its size, over 0.014 p (ERRATA
+ *                    2026-12-06 21:36, no stamp slams; `printMark.ts`). The signer label
  *                    gives way as it lands (§8's "the stamp replaces the status text"), and
  *                    its box clears every glyph left (ERRATA 19:00) — the wallet line among
  *                    them, which NEVER fades (ERRATA 2026-12-04 03:51): `SIGN IN` /
@@ -64,6 +66,7 @@ import type { ChapterId } from '@/stage/types';
 import { COMPOSER } from './copy';
 import { ExampleTag } from './ExampleTag';
 import { feedEase } from './eases';
+import { printMarkIn } from './printMark';
 import { HoleLayer, RING_REACH, clamp, ringOf, seatStamp, useCard, useChapterTrack, useDock, useLayoutKey } from './Marginalia';
 
 /** BUILD-PLAN's `ComposerCardProps`, verbatim (absent from the frozen `src/stage/types.ts`). */
@@ -86,9 +89,10 @@ export const COMPOSER_TIMING: Pick<ComposerCardProps, 'typeP' | 'signP' | 'tearP
 
 /**
  * The hold's schedule in p, as the timeline builds it: glyph i appears at `glyphAt[i]` (the
- * last exactly at `typeP[1]`), the caret and the signer label go and the stamp slams at
- * `signP`, the tear runs over `tearP`. Pure, so `copy.test.ts` checks the numbers the
- * timeline actually uses rather than a copy of them.
+ * last exactly at `typeP[1]`), the caret and the signer label go and the stamp prints at
+ * `signP` (over `slamS`: the old slam's window, kept so the autoplay's 1b rest does not move),
+ * the tear runs over `tearP`. Pure, so `copy.test.ts` checks the numbers the timeline actually
+ * uses rather than a copy of them.
  */
 export function composerSchedule(t: Pick<ComposerCardProps, 'typeP' | 'signP' | 'tearP'>, glyphs: number) {
   const span = t.typeP[1] - t.typeP[0];
@@ -272,9 +276,10 @@ export function ComposerCard({ text, typeP, signP, tearP, anchor, example }: Com
       tl.fromTo(yields, { opacity: 1 }, { opacity: 0, duration: sch.slamS * 0.5, ease: 'none' }, sch.sign);
     }
     if (stamp) {
-      gsap.set(stamp, { opacity: 0, scale: 1.45 });
+      // Printed, not slammed (ERRATA 2026-12-06 21:36): the head prints SIGNED a raster row at a
+      // time over the slam's old window, at its seat and size (printMark.ts).
       tl.set(stamp, { attr: { class: `${stamp.getAttribute('class') ?? 'r-stamp'} r-stamp-signed` } }, sch.sign);
-      tl.fromTo(stamp, { opacity: 0, scale: 1.45 }, { opacity: 1, scale: 1, duration: sch.slamS, ease: 'slam' }, sch.sign);
+      printMarkIn(tl, stamp, sch.sign, sch.slamS);
     }
     const [t0, t1] = sch.tear;
     tl.fromTo(el, { rotate: 0, y: 0 }, { rotate: 7, y: 40 * u, duration: t1 - t0, ease: 'toss' }, t0);

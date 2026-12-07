@@ -28,7 +28,8 @@ describe('7b — the spike band never covers the manifesto', () => {
     // inside 7c, before 7b starts, and does not come back to re-type (introO r6)
     expect(read('intro', 'bandSchedule.ts')).toContain("export const spikeBandYield = (ch: ChapterId): boolean => ch === '7c';");
     expect(exp).toContain('yieldAt={spikeBandYield}');
-    expect(band).toMatch(/\.mb\[data-motion="full"\]\[data-open="0"\]\[data-yield="1"\] \{\s*transition:\s*transform \$\{YIELD_S\}s \$\{FEED_OUT\} 0s,/);
+    // r18 WK18-09: the `ink` fallback first, then the steps (a browser without linear() keeps the first).
+    expect(band).toMatch(/\.mb\[data-motion="full"\]\[data-open="0"\]\[data-yield="1"\] \{\s*transition:\s*transform \$\{YIELD_S\}s \$\{FEED_OUT_FB\} 0s,\s*visibility 0s linear \$\{YIELD_S\}s;\s*transition:\s*transform \$\{YIELD_S\}s \$\{FEED_OUT\} 0s,/);
   });
   it('is pushed under the printed paper after the Director has seeked the tape', () => {
     expect(exp).toContain("document.querySelector<HTMLElement>('[data-r-mobile-band][data-beat=\"6\"]')");

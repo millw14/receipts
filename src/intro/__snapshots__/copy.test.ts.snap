@@ -173,7 +173,7 @@ exports[`copy.ts — DESIGN §4 verbatim > pins the whole object 1`] = `
         },
         {
           "label": "BUILDER FEE",
-          "value": "5 BPS → CALLER",
+          "value": "5 BPS → REGISTERED CALLER",
         },
       ],
       "marginalia": {
@@ -183,7 +183,7 @@ exports[`copy.ts — DESIGN §4 verbatim > pins the whole object 1`] = `
       "n": 5,
       "raw": [
         "ORDER ....... ISOLATED · TP/SL ATTACHED",
-        "BUILDER FEE . 5 BPS → CALLER",
+        "BUILDER FEE . 5 BPS → REGISTERED CALLER",
       ],
       "short": "Copy any call on Phoenix perps: an isolated-margin market order with the caller's target and stop attached.",
       "title": [
@@ -211,7 +211,7 @@ exports[`copy.ts — DESIGN §4 verbatim > pins the whole object 1`] = `
   },
   "faq": [
     {
-      "a": "No. Every transaction is built and simulated for you, and you sign it in your own wallet. A copy is an order on your own Phoenix account. **Works in Solflare's in-app browser on mobile.**",
+      "a": "No. We build every transaction for you and simulate all but the first Phoenix deposit, and you sign each one in your own wallet. A copy is an order on your own Phoenix account. **Works in Solflare's in-app browser on mobile.**",
       "q": "Do you hold my funds?",
     },
     {
@@ -231,7 +231,7 @@ exports[`copy.ts — DESIGN §4 verbatim > pins the whole object 1`] = `
       "q": "Can't someone just use ten wallets?",
     },
     {
-      "a": "It's one price everyone can check: the mark at your slot is the entry for you and every reader.",
+      "a": "It's one reference for everyone: the entry is our server's reading of Phoenix's mark at your slot, the same for you and every reader, and anyone can check it against that minute's public candle.",
       "q": "Why Phoenix's mark and not my fill?",
     },
     {
@@ -248,7 +248,7 @@ exports[`copy.ts — DESIGN §4 verbatim > pins the whole object 1`] = `
     "smallPrint": [
       "RETURN POLICY: NONE. ALL CALLS ARE FINAL.",
       "People make the calls. The chain keeps them.",
-      "Built on Phoenix perps · stamped on Solana · ledger in Lean 4 via lean-svm · Solana Foundation Perps & Prediction Markets Hackathon, Dec 2026.",
+      "Built on Phoenix perps · stamped on Solana · Lean 4 ledger not deployed here · Solana Foundation Perps & Prediction Markets Hackathon, Dec 2026.",
       "Calls are opinions, not financial advice. Copies are your own trades on Phoenix, which is not offered to US persons.",
     ],
     "title": "Make the call.",
@@ -424,7 +424,7 @@ exports[`copy.ts — DESIGN §4 verbatim > pins the whole object 1`] = `
     ],
     "rows": [
       "LONG SOL-PERP · TP {tp} · SL {sl}",
-      "BUILDER FEE · 5 BPS → CALLER",
+      "BUILDER FEE · 5 BPS → REGISTERED CALLER",
     ],
     "ruler": "1× · 2× · 3× · 5× · 10×",
     "stamp": "COPIED",

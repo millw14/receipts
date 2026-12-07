@@ -69,6 +69,7 @@ import { getDirector } from './director';
 import { chapterIndex } from './Marginalia';
 import { BAND_FREEZE_FROM, bandFrame } from './bandSchedule';
 import { ExampleTag } from './ExampleTag';
+import { PRINT_CSS_STEPS } from './printMark';
 import { useReducedMotion } from './gate';
 
 // ---------------------------------------------------------------------------
@@ -124,6 +125,20 @@ export interface MobileBandProps {
    * 2026-12-04 22:20: "the mobile band freezes once 7b starts").
    */
   freezeFrom?: ChapterId;
+  /**
+   * Optional: a mark printed on the title's second line, where B4's outcome sits (§4.8). B5's
+   * COPIED (`COPIED_MARK`) is seated there, so the ticket's top row is free for the leverage ruler
+   * and the fee line has the row under the dashed rule to itself (H18-01's `REGISTERED CALLER`
+   * runs 83 px past the ticket's edge at 390 when it shares a row with the ruler, measured).
+   */
+  mark?: BandMark;
+}
+
+/** A mark a band prints beside its title, on its own clock (`at`, s into the reveal). */
+export interface BandMark {
+  label: string;
+  seed: string;
+  at: number;
 }
 
 /** §9.1: the reveal is time-based, 1.4 s. */
@@ -306,16 +321,37 @@ function fitBody(el: HTMLElement, sheet: HTMLElement, cap: number): number {
   return h;
 }
 
-function fitBands(): void {
-  fitRaf = 0;
+/** Each mounted band's natural sheet height; `over` when one is past its 40 % cap even bodiless. */
+function measureBands(): { max: number; over: boolean } {
   let max = 0;
+  let over = false;
   for (const el of mounted) {
     const sheet = el.querySelector<HTMLElement>('.mb-sheet');
     if (!sheet) continue;
     const cap = parseFloat(getComputedStyle(el).maxHeight) - SERR_PX;
     el.setAttribute('data-measure', '');
-    max = Math.max(max, fitBody(el, sheet, cap));
+    const h = fitBody(el, sheet, cap);
     el.removeAttribute('data-measure');
+    max = Math.max(max, h);
+    if (Number.isFinite(cap) && h > cap + 0.5) over = true;
+  }
+  return { max, over };
+}
+
+/*
+ * TIGHT (WK18-05). On a short phone (375 x 553 in Safari with its toolbars, 360 x 640) a band with
+ * its body already left out still ran past the 40 % cap, and the overflow came off its top: the
+ * eyebrow was sliced by the serrated edge on every beat. When any band is over, every band drops
+ * its eyebrow (`data-tight`; all of them, so the edges stay one line) and is measured again. The
+ * numeral and the Caller's phrase are the eyebrow's; the title under it still names the beat.
+ */
+function fitBands(): void {
+  fitRaf = 0;
+  for (const el of mounted) el.removeAttribute('data-tight');
+  let { max, over } = measureBands();
+  if (over) {
+    for (const el of mounted) el.setAttribute('data-tight', '');
+    ({ max, over } = measureBands());
   }
   const root = document.documentElement.style;
   if (max > 0) root.setProperty('--mb-fit', `${Math.ceil(max)}px`);
@@ -601,7 +637,7 @@ function useBandToggle(
   }, [root, key, fit, resultAt, freezeFrom, arriveAt]);
 }
 
-export function MobileBand({ beat, trigger, openAt, yieldAt, resultAt, freezeFrom, arriveAt }: MobileBandProps) {
+export function MobileBand({ beat, trigger, openAt, yieldAt, resultAt, freezeFrom, arriveAt, mark }: MobileBandProps) {
   const root = useRef<HTMLElement | null>(null);
   const reduced = useReducedMotion();
   const uid = useId().replace(/:/g, '');
@@ -660,7 +696,7 @@ export function MobileBand({ beat, trigger, openAt, yieldAt, resultAt, freezeFro
             <Glyph name={`num-${beat.n}` as GlyphName} className="mb-num" />
             <span className="mb-eyebrow-t">{eyebrow}</span>
           </p>
-          <h2 className="mb-title" id={titleId} data-stamped={outcome ? '1' : undefined}>
+          <h2 className="mb-title" id={titleId} data-stamped={outcome || mark ? '1' : undefined}>
             <span className="mb-sr">{[l1, l2].filter(Boolean).join(' ')}</span>
             <span aria-hidden="true">
               <TitleLine text={l1} delay={0.1} />
@@ -674,6 +710,10 @@ export function MobileBand({ beat, trigger, openAt, yieldAt, resultAt, freezeFro
                 style={{ '--d': `${MOBILE_BAND_REVEAL_S.toFixed(2)}s` } as CSSProperties}
               >
                 <StampMark label={outcome.label} tone={outcome.tone} size="sm" seed={outcome.seed} />
+              </span>
+            ) : mark ? (
+              <span className="mb-stamp mb-outcome" aria-hidden="true" style={{ '--d': `${mark.at.toFixed(2)}s` } as CSSProperties}>
+                <StampMark label={mark.label} size="sm" seed={mark.seed} />
               </span>
             ) : null}
           </h2>
@@ -934,22 +974,32 @@ export function MobileComposer({ text, typeIn = '1b' }: {
 
 /** §4.9's leverage ruler, `1× · 2× · 3× · 5× · 10×`, as numbers (copy.ts `TICKET.ticks`). */
 const TICKET_RUNGS: readonly number[] = TICKET.ticks.map((t) => Number.parseFloat(t));
-/** B5's fee line, `BUILDER FEE` + `5 BPS → CALLER`: the label, and the value after its number. */
-const FEE = { label: B5.lines[1].label, unit: B5.lines[1].value.replace(/^[\d.]+\s+/, '') };
+/** B5's fee line, `BUILDER FEE` + `5 BPS → REGISTERED CALLER`: the label, its number, and the value after it. */
+const FEE = {
+  label: B5.lines[1].label,
+  bps: Number.parseFloat(B5.lines[1].value),
+  unit: B5.lines[1].value.replace(/^[\d.]+\s+/, ''),
+};
+
+/**
+ * B5's COPIED (§4.9: Stencil, `--r-stamp-violet`; seed → −7.00°, the §4.9 angle), printed once the
+ * ticket has typed. Seated on the title's second line, as B4's outcome is (MobileBand `mark`).
+ */
+export const COPIED_MARK: BandMark = { label: TICKET.stamp, seed: 'mobile-b5-5376', at: TYPE_AT_S + MOBILE_TYPE_S + 0.1 };
 
 /**
  * B5's copy ticket (§4.9's anatomy, in the band): a carbon sheet with a perforated top edge
  * and a `--r-canary` under-ply peeking 6u at the bottom-right; `10 · 25 · 50 · 100 USDC`
- * with 100 taken by a hand tick; the leverage thumb sliding to 3× on the
- * `1× · 2× · 3× · 5× · 10×` ruler (TakePanel's constants); the `BUILDER FEE · 5 BPS → CALLER`
- * summary row under a dashed rule; then `COPIED` (§4.9: Stencil, `--r-stamp-violet`, −7°).
+ * with 100 taken by a hand tick and, on the same row, the leverage thumb sliding to 3× on the
+ * `1× · 2× · 3× · 5× · 10×` ruler (TakePanel's constants); the `BUILDER FEE · 5 BPS → REGISTERED CALLER`
+ * summary row alone under a dashed rule. Its `COPIED` prints beside the title (`COPIED_MARK`).
  */
 export function MobileTicket({
   presets = TICKET.presets,
   pick = 100,
   rungs = TICKET_RUNGS,
   lev = TICKET.lev,
-  feeBps = 5,
+  feeBps = FEE.bps,
 }: {
   presets?: readonly number[];
   pick?: number;
@@ -962,20 +1012,20 @@ export function MobileTicket({
     <div
       className="mb-ticket"
       role="group"
-      aria-label={`Copy order: ${pick} USDC at ${lev}×. Builder fee ${feeBps} bps to the caller.`}
+      aria-label={`Copy order: ${pick} USDC at ${lev}×. Builder fee ${feeBps} bps to the caller, when registered as a Phoenix Flight builder.`}
     >
       <span className="perf mb-perf" aria-hidden="true" />
-      <span className="mb-chips" aria-hidden="true">
-        {presets.map((p) => (
-          <span key={p} className="mb-chip" data-pick={p === pick ? '1' : undefined}>
-            <DotoNum value={p} size={11} burn={false} />
-            {p === pick ? <Glyph name="tick" className="mb-tick" /> : null}
-          </span>
-        ))}
-        <span className="mb-chip-u">{TICKET.unit}</span>
-      </span>
-      {/* The summary row under §4.9's dashed rule: the leverage ruler, then the fee. */}
-      <span className="mb-sum" aria-hidden="true">
+      {/* The reader's two choices on one row: the amount, then the leverage ruler. */}
+      <span className="mb-pick" aria-hidden="true">
+        <span className="mb-chips">
+          {presets.map((p) => (
+            <span key={p} className="mb-chip" data-pick={p === pick ? '1' : undefined}>
+              <DotoNum value={p} size={11} burn={false} />
+              {p === pick ? <Glyph name="tick" className="mb-tick" /> : null}
+            </span>
+          ))}
+          <span className="mb-chip-u">{TICKET.unit}</span>
+        </span>
         <span className="mb-lev" style={{ '--at': `${at / Math.max(rungs.length - 1, 1)}` } as CSSProperties}>
           <span className="mb-lev-k">LEV</span>
           <span className="mb-lev-rail">
@@ -984,14 +1034,13 @@ export function MobileTicket({
           </span>
           <span className="mb-lev-v"><DotoNum value={lev} unit="×" size={11} burn={false} /></span>
         </span>
+      </span>
+      {/* The summary row under §4.9's dashed rule: the fee, on a row of its own. */}
+      <span className="mb-sum" aria-hidden="true">
         <span className="mb-fee">
           <span className="mb-fee-k">{FEE.label}</span>
           <span className="mb-fee-v"><DotoNum value={feeBps} size={11} burn={false} /> {FEE.unit}</span>
         </span>
-      </span>
-      <span className="mb-stamp mb-copied" style={{ '--d': `${(TYPE_AT_S + MOBILE_TYPE_S + 0.1).toFixed(2)}s` } as CSSProperties}>
-        {/* seed → −7.00°, the §4.9 angle. */}
-        <StampMark label={TICKET.stamp} size="sm" seed="mobile-b5-5376" />
       </span>
     </div>
   );
@@ -1001,8 +1050,26 @@ export function MobileTicket({
 // styles — one sheet, hoisted and de-duplicated by React 19 (`href` + `precedence`)
 // ---------------------------------------------------------------------------
 
+/**
+ * The band's marks (SIGNED, COPIED, B4's outcome) print, not slam (ERRATA 2026-12-06 21:36): the
+ * clip opens top to bottom in six raster rows over the slam's old 0.18 s, as the desktop cards'
+ * marks do (printMark.ts). The wrapper is square and its StampMark is rotated inside it (measured
+ * at 390 x 844: the rotated mark runs 19 % of the wrapper's height past its top and bottom, 2 %
+ * past its sides), so the clip reaches 25 % above and below it and 10 % past its sides. Kept that
+ * tight, the first row of ink lands one step in (30 ms), where the slam's first faint frame was.
+ */
+const MB_PRINT_SHUT = 'inset(-25% -10% 125% -10%)';
+const MB_PRINT_OPEN = 'inset(-25% -10% -25% -10%)';
 const FEED_IN = feedLinear(8);
 const FEED_OUT = feedLinear(8, true);
+/**
+ * Without linear() (Safari before 17.2) a transition naming one is dropped whole, and the band
+ * jumped in and out with no feed (WK18-09). Each band transition is written twice: first on the
+ * `ink` curve the steps are sampled from (and its time-reverse for `off`), then on the steps; a
+ * browser that cannot parse the second keeps the first.
+ */
+const FEED_IN_FB = 'cubic-bezier(0.12, 0.55, 0.25, 1)';
+const FEED_OUT_FB = 'cubic-bezier(0.75, 0, 0.88, 0.45)';
 /** Close: the content leaves first (0 – 0.5 s), then the paper feeds down. */
 const CLOSE_FEED_AT_S = 0.5;
 const CLOSE_FEED_S = 0.5;
@@ -1018,7 +1085,7 @@ const YIELD_S = MOBILE_BAND_YIELD_S;
  *   eyebrow numeral       0.45 – 0.80   drawn on (dashoffset), pen
  *   eyebrow words         0.50 – ≤1.35  the Caller's wipe, 0.06 s/glyph, capped to the reveal
  *   receipt line          0.60 – ≤1.40  typed on, 0.03 s/glyph, stepped
- *   B4 outcome stamp      1.40          slam (§4.8: after the result has printed)
+ *   B4 outcome stamp      1.40          printed, 6 rows (§4.8: after the result has printed)
  *   Auditor's note        1.40 – …      0.06 s/glyph with the pen tip (§6)
  *   typing (B1, B5)       0.75 – 2.75   2.0 s, then the stamp at 2.85
  *
@@ -1062,6 +1129,9 @@ const BAND_CSS = `
   transform: translate3d(0, calc(100% + 2px), 0);
   visibility: hidden;
   transition:
+    transform ${CLOSE_FEED_S}s ${FEED_OUT_FB} ${CLOSE_FEED_AT_S}s,
+    visibility 0s linear ${CLOSE_FEED_AT_S + CLOSE_FEED_S}s;
+  transition:
     transform ${CLOSE_FEED_S}s ${FEED_OUT} ${CLOSE_FEED_AT_S}s,
     visibility 0s linear ${CLOSE_FEED_AT_S + CLOSE_FEED_S}s;
 }
@@ -1069,12 +1139,18 @@ const BAND_CSS = `
   transform: translate3d(0, 0, 0);
   visibility: visible;
   transition:
+    transform ${FEED_S}s ${FEED_IN_FB} 0s,
+    visibility 0s linear 0s;
+  transition:
     transform ${FEED_S}s ${FEED_IN} 0s,
     visibility 0s linear 0s;
 }
 /* Yielding inside its own chapters (the spike's band, as the manifesto starts to print): the paper
    feeds down at once, its ink un-burning on the way, with no hold first. */
 .mb[data-motion="full"][data-open="0"][data-yield="1"] {
+  transition:
+    transform ${YIELD_S}s ${FEED_OUT_FB} 0s,
+    visibility 0s linear ${YIELD_S}s;
   transition:
     transform ${YIELD_S}s ${FEED_OUT} 0s,
     visibility 0s linear ${YIELD_S}s;
@@ -1153,7 +1229,7 @@ const BAND_CSS = `
 }
 .mb-tl { display: block; white-space: nowrap; }
 .mb-tl .r-burn { line-height: inherit; }
-/* B4's outcome stamp, seated right of the title's second line (§4.8). */
+/* B4's outcome stamp, seated right of the title's second line (§4.8); B5's COPIED sits there too. */
 .mb-outcome {
   position: absolute;
   right: 0;
@@ -1179,6 +1255,13 @@ const BAND_CSS = `
   max-width: 34em;
 }
 .mb[data-nobody] .mb-body { display: none; }
+.mb[data-tight] .mb-eyebrow { display: none; }
+/* B5's COPIED is set at −7° on the title's second line, so its lower-left corner hangs below the
+   line. With no body between the title and the ticket it overprinted the ticket's perforated top
+   edge by ~2 px (375 × 553, tight: introFc r18). Wherever B5 prints no body, the mark sits 4 px
+   higher; the band's height is unchanged. */
+.mb[data-beat="5"][data-nobody] .mb-outcome,
+.mb[data-beat="5"][data-tight] .mb-outcome { bottom: calc(0.08em + 4px); }
 /* A body on its third line buys it back from the proof block under it: the ticket's top margin,
    padding and row gap give up 10u in all, so B5 stays under the 40 % cap at 360–390 px. */
 .mb[data-body-lines="3"] .mb-ticket {
@@ -1318,11 +1401,18 @@ const BAND_CSS = `
 }
 .mb-tick path { stroke-dasharray: 1; stroke-width: 2.2; }
 .mb-chip-u { margin-left: var(--s1); color: var(--r-ink-3); }
-.mb-sum {
+/* The choices row: the amount chips, then the leverage ruler at the row's far end. */
+.mb-pick {
   align-self: stretch;
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: var(--s3);
+}
+.mb-sum {
+  align-self: stretch;
+  display: flex;
+  align-items: center;
   gap: var(--s3);
   padding-top: var(--s1);
   /* §4.9: the summary row sits under a dashed --r-rule */
@@ -1356,9 +1446,14 @@ const BAND_CSS = `
 .mb-fee { display: flex; gap: calc(6 * var(--r-um)); white-space: nowrap; }
 .mb-fee-k { color: var(--r-ink-3); }
 .mb-fee-v { color: var(--r-ink); }
+/* Below 350 px the fee line meets the 11 px floor (291 px of text in a 276 px row at 320, measured):
+   it sets in the house mono's condensed cut (Martian Mono's wdth axis, layout.tsx) rather than wrap
+   — a second line would lift B5's band past its cap, and the cut is the same face, narrower. */
+@media (max-width: 349.98px) {
+  .mb-fee { font-variation-settings: "wdth" 87.5; }
+}
 .mb-stamp { position: absolute; line-height: 1; }
 .mb-signed { right: var(--s3); top: 50%; translate: 0 -50%; }
-.mb-copied { right: var(--s3); top: var(--s2); }
 
 /* ---- the aerial's band (MobileAerialBand): §4.10's caption on the band's paper --------- */
 .mb-aerial .mb-sheet { min-height: 0; }
@@ -1417,7 +1512,7 @@ const BAND_CSS = `
 .mb .mb-ex { opacity: 0; transition: opacity 0.2s var(--r-ease-pen) 0.15s; }
 .mb[data-open="0"] .r-hand.mb-hand .r-hand-wipe { clip-path: inset(-0.3em 100% -0.3em -0.3em); transition: clip-path 0.2s var(--r-ease-pen) 0s; }
 .mb[data-open="0"] .r-hand.mb-hand .r-hand-tip { left: 0; transition: none; }
-.mb .mb-stamp { opacity: 0; scale: 1.35; transition: opacity 0.15s linear 0s, scale 0.15s linear 0s; }
+.mb .mb-stamp { opacity: 0; clip-path: ${MB_PRINT_SHUT}; transition: opacity 0.15s linear 0s, clip-path 0s linear 0.15s; }
 .mb .mb-ty { opacity: 0; transition: opacity 0.15s linear 0.1s; }
 .mb .mb-chip[data-pick="1"] .mb-tick path { stroke-dashoffset: 1.06; transition: stroke-dashoffset 0.15s linear 0s; }
 .mb .mb-lev-thumb { translate: 0 0; transition: translate 0.2s var(--r-ease-pen) 0s; }
@@ -1477,8 +1572,8 @@ ${Array.from({ length: ARRIVE_GLYPHS }, (_, i) => `.mb[data-motion="full"][data-
 }
 .mb[data-open="1"] .mb-stamp {
   opacity: 1;
-  scale: 1;
-  transition: opacity 0.06s linear var(--d, 0s), scale 0.18s var(--r-ease-slam) var(--d, 0s);
+  clip-path: ${MB_PRINT_OPEN};
+  transition: opacity 0s linear var(--d, 0s), clip-path 0.18s ${PRINT_CSS_STEPS} var(--d, 0s);
 }
 .mb[data-open="1"] .mb-ty { opacity: 1; transition: opacity 0s linear var(--d, 0s); }
 .mb[data-open="1"] .mb-ty::after { animation: mb-on var(--mb-step) linear var(--d) 1; }
@@ -1511,11 +1606,11 @@ ${Array.from({ length: ARRIVE_GLYPHS }, (_, i) => `.mb[data-motion="full"][data-
 .mb[data-motion="full"][data-open="1"] .mb-field[data-scrub]:not([data-signed]) .mb-ty[data-caret]::after { opacity: 1; }
 .mb[data-motion="full"][data-open="1"] .mb-field[data-scrub][data-n="0"] .mb-ty-first::before { animation: mb-blink 1s steps(1, end) infinite; }
 .mb[data-motion="full"][data-open="1"] .mb-field[data-scrub][data-done]:not([data-signed]) .mb-ty-last::after { animation: mb-blink 1s steps(1, end) infinite; }
-.mb[data-motion="full"] .mb-field[data-scrub] .mb-signed { opacity: 0; scale: 1.35; transition: opacity 0.15s linear 0s, scale 0.15s linear 0s; }
+.mb[data-motion="full"] .mb-field[data-scrub] .mb-signed { opacity: 0; clip-path: ${MB_PRINT_SHUT}; transition: opacity 0.15s linear 0s, clip-path 0s linear 0.15s; }
 .mb[data-motion="full"][data-open="1"] .mb-field[data-scrub][data-signed] .mb-signed {
   opacity: 1;
-  scale: 1;
-  transition: opacity 0.06s linear 0s, scale 0.18s var(--r-ease-slam) 0s;
+  clip-path: ${MB_PRINT_OPEN};
+  transition: opacity 0s linear 0s, clip-path 0.18s ${PRINT_CSS_STEPS} 0s;
 }
 
 /* ---- a held result (MobileBand resultAt; B4 until the mobile snap, T 31.3) ---------------
@@ -1540,17 +1635,17 @@ ${Array.from({ length: ARRIVE_GLYPHS }, (_, i) => `.mb[data-motion="full"][data-
   transition: clip-path var(--mb-val-dur) steps(var(--mb-val-n), end) 0s;
 }
 .mb[data-pend] .mb-rcpt[data-held] .mb-rcpt-v { clip-path: inset(-2px 100% -2px 0); transition: clip-path 0.2s var(--r-ease-pen) 0s; }
-.mb[data-open="1"][data-pend] .mb-outcome { opacity: 0; scale: 1.35; transition: opacity 0.15s linear 0s, scale 0.15s linear 0s; }
+.mb[data-open="1"][data-pend] .mb-outcome { opacity: 0; clip-path: ${MB_PRINT_SHUT}; transition: opacity 0.15s linear 0s, clip-path 0s linear 0.15s; }
 .mb[data-open="1"][data-pend] .r-hand.mb-hand .r-hand-wipe { clip-path: inset(-0.3em 100% -0.3em -0.3em); transition: clip-path 0.2s var(--r-ease-pen) 0s; }
 .mb[data-open="1"][data-pend] .r-hand.mb-hand .r-hand-tip { left: 0; opacity: 0; animation: none; transition: none; }
-/* Released while the band is up: the value types now, the outcome slams after it, the note after that. */
+/* Released while the band is up: the value types now, the outcome prints after it, the note after that. */
 .mb[data-resolved] { --mb-hand-at: 0.75s; }
 /* B1's note waits for the call (MobileComposer, NOTE_AT_TYPED): unwritten while less than 0.6 of
    it is typed; released while the band is up, it writes at once. */
 .mb[data-open="1"][data-note-hold] .r-hand.mb-hand .r-hand-wipe { clip-path: inset(-0.3em 100% -0.3em -0.3em); transition: clip-path 0.2s var(--r-ease-pen) 0s; }
 .mb[data-open="1"][data-note-hold] .r-hand.mb-hand .r-hand-tip { left: 0; opacity: 0; animation: none; transition: none; }
 .mb[data-note-go] { --mb-hand-at: 0.1s; }
-.mb[data-open="1"][data-resolved] .mb-outcome { transition: opacity 0.06s linear 0.5s, scale 0.18s var(--r-ease-slam) 0.5s; }
+.mb[data-open="1"][data-resolved] .mb-outcome { transition: opacity 0s linear 0.5s, clip-path 0.18s ${PRINT_CSS_STEPS} 0.5s; }
 
 /* ---- frozen (MobileBand freezeFrom; the spike's band from 7b on) ---------------------------
    The print holds its final state: the paper still feeds (the yield to the manifesto), but no
@@ -1561,7 +1656,7 @@ ${Array.from({ length: ARRIVE_GLYPHS }, (_, i) => `.mb[data-motion="full"][data-
 .mb[data-frozen] .mb-cta,
 .mb[data-frozen] .mb-ex,
 .mb[data-frozen] .mb-ty,
-.mb[data-frozen] .mb-stamp { opacity: 1 !important; scale: 1 !important; }
+.mb[data-frozen] .mb-stamp { opacity: 1 !important; clip-path: none !important; }
 .mb[data-frozen] .mb-body { color: var(--r-ink-2) !important; }
 .mb[data-frozen] .mb-rcpt,
 .mb[data-frozen] .mb-rcpt-v,
@@ -1588,7 +1683,7 @@ ${Array.from({ length: ARRIVE_GLYPHS }, (_, i) => `.mb[data-motion="full"][data-
 .mb[data-motion="reduced"] .mb-cta,
 .mb[data-motion="reduced"] .mb-ex,
 .mb[data-motion="reduced"] .mb-ty,
-.mb[data-motion="reduced"] .mb-stamp { opacity: 1; scale: 1; }
+.mb[data-motion="reduced"] .mb-stamp { opacity: 1; clip-path: none; }
 .mb[data-motion="reduced"] .mb-body { color: var(--r-ink-2); }
 .mb[data-motion="reduced"] .mb-rcpt,
 .mb[data-motion="reduced"] .mb-eyebrow-t,
@@ -1619,6 +1714,16 @@ ${Array.from({ length: ARRIVE_GLYPHS }, (_, i) => `.mb[data-motion="full"][data-
 @media (max-height: 700px) {
   .mb { --mb-minh: calc(294 * var(--r-um)); }
   .mb-body { display: none; }
+  .mb[data-beat="5"] .mb-outcome { bottom: calc(0.08em + 4px); }
+}
+/* ≤ 340 px wide and still over the cap with every eyebrow and body gone (TIGHT; 320 × 568): B5's
+   natural sheet was 235 px against its 223.2 px, so its title rode up flush into the serrated edge.
+   There the band titles step down from §9.1's 34 px floor to 28 px, all of them, so the beats keep
+   one size: the size at which B5 sits in its sheet like every other band (--mb-fit 219 px, the
+   title 5.4 px under the edge as on B1–B4; at 30 px B5 was still 1.7 px over its sheet, at 32 px
+   5.5 px; introF r18). */
+@media (max-width: 340px) {
+  .mb[data-tight] .mb-title:not(.mb-ac1) { font-size: 28px; }
 }
 
 /* ---- a phone held sideways (≤ 500 px tall): 40 % is ~156 px. The eyebrow, the body and
@@ -1646,10 +1751,10 @@ ${Array.from({ length: ARRIVE_GLYPHS }, (_, i) => `.mb[data-motion="full"][data-
   .mb-field-l { display: inline; }
   .mb-field-l + .mb-field-l::before { content: ' '; }
   .mb-ticket { flex-direction: row; flex-wrap: wrap; align-items: center; column-gap: 24px; margin: 4px 6px 6px 0; padding: 8px 12px; box-shadow: 6px 6px 0 -1px var(--r-canary), 6px 6px 0 0 var(--r-hair-2); }
+  .mb-pick { align-self: auto; gap: 24px; }
   .mb-sum { align-self: auto; padding-top: 0; background: none; gap: 24px; }
   .mb-chips, .mb-fee { gap: 4px; }
   .mb-chip { min-width: 34px; padding: 2px 4px; }
   .mb-lev { --mb-rail: 52px; gap: 6px; }
-  .mb-copied { top: 50%; translate: 0 -50%; }
 }
 `;

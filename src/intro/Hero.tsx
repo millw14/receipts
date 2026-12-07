@@ -192,19 +192,25 @@ export function Hero({ copy, play = true, annotationDelay = 1.0, anchor = 'print
         <div className="r-hero-ride">
           <div ref={block} className="r-hero-block">
             <h1 className="r-hero-h1">
-              {play ? (
-                <Burn
-                  className="r-hero-title"
-                  size={176}
-                  rond={40}
-                  style={{ fontVariationSettings: '"ROND" 40' }}
-                >
-                  {copy.title}
-                </Burn>
-              ) : (
-                <span className="r-hero-title r-burn" style={{ visibility: 'hidden' }}>{copy.title}</span>
-              )}
-              <span className="r-sr">{` ${copy.line2}`}</span>
+              {/* The name is one string, before and after play (A18-01): the burn's glyph spans
+                  are inline-blocks, read as "R e c e i p t s ,", and the pre-play title is
+                  visibility: hidden, which dropped it from the name. The ink is aria-hidden; the
+                  title is absolutely placed, so the wrapper changes no box. */}
+              <span aria-hidden="true">
+                {play ? (
+                  <Burn
+                    className="r-hero-title"
+                    size={176}
+                    rond={40}
+                    style={{ fontVariationSettings: '"ROND" 40' }}
+                  >
+                    {copy.title}
+                  </Burn>
+                ) : (
+                  <span className="r-hero-title r-burn" style={{ visibility: 'hidden' }}>{copy.title}</span>
+                )}
+              </span>
+              <span className="r-sr">{`${copy.title} ${copy.line2}`}</span>
             </h1>
             <p className="r-hero-l2" aria-hidden="true">
               <span className="r-hero-l2-main">{copy.line2}</span>
