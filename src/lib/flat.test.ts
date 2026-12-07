@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { closedFlat, flatWhy, fmtRet, retSign, streakTone } from "./flat";
+import { closedFlat, FLAT_NOTE, FLAT_NOTE_MARKET, flatNote, flatWhy, fmtRet, levelPast, retSign } from "./flat";
 
 const T = "2026-12-07T14:24:23.000Z";
 
@@ -66,23 +66,43 @@ describe("flatWhy: the entry rules on the receipt's own numbers", () => {
   });
 });
 
-describe("streakTone: a run of flat closes is a non-win run in ink, never red", () => {
-  const at = (m: number) => new Date(Date.UTC(2026, 11, 7, 12, m)).toISOString();
-  const flat = (m: number) => ({ status: "closed", returnPct: 0, createdAt: at(m), exitAt: at(m), slot: m });
-  const lost = (m: number) => ({ status: "stopped", returnPct: -1.2, createdAt: at(m - 5), exitAt: at(m), slot: m });
-  const won = (m: number) => ({ status: "target", returnPct: 0.8, createdAt: at(m - 5), exitAt: at(m), slot: m });
-  it("is ink when every call in the run closed flat", () => {
-    expect(streakTone(-1, [flat(10)])).toBe("ink");
-    expect(streakTone(-2, [flat(10), flat(20), won(5)])).toBe("ink");
+describe("flatWhy at the server's distance (MIN_LEVEL_DISTANCE_PCT is an env value)", () => {
+  const long = { dir: "long" as const, entry: 100, tp: 100.4, sl: 95 };
+  it("uses the distance it is given, and 0.25 % without one", () => {
+    expect(flatWhy(long)).toBeNull();
+    expect(flatWhy(long, 0.5)).toEqual({ kind: "close", level: "target", price: 100.4 });
+    // control: the same call under a smaller rule passes
+    expect(flatWhy(long, 0.1)).toBeNull();
   });
-  it("is red when one call in the run lost, and green on a win streak (the controls)", () => {
-    expect(streakTone(-2, [flat(20), lost(10), won(5)])).toBe("short");
-    expect(streakTone(-1, [lost(10)])).toBe("short");
-    expect(streakTone(2, [won(10), won(20)])).toBe("long");
+});
+
+describe("levelPast: a level at or beyond the entry, on its wrong side", () => {
+  it("finds the wrong-side leg for either side", () => {
+    expect(levelPast({ dir: "long", entry: 61.38, tp: 61.2, sl: 60 })).toEqual({ kind: "past", level: "target", price: 61.2 });
+    expect(levelPast({ dir: "long", entry: 61.38, tp: 62, sl: 61.38 })).toEqual({ kind: "past", level: "stop", price: 61.38 });
+    expect(levelPast({ dir: "short", entry: 61.38, tp: 62, sl: 64 })).toEqual({ kind: "past", level: "target", price: 62 });
   });
-  it("reads the newest run only, as the index orders it", () => {
-    // newest first: flat(30), then the older loss is outside a run of one
-    expect(streakTone(-1, [lost(10), flat(30)])).toBe("ink");
-    expect(streakTone(-2, [lost(10), flat(30)])).toBe("short");
+  it("is null for levels on their right sides, however close or far (those are flatWhy's)", () => {
+    expect(levelPast({ dir: "long", entry: 61.38, tp: 61.39, sl: 1 })).toBeNull();
+    expect(levelPast({ dir: "short", entry: 61.38, tp: 59, sl: 64 })).toBeNull();
+    expect(levelPast({ dir: "long", entry: null, tp: 1, sl: 100 })).toBeNull();
+    expect(levelPast({ dir: "long", entry: 61.38, tp: null, sl: null })).toBeNull();
+  });
+});
+
+describe("flatNote: the receipt page's line never contradicts Verify", () => {
+  it("says the levels when one of them broke an entry rule", () => {
+    expect(flatNote({ dir: "long", entry: 61.38, tp: 61.2, sl: 60 })).toBe(FLAT_NOTE);
+    expect(flatNote({ dir: "long", entry: 61.38, tp: 61.38 * 1.002, sl: 60 })).toBe(FLAT_NOTE);
+    expect(flatNote({ dir: "long", entry: 61.38, tp: 63, sl: 61.38 / 25 })).toBe(FLAT_NOTE);
+  });
+  it("says the market when the levels pass (the market-closed path), in the brief's words", () => {
+    expect(flatNote({ dir: "long", entry: 61.51, tp: 63.3553, sl: 60.2798 })).toBe(FLAT_NOTE_MARKET);
+    expect(FLAT_NOTE_MARKET).toBe(
+      "Closed flat at entry: the market was not trading when it landed, so it scores 0 % and counts as a non-win.",
+    );
+    expect(FLAT_NOTE_MARKET).not.toMatch(/crossed|out of bounds|expir/);
+    // control: the levels' sentence does name them
+    expect(FLAT_NOTE).toMatch(/levels were already crossed or out of bounds/);
   });
 });

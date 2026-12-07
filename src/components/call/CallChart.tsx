@@ -4,7 +4,7 @@ import { useCallback, useEffect, useId, useMemo, useState, type KeyboardEvent, t
 import { CHART_KEYSHORTCUTS, chartKeyStep } from "@/components/ui/chartKeys";
 import { DotoNum, groupsFrom1000 } from "@/design/DotoNum";
 import { directionalPct, fmtPrice, priceDecimals } from "@/lib/client/format";
-import { fmtRet, retSign } from "@/lib/flat";
+import { closedFlat, fmtRet, retSign } from "@/lib/flat";
 import type { Bar, BarTimeframe, CallView } from "@/lib/types";
 import { candleWords, tfStepMs } from "./entryCheck";
 import { axisRoom, railRoom } from "./chartRoom";
@@ -362,9 +362,12 @@ export function CallChart({
   const endPrice = settled ? call.exitPrice : call.markPrice ?? last?.c ?? null;
   const endT = settled ? tExit ?? lastT : lastT;
 
-  // the settling candle: the bucket that holds the exit minute
+  // the settling candle: the bucket that holds the exit minute. A call closed flat at entry
+  // (lib/flat.ts) was settled by the entry rules at its stamp, not by a candle: no ring, and no
+  // return beside one (its 0.00 % is in the figures row), so nothing on the chart says a candle,
+  // the stamp's or a later one, decided it (r21 polish)
   const settleIdx =
-    settled && tExit != null && data.length
+    settled && !closedFlat(call) && tExit != null && data.length
       ? data.reduce((best, d, i) => (d.t <= tExit ? i : best), 0)
       : null;
   const settle = settleIdx != null ? data[settleIdx] : null;
@@ -514,8 +517,9 @@ export function CallChart({
             strokeDasharray="1 4"
           />
         ))}
-        {xTicks.map((t) => (
-          <line key={`gx${t}`} x1={x(t)} x2={x(t)} y1={M.t} y2={M.t + PLOT_H} stroke="var(--r-dot)" strokeDasharray="1 4" />
+        {xTicks.map((t, i) => (
+          // keyed by place: with a zero span (a flat close before any bar) the times repeat
+          <line key={`gx${i}`} x1={x(t)} x2={x(t)} y1={M.t} y2={M.t + PLOT_H} stroke="var(--r-dot)" strokeDasharray="1 4" />
         ))}
         <line x1={M.l} x2={M.l} y1={M.t} y2={M.t + PLOT_H} stroke="var(--r-ink)" strokeWidth={1} />
         <line x1={M.l} x2={M.l + plotW} y1={M.t + PLOT_H} y2={M.t + PLOT_H} stroke="var(--r-ink)" strokeWidth={1} />
@@ -601,7 +605,7 @@ export function CallChart({
       {/* x axis */}
       {xTicks.map((t, i, a) => (
         <span
-          key={`x${t}`}
+          key={`x${i}`}
           className={s.axisX}
           data-edge={i === 0 ? "start" : i === a.length - 1 ? "end" : undefined}
           style={{ left: x(t), top: M.t + PLOT_H + 10 }}

@@ -31,9 +31,20 @@ export const FLAT_WORD = "Flat";
 export const FLAT_SUB = "closed at entry";
 /** In a sentence: the share text, the returns strip's readout, the statement line's name. */
 export const FLAT_HOW = "closed flat at entry";
-/** The receipt page's one line of explanation, under its figures. */
+/** The receipt page's one line of explanation, under its figures: a level broke the entry rules. */
 export const FLAT_NOTE =
   "Closed flat at entry: the call’s levels were already crossed or out of bounds when it landed, so it scores 0 % and counts as a non-win.";
+/**
+ * The same line when the levels pass the entry rules on the receipt's own numbers (`flatWhy` is
+ * null): the one rule left is the market's, so it says that, not that a level was crossed (r21
+ * polish: Verify on the same page says the levels pass).
+ */
+export const FLAT_NOTE_MARKET =
+  "Closed flat at entry: the market was not trading when it landed, so it scores 0 % and counts as a non-win.";
+/** The /u streak's sub-line when the newest settled call closed flat: no run (core20's streak 0), the board's words. */
+export const FLAT_STREAK_SUB = "newest closed flat at entry";
+/** The /u streak's sub-line when the result that ended the run was a flat close (core20 `streakEndsFlat`). */
+export const FLAT_STREAK_AFTER = "after a flat close";
 
 /* ── zero is flat ────────────────────────────────────────────────────────── */
 
@@ -50,33 +61,14 @@ export function retSign(x: number | null | undefined): "always" | "auto" {
   return x === 0 ? "auto" : "always";
 }
 
-/**
- * The streak's ink. A run of non-wins is a loss streak in red only when one of its calls lost; a run
- * made only of flat closes (each 0 %) is a non-win run in ink, so a flat close never reads red there
- * either. `calls` are the caller's own; the run is the newest |streak| settled ones, ordered as
- * server/score.ts `callerStats` orders them.
- */
-export function streakTone(
-  streak: number,
-  calls: readonly { status: string; returnPct: number | null; createdAt: string | null; exitAt: string | null; slot?: number }[],
-): "long" | "short" | "ink" {
-  if (streak > 0) return "long";
-  const settled = calls
-    .filter((c) => (c.status === "target" || c.status === "stopped" || c.status === "closed") && c.returnPct != null)
-    .sort(
-      (a, b) =>
-        Date.parse(b.exitAt ?? b.createdAt ?? "") - Date.parse(a.exitAt ?? a.createdAt ?? "") || (b.slot ?? 0) - (a.slot ?? 0),
-    );
-  const run = settled.slice(0, Math.abs(streak));
-  return run.length > 0 && run.every((c) => c.returnPct === 0) ? "ink" : "short";
-}
-
 /* ── why it closed flat, from its own numbers ────────────────────────────── */
 
 /**
  * The entry rules as the index runs them (server/score.ts `voidIfPastLevels`, server/memo.ts
  * `checkLevels` with core20's two-sided far rule), mirrored here because the receipt page cannot
- * import server code. Verify re-runs them on the receipt's own entry and levels.
+ * import server code. Verify re-runs them on the receipt's own entry and levels. The distance is
+ * the server's `MIN_LEVEL_DISTANCE_PCT` (an env value, 0.25 by default): the /c page passes it in
+ * as `minLevelPct` when its route gives it (scr/out/app21/requests), and this default otherwise.
  */
 export const FLAT_MIN_LEVEL_PCT = 0.25;
 export const FLAT_MAX_LEVEL_FACTOR = 20;
@@ -93,21 +85,49 @@ export type FlatWhy = {
  * them; null when both pass (then it closed flat because Phoenix reported its market as not
  * trading, which this page cannot re-read) or when there is no entry to check against.
  */
-export function flatWhy(c: { dir: "long" | "short"; entry: number | null; tp: number | null; sl: number | null }): FlatWhy | null {
+export function flatWhy(
+  c: { dir: "long" | "short"; entry: number | null; tp: number | null; sl: number | null },
+  minPct: number = FLAT_MIN_LEVEL_PCT,
+): FlatWhy | null {
   const e = c.entry;
   if (e == null || !Number.isFinite(e) || e <= 0) return null;
-  const up = c.dir === "long" ? 1 : -1;
-  // voidIfPastLevels: the target at or below a long's entry (above a short's), the stop at or above it
-  if (c.tp != null && (c.tp - e) * up <= 0) return { kind: "past", level: "target", price: c.tp };
-  if (c.sl != null && (e - c.sl) * up <= 0) return { kind: "past", level: "stop", price: c.sl };
+  const past = levelPast(c);
+  if (past) return past;
   // checkLevels against the entry: the target's rules first, then the stop's
   for (const [level, p] of [
     ["target", c.tp],
     ["stop", c.sl],
   ] as const) {
     if (p == null) continue;
-    if ((Math.abs(p - e) / e) * 100 < FLAT_MIN_LEVEL_PCT) return { kind: "close", level, price: p };
+    if ((Math.abs(p - e) / e) * 100 < minPct) return { kind: "close", level, price: p };
     if (p > e * FLAT_MAX_LEVEL_FACTOR || p < e / FLAT_MAX_LEVEL_FACTOR) return { kind: "far", level, price: p };
   }
   return null;
+}
+
+/**
+ * server/score.ts `voidIfPastLevels` on any receipt: the first level at or beyond the entry, on its
+ * wrong side (a long's target at or under it, its stop at or over it; a short's the other way).
+ * Such a call has no reward : risk to print, because one of its two legs points the wrong way.
+ */
+export function levelPast(c: {
+  dir: "long" | "short";
+  entry: number | null;
+  tp: number | null;
+  sl: number | null;
+}): FlatWhy | null {
+  const e = c.entry;
+  if (e == null || !Number.isFinite(e) || e <= 0) return null;
+  const up = c.dir === "long" ? 1 : -1;
+  if (c.tp != null && (c.tp - e) * up <= 0) return { kind: "past", level: "target", price: c.tp };
+  if (c.sl != null && (e - c.sl) * up <= 0) return { kind: "past", level: "stop", price: c.sl };
+  return null;
+}
+
+/** The receipt page's line for a flat close: the levels' sentence, or the market's when the levels pass. */
+export function flatNote(
+  c: { dir: "long" | "short"; entry: number | null; tp: number | null; sl: number | null },
+  minPct: number = FLAT_MIN_LEVEL_PCT,
+): string {
+  return flatWhy(c, minPct) ? FLAT_NOTE : FLAT_NOTE_MARKET;
 }

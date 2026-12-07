@@ -124,12 +124,24 @@ function useHud(): HudData & { reading: boolean } {
   const r = useApi<HudData>("hud:intro", fetchHud, { refreshMs: HUD_POLL_MS, maxAgeMs: 4_000 });
   // The clock that lets an answer age into STALE between polls (`hudView`).
   const now = useNow(1_000);
+  // A read that never answers is not "reading" forever (r21 polish): after HUD_READ_GIVE_UP_MS with
+  // no answer either way, the dashes say "unavailable". Set from a timer, never during render.
+  const [gaveUp, setGaveUp] = useState(false);
+  useEffect(() => {
+    if (!r.loading) return;
+    const t = setTimeout(() => setGaveUp(true), HUD_READ_GIVE_UP_MS);
+    return () => clearTimeout(t);
+  }, [r.loading]);
   // the first read has not answered either way (the server's paint, the first poll): the dashes are
-  // "reading", and "unavailable" is kept for a read that failed or a value the answer did not carry
-  return { ...hudView(r, now), reading: r.loading };
+  // "reading", and "unavailable" is kept for a read that failed, a value the answer did not carry,
+  // or a read still unanswered after HUD_READ_GIVE_UP_MS
+  return { ...hudView(r, now), reading: r.loading && !gaveUp };
 }
 
-/** The HUD's words for its dashes (r21): "reading" until the first answer, "unavailable" only after a real failure. */
+/** How long the HUD's first read may stay unanswered before its dashes say "unavailable" (r21). */
+export const HUD_READ_GIVE_UP_MS = 10_000;
+
+/** The HUD's words for its dashes (r21): "reading" until the first answer, "unavailable" after a failed read or HUD_READ_GIVE_UP_MS with none. */
 export const hudAbsentLabel = (what: "Solana slot" | "SOL mark", reading: boolean) =>
   `${what} ${reading ? "reading" : "unavailable"}`;
 

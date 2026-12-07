@@ -21,7 +21,7 @@ import { StampMark } from "@/design/StampMark";
 import { fetchCall, fetchMarkets, type CallDetail } from "@/lib/client/api";
 import { fmtHorizon, fmtPrice, fmtUsd, shortAddr, timeAgo } from "@/lib/client/format";
 import { siteOrigin, xIntent } from "@/lib/client/links";
-import { closedFlat, FLAT_HOW, FLAT_NOTE, FLAT_SUB, FLAT_WORD, fmtRet, retSign } from "@/lib/flat";
+import { closedFlat, FLAT_HOW, FLAT_SUB, FLAT_WORD, flatNote, fmtRet, retSign } from "@/lib/flat";
 import { siteUrl } from "@/lib/site";
 import { isFresh, useApi, useNow } from "@/lib/client/useApi";
 import type { Bar, CallView } from "@/lib/types";
@@ -208,12 +208,15 @@ function Figures({
   now,
   live,
   reading,
+  minLevelPct,
 }: {
   call: CallView;
   settled: boolean;
   word: string;
   left: number | null;
   now: number | null;
+  /** The server's level distance rule (MIN_LEVEL_DISTANCE_PCT) when the route passes it: which flat note applies. */
+  minLevelPct?: number;
   /** The detail answered on its last poll and carries a mark: only then is the mark "live" (HON-05/06). */
   live: boolean;
   /**
@@ -339,8 +342,9 @@ function Figures({
         </div>
       </dl>
       {/* A flat close explains itself where its 0.00 % is read, in ink: it is not an expiry and
-          not a loss (ERRATA 2026-12-07 16:31) */}
-      {flat && <p className={s.flatNote}>{FLAT_NOTE}</p>}
+          not a loss (ERRATA 2026-12-07 16:31). Which rule: a level's when its numbers break one,
+          else the market's, so the line never contradicts Verify's settle row (r21 polish). */}
+      {flat && <p className={s.flatNote}>{flatNote(call, minLevelPct)}</p>}
     </div>
   );
 }
@@ -432,6 +436,7 @@ export function CallScreen({
   lateFresh,
   lateBars,
   serverNow,
+  minLevelPct,
 }: {
   id: string;
   initial?: CallDetail;
@@ -439,6 +444,11 @@ export function CallScreen({
   lateBars?: Promise<Bar[] | null>;
   /** The server's clock when it read `initial` (r19): the clock until the client's own first tick. */
   serverNow?: number;
+  /**
+   * The server's MIN_LEVEL_DISTANCE_PCT (an env value), when the route passes it (r21): the flat
+   * note and Verify cite the rule the index ran. Unset, lib/flat.ts's 0.25 default.
+   */
+  minLevelPct?: number;
 }) {
   const params = useSearchParams();
   const fresh = params.get("fresh") === "1";
@@ -518,7 +528,9 @@ export function CallScreen({
       {b && <CallChartTable call={call} bars={b} timeframe={tf} />}
     </>
   );
-  const verify = (b: Bar[] | null) => <VerifyPanel call={call} bars={b ?? []} timeframe={tf} now={now} pending={reading(b)} />;
+  const verify = (b: Bar[] | null) => (
+    <VerifyPanel call={call} bars={b ?? []} timeframe={tf} now={now} pending={reading(b)} minLevelPct={minLevelPct} />
+  );
 
   return (
     <div className="shell pt-8 lg:pt-12">
@@ -621,7 +633,16 @@ export function CallScreen({
           </header>
 
           <section className="space-y-8">
-            <Figures call={call} settled={settled} word={word} left={left} now={clock} live={live} reading={markReading} />
+            <Figures
+              call={call}
+              settled={settled}
+              word={word}
+              left={left}
+              now={clock}
+              live={live}
+              reading={markReading}
+              minLevelPct={minLevelPct}
+            />
             <div className={s.sheet}>
               <div className={s.sheetHead}>
                 <span className="label">Phoenix mark · {candles}</span>

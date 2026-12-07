@@ -19,10 +19,10 @@ import { PaperLink } from "@/design/PaperLink";
 import { StampMark } from "@/design/StampMark";
 import { fetchCaller, repairWallet, verifyWallet, type CallerDetail } from "@/lib/client/api";
 import { fmtInt, fmtUsd, shortAddr } from "@/lib/client/format";
-import { fmtRet, retSign, streakTone } from "@/lib/flat";
+import { FLAT_STREAK_AFTER, FLAT_STREAK_SUB, fmtRet, retSign } from "@/lib/flat";
 import { solscanAccount } from "@/lib/client/links";
 import { useApi, useNow } from "@/lib/client/useApi";
-import type { VerifyResponse } from "@/lib/types";
+import type { CallerStats, VerifyResponse } from "@/lib/types";
 import { EarnCard } from "./EarnCard";
 import { ReturnsChart } from "./ReturnsChart";
 import { Statement } from "./Statement";
@@ -45,6 +45,20 @@ function Stat({ k, sub, children }: { k: string; sub?: ReactNode; children: Reac
       <dd className={s.statSub}>{sub ?? " "}</dd>
     </div>
   );
+}
+
+/** The affix a flat-ended record's 0 streak prints with, where a run prints W or L. */
+export const FLAT_STREAK_WORD = "Flat";
+
+/**
+ * STREAK's sub-line (r21): the run's order, or what ended it. A newest flat close leaves no run
+ * (core20's streak 0 with calls settled); a run that a flat close ended says so, as the board's
+ * LeaderTable does (`streakEndsFlat`). The field is core20's, optional, so this reads it either way.
+ */
+export function streakSub(st: (CallerStats & { streakEndsFlat?: boolean }) | null | undefined): string {
+  if (!st || st.settled === 0) return "most recent first";
+  if (st.streak === 0) return FLAT_STREAK_SUB;
+  return st.streakEndsFlat ? FLAT_STREAK_AFTER : "most recent first";
 }
 
 /** `fmtUsd(v, true)` (`$700.00`, `$1.2K`) with its numeral through DotoNum. */
@@ -274,11 +288,17 @@ export function CallerScreen({ wallet }: { wallet: string }) {
                 </div>
               </div>
               {(st?.builderRegistered || mine) && (
-                <div className={s.slot}>
+                // the owner's ticket takes the head's second line, left-aligned in both its states,
+                // and stacks by its own width (caller.css `.ru-earnBox`, r21)
+                <div className={s.slot} data-earn={mine ? "" : undefined}>
                   {st?.builderRegistered && (
                     <StampMark label="Builder" tone="violet" size="sm" seed={wallet} className={s.builderStamp} />
                   )}
-                  {mine && <EarnCard wallet={wallet} onChange={detail.refresh} />}
+                  {mine && (
+                    <div className={s.earnBox}>
+                      <EarnCard wallet={wallet} onChange={detail.refresh} />
+                    </div>
+                  )}
                 </div>
               )}
             </header>
@@ -327,11 +347,19 @@ export function CallerScreen({ wallet }: { wallet: string }) {
                   tone={pctTone(st?.totalReturnPct)}
                 />
               </Stat>
-              <Stat k="Streak" sub="most recent first">
+              <Stat k="Streak" sub={streakSub(blank ? null : st)}>
                 {!blank && st?.streak ? (
                   <>
                     <span className={s.affix}>{st.streak > 0 ? "W" : "L"}</span>
-                    <DotoNum value={Math.abs(st.streak)} size={STAT_PX} tone={streakTone(st.streak, calls)} />
+                    <DotoNum value={Math.abs(st.streak)} size={STAT_PX} tone={st.streak > 0 ? "long" : "short"} />
+                  </>
+                ) : !blank && st && st.settled > 0 ? (
+                  // settled calls and no run: the newest closed flat at entry (core20, a flat is
+                  // neither a win nor a loss), so a known 0 in ink, never the dashes that say
+                  // "unavailable" (r21, the board's words)
+                  <>
+                    <span className={s.affix}>{FLAT_STREAK_WORD}</span>
+                    <DotoNum value={0} size={STAT_PX} tone="ink" label={`no run, the ${FLAT_STREAK_SUB}`} />
                   </>
                 ) : (
                   <DotoNum value={null} absentWhole={2} size={STAT_PX} />

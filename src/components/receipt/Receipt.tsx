@@ -15,7 +15,7 @@ import {
   shortAddr,
 } from "@/lib/client/format";
 import { useNow } from "@/lib/client/useApi";
-import { closedFlat } from "@/lib/flat";
+import { closedFlat, levelPast } from "@/lib/flat";
 import { Barcode } from "./Barcode";
 import { isSettled, type ReceiptData } from "./model";
 import { IntNum, PctNum, PriceNum } from "./nums";
@@ -167,6 +167,9 @@ export function Receipt({
   const ret =
     r.returnPct ?? (settled ? directionalPct(r.entry, r.exitPrice, r.dir) : directionalPct(r.entry, r.markPrice, r.dir));
   const rr = rewardRisk(r.entry, r.tp, r.sl);
+  // a level at or past the entry, on its wrong side (a flat close's usual cause): one leg points the
+  // wrong way, so there is no reward : risk to print, only that (r21 polish: it printed 0.08 R)
+  const past = levelPast(r) != null;
   const clock = now ?? serverNow ?? null;
   const left = r.expiresAt && clock != null ? new Date(r.expiresAt).getTime() - clock : null;
   const url = r.id ? `${origin.replace(/\/$/, "")}/c/${r.id}` : origin;
@@ -352,15 +355,27 @@ export function Receipt({
           )
         }
       />
-      {rr != null && (
+      {past ? (
         <Row
           k="Reward : risk"
           v={
             <>
-              <DotoNum value={rr} frac={2} size={12} /> R
+              <span aria-hidden="true">—</span>
+              <span className="rc-aside">levels past entry</span>
             </>
           }
         />
+      ) : (
+        rr != null && (
+          <Row
+            k="Reward : risk"
+            v={
+              <>
+                <DotoNum value={rr} frac={2} size={12} /> R
+              </>
+            }
+          />
+        )
       )}
       <Row k="Expires" v={r.expiresAt ? fmtUtcShort(r.expiresAt) : `+${fmtHorizon(r.horizonSecs)} AFTER STAMP`} />
 

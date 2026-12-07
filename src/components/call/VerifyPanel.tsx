@@ -31,12 +31,9 @@ export const NOTE_STATE = "By design · not a test";
  */
 export const UNCHECKED_STATE = "Not checkable here";
 
-/** The rule a flat call's level broke, in words (lib/flat.ts `flatWhy`). */
-const FLAT_RULE: Record<FlatWhy["kind"], string> = {
-  past: "was already at or past",
-  close: `sat closer than ${FLAT_MIN_LEVEL_PCT} % to`,
-  far: `sat more than ${FLAT_MAX_LEVEL_FACTOR}x from`,
-};
+/** The rule a flat call's level broke, in words (lib/flat.ts `flatWhy`), at the server's distance when given. */
+export const flatRule = (kind: FlatWhy["kind"], minPct: number = FLAT_MIN_LEVEL_PCT): string =>
+  kind === "past" ? "was already at or past" : kind === "close" ? `sat closer than ${minPct} % to` : `sat more than ${FLAT_MAX_LEVEL_FACTOR}x from`;
 
 function Check({
   ok,
@@ -242,10 +239,13 @@ export function VerifyPanel({
   timeframe,
   now,
   pending = false,
+  minLevelPct,
 }: {
   call: CallView;
   bars: Bar[];
   timeframe?: BarTimeframe;
+  /** The server's MIN_LEVEL_DISTANCE_PCT when the route passes it (r21): the rule a flat call is checked by. */
+  minLevelPct?: number;
   /** The screen's clock (`useNow`), null before it first ticks. */
   now: number | null;
   /**
@@ -271,7 +271,7 @@ export function VerifyPanel({
   // closed flat the moment its entry locked (lib/flat.ts): no expiry and no touch settled it. The
   // check re-runs the entry rules on the receipt's own entry and levels (ERRATA 2026-12-07 16:31).
   const flat = closedFlat(call);
-  const why = flat ? flatWhy(call) : null;
+  const why = flat ? flatWhy(call, minLevelPct) : null;
 
   return (
     <ol className={s.spike}>
@@ -385,7 +385,7 @@ export function VerifyPanel({
           <>
             {why ? (
               <>
-                Its {why.level} at <P v={why.price} /> {FLAT_RULE[why.kind]} the <P v={call.entry} /> entry when the call
+                Its {why.level} at <P v={why.price} /> {flatRule(why.kind, minLevelPct)} the <P v={call.entry} /> entry when the call
                 landed, so the entry rules closed it at once
               </>
             ) : (
@@ -395,9 +395,13 @@ export function VerifyPanel({
               </>
             )}
             {" "}
-            at its entry, <P v={call.exitPrice} /> (
-            <NumText text={fmtUtc(call.exitAt)} size={12.5} className="whitespace-nowrap" />
-            ): flat at 0 %, a settled non-win. Later candles don’t score it.
+            at its entry, <P v={call.exitPrice} />{" "}
+            {/* the date and its brackets break as one (an orphaned "(" ended a line at 1440, r21) */}
+            <span className="whitespace-nowrap">
+              (<NumText text={fmtUtc(call.exitAt)} size={12.5} />
+              ):
+            </span>{" "}
+            flat at 0 %, a settled non-win. Later candles don’t score it.
           </>
         ) : call.status === "closed" ? (
           <>

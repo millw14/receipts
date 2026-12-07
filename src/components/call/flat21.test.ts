@@ -35,7 +35,9 @@ const { fromCall } = await import("@/components/receipt/model");
 const { ReturnsChart } = await import("@/components/caller/ReturnsChart");
 const { Statement, statementRowLabel, statusCode } = await import("@/components/caller/Statement");
 const { stampOf, ReceiptCard } = await import("@/components/og/ReceiptCard");
-const { FLAT_NOTE } = await import("@/lib/flat");
+const { FLAT_NOTE, FLAT_NOTE_MARKET, FLAT_STREAK_SUB, FLAT_STREAK_AFTER } = await import("@/lib/flat");
+const { CallChart } = await import("./CallChart");
+const { streakSub } = await import("@/components/caller/CallerScreen");
 
 const T0 = Date.UTC(2026, 11, 7, 14, 24, 23);
 const NOW = T0 + 26 * 60_000;
@@ -140,6 +142,25 @@ describe("/c: status, figures, note, share text", () => {
     expect(control).not.toContain(FLAT_NOTE);
     expect(control).toMatch(/Status\s+Expired/);
   });
+
+  it("a flat whose levels pass (the market was not trading) says so, and agrees with Verify on the same page", () => {
+    const caller = { wallet: call().caller, calls: 1, settled: 1, wins: 0, winRate: 0, avgReturnPct: 0, totalReturnPct: 0,
+      bestReturnPct: 0, worstReturnPct: 0, streak: 0, takes: 0, followersVolumeUsd: 0, builderRegistered: false } as CallerStats;
+    const mkt = call({ tp: 64 });
+    const t = text(html(createElement(CallScreen, { id: mkt.id, initial: { call: mkt, caller, takes: [], bars: [], timeframe: "1m" as const }, serverNow: NOW })));
+    expect(t).toContain(FLAT_NOTE_MARKET);
+    expect(t).not.toContain(FLAT_NOTE);
+    expect(t).not.toMatch(/crossed or out of bounds/);
+    // the page's Verify says the same thing: the levels pass, the market's word is not re-readable
+    expect(t).toMatch(/Its levels pass the entry rules/);
+    // the server's distance, when the route passes it, decides which note: 61.6 is 0.36 % from 61.38
+    const near = call({ tp: 61.6 });
+    const withRule = (minLevelPct?: number) =>
+      text(html(createElement(CallScreen, { id: near.id, initial: { call: near, caller, takes: [], bars: [], timeframe: "1m" as const }, serverNow: NOW, minLevelPct })));
+    expect(withRule()).toContain(FLAT_NOTE_MARKET);
+    expect(withRule(0.5)).toContain(FLAT_NOTE);
+    expect(withRule(0.5)).toMatch(/sat closer than 0\.5 % to/);
+  });
 });
 
 describe("Verify's settle row", () => {
@@ -167,6 +188,43 @@ describe("Verify's settle row", () => {
 
   it("control: a call closed at expiry keeps its expiry row", () => {
     expect(verify(expired())).toMatch(/Closed at expiry/);
+  });
+
+  it("the date and its brackets never break apart (an orphaned '(' ended a line at 1440)", () => {
+    const h = html(createElement(VerifyPanel, { call: call({ tp: 64 }), bars: [], now: NOW }));
+    expect(h).toMatch(/<span class="whitespace-nowrap">\(<span[^]*?<\/span>\):<\/span>/);
+    expect(h).not.toMatch(/\(\s*<span class="[^"]*whitespace-nowrap/);
+  });
+});
+
+describe("the chart: no candle settled a flat close", () => {
+  const bars = Array.from({ length: 30 }, (_, i) => {
+    const o = 61.38 + Math.sin(i / 3) * 0.2;
+    return { t: T0 - (T0 % 60_000) + i * 60_000, o, h: o + 0.1, l: o - 0.1, c: o + 0.03 };
+  });
+  const ring = /<path d="M[^"]*" fill="none" stroke="var\(--r-violet\)" stroke-width="1\.75"/;
+  it("draws no ballpoint ring and no return beside one", () => {
+    const h = html(createElement(CallChart, { call: call(), bars, now: NOW, timeframe: "1m" }));
+    expect(h).not.toMatch(ring);
+    // control: the same call closed at its expiry is ringed at its settling candle
+    const c = expired({ exitAt: iso(T0 + 20 * 60_000) });
+    expect(html(createElement(CallChart, { call: c, bars, now: NOW, timeframe: "1m" }))).toMatch(ring);
+  });
+  it("keys its x ticks by place, so a zero span (no bars yet) repeats no key", () => {
+    const src = readFileSync(path.join(__dirname, "CallChart.tsx"), "utf8");
+    expect(src).toContain("key={`gx${i}`}");
+    expect(src).toContain("key={`x${i}`}");
+    expect(src).not.toMatch(/key=\{`g?x\$\{t\}`\}/);
+  });
+});
+
+describe("the slip's REWARD : RISK", () => {
+  it("prints no ratio for a level past the entry, and says why", () => {
+    const t = text(html(createElement(Receipt, { data: fromCall(call()) })));
+    expect(t).toMatch(/Reward : risk\s+—\s*levels past entry/);
+    expect(t).not.toMatch(/\d R\b/);
+    // control: levels on their sides keep the ratio (64 - 61.38) / (61.38 - 59.5)
+    expect(text(html(createElement(Receipt, { data: fromCall(expired()) })))).toMatch(/Reward : risk\s+1\.39( 1\.39)?\s*R/);
   });
 });
 
@@ -198,10 +256,22 @@ describe("/u: the statement, the returns strip, the stat grid", () => {
     expect(src).not.toMatch(/sign="always"/);
   });
 
-  it("inks the STREAK by its run, so a run of flat closes is never red", () => {
+  it("STREAK: a newest flat close is a known 0 in ink, never the dashes (core20: flat ends a run)", () => {
+    const st = (o: Partial<CallerStats & { streakEndsFlat: boolean }>) =>
+      ({ calls: 3, settled: 3, streak: 0, ...o }) as CallerStats & { streakEndsFlat?: boolean };
+    expect(streakSub(st({ streak: 0 }))).toBe(FLAT_STREAK_SUB);
+    expect(FLAT_STREAK_SUB).toBe("newest closed flat at entry");
+    expect(streakSub(st({ streak: 2, streakEndsFlat: true }))).toBe(FLAT_STREAK_AFTER);
+    expect(streakSub(st({ streak: -1, streakEndsFlat: true }))).toBe("after a flat close");
+    // controls: a run the opposite result ended, and a record with nothing settled
+    expect(streakSub(st({ streak: 2 }))).toBe("most recent first");
+    expect(streakSub(st({ settled: 0 }))).toBe("most recent first");
+    expect(streakSub(null)).toBe("most recent first");
     const src = readFileSync(path.join(__dirname, "../caller/CallerScreen.tsx"), "utf8");
-    expect(src).toContain("tone={streakTone(st.streak, calls)}");
-    expect(src).not.toContain('tone={st.streak > 0 ? "long" : "short"}');
+    // a run is green or red by its sign (core20: a flat is never in a run), the flat 0 is ink
+    expect(src).toContain('tone={st.streak > 0 ? "long" : "short"}');
+    expect(src).toMatch(/!blank && st && st\.settled > 0 \? \([^]*?<DotoNum value=\{0\} size=\{STAT_PX\} tone="ink"/);
+    expect(src).not.toMatch(/streakTone/);
   });
 });
 

@@ -23,7 +23,7 @@ import { fmtUtcShort, priceDecimals, rewardRisk } from "@/lib/client/format";
 import { humanError, useSignAndSend, type SendStage } from "@/lib/client/tx";
 import { parseDecimal } from "@/lib/client/decimal";
 import { primeApi, useApi, useNow } from "@/lib/client/useApi";
-import { fmtRet, retSign } from "@/lib/flat";
+import { FLAT_MIN_LEVEL_PCT, fmtRet, retSign } from "@/lib/flat";
 import { LEDGER_RENT_LAMPORTS } from "@/lib/ledger";
 import { HORIZONS, type Dir, type HorizonKey } from "@/lib/types";
 import { LogoSquare, MarketPicker, MarketLogo, POPULAR } from "./MarketPicker";
@@ -100,11 +100,23 @@ function Note({ id, children }: { id?: string; children: ReactNode }) {
  * mark room to drift while the wallet signs.
  */
 export const NEAR_MARK_PCT = 0.5;
-export const NEAR_MARK_HINT = "Within 0.5 % of the mark: it may close flat at 0 %.";
+/**
+ * The hint, under the near level's own field and its description (r21 polish: one line under both
+ * fields named neither the level nor the reason, and sat under STOP at 390 for a near TARGET).
+ * Where it sits says which level; the words say why.
+ */
+export const NEAR_MARK_HINT = `Within ${NEAR_MARK_PCT} % of the mark. The entry locks at the mark when the call lands, so it may close flat at 0 %.`;
 /** True for a typed level, already on the right side of the mark, within `NEAR_MARK_PCT` of it. */
 export function nearMark(level: number | null, mark: number | null): boolean {
   return level != null && mark != null && mark > 0 && (Math.abs(level - mark) / mark) * 100 < NEAR_MARK_PCT;
 }
+/**
+ * Under the server's level distance (buildCallTx refuses it: memo.ts `checkLevels`, 0.25 % by
+ * default): an error on the field, which blocks Sign & stamp, not a hint (r21 polish: a 0.2 %
+ * level got the soft hint, then the server's refusal).
+ */
+export const tooCloseToMark = (level: number, mark: number) => (Math.abs(level - mark) / mark) * 100 < FLAT_MIN_LEVEL_PCT;
+export const TOO_CLOSE_MSG = `At least ${FLAT_MIN_LEVEL_PCT} % from the mark.`;
 
 /** A typed exit price: a decimal comma is a decimal point ("64,5" is 64.5, never 645: WK-05). */
 function num(v: string): number | null {
@@ -234,7 +246,9 @@ export function NewCallForm() {
         ? // One line under a 191 px field (the narrowest, at 1280): the mark's
           // figure stays in the field head's percentage, not in the reason.
           `Must be ${dir === "long" ? "above" : "below"} the mark.`
-        : null;
+        : tpN != null && mark != null && tooCloseToMark(tpN, mark)
+          ? TOO_CLOSE_MSG
+          : null;
   const slErr =
     sl && slN == null
       ? "Enter a positive price."
@@ -242,12 +256,14 @@ export function NewCallForm() {
         ? `Over ${FAR_FROM_MARK}× from the mark: check the decimal point.`
         : slN != null && mark != null && (mark - slN) * up <= 0
         ? `Must be ${dir === "long" ? "below" : "above"} the mark.`
-        : null;
+        : slN != null && mark != null && tooCloseToMark(slN, mark)
+          ? TOO_CLOSE_MSG
+          : null;
   const noteErr = note.length > NOTE_MAX ? `Keep it under ${NOTE_MAX} characters.` : null;
-  // a level the mark may cross while the call is signed: said once under both fields, not an error
+  // a level the mark may cross while the call is signed (0.25 to 0.5 % from it): said under that
+  // level's own field, not an error; under 0.25 % the field's error says it can't be placed
   const nearTp = !tpErr && nearMark(tpN, mark);
   const nearSl = !slErr && nearMark(slN, mark);
-  const near = nearTp || nearSl;
   const closed = market && !market.open;
   const busy = stage !== "idle" && stage !== "error";
   const canSubmit = !!market && !closed && !tpErr && !slErr && !noteErr && !busy;
@@ -461,7 +477,6 @@ export function NewCallForm() {
                 ] as const
               ).map(([key, label, val, set, error, steps, tone, close]) => {
                 const p = pctOf(num(val));
-                const described = [error ? `f-${key}-msg` : null, close ? "f-near-msg" : null].filter(Boolean).join(" ");
                 return (
                   <div key={key}>
                     <div className={s.exitHead}>
@@ -493,7 +508,7 @@ export function NewCallForm() {
                       placeholder={mark ? `e.g. ${(mark * (1 + ((key === "tp" ? up : -up) * steps[1]) / 100)).toFixed(dp)}` : "a price"}
                       value={val}
                       aria-invalid={!!error}
-                      aria-describedby={described || undefined}
+                      aria-describedby={error ? `f-${key}-msg` : close ? `f-${key}-near` : undefined}
                       onChange={(e) => set(e.target.value.replace(/[^0-9.,]/g, ""))}
                     />
                     {/* The reason sits right under its well, above the % chips, so it reads
@@ -502,6 +517,11 @@ export function NewCallForm() {
                       <Msg id={`f-${key}-msg`}>
                         <NumText text={error} size={12.5} />
                       </Msg>
+                    )}
+                    {close && (
+                      <Note id={`f-${key}-near`}>
+                        <NumText text={NEAR_MARK_HINT} size={12.5} />
+                      </Note>
                     )}
                     <div className={s.steps}>
                       {steps.map((st) => (
@@ -522,7 +542,6 @@ export function NewCallForm() {
                 );
               })}
             </div>
-            {near && <Note id="f-near-msg">{NEAR_MARK_HINT}</Note>}
             <div className={s.rr}>
               <span className="label">Reward : risk</span>
               <span className={s.rrVal}>
