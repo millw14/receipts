@@ -227,9 +227,12 @@ describe("entryTagPlace: the ENTRY tag never prints over the settle ring", async
     expect(entryTagPlace({ ...base, rails, ring: ringBox({ x: 600, y: 150, rx: 10, ry: 42 }) })).toEqual({ below: true, x: 72 });
   });
 
-  it("with no room past the ring it stays where the rails put it", () => {
+  it("with no room past the ring for the whole tag it prints the word alone past it (r19); with none for that, it stays", () => {
     const p = entryTagPlace({ ...base, rails, ring, right: 72 + 24 * 8.4 + 12 });
-    expect(p).toEqual({ below: true, x: 72 });
+    expect(p).toEqual({ below: true, x: ring.r + 6, short: true });
+    expect(hit(entryTagBox(p.x, 120, p.below, 5), ring)).toBe(false);
+    // the control: no room for ENTRY alone either, and it stays where the rails put it (r18's last resort)
+    expect(entryTagPlace({ ...base, rails, ring, right: ring.r + 6 + 5 * 8.4 + 12 - 7 })).toEqual({ below: true, x: 72 });
   });
 
   it("the room past the ring allows the model's 6 px of slack (3gvLANgB4Sc8 at 360: 'ENTRY 52,441.00' prints 130.9, modelled 138)", () => {
@@ -257,7 +260,7 @@ describe("entryTagPlace: the ENTRY tag never prints over the settle ring", async
   it("is what the chart prints: its label, the return's tag box and the side all read entryTagPlace", () => {
     const src = read("src/components/call/CallChart.tsx");
     expect(src).toMatch(/ring: ring \? ringBox\(ring\) : null,/);
-    expect(src).toMatch(/tag: entryY != null \? entryTagBox\(entryTagX, entryY, entryTagBelow, entryChars\) : null,/);
+    expect(src).toMatch(/tag: entryY != null \? entryTagBox\(entryTagX, entryY, entryTagBelow, entryTagChars\) : null,/);
     expect(src).toMatch(/style=\{\{ left: entryTagX, top: entryTagBelow \? entryY \+ 26 : entryY \}\}/);
   });
 });

@@ -113,7 +113,7 @@ describe("PERF18-F3: the receipt streams without the chart's bars", () => {
     expect(await (await callDetailParts("abc")).bars).toEqual([]);
   });
 
-  it("a settled receipt never waits on Phoenix's stats; an open one does, for its live mark", async () => {
+  it("a settled receipt never waits on Phoenix's stats; an open one's checked read does, for its live mark", async () => {
     m.bars = () => new Promise(() => {});
     const stats = deferred<Map<string, number>>();
     m.marks = () => stats.promise;
@@ -122,15 +122,21 @@ describe("PERF18-F3: the receipt streams without the chart's bars", () => {
     await turn();
     expect(settled.done).toBe(true);
     expect(settled.value!.detail.call).toMatchObject({ status: "target", markPrice: null });
-    // the control: an open call waits for the stats read, and prints its mark once it lands
+    expect(settled.value!.fresh).toBeNull();
+    // r19 (amends this pin): an open receipt streams without the stats read too; its checked read
+    // (`fresh`) is what waits for it, and prints the mark once it lands (src/components/r19-app19.test.ts)
     m.status = "open";
     const open = watch(callDetailParts("abc"));
     await turn();
-    expect(open.done).toBe(false);
+    expect(open.done).toBe(true);
+    expect(open.value!.detail.call).toMatchObject({ status: "open", markPrice: null });
+    const fresh = watch(open.value!.fresh!);
+    await turn();
+    expect(fresh.done).toBe(false);
     stats.resolve(new Map([["SOL", 61]]));
     await turn();
-    expect(open.done).toBe(true);
-    expect(open.value!.detail.call).toMatchObject({ status: "open", markPrice: 61 });
+    expect(fresh.done).toBe(true);
+    expect(fresh.value!.call).toMatchObject({ status: "open", markPrice: 61 });
   });
 
   it("the page reads the parts, and CallScreen reads the streamed bars inside a Suspense boundary", () => {

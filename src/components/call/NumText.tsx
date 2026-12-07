@@ -52,12 +52,15 @@ export function Price({
   tone,
   className,
   burn,
+  label,
 }: {
   v: number | null | undefined;
   size: number;
   tone?: "ink" | "ink-2" | "ink-3" | "long" | "short" | "violet" | "paper";
   className?: string;
   burn?: boolean;
+  /** The screen reader's words for an absent price (DotoNum's default: "unavailable"). */
+  label?: string;
 }) {
   const ok = v != null && Number.isFinite(v);
   return (
@@ -69,6 +72,7 @@ export function Price({
       tone={tone}
       className={className}
       burn={burn}
+      label={ok ? undefined : label}
     />
   );
 }

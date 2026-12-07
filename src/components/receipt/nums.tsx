@@ -63,16 +63,19 @@ export function PctNum({
   frac = 2,
   tone = "auto",
   className,
+  label,
 }: {
   x: number | null | undefined;
   size?: number;
   frac?: number;
   tone?: DotoTone | "auto";
   className?: string;
+  /** The screen reader's words for an absent figure (DotoNum's default: "unavailable"). */
+  label?: string;
 }) {
   const t = tone === "auto" ? outcomeTone(x) : tone;
   if (x == null || !Number.isFinite(x)) {
-    return <DotoNum value={null} absentWhole={1} frac={frac} unit="%" size={size} tone={t} className={className} />;
+    return <DotoNum value={null} absentWhole={1} frac={frac} unit="%" size={size} tone={t} className={className} label={label} />;
   }
   return (
     <DotoNum

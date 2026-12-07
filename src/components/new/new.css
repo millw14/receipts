@@ -477,6 +477,16 @@
     margin: 0 0 -8px;
   }
 }
+/* Where POPULAR and the first three chips cannot share a line (the key's 60 + 6 + 6 px and
+   3 × 71 + 2 × 6 need 297 px; the field is 296 at 360 and 256 at 320), the key takes its own line
+   too, and the six break 3 + 3 under it: they broke 2 + 3 + 1 there, HYPE alone on the last line
+   (r19). The three wider chips need 249 px, under the 320 field. */
+@container (max-width: 296.98px) {
+  .rn-popularKey {
+    flex-basis: 100%;
+    margin: 0 0 -8px;
+  }
+}
 
 /* ── ② side: two big stamps; the chosen one slams its ink ─────────────── */
 
