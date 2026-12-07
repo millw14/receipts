@@ -33,6 +33,7 @@ Receipts supports current Chrome, Firefox, Safari and Edge, and Safari on iOS 16
 
 <!-- FREEZE: status, update at submission -->
 - **Built, against live Phoenix data and Solana mainnet:** calls, receipts, scoring, scorecards, the leaderboard, share cards, verification, Copy with attached triggers and builder registration. [`scripts/simulate.ts`](scripts/simulate.ts) builds and simulates each transaction type on mainnet. The intro is built too, with still frames for reduced motion and a `?autoplay=1` tour.
+- **Live on mainnet:** real calls signed in a wallet and stamped on Solana, for example [`/c/2zqSgaGUR1cc`](https://pullreceipts.trade/c/2zqSgaGUR1cc). Each caller's scorecard has **Verify from chain**.
 - **Not yet run with real funds:** Copy and builder registration. No platform builder is registered yet, so a copy of a caller who isn't a builder carries no builder fee.
 - **Built and tested, not deployed:** the Lean ledger (LiteSVM tests and a local-validator run). Calls on the public site are memo-only.
 - **Roadmap:** World ID ([below](#world)).
@@ -262,7 +263,7 @@ sh programs/receipts-ledger/scripts/build.sh
 <summary>Tests</summary>
 
 <!-- FREEZE: test count, recount at submission with `pnpm exec vitest run` -->
-The suite is 1,467 Vitest unit tests in 80 files. They cover the memo format, entry pricing and voids, scoring, verification, the relay, copy-ticket maths, the leaderboard's example rows, share cards, the demo seed, the ledger client and the intro.
+The suite is 1,962 Vitest unit tests in 112 files. They cover the memo format, entry pricing and the flat-at-0 rule, scoring, verification, the relay, copy-ticket maths, the leaderboard's example rows, share cards, the demo seed, the ledger client and the intro.
 
 Type-check, test and lint:
 
