@@ -111,7 +111,8 @@ export function touchBuckets<B extends { t: number; h: number; l: number }>(
   stepMs: number,
 ): number[] {
   const start = Math.floor(stampMs / stepMs) * stepMs;
-  const from = stampMinute(stampMs);
+  // the first scored minute (lib/server/score.ts firstScoredMs): the stamp minute is never scored
+  const from = stampMinute(stampMs) + 60_000;
   const out: number[] = [];
   for (const b of bars) {
     if (b.t < start || !reachesExit(b, call)) continue;

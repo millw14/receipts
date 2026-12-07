@@ -407,12 +407,12 @@ describe("the server's clock until the client's first tick (r19 polish: chart ax
     expect(screen).toMatch(/<DotoNum value=\{null\} absentWhole=\{2\} size=\{size\} label="reading" \/>/);
   });
 
-  it("the slip keeps its own clock and its honest '…' (it ships in the home bundle the recording plays)", () => {
+  it("the slip reads the server's clock only where it is given one: /c (r21), never the hero the recording plays", () => {
     const receipt = read("src/components/receipt/Receipt.tsx");
-    expect(receipt).toMatch(/const left = r\.expiresAt && now != null \? new Date\(r\.expiresAt\)\.getTime\(\) - now : null;/);
+    expect(receipt).toMatch(/const clock = now \?\? serverNow \?\? null;/);
+    expect(receipt).toMatch(/const left = r\.expiresAt && clock != null \? new Date\(r\.expiresAt\)\.getTime\(\) - clock : null;/);
     expect(receipt).toMatch(/left == null \? "…" : left > 0 \? fmtDuration\(left\) : "SETTLING"/);
-    expect(receipt).not.toMatch(/serverNow/);
-    expect(screen).toMatch(/<Receipt data=\{fromCall\(call\)\} stampDelay=\{print \? 2\.45 : null\} markReading=\{markReading\} \/>/);
+    expect(screen).toMatch(/<Receipt data=\{fromCall\(call\)\} stampDelay=\{print \? 2\.45 : null\} markReading=\{markReading\} serverNow=\{serverNow\} \/>/);
     // the control: the hero mounts the same component, so a change here would change "/"'s chunks
     expect(read("src/components/home/Hero.tsx")).toMatch(/<Receipt data=\{data\} stampDelay=\{2\.5\} \/>/);
   });

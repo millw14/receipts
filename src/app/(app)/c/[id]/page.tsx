@@ -6,6 +6,7 @@ import { CallScreen, MissingReceipt } from "@/components/call/CallScreen";
 import type { CallDetail } from "@/lib/client/api";
 import type { Bar } from "@/lib/types";
 import { zCallId } from "@/lib/server/http";
+import { MIN_LEVEL_DISTANCE_PCT } from "@/lib/server/memo";
 import { getCall, type CallRow } from "@/lib/server/store";
 import { callDetailParts } from "@/lib/server/views";
 
@@ -143,7 +144,17 @@ async function Screen({ params }: { params: PageProps<"/c/[id]">["params"] }) {
   const row = await lookup(id);
   if (row === null) return <MissingReceipt id={id} />;
   const read = row === "unknown" ? undefined : await serverRead(id);
-  return <CallScreen id={id} initial={read?.initial} lateFresh={read?.fresh} lateBars={read?.bars} serverNow={read?.at} />;
+  return (
+    <CallScreen
+      id={id}
+      initial={read?.initial}
+      lateFresh={read?.fresh}
+      lateBars={read?.bars}
+      serverNow={read?.at}
+      // the index's own level distance (an env value): the flat note and Verify cite the rule it ran (r21)
+      minLevelPct={MIN_LEVEL_DISTANCE_PCT}
+    />
+  );
 }
 
 export default function CallPage({ params }: PageProps<"/c/[id]">) {

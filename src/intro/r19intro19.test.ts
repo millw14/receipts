@@ -226,8 +226,10 @@ describe('polish (round 1)', () => {
     expect(loader).toContain("const printed = (short || footHeld) && rows.some((r) => r.k === 'foot');");
   });
 
-  it('keeps the pointer\'s skip link pressable through the tear, until the nav card\'s cue', () => {
+  it('keeps the pointer\'s skip link pressable through the visible tear, until it has faded to 5 % or the nav card\'s cue', () => {
     expect(css).toContain('.r-loader[data-phase="exit"] .r-loader-skip { opacity: 0; transition-duration: 0.8s; }');
+    // r21: hidden to hit-testing after 0.5 s of the 0.8 s fade (the link at 5 % ink), not at data-nav
+    expect(css).toContain('.r-loader[data-phase="exit"] .r-loader-skip { visibility: hidden; transition-duration: 0.8s, 0.5s; }');
     expect(css).toContain('.r-loader[data-nav] .r-loader-skip { pointer-events: none; }');
     expect(css).not.toContain('.r-loader[data-phase="exit"] .r-loader-skip { opacity: 0; pointer-events: none; }');
     // both nav cues (the exit's, and a skip's during the exit) mark the root

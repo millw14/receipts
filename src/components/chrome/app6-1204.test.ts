@@ -113,7 +113,8 @@ describe("item 1: an invalid field's reason is a line under it", () => {
 
   it("/new's reasons describe their fields and fit one line (no figure in the exit reasons)", () => {
     const src = read("src/components/new/NewCallForm.tsx");
-    expect(src).toMatch(/aria-describedby=\{error \? `f-\$\{key\}-msg` : undefined\}/);
+    // r21: a level 0.25 to 0.5 % from the mark is described by its own hint when it has no error
+    expect(src).toMatch(/aria-describedby=\{error \? `f-\$\{key\}-msg` : close \? `f-\$\{key\}-near` : undefined\}/);
     expect(src).toMatch(/aria-describedby=\{noteErr \? "f-note-msg" : undefined\}/);
     expect(src).toMatch(/`Must be \$\{dir === "long" \? "above" : "below"\} the mark\.`/);
     expect(src).not.toMatch(/the mark \(\$\{mark\.toFixed/);

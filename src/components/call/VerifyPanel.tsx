@@ -193,7 +193,10 @@ function useRetryFocus(landed: boolean) {
  */
 function useFirstTouch(call: CallView, sorted: Bar[], timeframe: BarTimeframe | undefined, t0: number) {
   const settledByTouch = call.status === "target" || call.status === "stopped";
-  const from = minute(t0);
+  // The first minute settle() scores: the one after the stamp minute, for every call, even one stamped
+  // exactly on the minute (lib/server/score.ts firstScoredMs, r20 core20). The stamp minute's candle
+  // holds the entry and is never scored, so it is never cited as the touch.
+  const from = minute(t0) + 60_000;
   const step = stepOf(sorted, timeframe) ?? 60_000;
   const refine = settledByTouch && step > 60_000;
   const buckets = refine ? touchBuckets(sorted, call, t0, step) : [];
