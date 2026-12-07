@@ -16,8 +16,9 @@ import {
   ATLAS_COLUMNS, ATLAS_GUTTER, ATLAS_MAX_PX, ATLAS_W, K6_CANDLE_BAND_X, NO_LIT_RECT, PERF, PERF4_GAP,
   PRINT_GRAZE, PRINT_INK_NEEDLES, PRINT_W, SPANS, TICK_COUNT, applyInkSelectors, atlasItems, fitLine, fitShared, grazeKeep,
   PRINT_VALUE_FACE, RESULT_LINE_K1, lineAt, liveDecal, valueGlyphFit, packAtlas, patchPrintInk, rowExtent, rowSpecs, type GateState, type LineSpec,
-  type Measure,
+  type Measure, DP_ADVANCE, DP_SIDE_EM, RESULT_CONDENSE, runsWidth,
 } from './printBlocks';
+import { exampleStory } from './example';
 import { FLAT_Z0, FLAT_Z1, TAPE_HALF } from './tape';
 import { CANDLE_31_T, RESULT_T0, RESULT_T1, SNAP_DUR, buildWorldTimeline } from '../timeline/chapters';
 import { createLadder } from '../timeline/ladder';
@@ -197,6 +198,80 @@ describe('the values print in the labels\' ink (sceneF r18: an 8 read as a 9 at 
     }
     const monoValue: Measure = (fam, w, px, s) => faces(fam === 'doto' ? 'mono' : fam, w, px, s);
     expect(lineAt(monoValue, target, 40, 600).gap).toBeLessThan(fit.gap - 1);
+  });
+});
+
+/**
+ * sceneF polish r1: at the K6 aerial at 1440 the tape read 'ENTRY 7241' (the r18 sceneF check, K6
+ * T 43.3 and the 6h pause; 1920 and T 45.3 kept the point). §7.13's 0.16 em point projected 1.58
+ * CSS px there, and a square under two px can miss every whole pixel at some phase, so trilinear
+ * minification left it under the ink threshold. The fit is graded here with the faces' advances as
+ * the page measures them (Martian Mono 0.7 em at 500 and 600, Doto's figures 0.6 em; $SCR/out/
+ * sceneF/r1/fm.mjs) on the example story's own values, so the em is the one `layout()` reports
+ * (in page at 1440: ENTRY 1.0355 m, TARGET 0.9407 m with a 0.22 em point; p5.mjs).
+ */
+describe('the tape\'s decimal point survives the K6 aerial (sceneF polish r1)', () => {
+  /** The K6 aerial's scale on the tape at 1440 × 900, CSS px per metre (kitA4v; see the perforation block). */
+  const K6_PX_PER_M = 69 / 7.2;
+  /** Martian Mono's stem at the line weight (500), in em: the widest ink run across '1', 'I' and '7' at 200 px in page. */
+  const STEM_EM = 0.14;
+  const faces: Measure = (fam, _w, px, s) => (fam === 'doto' ? 0.6 : 0.7) * px * [...s].length;
+  const st = exampleStory();
+  const widthOf = (id: string) => { const r = rowSpecs().find((q) => q.id === id)!; return r.x1 - r.x0; };
+  /** Each point-carrying line's em (metres) and the x squeeze its glyphs get (RESULT's condense). */
+  const lines = () => {
+    const target: LineSpec = { label: 'TARGET', weight: 500, runs: splitDotoNum(st.tp, { frac: 2 }) };
+    const stop: LineSpec = { label: 'STOP', weight: 500, runs: splitDotoNum(st.sl, { frac: 2 }) };
+    const horizon: LineSpec = { label: 'HORIZON', weight: 500, runs: [{ t: 'mono', s: '24H' }] };
+    const entry: LineSpec = { label: 'ENTRY', weight: 500, runs: splitDotoNum(st.entry, { frac: 2 }) };
+    const result: LineSpec = { label: 'RESULT', weight: 500, runs: splitDotoNum(st.ret, { pct: true, unit: '%', sign: 'always' }) };
+    const b2 = fitShared(faces, [target, stop, horizon], widthOf('b2.2'));
+    return [
+      { name: 'TARGET', line: target, em: b2, sx: 1 },
+      { name: 'STOP', line: stop, em: b2, sx: 1 },
+      { name: 'ENTRY', line: entry, em: fitLine(faces, entry, widthOf('entry')), sx: 1 },
+      { name: 'RESULT', line: result, em: fitLine(faces, result, widthOf('result.0') / RESULT_CONDENSE), sx: RESULT_CONDENSE },
+    ];
+  };
+
+  it('reproduces the page\'s fit: every graded line carries exactly one point', () => {
+    for (const l of lines()) expect(l.line.runs.filter((r) => r.t === 'dp'), l.name).toHaveLength(1);
+    const e = lines().find((l) => l.name === 'ENTRY')!;
+    // the page's ENTRY em at a 0.22 em point was 1.0355 m; this point's advance is 0.008 em wider
+    expect(e.em).toBeGreaterThan(1.02);
+    expect(e.em).toBeLessThan(1.04);
+  });
+
+  it('is >= 2 CSS px square on TARGET, STOP and ENTRY at K6 1440, and wider than a value stem on every line, RESULT\'s condense included', () => {
+    for (const l of lines()) {
+      const side = DP_SIDE_EM * l.em * K6_PX_PER_M;
+      const stem = STEM_EM * l.em * K6_PX_PER_M;
+      expect(side * l.sx, `${l.name} point across`).toBeGreaterThan(stem);
+      expect(side, `${l.name} point down`).toBeGreaterThan(stem);
+      if (l.name !== 'RESULT') expect(side, l.name).toBeGreaterThanOrEqual(2);
+    }
+  });
+
+  it('POSITIVE CONTROL: §7.13\'s point (0.16 em, advancing 1.35 sides) on the same lines is under 2 px — 1.58 on ENTRY, the line that lost it', () => {
+    for (const l of lines()) {
+      if (l.name === 'RESULT') continue;
+      // the same fit with the old point's advance
+      const total = (px: number) => faces('mono', 500, px, l.line.label) + faces('mono', 500, px, '0') + runsWidth(faces, l.line.runs, px)
+        - DP_SIDE_EM * px * DP_ADVANCE + 0.16 * px * 1.35;
+      const em = l.name === 'ENTRY' ? widthOf('entry') / total(1) : l.em * (total(1) + DP_SIDE_EM * DP_ADVANCE - 0.16 * 1.35) / total(1);
+      const side = 0.16 * em * K6_PX_PER_M;
+      expect(side, l.name).toBeLessThan(2);
+      if (l.name === 'ENTRY') expect(side).toBeCloseTo(1.58, 1);
+    }
+  });
+
+  it('keeps the fit: label, one cell and value still fill the column with the wider point', () => {
+    for (const l of lines()) {
+      if (l.name === 'STOP') continue;          // STOP shares TARGET's size: it keeps more than a cell
+      const w = l.name === 'RESULT' ? widthOf('result.0') / RESULT_CONDENSE : widthOf(l.name === 'ENTRY' ? 'entry' : 'b2.2');
+      const f = lineAt(faces, l.line, l.em, w);
+      expect(f.gap / f.cell, l.name).toBeCloseTo(1, 6);
+    }
   });
 });
 

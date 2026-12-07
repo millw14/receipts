@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { applyAspectLens, frameExtensionOf, setFrameExtension } from './camera/rig';
 import { lowEndGate, markWebglLost, resetWebglLost } from './quality';
 import { createLadder } from './timeline/ladder';
-import { CONTEXT_GRACE_MS, createContextWatch, frameExtension, frameHeight, lossEntry } from './viewport';
+import { CONTEXT_GRACE_MS, createContextWatch, frameExtension, frameHeight, lossEntry, releaseContext } from './viewport';
 
 describe('the frame is the paper window\'s, not the URL bar\'s (WK18-01)', () => {
   it('frames in the layout viewport\'s clientHeight, never taller than the canvas', () => {
@@ -140,7 +140,7 @@ describe('a lost WebGL context restores, or falls back to the stills (WK18-03)',
     expect(gone).toBe(1);
   });
 
-  it('dispose (the stage\'s own forceContextLoss follows it) never sends the reader anywhere', () => {
+  it('dispose (the stage\'s own releaseContext follows it) never sends the reader anywhere', () => {
     const c = clock();
     let gone = 0;
     const w = createContextWatch({ hidden: () => false, onGone: () => { gone += 1; }, ...c });
@@ -148,6 +148,19 @@ describe('a lost WebGL context restores, or falls back to the stills (WK18-03)',
     w.dispose();
     c.advance(10 * CONTEXT_GRACE_MS);
     expect(gone).toBe(0);
+  });
+
+  it('teardown gives a live context back, and leaves one the device already took alone (no three warning); POSITIVE CONTROL: a live one is released', () => {
+    const fake = (lost: boolean) => {
+      const calls = { force: 0 };
+      return { calls, r: { getContext: () => ({ isContextLost: () => lost }), forceContextLoss: () => { calls.force += 1; } } };
+    };
+    const gone = fake(true);
+    expect(releaseContext(gone.r)).toBe(false);
+    expect(gone.calls.force).toBe(0);
+    const live = fake(false);
+    expect(releaseContext(live.r)).toBe(true);
+    expect(live.calls.force).toBe(1);
   });
 
   it('a recorded loss makes the low-end gate read true (the renewed visit\'s stills path); POSITIVE CONTROL: before it, false', () => {

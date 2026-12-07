@@ -20,7 +20,7 @@ import { prewarm, type PrewarmReport } from './prewarm';
 import { detectMode, detectTier, markWebglLost, resolveDpr, TIER_SHADOW_RES } from './quality';
 import { createLadder } from './timeline/ladder';
 import { ANCHOR_ALIASES, type AnchorPoint, type Mode, type Stage, type Tier, type World, type WorldId } from './types';
-import { createContextWatch, frameHeight, lossEntry } from './viewport';
+import { createContextWatch, frameHeight, lossEntry, releaseContext } from './viewport';
 
 /** DESIGN §3.4: the shadow map is re-rendered only past this much path-time movement. */
 export const SHADOW_DT = 0.004;
@@ -291,7 +291,7 @@ function createStage(opts: StageOpts): StageImpl {
       window.removeEventListener('resize', onResize);
       window.removeEventListener('pointermove', onPointer);
       document.removeEventListener('visibilitychange', onVisibility);
-      // Before `forceContextLoss` below: that loss is ours, not the device's.
+      // Before `releaseContext` below: that loss is ours, not the device's.
       canvas.removeEventListener('webglcontextlost', onContextLost);
       canvas.removeEventListener('webglcontextrestored', onContextRestored);
       contextWatch.dispose();
@@ -300,7 +300,7 @@ function createStage(opts: StageOpts): StageImpl {
       active = null;
       bus.clear();
       renderer.dispose();
-      renderer.forceContextLoss();
+      releaseContext(renderer);
       canvas.remove();
       host = null;
       refs = 0;

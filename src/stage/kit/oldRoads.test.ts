@@ -13,7 +13,7 @@ import {
   COLUMN_CAP_MAX_M, COLUMN_LEN_SHARE, COLUMN_LETTER_GAP, COLUMN_WORD_GAP, GLYPH_TURN, IMPRINT_ACROSS, IMPRINT_RULE_INSET_M,
   IMPRINT_RULE_M, IMPRINT_SKEW_DEG, STAMP_HALF_SHARE, type StampLayout,
   columnBox, columnCaps, columnFit, columnGlyphs, columnSetCap, kthSmallest, mobileArtboard, roadRows, roadToWorld, speckleAlpha,
-  speckleCell, stampHalfLength,
+  speckleCell, stampCentre, stampHalfLength,
 } from './oldRoads';
 import { FILM_GAUGE, HOLE_CELLS, KEYS, holeCellsPerWidth, upOf } from '../camera/keys';
 import { createCameraRig } from '../camera/rig';
@@ -269,11 +269,12 @@ describe('oldRoads: no TARGET HIT in the 4b frame before candle 31 snaps (09:15 
   const HALF_L: Record<string, number> = { 'TARGET HIT': 8.2, 'STOPPED OUT': 9.04, EXPIRED: 6.89, 'ON RECORD': 8.29 };
   /** How far any part of road r's stamp box reaches inside the hole, CSS px (<= 0: none of it). */
   const reach = (c: THREE.PerspectiveCamera, w: number, h: number, H: { x: number; y: number; w: number; h: number },
-    r: { x: number; z: number; yawDeg: number; len: number }, label: string): number => {
+    r: { x: number; z: number; yawDeg: number; len: number; stampDz: number }, label: string): number => {
     const hl = Math.min(1.25 * HALF_L[label], STAMP_HALF_SHARE.along * r.len); const hw = IMPRINT_ACROSS / 2;
     let best = -Infinity;
     for (let i = 0; i <= 24; i += 1) for (let j = 0; j <= 6; j += 1) {
-      const [x, z] = roadToWorld(r, -hw + (2 * hw * j) / 6, -hl + (2 * hl * i) / 24);
+      // where the desktop set lays it: centred, or slid (road 0, sceneF polish r1)
+      const [x, z] = roadToWorld(r, -hw + (2 * hw * j) / 6, stampCentre(r, 'along') - hl + (2 * hl * i) / 24);
       const v = new THREE.Vector3(x, 0.015, z).project(c);
       if (v.z >= 1 || v.z <= -1) continue;
       const sx = ((v.x + 1) / 2) * w; const sy = ((1 - v.y) / 2) * h;
@@ -320,6 +321,80 @@ describe('oldRoads: no TARGET HIT in the 4b frame before candle 31 snaps (09:15 
     // there would print its first letters in the frame. The shipped table puts EXPIRED there.
     const swap03 = ['ON RECORD', 'STOPPED OUT', 'EXPIRED', 'TARGET HIT', 'TARGET HIT', 'STOPPED OUT'];
     expect(sweep((i) => swap03[i])['TARGET HIT#3']).toBeGreaterThan(0);
+  });
+});
+
+/**
+ * sceneF polish r1 (the r18 art pass's carried K4 item): road 0's ON RECORD straddled the K4 hole's
+ * left edge through all of 4b, so the payoff frame read 'N RECORD'. Its desktop stamp slides 7 m
+ * down the road and lies WHOLLY inside the hole at 1440, 1920, 1366 and 1280, and stays wholly
+ * inside every other hold that frames it (6h's nav hole, 7b's textL hole). Graded through the
+ * shipped rig on the desktop ladder, every 0.05 T, on the stamp's as-drawn box (half length 8.29 m
+ * read in page off `state().stampHalfL`, the full 6 m across).
+ */
+describe('oldRoads: road 0\'s stamp sits wholly inside the K4 hole (sceneF polish r1)', () => {
+  const g = globalThis as { window?: { innerWidth: number; innerHeight?: number } };
+  const DESK: Array<[number, number]> = [[1440, 900], [1920, 1080], [1366, 768], [1280, 800]];
+  const HL_ON_RECORD = 8.29;
+  /** Across a hold, the most and the least any point of road 0's stamp box lies inside the hole, CSS px. */
+  const span = (dz: number, t0: number, t1: number, hole: keyof typeof HOLE_CELLS) => {
+    const saved = g.window;
+    const out: Record<string, { most: number; least: number }> = {};
+    const r = roadRows()[0];
+    const hw = IMPRINT_ACROSS / 2;
+    try {
+      for (const [w, h] of DESK) {
+        g.window = { innerWidth: w, innerHeight: h };
+        const rig = createCameraRig(createLadder('desktop'));
+        rig.camera.aspect = w / h; rig.camera.updateProjectionMatrix();
+        const cell = w / holeCellsPerWidth(w); const hc = HOLE_CELLS[hole];
+        const H = { x: hc.left * cell, y: (hc.top ?? 0) * cell, w: w - (hc.left + hc.right) * cell, h: h - ((hc.top ?? 0) + (hc.bottom ?? 0)) * cell };
+        let most = -Infinity, least = Infinity;
+        for (let T = t0; T <= t1 + 1e-9; T += 0.05) {
+          rig.setTime(T, 'desktop');
+          rig.camera.updateMatrixWorld(true);
+          for (let i = 0; i <= 32; i += 1) for (let j = 0; j <= 6; j += 1) {
+            const [x, z] = roadToWorld(r, -hw + (2 * hw * j) / 6, dz - HL_ON_RECORD + (2 * HL_ON_RECORD * i) / 32);
+            const v = new THREE.Vector3(x, 0.015, z).project(rig.camera);
+            const sx = ((v.x + 1) / 2) * w; const sy = ((1 - v.y) / 2) * h;
+            const q = v.z >= 1 || v.z <= -1 ? -Infinity : Math.min(sx - H.x, H.x + H.w - sx, sy - H.y, H.y + H.h - sy);
+            most = Math.max(most, q); least = Math.min(least, q);
+          }
+        }
+        out[`${w}x${h}`] = { most, least };
+      }
+    } finally { g.window = saved; }
+    return out;
+  };
+
+  it('slides only the desktop set: road 0 by 7 m, every other road centred, the mobile column never', () => {
+    for (const r of roadRows()) {
+      expect(stampCentre(r, 'along'), `road ${r.i}`).toBe(r.i === 0 ? 7 : 0);
+      expect(stampCentre(r, 'column'), `road ${r.i}`).toBe(0);
+    }
+    // ... and on the 44 m tape the slid box still ends >= 2 m short of the far tear's valleys
+    const r0 = roadRows()[0];
+    expect(r0.len / 2 - 0.35 - (r0.stampDz + HL_ON_RECORD)).toBeGreaterThanOrEqual(2);
+  });
+
+  it('lies wholly inside the K4 hole through the 4b hold (>= 20 px at 1440, 1920, 1366 and 1280)', () => {
+    for (const [k, v] of Object.entries(span(roadRows()[0].stampDz, 28.2, 32.4, 'textL'))) expect(v.least, k).toBeGreaterThanOrEqual(20);
+  });
+
+  it('POSITIVE CONTROL: centred (the r18 table), the same box straddles the hole edge at every artboard', () => {
+    for (const [k, v] of Object.entries(span(0, 28.2, 32.4, 'textL'))) {
+      expect(v.most, k).toBeGreaterThan(50);
+      expect(v.least, k).toBeLessThan(-50);
+    }
+  });
+
+  it('stays wholly inside the holds that frame it after the slide: 6h (nav, >= 50 px) and 7b (textL, >= 15 px)', () => {
+    for (const [k, v] of Object.entries(span(roadRows()[0].stampDz, 43.2, 45.0, 'nav'))) expect(v.least, `6h ${k}`).toBeGreaterThanOrEqual(50);
+    for (const [k, v] of Object.entries(span(roadRows()[0].stampDz, 46.2, 51.0, 'textL'))) expect(v.least, `7b ${k}`).toBeGreaterThanOrEqual(15);
+  });
+
+  it('POSITIVE CONTROL: slid 10 m, the stamp\'s far end comes within 5 px of the 7b frame\'s edge at 1440', () => {
+    expect(span(10, 46.2, 51.0, 'textL')['1440x900'].least).toBeLessThan(5);
   });
 });
 

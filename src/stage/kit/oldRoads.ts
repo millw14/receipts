@@ -96,6 +96,8 @@ export interface RoadRow {
   label: OutcomeLabel; ink: string;
   /** Metres from this road's nearest footprint corner to the hero road's edge. */
   clearance: number;
+  /** The desktop (`'along'`) stamp's centre down the road, metres (+dz, the far end); 0 = centred. */
+  stampDz: number;
 }
 
 /**
@@ -149,9 +151,23 @@ export interface RoadRow {
  * both tapes and both stamps share the top right at 1366 / 1920, the two read as one crowded strip
  * (r1 checker POLISH). Row 3 now runs PARALLEL to row 5, 3.03 m off it along its whole length
  * (`polyGap`), its hero clearance 15.30 m (>= 14); `oldRoads.test.ts` pins the pair at >= 3 m.
+ *
+ * ROAD 0'S STAMP SLIDES 7 m TOWARD ITS FAR END (sceneF polish r1; the r18 art pass's carried K4
+ * item). Centred, ON RECORD straddled the K4 hole's left edge through the whole 4b hold, so the
+ * payoff frame and the K4-d still read 'N RECORD': its box ran 91 / 94 / 67 / 80 CSS px past the
+ * edge at 1440 / 1920 / 1366 / 1280. It cannot go wholly OUT by sliding (that needs the centre
+ * 14-15 m toward the near end, past the 44 m tape's own end), so it goes wholly IN: at `stampDz`
+ * 7 the box clears the hole by >= 50 / 30 / 21 / 44 px across 4b, and it stays inside the 6h nav
+ * hole (>= 80 / 85 / 60 / 71) and the 7b hole (>= 19 / 44 / 31 / 17, where centred it ran 34 / 4 /
+ * 3 / 30). 7 rather than more: past ~8 m the stamp's far end walks toward the 7b frame's edge
+ * (2 px at 10 m). Only the stamp moves (the footprint, so every K0 rule, is the table's), only
+ * the desktop set's (the mobile column is 40 % of the tape and has no room to slide; M6 is
+ * unchanged), and the folds keep clear of it where it now lies (`scoreLinesAt`): road 0 keeps
+ * the near-end fold at −11 m, and the stamp covers the two it centred between. `oldRoads.test.ts`
+ * grades all of it through the shipped rig.
  */
-const TABLE: ReadonlyArray<{ x: number; z: number; len: number; yawDeg: number; label: OutcomeLabel }> = [
-  { x: -25.9, z: 33.2, len: 44, yawDeg: 8.2, label: 'ON RECORD' },
+const TABLE: ReadonlyArray<{ x: number; z: number; len: number; yawDeg: number; label: OutcomeLabel; stampDz?: number }> = [
+  { x: -25.9, z: 33.2, len: 44, yawDeg: 8.2, label: 'ON RECORD', stampDz: 7 },
   { x: 40.7, z: 22.2, len: 45, yawDeg: -10.5, label: 'STOPPED OUT' },
   { x: -27.2, z: 98.5, len: 75, yawDeg: -5.9, label: 'TARGET HIT' },
   { x: 25.2, z: 98.0, len: 50, yawDeg: 3.7, label: 'EXPIRED' },
@@ -211,7 +227,13 @@ export function roadRows(): RoadRow[] {
     label: r.label,
     ink: OUTCOME_INKS[r.label],
     clearance: roadClearance(r.x, r.len, r.yawDeg),
+    stampDz: r.stampDz ?? 0,
   }));
+}
+
+/** Where road `r`'s stamp is centred down its length in `layout`: the table's slide on the desktop set, 0 on the column. */
+export function stampCentre(r: { stampDz: number }, layout: StampLayout): number {
+  return layout === 'along' ? r.stampDz : 0;
 }
 
 // ---------------------------------------------------------------------------
@@ -675,14 +697,15 @@ export const SCORE_ALPHA = 0.34;
 
 /**
  * Where a road's folds lie, as dz in its own frame: the same rule the fragment shader draws
- * (multiples of SCORE_PITCH from the near end, clear of both tears and of the stamp).
+ * (multiples of SCORE_PITCH from the near end, clear of both tears and of the stamp, which is
+ * centred `stampDz` down the road).
  */
-export function scoreLinesAt(len: number, stampHalfL: number): number[] {
+export function scoreLinesAt(len: number, stampHalfL: number, stampDz = 0): number[] {
   const out: number[] = [];
   for (let along = SCORE_PITCH; along < len; along += SCORE_PITCH) {
     const dz = along - len / 2;
     if (Math.min(along, len - along) < SCORE_END_CLEAR) continue;
-    if (Math.abs(dz) < stampHalfL + SCORE_STAMP_CLEAR) continue;
+    if (Math.abs(dz - stampDz) < stampHalfL + SCORE_STAMP_CLEAR) continue;
     out.push(dz);
   }
   return out;
@@ -748,8 +771,8 @@ export function patchRoadShader(vertexShader: string, fragmentShader: string): {
     }
     return out;
   };
-  const vary = 'varying vec2 vRoadP;\nvarying vec2 vRoadDim;\nvarying vec4 vRoadCell;\nvarying vec3 vRoadInk;\nvarying float vRoadShow;\n';
-  let vs = swap(vertexShader, 'vertexMain', `attribute vec2 aRoad;\nattribute vec4 aCell;\nattribute vec3 aInk;\nattribute float aShow;\n${vary}void main() {`);
+  const vary = 'varying vec2 vRoadP;\nvarying vec3 vRoadDim;\nvarying vec4 vRoadCell;\nvarying vec3 vRoadInk;\nvarying float vRoadShow;\n';
+  let vs = swap(vertexShader, 'vertexMain', `attribute vec3 aRoad;\nattribute vec4 aCell;\nattribute vec3 aInk;\nattribute float aShow;\n${vary}void main() {`);
   vs = swap(
     vs,
     'beginVertex',
@@ -770,8 +793,10 @@ export function patchRoadShader(vertexShader: string, fragmentShader: string): {
     `vec3 lit_lin = uLit;
   {
     // --- the stamp: the atlas cell's u runs ALONG the tape (dz) and its v ACROSS it (dx), so the word reads down the road ---
+    // (len, half length, centre dz): the stamp is centred vRoadDim.z down the road (stampCentre).
     float halfL = vRoadDim.y;
-    vec2 q = vec2((vRoadP.y + halfL) / (2.0 * halfL), (vRoadP.x + ${num(IMPRINT_ACROSS / 2)}) / ${num(IMPRINT_ACROSS)});
+    float sDz = vRoadP.y - vRoadDim.z;
+    vec2 q = vec2((sDz + halfL) / (2.0 * halfL), (vRoadP.x + ${num(IMPRINT_ACROSS / 2)}) / ${num(IMPRINT_ACROSS)});
     float inStamp = step(0.0, q.x) * step(q.x, 1.0) * step(0.0, q.y) * step(q.y, 1.0);
     float ia = texture2D(uRoadMap, mix(vRoadCell.xy, vRoadCell.zw, clamp(q, 0.0, 1.0))).a;
     float aw = clamp(fwidth(ia) * 0.75, 0.03, 0.45);
@@ -783,7 +808,7 @@ export function patchRoadShader(vertexShader: string, fragmentShader: string): {
     float mPerPx = max(length(vec2(dFdx(along), dFdy(along))), 1e-6);
     float foldPx = abs(fract(along / ${num(SCORE_PITCH)} + 0.5) - 0.5) * ${num(SCORE_PITCH)} / mPerPx;
     float fold = 1.0 - smoothstep(${num(WIDTH.prop * 0.5 - 0.5)}, ${num(WIDTH.prop * 0.5 + 0.5)}, foldPx);
-    fold *= step(${num(SCORE_END_CLEAR)}, inEnd) * step(halfL + ${num(SCORE_STAMP_CLEAR)}, abs(vRoadP.y));
+    fold *= step(${num(SCORE_END_CLEAR)}, inEnd) * step(halfL + ${num(SCORE_STAMP_CLEAR)}, abs(sDz));
     // Folds nearer than 12 px to each other fade, and are gone by 4 px: a comb of lines would shimmer.
     fold *= clamp(${num(SCORE_PITCH)} / mPerPx * 0.125 - 0.5, 0.0, 1.0);
 
@@ -865,7 +890,7 @@ export interface KitCOldRoadsProp extends OldRoadsProp {
   stampsShown(): boolean[];
   state(): {
     outcomeInk: number; roads: number; draws: number; foothillDraws: number; triangles: number; minClearance: number;
-    layout: StampLayout; capM: number[]; stampHalfL: number[];
+    layout: StampLayout; capM: number[]; stampHalfL: number[]; stampDz: number[];
   };
 }
 
@@ -903,7 +928,7 @@ export const createOldRoads = ((m: Mats, seed: number, opts: OldRoadsOpts = {}):
   roads.castShadow = false;
   roads.receiveShadow = true;
   roads.userData.noOutline = true;      // the cut edge is drawn by the tape's own shader
-  const aRoad = new THREE.InstancedBufferAttribute(new Float32Array(ROAD_COUNT * 2), 2);
+  const aRoad = new THREE.InstancedBufferAttribute(new Float32Array(ROAD_COUNT * 3), 3);
   const aCell = new THREE.InstancedBufferAttribute(new Float32Array(ROAD_COUNT * 4), 4);
   const aInk = new THREE.InstancedBufferAttribute(new Float32Array(ROAD_COUNT * 3), 3);
   // ERRATA 2026-12-05 22:45: a stamp can be lifted off its tape (`setStampShown`); 1 = printed.
@@ -922,13 +947,13 @@ export const createOldRoads = ((m: Mats, seed: number, opts: OldRoadsOpts = {}):
   const writeCells = () => {
     for (const r of rows) {
       const c = cells[r.i];
-      aRoad.setXY(r.i, r.len, stampHalfLength(r.len, c.px, STAMP_HALF_SHARE[layout]));
+      aRoad.setXYZ(r.i, r.len, stampHalfLength(r.len, c.px, STAMP_HALF_SHARE[layout]), stampCentre(r, layout));
       aCell.setXYZW(r.i, c.u0, c.v0, c.u1, c.v1);
     }
     aRoad.needsUpdate = true;
     aCell.needsUpdate = true;
     // For a shot's --eval: which set is drawn, each stamp's cap height and half length, metres.
-    roads.userData.stamp = { layout, capM: cells.map((c) => c.capM), halfL: rows.map((r) => aRoad.getY(r.i)) };
+    roads.userData.stamp = { layout, capM: cells.map((c) => c.capM), halfL: rows.map((r) => aRoad.getY(r.i)), dz: rows.map((r) => aRoad.getZ(r.i)) };
   };
   writeCells();
   geo.setAttribute('aRoad', aRoad);
@@ -1004,6 +1029,7 @@ export const createOldRoads = ((m: Mats, seed: number, opts: OldRoadsOpts = {}):
       layout,
       capM: cells.map((c) => c.capM),
       stampHalfL: rows.map((r) => stampHalfLength(r.len, cells[r.i].px, STAMP_HALF_SHARE[layout])),
+      stampDz: rows.map((r) => stampCentre(r, layout)),
     }),
     dispose() {
       geo.dispose();

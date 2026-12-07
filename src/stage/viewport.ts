@@ -112,6 +112,19 @@ export function createContextWatch(o: ContextWatchOpts): ContextWatch {
 }
 
 /**
+ * Give the GL context back on teardown, unless the device has already taken it (sceneF polish
+ * r1). When a loss outlives its grace the visit renews onto the stills and the stage is disposed
+ * on a context that is ALREADY lost; three's `forceContextLoss` then finds no
+ * `WEBGL_lose_context` extension on it and logs "WebGLRenderer: WEBGL_lose_context extension not
+ * supported." on every such run. Returns whether it asked for the loss.
+ */
+export function releaseContext(r: { getContext(): { isContextLost(): boolean }; forceContextLoss(): void }): boolean {
+  if (r.getContext().isContextLost()) return false;
+  r.forceContextLoss();
+  return true;
+}
+
+/**
  * Where the stills visit enters: the reader's chapter and progress on the ladder the stills path
  * is entered on (IntroRoot's turn uses the desktop ladder for the stills), like a return.
  */
