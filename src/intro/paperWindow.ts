@@ -47,6 +47,7 @@ import type {
   EaseName, HoleName, Insets, PaperWindowApi, WindowSpan, WindowState,
 } from '@/stage/types';
 import { SHUTTER, easeOf } from './eases';
+import { RVH_MIN_DH } from './fx/scroll';
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -146,6 +147,31 @@ export interface WindowMetrics {
 }
 
 const clamp01 = (p: number) => (p <= 0 ? 0 : p >= 1 ? 1 : p);
+
+/** What a resize is judged on: the layout width and height, and the window's `innerHeight`. */
+export interface LayoutSize {
+  /** `documentElement.clientWidth`. */
+  w: number;
+  /** `documentElement.clientHeight`: the held layout height (iOS keeps it at the SMALL viewport). */
+  ch: number;
+  /** `window.innerHeight`: follows the toolbar. */
+  ih: number;
+}
+
+/**
+ * THE TOOLBAR IS NOT A RESIZE (r19, intro19). On iOS the toolbar collapsing grows `innerHeight`
+ * (390 × 664 → 390 × 746) while the layout (`clientWidth`, `clientHeight`) holds. The window was
+ * measured again anyway, and the mobile cell (`16 * var(--r-um)`, read through a CSS probe) and so
+ * the hole's sides moved with it: the hole re-measured [13, 64, 365, 351] → [14, 64, 362, 302] at
+ * 1b–5b (iOS pin, r18). A change of `innerHeight` alone, under `RVH_MIN_DH` from the height the
+ * window was measured in, keeps that measure: the hole is laid out in the held layout, like
+ * the stage's frame (viewport.ts `frameHeight`) and the ladder (`--r-vh`). Pure.
+ */
+export function toolbarOnly(held: LayoutSize | null, next: LayoutSize): boolean {
+  if (!held) return false;
+  return next.w === held.w && next.ch === held.ch && next.ih !== held.ih && Math.abs(next.ih - held.ih) < RVH_MIN_DH;
+}
+
 
 /** Keep a hole non-negative: top + bottom never exceeds the height, left + right the width. */
 function fit(i: Insets, m: WindowMetrics): Insets {
@@ -312,6 +338,8 @@ export class PaperWindowEngine implements PaperWindowApi {
   readonly reduced: boolean;
 
   private m: WindowMetrics = { w: 0, h: 0, u: 0, cell: 0, mcell: 0, band: null, rest: null };
+  /** The layout the metrics were measured in (`toolbarOnly`). */
+  private held: LayoutSize | null = null;
 
   private cur: Insets = ZERO;
 
@@ -384,6 +412,7 @@ export class PaperWindowEngine implements PaperWindowApi {
     if (!this.attached) return;
     this.attached = false;
     this.killPlaying();
+    this.held = null;
     window.removeEventListener('resize', this.onResize);
     window.removeEventListener('scroll', this.onScroll);
     for (const p of this.probes) p.remove();
@@ -461,10 +490,18 @@ export class PaperWindowEngine implements PaperWindowApi {
 
   private measure(): void {
     const html = document.documentElement;
+    const size: LayoutSize = {
+      w: html.clientWidth || window.innerWidth,
+      ch: html.clientHeight || window.innerHeight,
+      ih: window.innerHeight,
+    };
+    // The toolbar (toolbarOnly above): the hole keeps the layout it was measured in.
+    if (toolbarOnly(this.held, size)) return;
+    this.held = size;
     const [cellProbe, mobileProbe] = this.probes;
     this.m = {
-      w: html.clientWidth || window.innerWidth,
-      h: html.clientHeight || window.innerHeight,
+      w: size.w,
+      h: size.ch,
       u: window.innerWidth / 1920,
       cell: cellProbe ? cellProbe.getBoundingClientRect().width : window.innerWidth / 120,
       mcell: mobileProbe ? mobileProbe.getBoundingClientRect().width : (16 * window.innerWidth) / 390,

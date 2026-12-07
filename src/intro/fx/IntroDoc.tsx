@@ -61,17 +61,85 @@ function Runs({ s }: { s: string }) {
   );
 }
 
+/** The skip link's target (§9.4, §4.16): the nav card's primary button. */
+export const OPEN_APP_SEL = '#open-app a, #open-app button';
+
+/**
+ * Whether the reader can see `el` (a focus target): rendered visible, not inert, with a box that
+ * is at least partly on screen. The nav card hides its button (`visibility: hidden`, the card
+ * translated above the viewport) until the loader cues it in; focus on it then went nowhere.
+ */
+export function shownForFocus(el: HTMLElement): boolean {
+  if (el.closest('[inert]')) return false;
+  if (getComputedStyle(el).visibility !== 'visible') return false;
+  const r = el.getBoundingClientRect();
+  return r.width > 0 && r.height > 0 && r.bottom > 0 && r.top < window.innerHeight && r.right > 0 && r.left < window.innerWidth;
+}
+
+/** How long a skip waits for its target to show (the stage's first frame on a slow phone). */
+export const LAND_WAIT_MS = 20000;
+
+/**
+ * On `<html>` for the instant `landOnOpenApp` moves focus. Handoff's intent prefetch lets that
+ * focus pass (the reader did not move it): the button's press prefetches `/app`, so a reader who
+ * lands and reads on gets no "preloaded but not used" warnings for /app's CSS and font.
+ */
+export const LANDING_ATTR = 'data-r-landing';
+
+/**
+ * r19 (intro19): land keyboard focus on `#open-app` once the reader can see it — at once when the
+ * nav card is up (after the loader, mid-story), else on the first frame the loader's ending brings
+ * it in. The ring is drawn even after a pointer press (`focusVisible`), so the reader sees where
+ * the skip landed. A reader who moves focus elsewhere while waiting keeps it. Returns a cancel.
+ */
+export function landOnOpenApp(): () => void {
+  const from = document.activeElement;
+  const t0 = performance.now();
+  let raf = 0;
+  const land = (): boolean => {
+    const btn = document.querySelector<HTMLElement>(OPEN_APP_SEL);
+    if (!btn || !shownForFocus(btn)) return false;
+    const html = document.documentElement;
+    html.setAttribute(LANDING_ATTR, '');
+    try {
+      btn.focus({ preventScroll: true, focusVisible: true } as FocusOptions);
+    } finally {
+      html.removeAttribute(LANDING_ATTR);
+    }
+    return true;
+  };
+  const tick = () => {
+    raf = 0;
+    const a = document.activeElement;
+    if (a && a !== from && a !== document.body) return;
+    if (land() || performance.now() - t0 > LAND_WAIT_MS) return;
+    raf = requestAnimationFrame(tick);
+  };
+  if (!land()) raf = requestAnimationFrame(tick);
+  return () => { if (raf) cancelAnimationFrame(raf); raf = 0; };
+}
+
 function focusOpenApp(e: MouseEvent<HTMLAnchorElement>): void {
-  const target = document.querySelector<HTMLElement>('#open-app a, #open-app button');
+  const target = document.querySelector<HTMLElement>(OPEN_APP_SEL);
   if (!target) return; // no script yet: the browser follows the hash
   e.preventDefault();
   target.focus();
 }
 
-/** §9.4: the first tab stop. Visually hidden until focused. */
-export function SkipLink() {
+/**
+ * §9.4: the first tab stop. Visually hidden until focused. Its target is `#open-app`; on the live
+ * intro the press goes to `onSkip` (IntroExperience), which ends the loader at once and lands focus
+ * on the nav card's button once it shows (`landOnOpenApp`). Without it (the stills document, whose
+ * nav is always in) the press focuses the button directly.
+ */
+export function SkipLink({ onSkip }: { onSkip?: () => void } = {}) {
+  const onClick = (e: MouseEvent<HTMLAnchorElement>) => {
+    if (!onSkip) { focusOpenApp(e); return; }
+    e.preventDefault();
+    onSkip();
+  };
   return (
-    <a className="r-skip" href="#open-app" onClick={focusOpenApp}>
+    <a className="r-skip" href="#open-app" onClick={onClick}>
       {LOADER.skip}
     </a>
   );

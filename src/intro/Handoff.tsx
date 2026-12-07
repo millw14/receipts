@@ -55,6 +55,7 @@ import { LoadingSlot } from '@/components/ui/LoadingSlot';
 import { slotTopCss } from '@/components/ui/handoffSlots';
 import { buildGrainTile } from '@/design/grain';
 import { HANDOFF, NAV_COPY } from '@/intro/copy';
+import { LANDING_ATTR } from '@/intro/fx/IntroDoc';
 import { easeOf } from '@/intro/eases';
 import { printMarkIn } from '@/intro/printMark';
 import type { PaperWindowEngine } from '@/intro/paperWindow';
@@ -240,6 +241,12 @@ export function Handoff({ from, engine, reduced, readV, onTeardown }: HandoffPro
     function on(e: Event) {
       const t = e.target;
       if (!(t instanceof Element) || !t.closest(APP_OPENERS)) return;
+      // Focus the reader did not aim at the app is not intent: a skip's landing on `#open-app`
+      // (IntroDoc `landOnOpenApp`), and the first Tab stop (.r-skip), which a keyboard reader meets
+      // on the way into the page. The press prefetches. Without this a skip warmed /app and Chrome
+      // warned about every unused preload 3 s later: 4 lines for the pointer's skip, 11 for Tab,
+      // Enter (intro19 r19). Later intent still prefetches (no `off()`).
+      if (e.type === 'focusin' && (document.documentElement.hasAttribute(LANDING_ATTR) || t.closest('.r-skip'))) return;
       off();
       router.prefetch('/app');
     }

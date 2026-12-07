@@ -16,7 +16,7 @@
 import * as THREE from 'three';
 import { createBus, type StageBus } from './bus';
 import { configureLoop, startLoop, stopLoop } from './loop';
-import { prewarm, type PrewarmReport } from './prewarm';
+import { prewarm, texturesOf, type PrewarmReport } from './prewarm';
 import { detectMode, detectTier, markWebglLost, resolveDpr, TIER_SHADOW_RES } from './quality';
 import { createLadder } from './timeline/ladder';
 import { ANCHOR_ALIASES, type AnchorPoint, type Mode, type Stage, type Tier, type World, type WorldId } from './types';
@@ -89,6 +89,12 @@ function createStage(opts: StageOpts): StageImpl {
   let shadowDirty = true;
   let lastShadowT = Number.NaN;
 
+  /**
+   * True while `compileAll` waits for its programs to link off the main thread (PERF18-F6): no
+   * frame is drawn then, because a draw would link every program synchronously on the spot.
+   */
+  let warming = false;
+
   let resolveFirst: () => void = () => {};
   const firstRender = new Promise<void>((r) => { resolveFirst = r; });
   let firstDone = false;
@@ -96,7 +102,7 @@ function createStage(opts: StageOpts): StageImpl {
   const projected = new THREE.Vector3();
 
   function render(): void {
-    if (!active || disposed) return;
+    if (!active || disposed || warming) return;
 
     if (shadowDirty || !Number.isFinite(lastShadowT) || Math.abs(T - lastShadowT) > SHADOW_DT) {
       renderer.shadowMap.needsUpdate = true;
@@ -205,7 +211,7 @@ function createStage(opts: StageOpts): StageImpl {
         isDirty: () => dirty,
         clearDirty: () => { dirty = false; },
         render,
-        enabled: () => !covered && !document.hidden && active !== null,
+        enabled: () => !covered && !document.hidden && active !== null && !warming,
       });
       for (const world of worlds) world.start();
       bus.emit('tier', tier);
@@ -270,8 +276,31 @@ function createStage(opts: StageOpts): StageImpl {
       // ERRATA 2026-12-05 15:40 "Frame pacing": every prop, hidden or not, compiled, uploaded and
       // drawn once here, behind the loader (prewarm.ts); the frame below overwrites that draw in
       // the same task, so it is never presented.
+      // PERF18-F6 (r19): first the programs, through `compileAsync` (KHR_parallel_shader_compile):
+      // the driver compiles and links them while the main thread runs the loader, and the warm
+      // draw below finds them linked instead of waiting ~105 ms for the link on the spot (three's
+      // first-use check). Then the warm draw, in its own task. The same programs, uploads and draw.
+      // r19 polish: between the two, every texture the warm draw uploads is uploaded a slice of
+      // tasks at a time (`uploadTextures`), so the warm draw's task carries the draw and its shadow
+      // pass only (it ran 190–239 ms at 390 with 4x CPU under load); prewarm's own `initTexture`
+      // then finds each one current and only binds it.
       warm.length = 0;
-      for (const world of worlds) warm.push(prewarm(renderer, world));
+      warming = true;
+      try {
+        for (const world of worlds) {
+          await compileOffThread(renderer, world);
+          if (disposed) return;
+        }
+        for (const world of worlds) {
+          await uploadTextures(renderer, world, () => disposed);
+          if (disposed) return;
+        }
+        await nextTask();
+        if (disposed) return;
+        for (const world of worlds) warm.push(prewarm(renderer, world));
+      } finally {
+        warming = false;
+      }
       shadowDirty = true;
       dirty = true;
       render();
@@ -309,6 +338,84 @@ function createStage(opts: StageOpts): StageImpl {
   };
 
   return stage;
+}
+
+/**
+ * Compile every program a world can draw with, off the main thread where the driver can
+ * (`renderer.compileAsync`, KHR_parallel_shader_compile), with every object shown, unculled and
+ * casting exactly as prewarm.ts draws it, so its warm draw reuses these programs. The flags are
+ * put back as soon as the (synchronous) compile has read them; only the wait is async.
+ */
+async function compileOffThread(renderer: THREE.WebGLRenderer, world: World): Promise<void> {
+  const scenes = [world.scene, world.bgScene].filter((s): s is THREE.Scene => !!s);
+  const hidden: THREE.Object3D[] = [];
+  const culled: THREE.Object3D[] = [];
+  const casts: THREE.Object3D[] = [];
+  const waits: Promise<unknown>[] = [];
+  for (const s of scenes) {
+    s.traverse((o) => {
+      if (!o.visible) { hidden.push(o); o.visible = true; }
+      if (o.frustumCulled) { culled.push(o); o.frustumCulled = false; }
+      if ((o as THREE.Mesh).isMesh && !o.castShadow) { casts.push(o); o.castShadow = true; }
+    });
+  }
+  try {
+    for (const s of scenes) waits.push(renderer.compileAsync(s, world.camera));
+  } finally {
+    for (const o of hidden) o.visible = false;
+    for (const o of culled) o.frustumCulled = true;
+    for (const o of casts) o.castShadow = false;
+  }
+  // Never hang the boot on it: a context lost mid-compile reports no program ready, ever. Past the
+  // cap the warm draw links whatever is left synchronously, as it always did.
+  let cap: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([
+    Promise.all(waits),
+    new Promise<void>((resolve) => { cap = setTimeout(resolve, COMPILE_CAP_MS); }),
+  ]);
+  clearTimeout(cap);
+}
+
+/**
+ * Upload every texture a world's materials carry (prewarm.ts `texturesOf`, every object, hidden or
+ * not: the set the warm draw uploads), each in a task of its own once the slice is spent, so no
+ * upload task runs past UPLOAD_SLICE_MS by more than one texture. The same textures, the same
+ * `initTexture`, only earlier and split.
+ */
+async function uploadTextures(renderer: THREE.WebGLRenderer, world: World, gone: () => boolean): Promise<void> {
+  const textures = new Set<THREE.Texture>();
+  for (const s of [world.scene, world.bgScene]) {
+    s?.traverse((o) => {
+      const mat = (o as THREE.Mesh).material as THREE.Material | THREE.Material[] | undefined;
+      if (mat) for (const m of Array.isArray(mat) ? mat : [mat]) texturesOf(m, textures);
+    });
+  }
+  await nextTask();
+  let t0 = performance.now();
+  for (const t of textures) {
+    if (gone()) return;
+    if (performance.now() - t0 > UPLOAD_SLICE_MS) {
+      await nextTask();
+      if (gone()) return;
+      t0 = performance.now();
+    }
+    renderer.initTexture(t);
+  }
+}
+
+/** A texture-upload task yields once it has run this long (`uploadTextures`). */
+export const UPLOAD_SLICE_MS = 24;
+
+/** The longest `compileOffThread` waits for the driver before the warm draw takes over. */
+export const COMPILE_CAP_MS = 4000;
+
+/** A fresh task, so the warm draw does not run in the task that finished the compile. */
+function nextTask(): Promise<void> {
+  return new Promise((resolve) => {
+    const c = new MessageChannel();
+    c.port1.onmessage = () => { c.port1.close(); resolve(); };
+    c.port2.postMessage(null);
+  });
 }
 
 /** BUILD-PLAN §4. Idempotent; a second call returns the same stage and ignores `opts`. */

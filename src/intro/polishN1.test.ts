@@ -137,6 +137,8 @@ describe('focus below 1240', () => {
   });
   it('insets the mobile nav brand and CTA rings, as the Menu\'s', () => {
     const css = read('intro', 'intro.css');
-    expect(css).toContain('.r-navcard-brand:focus-visible, .r-navcard-cta .btn:focus-visible { outline-offset: -2px; }');
+    expect(css).toContain('.r-navcard-brand:focus-visible { outline-offset: -2px; }');
+    // intro19 r19: the CTA's ring clears its own ink border (it lay on it at −2 px)
+    expect(css).toContain('.r-navcard-cta .btn:focus-visible { outline-offset: -5px; }');
   });
 });

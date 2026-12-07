@@ -217,6 +217,18 @@ function snapKnockouts(board: HTMLElement, lines: HTMLElement[]): void {
     if (Math.abs(x - k) >= reach) return 0;
     return dir < 0 ? Math.max(0, x - (k - reach)) : Math.max(0, k + reach - x);
   };
+  /**
+   * The SIDES move IN instead (r19, intro19): grown out, a line's band ran 2.6 px past the small
+   * print's column at 768 × 1024 (every line is the column's width there), and the column
+   * overflowed its own box. Moved in, the band stops short of the dot and leaves it whole; the
+   * line's 0.7em side padding is more than the 2 × reach it can take back, so no glyph leaves the
+   * paper. Negative: `inset: calc(-1 * var(--kl))` narrows the band.
+   */
+  const tuck = (x: number, dir: -1 | 1): number => {
+    const k = Math.round(x / pitch) * pitch;
+    if (Math.abs(x - k) >= reach) return 0;
+    return dir < 0 ? -Math.max(0, k + reach - x) : -Math.max(0, x - (k - reach));
+  };
   for (const el of lines) {
     let top = 0;
     let left = 0;
@@ -226,8 +238,8 @@ function snapKnockouts(board: HTMLElement, lines: HTMLElement[]): void {
     const right = left + el.offsetWidth;
     el.style.setProperty('--kt', `${grow(top, -1).toFixed(2)}px`);
     el.style.setProperty('--kb', `${grow(bottom, 1).toFixed(2)}px`);
-    el.style.setProperty('--kl', `${grow(left, -1).toFixed(2)}px`);
-    el.style.setProperty('--kr', `${grow(right, 1).toFixed(2)}px`);
+    el.style.setProperty('--kl', `${tuck(left, -1).toFixed(2)}px`);
+    el.style.setProperty('--kr', `${tuck(right, 1).toFixed(2)}px`);
   }
 }
 
@@ -389,6 +401,21 @@ const CSS = String.raw`
 @media (max-width: 1239.98px) and (max-height: 760px) {
   .r-foot-cta { margin-top: calc(40 * var(--f-u)); }
   .r-foot-print { margin-top: calc(40 * var(--f-u)); margin-bottom: 28px; row-gap: calc(10 * var(--f-u)); }
+}
+/* The title takes the phone's measure too (r19, intro19). 358u_m is 235 px at 375 × 553 and
+   241 px at 320 × 568: 'Make the call.' at its 52 px floor broke into three lines there, and at
+   max scroll the title rested under the nav strip (box top 4.3 px at 375 × 553, −14.7 px at
+   320 × 568, measured). In the phone's own measure (16 px gutters, at most 358 px) it is two
+   lines, as at 390 × 844, where the column is 358 px either way. */
+@media (max-width: 1239.98px) {
+  .r-foot-col { width: max(var(--r-content-w), min(100% - 32px, 358px)); }
+}
+/* Shorter still (≤ 600 px: 375 × 553 is Safari's toolbars on a 375 × 667 phone): the closing-up
+   goes one step further, the CTA and the small print 24u under what they follow, the rows 6u
+   apart, 16 px of paper over the end band, so the title rests whole under the gutter's fade. */
+@media (max-width: 1239.98px) and (max-height: 600px) {
+  .r-foot-cta { margin-top: calc(24 * var(--f-u)); }
+  .r-foot-print { margin-top: calc(24 * var(--f-u)); margin-bottom: 16px; row-gap: calc(6 * var(--f-u)); }
 }
 .r-foot-print p:first-child { letter-spacing: 0.08em; color: var(--r-ink-2); }
 
