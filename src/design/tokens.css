@@ -86,8 +86,11 @@
   --r-k: var(--r-u);
   /* A px string set on <html> from JS, updated on a width change and on a
      height change >= 120px; spacer heights use it, never dvh (§4.16). The
-     value below is only the pre-hydration default. */
-  --r-vh: 1vh;
+     value below is only the pre-hydration default, and it is ONE viewport:
+     every consumer multiplies it (`calc(N * var(--r-vh, 100vh))`), so 1vh laid
+     the intro's spacers out at a hundredth of their height until hydration
+     (r18 PERF18-F2, cold-load CLS 0.90). intro.css also sets it (html:root). */
+  --r-vh: 100vh;
 
   /* ---- Type scale: the 19 roles of §5.9, desktop artboard (>= 1240px) ----
      Each is a max() of a u expression and a px floor. Line-height is always

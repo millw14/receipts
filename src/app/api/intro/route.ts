@@ -157,12 +157,13 @@ export type WireLeaderRow = LeaderRow & { demo?: true; example?: true };
  *
  * The board is the app's: in "fill" mode (no flag) the live callers, then — while the live tape
  * holds fewer than FILL_BELOW calls — the demo callers after them, each ranked on its own rows.
- * `featuredId` is "See a live receipt" (§4.6), so outside demo mode it is drawn from live rows
- * only: an example never stands in for a live receipt.
+ * `featuredId` is "See a live receipt" (§4.6), so it is drawn from live rows only, in every
+ * mode: an example never stands in for a live receipt (r18 H18-02: under `?demo=on` the CTA
+ * opened a seeded demo receipt). With no live winner it is null and the beat prints its fallback.
  */
 async function board(mode: DemoMode): Promise<{ featuredId: string | null; top5: WireLeaderRow[]; fill: boolean }> {
   const { callers, fill, byCaller } = await rankedBoard("return", mode);
-  const calls = [...byCaller.values()].flat().filter((c) => mode === "on" || !c.demo);
+  const calls = [...byCaller.values()].flat().filter((c) => !c.demo);
 
   // §4.6: the newest WINNING call among the last 50 settled — not merely the
   // newest settled one, which on a bad week would feature a stopped-out call on

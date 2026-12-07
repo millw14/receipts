@@ -132,6 +132,10 @@ export function Burn({
       {chars.map((ch, i) => (
         <span
           key={`${i}-${ch}`}
+          // r18 A18-01: each glyph is an inline-block, and a screen reader spelled the word out
+          // ("R e c e i p t s ,"). The glyphs are ink; the word is read once, from the span after
+          // them (last, so `.r-burn-g:nth-child(n)` still counts glyphs).
+          aria-hidden="true"
           className="r-burn-g"
           style={{ transitionDelay: `${(delay + i * BURN_STAGGER_S).toFixed(3)}s` }}
         >
@@ -140,6 +144,7 @@ export function Burn({
           {ch === " " ? " " : ch}
         </span>
       ))}
+      <span className="sr-only">{children}</span>
     </Tag>
   );
 }

@@ -276,6 +276,9 @@ describe.each([0, 1, 5, 6, 7])("with %i live calls and the demo seed", (n) => {
     const on = await body("?demo=1");
     expect(on.top5.some((r) => r.example)).toBe(false);
     expect(on.top5.some((r) => r.demo)).toBe(true);
+    // r18 H18-02: "See a live receipt" is a live winner in demo mode too, never a seeded one,
+    // even though demo rows rank on the board there
+    expect(on.featuredId).toBe(plain.featuredId);
   });
 
   it("the /app HUD's poll (?hud=1) skips the board and the ridge, and still answers all seven fields", async () => {
