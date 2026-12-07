@@ -55,6 +55,28 @@ vi.mock("@/lib/server/score", () => ({
   rankCallers: () => [],
 }));
 
+/**
+ * The race tests order events by hand, never by the wall clock (r18 appF polish): the mocks above
+ * answer in microtasks, so after one macrotask turn (`turn`) everything that can settle without
+ * Phoenix has, under any load. A promise held by a `deferred` is Phoenix not having answered yet.
+ * They raced 300 / 500 ms timers before, and a cold run under load failed 4 of them once.
+ */
+function deferred<T>() {
+  let resolve!: (v: T) => void;
+  const promise = new Promise<T>((r) => (resolve = r));
+  return { promise, resolve };
+}
+const turn = () => new Promise<void>((r) => setImmediate(r));
+/** Whether `p` has settled, read without waiting for it. */
+function watch<T>(p: Promise<T>) {
+  const w = { done: false, value: undefined as T | undefined };
+  void p.then((v) => {
+    w.done = true;
+    w.value = v;
+  });
+  return w;
+}
+
 describe("PERF18-F3: the receipt streams without the chart's bars", () => {
   beforeEach(() => {
     m.bars = null;
@@ -62,16 +84,21 @@ describe("PERF18-F3: the receipt streams without the chart's bars", () => {
     m.status = "target";
   });
 
-  it("callDetailParts answers while Phoenix has not (a bar read that never lands)", async () => {
-    m.bars = () => new Promise(() => {});
-    const { callDetailParts } = await import("@/lib/server/views");
-    const out = await Promise.race([
-      callDetailParts("abc").then((p) => p.detail),
-      new Promise((r) => setTimeout(() => r("timed out"), 500)),
-    ]);
-    expect(out).not.toBe("timed out");
-    expect(out).toMatchObject({ call: { id: "abc" }, timeframe: "1m", takes: [] });
-    expect(out).not.toHaveProperty("bars");
+  it("callDetailParts answers while Phoenix has not (a bar read still in flight)", async () => {
+    const bars = deferred<unknown[]>();
+    m.bars = () => bars.promise;
+    const { callDetailParts, callDetail } = await import("@/lib/server/views");
+    const parts = watch(callDetailParts("abc"));
+    // the control: the API's callDetail waits for the bars
+    const whole = watch(callDetail("abc"));
+    await turn();
+    expect(parts.done).toBe(true);
+    expect(parts.value!.detail).toMatchObject({ call: { id: "abc" }, timeframe: "1m", takes: [] });
+    expect(parts.value!.detail).not.toHaveProperty("bars");
+    expect(whole.done).toBe(false);
+    bars.resolve([]);
+    await turn();
+    expect(whole.done).toBe(true);
   });
 
   it("the bars arrive on their own promise, and a failed read is no bars (never a rejection)", async () => {
@@ -88,19 +115,22 @@ describe("PERF18-F3: the receipt streams without the chart's bars", () => {
 
   it("a settled receipt never waits on Phoenix's stats; an open one does, for its live mark", async () => {
     m.bars = () => new Promise(() => {});
-    m.marks = () => new Promise(() => {});
+    const stats = deferred<Map<string, number>>();
+    m.marks = () => stats.promise;
     const { callDetailParts } = await import("@/lib/server/views");
-    const settled = await Promise.race([
-      callDetailParts("abc").then((p) => p.detail.call),
-      new Promise((r) => setTimeout(() => r("timed out"), 300)),
-    ]);
-    expect(settled).toMatchObject({ status: "target", markPrice: null });
-    // the control: an open call waits for the stats read, and prints its mark
+    const settled = watch(callDetailParts("abc"));
+    await turn();
+    expect(settled.done).toBe(true);
+    expect(settled.value!.detail.call).toMatchObject({ status: "target", markPrice: null });
+    // the control: an open call waits for the stats read, and prints its mark once it lands
     m.status = "open";
-    const stuck = await Promise.race([callDetailParts("abc"), new Promise((r) => setTimeout(() => r("timed out"), 300))]);
-    expect(stuck).toBe("timed out");
-    m.marks = async () => new Map([["SOL", 61]]);
-    expect((await callDetailParts("abc")).detail.call).toMatchObject({ status: "open", markPrice: 61 });
+    const open = watch(callDetailParts("abc"));
+    await turn();
+    expect(open.done).toBe(false);
+    stats.resolve(new Map([["SOL", 61]]));
+    await turn();
+    expect(open.done).toBe(true);
+    expect(open.value!.detail.call).toMatchObject({ status: "open", markPrice: 61 });
   });
 
   it("the page reads the parts, and CallScreen reads the streamed bars inside a Suspense boundary", () => {

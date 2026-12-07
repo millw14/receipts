@@ -169,7 +169,7 @@
   color: var(--r-violet-deep);
 }
 
-/* the six stats: 3 × 2 on desktop, 2 columns at 36 px below 1240 px */
+/* the six stats: 3 × 2 on desktop, 2 columns at 36 px below 1240 px (the media block follows .ru-statVal) */
 .ru-stats {
   margin: 0;
   display: grid;
@@ -177,18 +177,6 @@
   column-gap: 32px;
   row-gap: 20px;
   padding: 20px 24px 24px;
-}
-@media (max-width: 1239px) {
-  .ru-stats {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  /* DotoNum 44 -> 36 (both in the 820 weight band) */
-  .ru-statVal {
-    --ru-max: 36px;
-  }
-  .ru-statVal [data-doto="1"] {
-    --r-fs: 36px !important;
-  }
 }
 .ru-stat {
   min-width: 0;
@@ -201,25 +189,39 @@
   margin-bottom: 10px;
 }
 .ru-statVal {
-  /* The largest size at which `--ru-n` characters (the value as printed, from Stat's `fit`) fill
-     the cell: Doto's advance is about 0.62 em, plus the small gaps. Under the 44 / 36 px of the
-     design it changes nothing; it only steps a long value down (a triple-digit total at 360 printed
-     into STREAK beside it). No `--ru-n`, no fit. */
-  --ru-fit: calc(100cqi / (var(--ru-n, 0) * 0.62 + 0.3));
+  /* One size for the whole grid (r18 appF polish): the largest at which `--ru-n` characters fill a
+     cell, `--ru-n` being the LONGEST value as printed (CallerScreen's statFitChars, set on the
+     <dl>). Measured at 44 px: a Doto digit is 0.60 em, and a value with its point, sign or unit
+     averages under 0.55 em a character ('100%' 2.28 em, '+6.00%' 3.23, '$50.00' 3.13), plus 0.1
+     for the affix gap. Every cell is the same width in both layouts, so the six values print at
+     one size and every sub-line sits on one line per row; sized per cell they printed 44 / 30.8 /
+     36.5 px side by side at 390, sub-lines up to 14 px apart. The design's 44 / 36 px hold for the
+     seeded records down to 360; a long record steps down (a triple-digit total at 360 printed into
+     STREAK beside it). No `--ru-n`, no fit. */
   --ru-max: 44px;
+  --ru-fit: calc(100cqi / (var(--ru-n, 0) * 0.55 + 0.1));
+  --ru-fs: min(var(--ru-max), var(--ru-fit));
   margin: 0;
   display: flex;
   align-items: baseline;
   gap: 0.08em;
-  font-size: var(--ru-max);
+  font-size: var(--ru-fs);
   line-height: 1;
   white-space: nowrap;
 }
-.ru-statVal[style] {
-  font-size: min(var(--ru-max), var(--ru-fit));
+/* DotoNum writes its own `--r-fs` inline (STAT_PX, 44): the cell's size wins over it */
+.ru-statVal [data-doto="1"] {
+  --r-fs: var(--ru-fs) !important;
 }
-.ru-statVal[style] [data-doto="1"] {
-  --r-fs: min(var(--ru-max), var(--ru-fit)) !important;
+/* 2 columns at 36 px below 1240 (DotoNum 44 -> 36, both in the 820 weight band). AFTER the base
+   rule on purpose: before it, the base's 44 won on source order and the 36 never applied. */
+@media (max-width: 1239px) {
+  .ru-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .ru-statVal {
+    --ru-max: 36px;
+  }
 }
 .ru-affix {
   font-family: var(--r-ff-mono), ui-monospace, monospace;

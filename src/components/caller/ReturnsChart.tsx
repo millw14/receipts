@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useId, useState, type KeyboardEvent } from "react";
 import { NumText } from "@/components/call/NumText";
+import { CHART_KEYSHORTCUTS, chartKeyStep } from "@/components/ui/chartKeys";
 import { DotoNum } from "@/design/DotoNum";
 import { fmtPct, marketLabel } from "@/lib/client/format";
 import type { CallView } from "@/lib/types";
@@ -99,18 +100,12 @@ export function ReturnsChart({ calls, loading = false }: { calls: CallView[]; lo
   // One tab stop for the whole strip (r18, A18-08): every bar was its own, dozens of stops for an
   // active caller. The arrows walk the bars (Home / End to the ends, Esc lets go), and the slip and
   // the readout below follow; the statement beside the chart carries the same rows.
+  // The same keys as the receipt's price chart on /c (ui/chartKeys).
   const onKey = (e: KeyboardEvent<SVGSVGElement>) => {
-    const last = shown.length - 1;
-    const step: Record<string, number | undefined> = {
-      ArrowRight: Math.min(last, (hover ?? last) + 1),
-      ArrowLeft: Math.max(0, (hover ?? last + 1) - 1),
-      Home: 0,
-      End: last,
-    };
-    if (e.key in step) {
-      e.preventDefault();
-      setHover(step[e.key]!);
-    } else if (e.key === "Escape") setHover(null);
+    const next = chartKeyStep(e.key, hover, shown.length);
+    if (next === undefined) return;
+    if (next !== null) e.preventDefault();
+    setHover(next);
   };
 
   return (
@@ -127,7 +122,7 @@ export function ReturnsChart({ calls, loading = false }: { calls: CallView[]; lo
             : `Returns of ${rows.length} settled calls`
         }
         aria-describedby={hintId}
-        aria-keyshortcuts="ArrowLeft ArrowRight Home End"
+        aria-keyshortcuts={CHART_KEYSHORTCUTS}
         tabIndex={0}
         onKeyDown={onKey}
         onBlur={() => setHover(null)}
@@ -185,7 +180,8 @@ export function ReturnsChart({ calls, loading = false }: { calls: CallView[]; lo
         </div>
       )}
       <span id={hintId} className="sr-only">
-        Left and right arrows step through the calls, oldest to newest; each one is read out below.
+        Left and right arrows step through the calls, oldest to newest, Home and End go to the first
+        and the last, Escape lets go; each one is read out below.
       </span>
       {/* mounted from the first frame, so a reader announces the first step too (a status region
           inserted with its text already in it often is not) */}

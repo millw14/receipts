@@ -41,7 +41,7 @@ const SORTS = [
   { key: "avg", label: "Avg / call", get: (s: CallerStats) => s.avgReturnPct ?? -1e9 },
   { key: "volume", label: "Copied volume", get: (s: CallerStats) => s.followersVolumeUsd },
 ] as const;
-type SortKey = (typeof SORTS)[number]["key"];
+export type SortKey = (typeof SORTS)[number]["key"];
 
 const HEADS = ["#", "Caller", "Calls", "Win rate", "Avg / call", "Total", "Best", "Streak", "Copied vol."];
 /**
@@ -181,11 +181,11 @@ function Who({ s, seal = 26 }: { s: CallerStats; seal?: number }) {
   );
 }
 
-function Usd({ x }: { x: number }) {
+function Usd({ x, size = 12 }: { x: number; size?: number }) {
   return (
     <>
       ${/* the copied volume in whole dollars, grouped from 1,000 */}
-      <DotoNum value={Math.round(x)} frac={0} group={groupsFrom1000(x, 0)} size={12} />
+      <DotoNum value={Math.round(x)} frac={0} group={groupsFrom1000(x, 0)} size={size} />
     </>
   );
 }
@@ -209,8 +209,49 @@ function RankNum({ rank, size }: { rank: number | null; size: number }) {
   );
 }
 
-/** One line of the short board: rank, caller (with its DEMO tag), total, and the last results. */
-function ListRow({ s, rank }: { s: CallerStats; rank: number | null }) {
+/**
+ * The short board's figure under a sort, and the name it goes by: the ledger's own column head.
+ * Under 600 px the field is this list, and it printed the total, unnamed, whatever the sort:
+ * sorted by win rate the rows moved and the number beside each stayed the total (r18 appF polish).
+ * The name heads the list once, as the ledger's column does ('#  CALLER ....... WIN RATE'); a name
+ * on every line pushed the caller's address onto two lines at 390.
+ */
+const FIGURE_K: Record<SortKey, string> = { total: "Total", win: "Win rate", avg: "Avg / call", volume: "Copied vol." };
+
+/** The field list's column head: rank, caller, and the figure the board is sorted by. */
+function ListHead({ sort }: { sort: SortKey }) {
+  return (
+    <div className="lb-li lb-li-head" aria-hidden="true">
+      <span className="lb-li-rank">#</span>
+      <span className="lb-li-who">Caller</span>
+      <span className="lb-li-total">
+        {FIGURE_K[sort]}
+        {sort === "volume" && <Dagger />}
+      </span>
+    </div>
+  );
+}
+
+function ListFigure({ s, sort }: { s: CallerStats; sort: SortKey }) {
+  if (sort === "win") {
+    return s.winRate == null ? (
+      <DotoNum value={null} absentWhole={1} size={18} label="no settled calls" className="lb-none" />
+    ) : (
+      <DotoNum value={Math.round(s.winRate * 100)} frac={0} unit="%" size={18} />
+    );
+  }
+  if (sort === "avg") return <PctNum x={s.avgReturnPct} size={18} />;
+  if (sort === "volume") return <Usd x={s.followersVolumeUsd} size={18} />;
+  return <PctNum x={s.totalReturnPct} size={18} />;
+}
+
+/**
+ * One line of the short board: rank, caller (with its DEMO tag), its figure, and the last results.
+ * The rail (no sorts) prints the total as it always has; the field's list under 600 px passes its
+ * `sort`, and the line prints that sort's figure, named for a screen reader ('Win rate 67%') under
+ * the list's visible head.
+ */
+export function ListRow({ s, rank, sort }: { s: CallerStats; rank: number | null; sort?: SortKey }) {
   return (
     <li className="lb-li" data-demo={s.demo || undefined}>
       <span className="lb-li-rank">
@@ -226,7 +267,14 @@ function ListRow({ s, rank }: { s: CallerStats; rank: number | null }) {
         <Who s={s} seal={20} />
       )}
       <span className="lb-li-total">
-        <PctNum x={s.totalReturnPct} size={18} />
+        {sort ? (
+          <>
+            <span className="sr-only">{FIGURE_K[sort]} </span>
+            <ListFigure s={s} sort={sort} />
+          </>
+        ) : (
+          <PctNum x={s.totalReturnPct} size={18} />
+        )}
       </span>
       <Streak s={s} />
     </li>
@@ -467,6 +515,7 @@ export function LeaderTable({ limit, showSorts = true, minSettled = 0 }: { limit
             (board.css), so a reader meets the field once. */}
         {field.length > 0 && (
           <div className="lb-sheet lb-field-list">
+            <ListHead sort={sort} />
             <ol className="lb-list" aria-label={fieldCaption(offset, ex)}>
               {field.map((s, i) => (
                 <Fragment key={s.wallet}>
@@ -475,7 +524,7 @@ export function LeaderTable({ limit, showSorts = true, minSettled = 0 }: { limit
                       <ExampleRule />
                     </li>
                   ) : null}
-                  <ListRow s={s} rank={rankOf(offset + i, ex)} />
+                  <ListRow s={s} rank={rankOf(offset + i, ex)} sort={sort} />
                 </Fragment>
               ))}
             </ol>

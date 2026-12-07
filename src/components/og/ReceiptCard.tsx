@@ -5,7 +5,7 @@
 // one child sets `display: flex`. The three cards are the paper system printed
 // flat: `--r-paper-hi` stock with the 16 px dot grid and a serrated top edge,
 // one print ink, green and red only for direction and outcome, DEMO / SPECIMEN
-// in violet at overprint strength (ERRATA 2026-12-04 03:54). EVERY numeral goes
+// in the app's 80 % DEMO violet (r18 A18-03, after ERRATA 03:54's 30 %). EVERY numeral goes
 // through `splitDotoNum` (§7.13): Doto runs for the digits, the decimal point
 // as one Doto dot whose bottom edge sits on the digits' bottom dot row
 // (ERRATA 2026-12-04 14:55, amending 2026-12-03 18:57), units in Martian.
@@ -38,7 +38,10 @@ const T = {
   hi: "#F0F24A",
   shadow: "rgba(34,29,43,0.10)",
   hair: "rgba(34,29,43,0.14)",
-  overprint: "rgba(68,52,147,0.30)", // --r-violet at ~30 % (ERRATA 03:54)
+  // --r-violet at 80 %: the app's one DEMO ink (r18 A18-03, `--rc-over` / `.lb-demo` / the intro's
+  // `.r-ply-demo`). At 30 % (ERRATA 03:54) the shared card's DEMO and SPECIMEN read 1.7:1 on the
+  // paper, so a link unfurled the page's mark visibly fainter than the page it opens (r18 appF).
+  overprint: "rgba(68,52,147,0.80)",
 };
 
 /** The fields the paper needs. Both CallView and the UI's ReceiptData fit it. */
@@ -415,7 +418,7 @@ function StampBox({ text, ink, size, rotate, sub }: { text: string; ink: string;
 
 /**
  * DEMO / SPECIMEN, struck like the app's `.rc-over-mark` (receipt.css): Stencil
- * in a double rule, violet at overprint strength. `rotate` is the app's: −24°
+ * in a double rule, in the 80 % DEMO violet. `rotate` is the app's: −24°
  * on a full receipt, −18° on a compact one.
  */
 function Overprint({

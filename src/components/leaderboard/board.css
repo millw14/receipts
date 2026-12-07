@@ -503,6 +503,25 @@
   grid-area: total;
   justify-self: end;
 }
+/* The field's list under 600 px heads its columns as the ledger does: '#', CALLER, and the figure
+   the board is sorted by (r18 appF polish), on the rows' grid, over the ledger's ink rule. */
+.lb-li.lb-li-head {
+  grid-template-areas: "rank who total";
+  align-items: end;
+  padding-block: 10px 7px;
+  font-family: var(--r-ff-mono), ui-monospace, monospace;
+  font-variation-settings: "wdth" 100;
+  font-size: 11px;
+  line-height: 16px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  color: var(--r-ink-3);
+  background-image: linear-gradient(var(--r-ink), var(--r-ink));
+}
+.lb-li-head > .lb-li-who {
+  grid-area: who;
+}
 .lb-li > .lb-streak {
   grid-area: last;
   justify-content: space-between;

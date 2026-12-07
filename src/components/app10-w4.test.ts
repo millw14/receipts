@@ -346,7 +346,8 @@ describe("the a11y names and roles", () => {
   it("A11Y-05 (r18 A18-08): the returns chart is one named group, one tab stop, stepped by the arrows", () => {
     const src = code("src/components/caller/ReturnsChart.tsx");
     expect(src).toMatch(/role="group"/);
-    expect(src).toMatch(/aria-keyshortcuts="ArrowLeft ArrowRight Home End"\s*tabIndex=\{0\}/);
+    // the keys are the one map both charts share (r18 appF polish: ui/chartKeys)
+    expect(src).toMatch(/aria-keyshortcuts=\{CHART_KEYSHORTCUTS\}\s*tabIndex=\{0\}/);
     // the bars are no longer tab stops of their own
     expect(src).not.toMatch(/tabIndex=\{0\}\s*role="img"/);
   });

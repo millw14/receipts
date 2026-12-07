@@ -2,6 +2,11 @@
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ParsedTx, SignatureInfo } from "./solana";
 
+// PGlite boots (WASM + migrations) in the first hook: under a loaded machine (load average 26, four
+// PGlite files in parallel) that took over vitest's default 10 s hook budget and failed the file's
+// first test with a HookTimeoutError (r18 appF polish, scr/out/appF/p1/vitest-full-1.txt).
+const PGLITE_HOOK_MS = 60_000;
+
 const W = "CaLLer1111111111111111111111111111111111111";
 const EVIL = "Evi11111111111111111111111111111111111111111";
 const txs = new Map<string, ParsedTx>();
@@ -61,7 +66,7 @@ describe("confirm + verify", () => {
     txs.clear();
     sigInfos.length = 0;
     mark = { price: 100, slot: 500 };
-  });
+  }, PGLITE_HOOK_MS);
   afterAll(() => closeDb());
 
   it("indexes a fresh receipt at the live mark (slot ≥ tx slot), idempotently", async () => {

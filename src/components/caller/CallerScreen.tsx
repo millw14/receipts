@@ -25,23 +25,22 @@ import type { VerifyResponse } from "@/lib/types";
 import { EarnCard } from "./EarnCard";
 import { ReturnsChart } from "./ReturnsChart";
 import { Statement } from "./Statement";
+import { statFitChars } from "./statFit";
 import { s } from "./styles";
 
 const STAT_PX = 44;
 const pctTone = (v: number | null | undefined) => (v == null || v === 0 ? "ink" : v > 0 ? "long" : "short");
 
 /**
- * One cell of the 3 × 2 grid: a Martian 11 label over a DotoNum 44 (36 below 1240 px). `fit` is
- * the value as printed: its length lets the value step down to fit its cell (caller.css
- * `--ru-n`, r18 ART18-04), so a triple-digit total never prints into its neighbour at 360.
+ * One cell of the 3 × 2 grid: a Martian 11 label over a DotoNum 44 (36 below 1240 px). The grid
+ * steps all six values down together when the longest would not fit a cell (the <dl>'s `--ru-n`,
+ * statFitChars), so a triple-digit total never prints into its neighbour at 360 (r18 ART18-04).
  */
-function Stat({ k, sub, fit, children }: { k: string; sub?: ReactNode; fit?: string; children: ReactNode }) {
+function Stat({ k, sub, children }: { k: string; sub?: ReactNode; children: ReactNode }) {
   return (
     <div className={s.stat}>
       <dt className="label">{k}</dt>
-      <dd className={s.statVal} style={fit ? ({ "--ru-n": fit.length } as CSSProperties) : undefined}>
-        {children}
-      </dd>
+      <dd className={s.statVal}>{children}</dd>
       <dd className={s.statSub}>{sub ?? " "}</dd>
     </div>
   );
@@ -209,6 +208,8 @@ export function CallerScreen({ wallet }: { wallet: string }) {
   const calls = detail.data?.calls ?? [];
   // The empty statement prints every stat as `—` (DESIGN §8.4); so does the statement still loading.
   const blank = !st || st.calls === 0;
+  // the grid's one value size: its longest value as printed (caller.css --ru-n)
+  const statN = statFitChars(st, blank);
 
   const top = <ScorecardTop mine={mine} />;
 
@@ -296,15 +297,14 @@ export function CallerScreen({ wallet }: { wallet: string }) {
               <VerifyBadge wallet={wallet} onRepaired={detail.refresh} />
             )}
             <div className={s.rule} />
-            <dl className={s.stats}>
+            <dl className={s.stats} style={statN ? ({ "--ru-n": statN } as CSSProperties) : undefined}>
               <Stat
                 k="Win rate"
-                fit={blank || st?.winRate == null ? undefined : `${Math.round(st.winRate * 100)}%`}
                 sub={st && !blank ? <NumText text={`${fmtInt(st.wins)} of ${fmtInt(st.settled)} settled`} size={11} /> : undefined}
               >
                 <DotoNum value={blank ? null : (st?.winRate ?? null)} pct frac={0} absentWhole={2} unit="%" size={STAT_PX} />
               </Stat>
-              <Stat k="Avg / call" sub="unlevered" fit={blank ? undefined : fmtPct(st?.avgReturnPct)}>
+              <Stat k="Avg / call" sub="unlevered">
                 <DotoNum
                   value={blank ? null : (st?.avgReturnPct ?? null)}
                   frac={2}
@@ -315,7 +315,7 @@ export function CallerScreen({ wallet }: { wallet: string }) {
                   tone={pctTone(st?.avgReturnPct)}
                 />
               </Stat>
-              <Stat k="Total" sub="sum of settled" fit={blank ? undefined : fmtPct(st?.totalReturnPct)}>
+              <Stat k="Total" sub="sum of settled">
                 <DotoNum
                   value={blank ? null : (st?.totalReturnPct ?? null)}
                   frac={2}
@@ -326,7 +326,7 @@ export function CallerScreen({ wallet }: { wallet: string }) {
                   tone={pctTone(st?.totalReturnPct)}
                 />
               </Stat>
-              <Stat k="Streak" sub="most recent first" fit={!blank && st?.streak ? `W${Math.abs(st.streak)}` : undefined}>
+              <Stat k="Streak" sub="most recent first">
                 {!blank && st?.streak ? (
                   <>
                     <span className={s.affix}>{st.streak > 0 ? "W" : "L"}</span>
@@ -338,7 +338,6 @@ export function CallerScreen({ wallet }: { wallet: string }) {
               </Stat>
               <Stat
                 k="Best / worst"
-                fit={blank ? undefined : fmtPct(st?.bestReturnPct)}
                 sub={
                   !blank && st ? (
                     <NumText text={`worst ${fmtPct(st.worstReturnPct, 2)}`} size={11} />
@@ -360,7 +359,6 @@ export function CallerScreen({ wallet }: { wallet: string }) {
               </Stat>
               <Stat
                 k="Copied volume"
-                fit={blank || st?.followersVolumeUsd == null ? undefined : fmtUsd(st.followersVolumeUsd, true)}
                 sub={st && !blank ? <NumText text={`${fmtInt(st.takes)} copies`} size={11} /> : undefined}
               >
                 <Money v={blank ? null : (st?.followersVolumeUsd ?? null)} />

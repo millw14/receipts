@@ -116,12 +116,17 @@ export function Statement({
         )}
       </div>
       <div className="r-dash" />
+      {/* "4 · 3 SETTLED", the board's notation for the same fact ("4 / 3" read as a score; r18
+          ART18-11 on /leaderboard, this slip in the appF polish) */}
       <div className="r-row">
-        <span>CALLS / SETTLED</span>
+        <span>CALLS</span>
         <span className="r-lead" />
         <span>
-          <DotoNum value={st ? st.calls : null} absentWhole={1} size={11.5} burn={false} /> /{" "}
-          <DotoNum value={st ? st.settled : null} absentWhole={1} size={11.5} burn={false} />
+          <DotoNum value={st ? st.calls : null} absentWhole={1} size={11.5} burn={false} />
+          <span className="r-faint">
+            {" · "}
+            <DotoNum value={st ? st.settled : null} absentWhole={1} size={11.5} burn={false} /> SETTLED
+          </span>
         </span>
       </div>
       <div className="r-row">
