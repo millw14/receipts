@@ -90,6 +90,8 @@ describe('copy.ts — DESIGN §4 verbatim', () => {
  * fails here until a human edits BOTH files, which is the check the snapshot alone never was.
  * Amended by ERRATA 2026-12-06 16:50 (intro10, r17): the strap's last item, and the composer
  * footer's second line and the scorer caption deleted (neither printed anywhere).
+ * Amended r18 (H18-01, ERRATA row requested by introF): B5's fee value and the ticket's fee row
+ * read `5 BPS → REGISTERED CALLER` — the fee reaches the caller only as a registered Flight builder.
  */
 const DESIGN_S4 = {
   "beats": [
@@ -157,7 +159,7 @@ const DESIGN_S4 = {
       "body": "Copy any call on Phoenix perps: an isolated-margin market order with the caller's target and stop attached. Callers registered as Phoenix Flight builders earn a builder fee, 5 bps by default, on every copy.",
       "raw": [
         "ORDER ....... ISOLATED · TP/SL ATTACHED",
-        "BUILDER FEE . 5 BPS → CALLER"
+        "BUILDER FEE . 5 BPS → REGISTERED CALLER"
       ],
       "cta": "Open the app",
       "marginalia": "…copying it."
@@ -190,7 +192,7 @@ const DESIGN_S4 = {
     "ruler": "1× · 2× · 3× · 5× · 10×",
     "rows": [
       "LONG SOL-PERP · TP {tp} · SL {sl}",
-      "BUILDER FEE · 5 BPS → CALLER"
+      "BUILDER FEE · 5 BPS → REGISTERED CALLER"
     ],
     "button": "Copy on Phoenix"
   },

@@ -37,7 +37,7 @@ import {
   createFrameGateMachine, readGate, watchFrameGate, type GateVerdict,
 } from '@/intro/gate';
 import {
-  MobileBand, MobileComposer, MobileTicket, readMobileBandInset, type BeatCardProps,
+  COPIED_MARK, MobileBand, MobileComposer, MobileTicket, readMobileBandInset, type BeatCardProps,
 } from '@/intro/MobileBand';
 import { StillsFallback } from '@/intro/StillsFallback';
 import { useFrame } from '@/intro/useDirector';
@@ -329,7 +329,7 @@ function WindowPanels() {
 function Bands() {
   return (
     <>
-      {BEATS.map((b) => <MobileBand key={b.n} beat={b} trigger={b.chapterHold} />)}
+      {BEATS.map((b) => <MobileBand key={b.n} beat={b} trigger={b.chapterHold} mark={b.n === 5 ? COPIED_MARK : undefined} />)}
     </>
   );
 }

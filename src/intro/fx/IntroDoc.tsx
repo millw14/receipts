@@ -31,6 +31,7 @@ import { ExampleTag } from '@/intro/ExampleTag';
 import { EXAMPLE_TAG, lineValue, quotesExample, type BeatValues } from '@/intro/fx/introCopy';
 import { EXAMPLE_SOURCE } from '@/stage/kit/example';
 import { SHORT_LANDSCAPE_MQ, TOUCH_MQ } from '@/intro/gate';
+import { useRowFit } from '@/intro/rowFit';
 
 // ---------------------------------------------------------------------------
 // shared
@@ -188,7 +189,7 @@ export function DocSection({ chapter, values, featuredId, onFocusChapter }: DocS
   if (chapter === '7b') {
     return (
       <section className="r-doc" aria-labelledby="proof-title" onFocus={onFocus} onBlur={onBlur}>
-        <p className="r-doc-sr">{SPIKE.eyebrow}</p>
+        <p className="r-doc-sr">{SPIKE_EYEBROW}</p>
         <h2 id="proof-title" className="r-doc-sr">{SPIKE.title.join(' ')}</h2>
         <p className="r-doc-sr"><Runs s={SPIKE.body} /></p>
         <ul className="r-doc-sr">
@@ -256,6 +257,13 @@ function StillHero({ turn }: { turn?: string }) {
   );
 }
 
+/**
+ * The proof card's eyebrow as the beats' are printed here: the circled numeral, then the phrase.
+ * SPIKE's copy carries only the phrase (SpikeCard and the band draw the ⑥ as a glyph), so the K7
+ * still printed "don't trust. verify." with no numeral beside ① to ⑤ (a18-k7-stills-numeral).
+ */
+const SPIKE_EYEBROW = `⑥ ${SPIKE.eyebrow}`;
+
 function StillCard({ side, eyebrow, title, titleId, body, lines, cta, example }: {
   side: 'L' | 'R'; eyebrow: string; title: readonly string[]; titleId: string; body: string;
   lines: ReadonlyArray<{ label: string; value: string }>; cta: Cta;
@@ -263,6 +271,8 @@ function StillCard({ side, eyebrow, title, titleId, body, lines, cta, example }:
   example?: string;
 }) {
   const n = Math.max(...title.map((t) => t.length));
+  const linesRef = useRef<HTMLUListElement>(null);
+  useRowFit(linesRef, '.r-rd-row', true);
   return (
     <section className="r-rd-card" data-side={side} aria-labelledby={titleId}>
       <div className="r-rd-slot" aria-hidden="true" />
@@ -273,7 +283,7 @@ function StillCard({ side, eyebrow, title, titleId, body, lines, cta, example }:
         </h2>
         <p className="r-rd-body"><Runs s={body} /></p>
         {example ? <p className="r-rd-ex"><ExampleTag tag={example} /></p> : null}
-        <ul className="r-rd-lines" data-example={example ? '' : undefined}>
+        <ul ref={linesRef} className="r-rd-lines" data-example={example ? '' : undefined}>
           {lines.map((l) => (
             <li key={l.label} className="r-rd-row">
               <span>{l.label}</span><span className="r-rd-lead" aria-hidden="true" /><StillValue v={l.value} />
@@ -357,7 +367,7 @@ export function StillLayer({ chapter, values, featuredId, live, onFocusChapter, 
   else if (chapter === '7b') {
     inner = (
       <StillCard
-        side="L" eyebrow={SPIKE.eyebrow} title={SPIKE.title} titleId="proof-title" body={SPIKE.body}
+        side="L" eyebrow={SPIKE_EYEBROW} title={SPIKE.title} titleId="proof-title" body={SPIKE.body}
         lines={SPIKE.lines} cta={{ label: SPIKE.cta, href: LEDGER_LEAN_PATH, handoff: false, external: true }}
       />
     );
@@ -453,6 +463,9 @@ export const DOC_CSS = `
 .r-rd-lines{margin:calc(20 * var(--r-u)) 0 0;padding:0;list-style:none;font-family:var(--r-ff-mono),ui-monospace,monospace;
   font-size:var(--r-fs-receipt);line-height:1.71;letter-spacing:.04em;font-variant-numeric:tabular-nums}
 .r-rd-row{display:flex;align-items:baseline;gap:.6em;white-space:nowrap}
+.r-rd-lines[data-cond]{font-variation-settings:"wdth" 81.25}
+.r-rd-lines[data-wrap] .r-rd-row{flex-wrap:wrap}
+.r-rd-lines[data-wrap] .r-rd-row > :last-child{margin-left:auto}
 /* StillValue's comma form for a screen reader: pinned to the paper's corner, so its 1 px nowrap box
    does not hang its glyphs past the row's end (and the viewport's, on a phone). */
 .r-rd-row .r-sr{left:0;top:0}

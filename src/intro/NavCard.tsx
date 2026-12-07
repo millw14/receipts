@@ -337,8 +337,11 @@ export function NavCard({
             className="r-navcard-scrim"
             aria-hidden="true"
             // preventDefault keeps the press from moving focus to the page under the scrim, so the
-            // close returns it to Menu exactly as Escape does.
-            onPointerDown={(e) => { e.preventDefault(); setMenuOpen(false); }}
+            // close returns it to Menu exactly as Escape does. It closes on the CLICK, not the press
+            // (WK18-02, the Sheet's pattern): gone at pointerdown, the scrim let that tap's click
+            // land on whatever was under it, a chapter link or the hero's CTA.
+            onPointerDown={(e) => { e.preventDefault(); }}
+            onClick={() => setMenuOpen(false)}
           />
           <div
             ref={mob}

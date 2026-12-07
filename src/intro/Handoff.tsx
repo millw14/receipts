@@ -3,9 +3,11 @@
  * src/intro/Handoff.tsx — DESIGN §4.15, the intro → app hand-off. Owner `road`.
  *
  *   0.00  the pressed button sinks 3 px and its label lifts off the paper (0.22 s, opacity only),
- *         so the `OPENING` stamp (0.12 → 0.30 s, `slam`) lands ~80 ms after the label has cleared
- *         and never overprints it (ERRATA 2026-12-04 22:20, art pass: at +300 ms the two words
- *         printed over each other)
+ *         so `OPENING` (0.12 → 0.30 s) is done printing ~80 ms after the label has cleared and
+ *         never overprints it (ERRATA 2026-12-04 22:20, art pass: at +300 ms the two words
+ *         printed over each other). It prints square into the label's cell, fitted inside it, a
+ *         raster row at a time (`steps(6)`, printMark.ts): no rubber-stamp slam (ERRATA
+ *         2026-12-06 21:36)
  *   0.12  the paper window closes to the slot line, 0.45 s on `toss`, and every card on the
  *         paper (the beat cards with the composer, scorer and ticket they carry, the proof card,
  *         the manifesto) is swallowed with it: `html[data-r-ho]` clips them to the window's
@@ -50,10 +52,11 @@ import { slotTopCss } from '@/components/ui/handoffSlots';
 import { buildGrainTile } from '@/design/grain';
 import { HANDOFF, NAV_COPY } from '@/intro/copy';
 import { easeOf } from '@/intro/eases';
+import { printMarkIn } from '@/intro/printMark';
 import type { PaperWindowEngine } from '@/intro/paperWindow';
 
 export const HANDOFF_T = { stamp: 0, close: 0.12, slit: 0.45, teardown: 0.57, feed: 0.72, push: 1.22 } as const;
-/** The `OPENING` stamp's slam: it starts at `close` and lands (scale 1, opacity 1) this long after. */
+/** The `OPENING` mark's print: it starts at `close` and its last raster row lands this long after. */
 export const HANDOFF_STAMP_S = 0.18;
 /** The pressed CTA's label has cleared (opacity 0) by this time: ~80 ms before the stamp lands. */
 export const HANDOFF_LABEL_CLEAR_S = HANDOFF_T.close + HANDOFF_STAMP_S - 0.08;
@@ -232,11 +235,19 @@ export function Handoff({ from, engine, reduced, readV, onTeardown }: HandoffPro
     const labels = from === document.body ? [] : Array.from(from.querySelectorAll<HTMLElement>('.btn-label'));
     const lifted = labels.length ? labels : from === document.body ? [] : [from];
     if (lifted.length) tl.to(lifted, { opacity: 0, duration: HANDOFF_LABEL_CLEAR_S - T.stamp, ease: 'power2.out' }, T.stamp);
-    const r = from.getBoundingClientRect();
     const stamp = stampRef.current;
     if (stamp) {
-      gsap.set(stamp, { left: r.left + r.width / 2, top: r.top + r.height / 2, xPercent: -50, yPercent: -50, rotate: -6 });
-      tl.fromTo(stamp, { opacity: 0, scale: 1.35 }, { opacity: 1, scale: 1, duration: HANDOFF_STAMP_S, ease: easeOf('slam') }, T.close);
+      // Printed, not slammed (ERRATA 2026-12-06 21:36): `OPENING` prints square into the label's
+      // cell the lifted label left, a raster row at a time over the slam's old window
+      // (printMark.ts), fitted inside it so the mark is the button's new label, not a seal
+      // across the button and the paper beside it. A press with no label cell (the body, a page-
+      // sized element) prints it at full size in the middle of the press.
+      const seat = seatOpening(from, labels[0] ?? null);
+      fitOpening(stamp, seat);
+      // The cell is measured before the press sinks the button 3 px; the mark prints where it lands.
+      const box = seat ? { ...seat, x: seat.x + 3, y: seat.y + 3 } : { x: 0, y: 0, w: window.innerWidth, h: window.innerHeight };
+      gsap.set(stamp, { left: box.x + box.w / 2, top: box.y + box.h / 2, xPercent: -50, yPercent: -50, rotate: 0 });
+      printMarkIn(tl, stamp, T.close, HANDOFF_STAMP_S);
     }
     // 0.12: the window closes to the slot line, and the cards on the paper go with it.
     tl.call(() => {
@@ -350,6 +361,43 @@ export function Handoff({ from, engine, reduced, readV, onTeardown }: HandoffPro
       </div>
     </div>
   );
+}
+
+interface Box { x: number; y: number; w: number; h: number }
+
+/**
+ * Where `OPENING` prints: the pressed button's label cell (the icon cell keeps its glyph), else
+ * the pressed element when it is control-sized; null for the body or a page-sized element, which
+ * print it at full size in the middle of the viewport.
+ */
+function seatOpening(from: HTMLElement, label: HTMLElement | null): Box | null {
+  const r = (label ?? from).getBoundingClientRect();
+  if (from === document.body || r.width < 24 || r.height < 12 || r.width > window.innerWidth * 0.6 || r.height > 160) return null;
+  return { x: r.left, y: r.top, w: r.width, h: r.height };
+}
+
+/**
+ * Size the mark to its seat: the stencil steps down from `--r-fs-stamp` until the boxed word sits
+ * inside the cell with 3 px of the cell's paper around it (never under 10 px). Unseated, it keeps
+ * the full size and centres on the viewport.
+ */
+function fitOpening(stamp: HTMLElement, seat: Box | null): void {
+  stamp.style.fontSize = '';
+  stamp.style.borderWidth = '';
+  stamp.style.padding = '';
+  if (!seat) return;
+  const full = parseFloat(getComputedStyle(stamp).fontSize) || 40;
+  let fs = full;
+  for (let i = 0; i < 4; i += 1) {
+    const k = fs / full;
+    stamp.style.fontSize = `${fs}px`;
+    stamp.style.borderWidth = `${k < 0.7 ? 2 : 3}px`;
+    stamp.style.padding = `${Math.max(1, Math.round(2 * k))}px ${Math.max(5, Math.round(12 * k))}px`;
+    const fit = Math.min(1, (seat.w - 6) / stamp.offsetWidth, (seat.h - 6) / stamp.offsetHeight);
+    if (fit >= 0.995) break;
+    fs = Math.max(10, Math.floor(fs * fit * 10) / 10);
+    if (fs === 10) break;
+  }
 }
 
 /** Wire a document-level, capture-phase click delegate for every hand-off control. */

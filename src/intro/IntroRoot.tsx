@@ -36,6 +36,7 @@ import { FOOTER_COPY, HUD, MANIFESTO_LINES, NAV_CHAPTERS, NAV_COPY, PLIES_COPY, 
 import { noteIntroCommit } from '@/intro/fx/commitSink';
 import { holdIntroBoot, readIntroBoot, readIntroBootServer, renewIntroBoot, subscribeIntroBoot, type IntroBoot } from '@/intro/fx/introBoot';
 import { SHORT_LANDSCAPE_MQ, useTouchDevice } from '@/intro/gate';
+import { readFlags } from '@/stage/quality';
 import { HERO } from '@/intro/copy';
 import type { Entry } from '@/intro/fx/scroll';
 import { DOC_CSS, SkipLink, StillLayer } from '@/intro/fx/IntroDoc';
@@ -113,16 +114,51 @@ function useTurnGate(boot: IntroBoot | null): void {
       if (short && boot.gate.path === 'stills') return;
       renewIntroBoot(turnEntry(short ? 'stills' : 'webgl', anchor));
     };
+    // The artboard crossing (WK18-04). The WebGL path builds its ladder, its world and its cards
+    // or bands for ONE artboard at boot (quality.ts detectMode: < 1240 px is mobile), so an iPad
+    // turned between 1024 and 1366 px, or a desktop window dragged across 1240 px, was left with
+    // a desktop ladder under the mobile bands, or the reverse. It renews the visit as the turn
+    // does, once the size has held for 300 ms (a drag across the line and back renews nothing).
+    // `?mobile=1` pins the artboard; a crossing into short landscape is the turn's, above.
+    const narrow = window.matchMedia(NARROW_MQ);
+    const pinned = readFlags(boot.start.search).mobile;
+    let settle = 0;
+    const onCross = () => {
+      window.clearTimeout(settle);
+      settle = window.setTimeout(() => {
+        if (artboardStale(boot, narrow.matches, mq.matches, pinned)) renewIntroBoot(turnEntry('webgl', anchor));
+      }, CROSS_SETTLE_MS);
+    };
     // A turn between the visit's open and this effect is caught here, not lost.
     onChange();
     mq.addEventListener('change', onChange);
+    narrow.addEventListener('change', onCross);
     window.addEventListener('scroll', track, { passive: true });
     return () => {
       mq.removeEventListener('change', onChange);
+      narrow.removeEventListener('change', onCross);
+      window.clearTimeout(settle);
       window.removeEventListener('scroll', track);
       if (raf) window.cancelAnimationFrame(raf);
     };
   }, [boot]);
+}
+
+/** How long a size across 1240 px must hold before the visit is renewed on the other artboard. */
+export const CROSS_SETTLE_MS = 300;
+
+/**
+ * Whether the visit was built for the other artboard (WK18-04). Only the WebGL path has one (the
+ * stills are one layout at every width); `?mobile=1` pins it; a short landscape viewport is the
+ * turn's (useTurnGate's first listener renews it onto the stills). Pure.
+ */
+export function artboardStale(
+  boot: Pick<IntroBoot, 'gate' | 'start'>, narrow: boolean, short: boolean, pinned: boolean,
+): boolean {
+  if (boot.gate.path !== 'webgl' || pinned || short) return false;
+  const built = boot.start.mode;
+  if (built !== 'desktop' && built !== 'mobile') return false;
+  return narrow !== (built === 'mobile');
 }
 
 /** The plies a turn can come back to: FLOW_ANCHORS's own hashes (#open-app is the nav's door, not a place in the flow). */

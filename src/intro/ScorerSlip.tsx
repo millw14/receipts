@@ -13,8 +13,9 @@
  *
  *   hold p 0.79 (T 31.52)  the slip prints: a stepped clip feeds it down, the three
  *                          lines type on (Martian `--r-fs-receipt`, values via DotoNum)
- *   hold p 0.86 (T 31.81)  `TARGET HIT` slams (stencil `--r-fs-stamp-sm`, `--r-stamp-long`,
- *                          −6°), seated at right 22u, top 40u — or, where that seat would
+ *   hold p 0.86 (T 31.81)  `TARGET HIT` prints (stencil `--r-fs-stamp-sm`, `--r-stamp-long`,
+ *                          −6°; a raster row at a time, no slam: ERRATA 2026-12-06 21:36,
+ *                          printMark.ts), seated at right 22u, top 40u — or, where that seat would
  *                          touch a glyph, at the nearest one that clears them all
  *                          (`seatStamp`, ERRATA 19:00)
  *   next chapter (5c)      it tears off with the beat card over the cut's close
@@ -33,6 +34,7 @@ import { StampMark } from '@/design/StampMark';
 import type { ChapterId } from '@/stage/types';
 import { SCORER, fill } from './copy';
 import { feedEase } from './eases';
+import { printMarkIn } from './printMark';
 import { HoleLayer, clamp, nextChapter, outRangeOf, seatStamp, useCard, useChapterTrack, useDock, useLayoutKey } from './Marginalia';
 
 /** BUILD-PLAN's `ScorerSlipProps`, plus the filled caption (§4.8 prints it with the slip). */
@@ -161,10 +163,9 @@ export function ScorerSlip({ t31, h31, tp, printP, stampP, caption }: ScorerSlip
       gsap.set(r, { clipPath: 'inset(-20% 100% -20% 0%)' });
       tl.fromTo(r, { clipPath: 'inset(-20% 100% -20% 0%)' }, { clipPath: 'inset(-20% 0% -20% 0%)', duration: 0.012, ease: `steps(${n})` }, printP + 0.012 + i * 0.013);
     });
-    if (stamp) {
-      gsap.set(stamp, { opacity: 0, scale: 1.4 });
-      tl.fromTo(stamp, { opacity: 0, scale: 1.4 }, { opacity: 1, scale: 1, duration: 0.012, ease: 'slam' }, stampP);
-    }
+    // Printed, not slammed (ERRATA 2026-12-06 21:36): the head lays TARGET HIT down a raster row
+    // at a time over the slam's old window, at its seat and size (printMark.ts).
+    if (stamp) printMarkIn(tl, stamp, stampP, 0.012);
     if (cap) {
       gsap.set(cap, { visibility: 'hidden' });
       tl.fromTo(cap, { visibility: 'hidden' }, { visibility: 'visible', duration: 0.0005, ease: 'none' }, printP);

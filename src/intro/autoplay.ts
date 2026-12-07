@@ -121,7 +121,8 @@ import {
   boardOf, getIntroFeed, getIntroFeedRaw, markOf, setIntroStandIn, subscribeIntro, type BoardView, type IntroPhase,
 } from '@/intro/useIntroData';
 import { firstPoll, readIntroBoot } from '@/intro/fx/introBoot';
-import { B4_RESULT_DESKTOP, B4_RESULT_MOBILE_V, MOBILE_LADDER } from '@/intro/bandSchedule';
+import { B4_RESULT_DESKTOP, MOBILE_LADDER, pOfIn } from '@/intro/bandSchedule';
+import { CANDLE_31_T, SNAP_DUR } from '@/stage/timeline/chapters';
 import { COMPOSER_TIMING, composerSchedule } from '@/intro/ComposerCard';
 
 // ---------------------------------------------------------------------------
@@ -193,9 +194,11 @@ export type NoteSchedule = Partial<Record<ChapterId, PauseRest>>;
  * mobile   the band's note writes on the WALL CLOCK once its band is out (MobileBand's `.mb-hand`):
  *          resting at the same hold p gives it its time at 0.38 V/s, and the run's hold
  *          (`noteWriting`) covers what is left. 4b's band holds its note until the result releases
- *          at candle 31's snap (`B4_RESULT_MOBILE_V`, V 9.386, hold p 0.74) and writes it 0.75 s on.
+ *          at candle 31's snap (`B4_RESULT_MOBILE_V`, V 9.386, hold p 0.74) and writes it 0.75 s on;
+ *          the rest waits for the snap to LAND (T 31.9, hold p 0.881, + 0.02: p 0.901, V 9.6012), so the
+ *          pause frame is the landed candle, not one mid-snap (r18).
  * both     1b's call is typed by scroll over the same hold (ComposerCard / MobileComposer, on
- *          `COMPOSER_TIMING`): the field ends "· 24H" at p 0.85 and SIGNED has slammed by p 0.894;
+ *          `COMPOSER_TIMING`): the field ends "· 24H" at p 0.85 and SIGNED has printed by p 0.894;
  *          the slip tears from p 0.94. Resting at the note's p 0.80 caught the field at "· 2", so
  *          1b rests between the stamp and the tear. 5b rests before its ticket tears (p 0.90).
  * reduced  none: the stills path draws no hand notes (IntroStills / StillLayer), so no pause waits.
@@ -209,9 +212,12 @@ export function noteSchedule(mode: Mode): NoteSchedule {
   const beat5: PauseRest = { done: note, before: TICKET_TEAR_P };
   let beat4: PauseRest = { done: B4_RESULT_DESKTOP.writeP[1] };
   if (mode === 'mobile') {
-    const c = MOBILE_LADDER.chapters.find((x) => x.id === '4b');
-    const release = c ? (B4_RESULT_MOBILE_V - c.v0) / (c.v1 - c.v0) : 0;
-    beat4 = { done: Math.max(note, release) };
+    // Rest once candle 31 has SNAPPED, not as it starts to (a18-m4-pause-midsnap): resting at the
+    // result's release (T 31.3) held the candle mid-snap for the whole pause. The snap's end
+    // (T 31.3 + 0.6), plus 0.02 of the hold so the rest frame is the landed candle, on a 0.001 p
+    // grid (p 0.901) so the pause V is an exact decimal.
+    const snapped = Math.ceil((pOfIn(MOBILE_LADDER, '4b', CANDLE_31_T + SNAP_DUR) + 0.02) * 1000) / 1000;
+    beat4 = { done: Math.max(note, snapped) };
   }
   return { '1b': beat1, '2b': { done: note }, '3b': { done: note }, '4b': beat4, '5b': beat5 };
 }

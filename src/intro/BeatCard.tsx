@@ -53,6 +53,7 @@ import type { ChapterId } from '@/stage/types';
 import type { ReceiptLine } from './copy';
 import { ExampleTag } from './ExampleTag';
 import { useFrame } from './useDirector';
+import { useRowFit } from './rowFit';
 import { feedEase } from './eases';
 import {
   CardContext,
@@ -134,6 +135,7 @@ const CSS = `
   font-size:var(--r-fs-receipt);line-height:1.71;letter-spacing:0.04em;color:var(--r-ink);
   font-variant-numeric:tabular-nums}
 .r-bc-row{display:flex;align-items:baseline;gap:0.6em;white-space:nowrap}
+.r-bc-lines[data-cond]{font-variation-settings:"wdth" 81.25}
 /* ERRATA 04:30: a card whose rows quote the example says so, with its date. The tag is a caption
    to the rows and is set like one: 20u under the body, 4u over the rows — the reduced still's own
    spacing (fx/IntroDoc, .r-rd-ex), so both modes set it alike. It is in the flow (the −4u takes
@@ -206,9 +208,11 @@ export interface BeatCardProps {
    * A row whose VALUE waits for the picture (art pass 2026-12-04 22:20: B4's RESULT until candle
    * 31's snap). Row `line` prints its label over an unbroken dotted field; its value types over
    * `typeP` of the hold chapter and the Auditor's note writes over `writeP` (instead of 0.55–0.80).
-   * Desktop only: the mobile band holds its own result (MobileBand `resultAt`).
+   * Desktop only: the mobile band holds its own result (MobileBand `resultAt`). `also` holds a
+   * second row with it, typed first over the first half of `typeP` (r18: B4's BAR row quoted the
+   * bar's HIGH, above the target, before the candle had got there).
    */
-  result?: { line: 0 | 1; typeP: readonly [number, number]; writeP: readonly [number, number] };
+  result?: { line: 0 | 1; also?: 0 | 1; typeP: readonly [number, number]; writeP: readonly [number, number] };
   children?: ReactNode;
 }
 
@@ -483,16 +487,22 @@ export function BeatCard(props: BeatCardProps) {
   // label over the dotted field (the value's paper is what knocks the dots out, so a clipped
   // value leaves them whole), inside it the value types glyph by glyph, after it it stays.
   const typeP = result?.typeP;
+  // Two held rows (`also`) type in reading order, each over its half of `typeP`.
   const linesRef = useChapterTrack<HTMLDivElement>(result ? chapterHold : null, typeP ?? null, (box) => {
-    const val = box.querySelector<HTMLElement>('.r-bc-row[data-held] .r-bc-val');
-    if (!val) return null;
-    const g = Math.max(4, [...(val.textContent ?? '')].length + 1);
+    const vals = Array.from(box.querySelectorAll<HTMLElement>('.r-bc-row[data-held] .r-bc-val'));
+    if (!vals.length) return null;
     const shut = 'inset(-20% 100% -20% 0%)';
-    gsap.set(val, { clipPath: shut });
     const tl = gsap.timeline({ paused: true, defaults: { immediateRender: false } });
-    tl.fromTo(val, { clipPath: shut }, { clipPath: 'inset(-20% 0% -20% 0%)', duration: 1, ease: `steps(${g})` }, 0);
+    const span = 1 / vals.length;
+    vals.forEach((val, i) => {
+      const g = Math.max(4, [...(val.textContent ?? '')].length + 1);
+      gsap.set(val, { clipPath: shut });
+      tl.fromTo(val, { clipPath: shut }, { clipPath: 'inset(-20% 0% -20% 0%)', duration: span, ease: `steps(${g})` }, i * span);
+    });
     return tl;
   }, layoutKey);
+  // H18-01's long fee row: the rows set condensed where the longest would clip (rowFit.ts).
+  useRowFit(linesRef, '.r-bc-row');
 
   // ---- out: tear off upward about the top-inner corner -------------------------------
   const tearRef = useChapterTrack<HTMLDivElement>(out, outRange, (tear) => {
@@ -577,8 +587,8 @@ export function BeatCard(props: BeatCardProps) {
                     </p>
                     <div ref={linesRef} className="r-bc-lines">
                       {example ? <ExampleTag tag={example} className="r-bc-ex" /> : null}
-                      <Row line={lines[0]} held={result?.line === 0} />
-                      <Row line={lines[1]} held={result?.line === 1} />
+                      <Row line={lines[0]} held={result?.line === 0 || result?.also === 0} />
+                      <Row line={lines[1]} held={result?.line === 1 || result?.also === 1} />
                     </div>
                     <div className="r-bc-cta" data-rcpt-handoff={handoff ? '' : undefined}>
                       <PaperButton label={ctaLabel} variant="secondary" href={handoff ? '/app' : ctaHref} />

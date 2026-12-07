@@ -41,6 +41,7 @@ import type { LoadLine, LoadRegistry } from '@/stage/types';
 import { easeOf } from './eases';
 import { isExampleSlot } from './fx/exampleSlot';
 import type { PaperWindowEngine } from './paperWindow';
+import type { WindowState } from '@/stage/types';
 import { CLOSED_Y } from './paperWindow';
 import { markOf, useIntroFeed } from './useIntroData';
 import './intro.css';
@@ -98,6 +99,12 @@ export interface LoaderProps {
   onOpen?: (p: number) => void;
   /** The skip link. Default: focus `#open-app`. */
   onSkip?: () => void;
+  /**
+   * The state the window opens to: the ladder's H window (`hero` on the desktop artboard,
+   * `mobileHero` below 1240 px). Opening to `hero` on a phone and letting the ladder correct it
+   * on the first frame shifted the hole by a quarter of the viewport at `loader:gone` (PERF18-F1).
+   */
+  hero?: WindowState;
 }
 
 type Row =
@@ -109,7 +116,7 @@ type Row =
 const keyOf = (r: Row) => (r.k === 'line' ? r.line : r.k === 'rule' ? r.id : r.k);
 
 export function Loader({
-  registry, copy, hold = false, short = false, gate, paper, onCue, onOpen, onSkip,
+  registry, copy, hold = false, short = false, gate, paper, onCue, onOpen, onSkip, hero = 'hero',
 }: LoaderProps) {
   const feed = useIntroFeed();
   const expected = short ? SHORT_LINES : FULL_LINES;
@@ -132,8 +139,8 @@ export function Loader({
   const tapeRef = useRef<HTMLDivElement | null>(null);
   const barRef = useRef<HTMLDivElement | null>(null);
   const lipRef = useRef<SVGSVGElement | null>(null);
-  const cues = useRef({ onCue, onOpen });
-  useEffect(() => { cues.current = { onCue, onOpen }; }, [onCue, onOpen]);
+  const cues = useRef({ onCue, onOpen, hero });
+  useEffect(() => { cues.current = { onCue, onOpen, hero }; }, [onCue, onOpen, hero]);
 
   // ---- the print queue --------------------------------------------------
   useEffect(() => {
@@ -249,7 +256,7 @@ export function Loader({
       if (lip) t.to(lip, { opacity: 0, duration: 0.2, ease: 'none' }, E.widen);
 
       t.call(() => {
-        paper?.tweenTo('hero', { dur: DUR.loaderOpen, ease: 'ink', onProgress: (p) => cues.current.onOpen?.(p) });
+        paper?.tweenTo(cues.current.hero, { dur: DUR.loaderOpen, ease: 'ink', onProgress: (p) => cues.current.onOpen?.(p) });
       }, undefined, E.open);
       if (bar) t.to(bar, { opacity: 0, duration: 0.3, ease: 'none' }, E.open);
 
@@ -354,7 +361,9 @@ export function Loader({
                 if (r.k === 'head') {
                   return (
                     <div key="head" className="r-loader-row r-loader-head-row" data-printing={printing}>
-                      <Burn className="r-loader-title" size={20} burn={!hold}>{copy.header}</Burn>
+                      {/* Read as one word, not glyph by glyph (A18-01): the burn's spans are inline-blocks. */}
+                      <span aria-hidden="true"><Burn className="r-loader-title" size={20} burn={!hold}>{copy.header}</Burn></span>
+                      <span className="r-sr">{copy.header}</span>
                     </div>
                   );
                 }
