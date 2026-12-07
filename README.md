@@ -284,3 +284,7 @@ pnpm build && node scripts/check-boundary.mjs
 The ledger has its own LiteSVM suite and an end-to-end run on a local validator; see [its tests](programs/receipts-ledger/README.md#tests).
 
 </details>
+
+## License
+
+MIT, see [LICENSE](LICENSE). Dependencies keep their own licences. The four font files used for share cards are under the SIL Open Font License, with their licence texts beside them in [src/components/og/fonts](src/components/og/fonts).
