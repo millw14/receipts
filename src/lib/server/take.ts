@@ -16,7 +16,7 @@ import { cached } from "./cache";
 import { buildDepositIxs, FLIGHT_PROGRAM, flightTradeAmountUsd, PHOENIX_PROGRAM, resolveBuilder, USDC_MINT, type RouteChoice } from "./flight";
 import { badRequest, conflict, HttpError, notFound } from "./http";
 import { encodeTakeMemo, parseMemo } from "./memo";
-import { getBook, getMarkPrice, getMarketConfig, getTraderState, maxLeverageOf, phx, PhoenixApiError, type RawMarket, type TraderStateLite } from "./phoenix";
+import { getBook, getMarkPrice, getMarketConfig, getTraderState, isTrading, maxLeverageOf, phx, PhoenixApiError, type RawMarket, type TraderStateLite } from "./phoenix";
 import { SETTLED, voidIfPastLevels } from "./score";
 import {
   compileV0,
@@ -136,7 +136,7 @@ async function prepare(call: TakeTarget, taker: string | null, marginUsd: number
 
   const m = await getMarketConfig(call.market);
   if (!m) throw notFound(`Unknown market ${call.market}`);
-  if (m.marketStatus !== "active") throw conflict(`${m.symbol} is not trading right now (${m.marketStatus})`);
+  if (!isTrading(m)) throw conflict(`${m.symbol} is not trading right now (${m.marketStatus})`);
 
   const [mp, book, trader, route] = await Promise.all([
     getMarkPrice(m.symbol),

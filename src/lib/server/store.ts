@@ -302,11 +302,22 @@ export async function pendingCalls(limit: number): Promise<CallRow[]> {
   return rows.map(mapCall);
 }
 
-export async function setEntry(id: string, entry: number, entrySlot: number | null, source: string): Promise<void> {
+/**
+ * Lock a pending call's entry. `flat` is the index guard's verdict on that entry (score.ts
+ * `flatReason`), decided by the caller and required here so no path can price a call without it:
+ * false opens the call for scoring; true closes it in the SAME statement, flat at 0 % (exit = entry,
+ * at its block time), a settled non-win, so no scorer ever sees it open. Only a pending row
+ * changes; a call already priced or settled is never rewritten.
+ */
+export async function setEntry(id: string, entry: number, entrySlot: number | null, source: string, flat: boolean): Promise<void> {
   const db = await getDb();
   await db.query(
-    `UPDATE calls SET entry = $2::double precision, entry_slot = $3::bigint, entry_source = $4, status = 'open'
-     WHERE id = $1 AND status = 'pending'`,
+    flat
+      ? `UPDATE calls SET entry = $2::double precision, entry_slot = $3::bigint, entry_source = $4, status = 'closed',
+           exit_price = $2::double precision, exit_at = created_at, return_pct = 0, settled_at = now(), checked_at = now()
+         WHERE id = $1 AND status = 'pending'`
+      : `UPDATE calls SET entry = $2::double precision, entry_slot = $3::bigint, entry_source = $4, status = 'open'
+         WHERE id = $1 AND status = 'pending'`,
     [id, entry, entrySlot, source],
   );
 }

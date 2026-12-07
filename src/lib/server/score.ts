@@ -10,7 +10,11 @@
 //  • A take-profit exits exactly at TP.
 //  • No touch by expiry → closed at the close of the last bar before expiry.
 //  • Returns are unlevered: long (exit−entry)/entry, short (entry−exit)/entry, in %.
+//  • A call whose entry, once locked, is at or past its own TP or SL, fails the level check
+//    against that entry, or lands on a market that is not trading closes flat at 0 % on the
+//    spot, a settled non-win (`flatReason`); it is never scored on bars.
 import type { Bar, CallStatus, CallView, CallerStats, Dir } from "@/lib/types";
+import { checkLevels } from "./memo";
 
 export const SETTLED: ReadonlySet<CallStatus> = new Set(["target", "stopped", "closed"]);
 const MINUTE = 60_000;
@@ -90,6 +94,28 @@ export function settle(input: ScoreInput, bars: Bar[], nowMs: number, livePrice?
 export function voidIfPastLevels(dir: Dir, entry: number, tp: number | null, sl: number | null): boolean {
   if (dir === "long") return (tp != null && entry >= tp) || (sl != null && entry <= sl);
   return (tp != null && entry <= tp) || (sl != null && entry >= sl);
+}
+
+/** Why a call closes flat at 0 % the moment its entry is locked. */
+export type FlatReason = "past-levels" | "levels" | "market-closed";
+
+/**
+ * The index guard (ERRATA 2026-12-07 15:19). buildCallTx refuses a call on these rules up front;
+ * every path into the index runs them again the moment the call's entry is locked: at confirm, at
+ * repair (both through confirmCall), and when a pending call is priced (settle.ts). A signed call
+ * that fails is still indexed, because it is on chain and Verify must find it, but it closes at
+ * once, flat at 0 %, and counts as a settled non-win:
+ *  - "past-levels": its entry is already at or beyond its own target or stop;
+ *  - "levels": a level fails checkLevels against the entry (wrong side, closer than
+ *    MIN_LEVEL_DISTANCE_PCT, more than 20x or less than 1/20 of it);
+ *  - "market-closed": Phoenix reports its market as not trading when the entry is locked.
+ * Returns null when the call can be scored.
+ */
+export function flatReason(dir: Dir, entry: number, tp: number | null, sl: number | null, trading: boolean): FlatReason | null {
+  if (voidIfPastLevels(dir, entry, tp, sl)) return "past-levels";
+  if (!checkLevels(dir, entry, tp, sl).ok) return "levels";
+  if (!trading) return "market-closed";
+  return null;
 }
 
 // ---------------------------------------------------------------- caller stats

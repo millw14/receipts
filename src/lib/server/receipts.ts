@@ -2,7 +2,10 @@
 // index against its on-chain RCPT1 memos (and the Lean ledger, when enabled).
 //
 // A call = one tx signed by the caller: [compute budget, (ledger create+init), (ledger post), memo].
-// The memo is the source of truth; the index is a cache anyone can rebuild with /api/verify.
+// The signed memo is the source of truth for what was called and when: the calls are on chain, and
+// /api/verify rebuilds which calls exist from them. Entries and scores are not on chain: an entry is
+// Phoenix's public mark (or its one-minute candle's close), a score is computed from Phoenix's public
+// candles by the pure scorer (score.ts), and both are stored in the database.
 import { address, type Address, type Instruction } from "@solana/kit";
 import {
   buildCreateLedgerIxs,
@@ -26,8 +29,8 @@ import {
 import { cached, invalidate, mapLimit, sleep } from "./cache";
 import { badRequest, conflict, HttpError, notFound } from "./http";
 import { checkLevels, cleanNote, encodeCallMemo, NOTE_MAX, parseMemo, rcptMemosFromSignatureField, roundPrice, type CallMemo } from "./memo";
-import { getCachedMarks, getMarkBars, getMarkPrice, getMarketConfig } from "./phoenix";
-import { voidIfPastLevels } from "./score";
+import { getCachedMarks, getMarkBars, getMarkPrice, getMarketConfig, isTrading } from "./phoenix";
+import { flatReason } from "./score";
 import {
   compileV0,
   computeUnitLimitIx,
@@ -114,7 +117,7 @@ async function ledgerIxsFor(caller: string, memo: CallMemo): Promise<{ ixs: Inst
 export async function buildCallTx(req: BuildCallRequest): Promise<BuildCallResponse> {
   const m = await getMarketConfig(req.market);
   if (!m) throw notFound(`Unknown market ${req.market}`);
-  if (m.marketStatus !== "active") throw conflict(`${m.symbol} is not trading right now (${m.marketStatus})`);
+  if (!isTrading(m)) throw conflict(`${m.symbol} is not trading right now (${m.marketStatus})`);
   const horizonSecs = HORIZONS[req.horizon];
   if (!horizonSecs) throw badRequest("Unsupported horizon");
   const rawNote = req.note?.trim() ?? "";
@@ -186,6 +189,12 @@ function ledgerRefOf(tx: ParsedTx): string | null {
 /**
  * Index a call from its confirmed transaction. Idempotent: returns the existing row if the
  * signature is already indexed. Throws 404 while the tx isn't visible yet.
+ *
+ * The one way a call enters the index from chain: POST /api/calls/confirm and the repair path
+ * (POST /api/verify/:wallet → repairWallet) both come here. buildCallTx's guard runs again against
+ * the entry (score.ts `flatReason`): a signed call that fails it is still indexed, since it is on
+ * chain and Verify must find it, but closes at once, flat at 0 %, a non-win. A call left pending
+ * meets the same guard when the settle runner prices it (settle.ts `lockPendingEntry`).
  */
 export async function confirmCall(sig: string, opts: { waitMs?: number } = {}): Promise<CallView> {
   const existing = await getCallBySig(sig);
@@ -200,7 +209,12 @@ export async function confirmCall(sig: string, opts: { waitMs?: number } = {}): 
   if (!m) throw new HttpError(422, `Unknown market ${found.memo.market}`);
 
   const blockMs = tx.blockTime * 1000;
-  const priced = await priceEntry(m.symbol, tx.slot, blockMs);
+  const trading = isTrading(m);
+  // A market that is not trading may hold no fresh mark and no candle for the minute: rather than
+  // leave the call pending, lock it at the last mark Phoenix reports, so it closes flat now.
+  const priced =
+    (await priceEntry(m.symbol, tx.slot, blockMs)) ??
+    (trading ? null : await getMarkPrice(m.symbol).then((mp) => ({ entry: mp.price, entrySlot: null, source: "mark" as const }), () => null));
   const createdAt = new Date(blockMs);
   const expiresAt = new Date(blockMs + found.memo.horizonSecs * 1000);
   const base = {
@@ -221,8 +235,9 @@ export async function confirmCall(sig: string, opts: { waitMs?: number } = {}): 
   };
   if (!priced) {
     await insertCall({ ...base, entry: null, entrySlot: null, entrySource: null, status: "pending" });
-  } else if (voidIfPastLevels(found.memo.dir, priced.entry, found.memo.tp, found.memo.sl)) {
-    // priced beyond its own TP/SL (e.g. confirmed late into a fast move): flat, never a win
+  } else if (flatReason(found.memo.dir, priced.entry, found.memo.tp, found.memo.sl, trading)) {
+    // priced at or beyond its own TP/SL (confirmed late into a fast move, say), levels buildCallTx
+    // would refuse against this entry, or a market not trading: flat at 0 %, never a win
     await insertCall({
       ...base,
       entry: priced.entry,

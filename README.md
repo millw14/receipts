@@ -19,6 +19,8 @@ Built on [Phoenix](https://phoenix.trade) perps for the Solana Foundation's Perp
 
 To make a call, open `/new` with Solflare or any Solana wallet holding a little SOL for the fee. Each receipt lives at `/c/<id>` and each caller's scorecard at `/u/<wallet>`. While the live tape holds fewer than six calls, seeded example rows follow the live ones, overprinted DEMO (see [the honesty model](#the-honesty-model)).
 
+Receipts supports current Chrome, Firefox, Safari and Edge, and Safari on iOS 16.4 or newer.
+
 ### For the judges
 
 | Judge | Where to look | What is claimed |
@@ -79,8 +81,8 @@ Receipts counts only what it can show.
   RCPT1 {"m":"SOL","d":"long","tp":180,"sl":140,"h":86400,"n":"breakout retest"}
   ```
   The server indexes a call by reading its transaction back from the chain and keeping only an `RCPT1` memo signed by the fee payer, so what gets indexed is what was signed, and the time and slot are Solana's.
-- **Entry rules.** The caller never types an entry. It is Phoenix's mark, as described above. When Receipts builds the call, a target or stop must sit on the correct side of the mark and at least 0.25 % away from it (`MIN_LEVEL_DISTANCE_PCT`).
-- **Voids.** If the entry read at confirmation already lies beyond the call's own target or stop (a call confirmed late into a fast move, say), the call closes at once, flat at 0 %, and counts as a non-win.
+- **Entry rules.** The caller never types an entry. It is Phoenix's mark, as described above. When Receipts builds the call, a target or stop must sit on the correct side of the mark, at least 0.25 % away from it (`MIN_LEVEL_DISTANCE_PCT`) and within 20x of it either way (no more than 20 times the mark, no less than a twentieth), and the market must be trading.
+- **Flat at 0 %, a non-win.** The same rules run again on every call that enters the index, including calls indexed straight from chain (`/api/calls/confirm`, and Verify's repair) and calls priced later from the minute candle, this time against the call's own entry. If the entry already lies at or beyond the call's target or stop (a call confirmed late into a fast move, say), a level fails the check against the entry, or Phoenix reports the market as not trading, the call is still indexed but closes at once, flat at 0 %, and counts as a settled non-win. See `flatReason` in [`score.ts`](src/lib/server/score.ts).
 - **No look-back scoring.** Only candles that open at or after the call's block time and close by its expiry count; a candle that straddles the receipt is skipped.
   - The first candle to touch the target or the stop settles the call. If one candle touches both, the stop wins.
   - A stop that gaps exits at the candle's open. A target exits exactly at the target.
@@ -131,8 +133,7 @@ You do trust:
 
 Known limits:
 - **One wallet per scorecard.** Someone can spread calls across many wallets and promote only the winners. Receipts makes each wallet's record complete, but it can't tie wallets to a person; that is the [World ID roadmap item](#world).
-- **The level rule binds only calls Receipts builds.** The 0.25 % check runs when `/api/calls/build` builds a call. A hand-made `RCPT1` memo signed outside the composer is still indexed, close levels and all.
-- **Late-priced calls skip the void check.** A call left pending at indexing (its minute still open, or Phoenix unreachable) is priced later from the minute candle without it, so it can settle as target or stopped with a return that contradicts the label.
+- **Market status is read when the entry is locked.** Phoenix publishes no history of a market's status, so the trading check reads the status when the call's entry is locked: seconds after the call for one confirmed from the composer, later for a call indexed by Verify's repair or priced late from its minute candle.
 - **The receipt's entry check can misfire.** A live-mark entry read after the stamp minute closed (up to 90 s after block time) can fall outside that minute's candle, and the check then prints "fails" on a genuine call.
 - **Unlevered scores.** They ignore fees and funding, so they measure the call, not anyone's account.
 - **Region.** Phoenix isn't available to persons in the US or other restricted regions.
@@ -142,7 +143,7 @@ Known limits:
 - **App:** Next.js 16 (App Router, Cache Components), React 19, Tailwind CSS 4. [`src/app/(app)/`](<src/app/(app)>) holds the product: `/app` (the tape), `/new`, `/c/[id]` (a receipt), `/u/[wallet]` (a scorecard) and `/leaderboard`. Share cards are `opengraph-image.tsx` routes rendered with `next/og`.
 - **Server:** [`src/lib/server/`](src/lib/server) holds Phoenix, Solana RPC, the memo format, scoring, settlement, Flight and the store. [`src/lib/types.ts`](src/lib/types.ts) is the API contract both sides import.
 - **Wallet side:** [`src/lib/client/`](src/lib/client) holds the API client, signing and relay; [`src/components/`](src/components) and [`src/design/`](src/design) hold the product UI.
-- **Solana:** `@solana/kit` on the server and the wallet adapter in the browser. `/api/send` relays only Receipts transactions (an `RCPT1` memo, Phoenix or Flight) and rebroadcasts them until they confirm.
+- **Solana:** `@solana/kit` on the server and the wallet adapter in the browser. `/api/send` relays only Receipts transactions (an `RCPT1` memo, Phoenix or Flight) and rebroadcasts each one every 2 s for up to 45 s while it confirms.
 - **Data:** Postgres when `DATABASE_URL` is set, otherwise embedded [PGlite](https://pglite.dev) in `.data/pglite`. Migrations run on first connection.
 - **Intro:** [`src/intro/`](src/intro) (the DOM layer: copy, cards, autoplay, hand-off into the app) and [`src/stage/`](src/stage) (the three.js scene). three.js, GSAP and Lenis load on the home page only; [`scripts/check-boundary.mjs`](scripts/check-boundary.mjs) fails if any of them reaches a product route's bundle. With reduced motion, or on a low-end device, the intro shows the still frames in [`public/intro/stills/`](public/intro/stills).
 - **Host split:** [`src/proxy.ts`](src/proxy.ts) rewrites `/` to `/app` on a host that begins `app.`, and answers 404 for a receipt that doesn't exist.
@@ -278,7 +279,7 @@ pnpm lint
 Build, then check that the intro's libraries stayed out of the product's bundles:
 
 ```bash
-pnpm build && node scripts/check-boundary.mjs
+pnpm build && pnpm check:boundary
 ```
 
 The ledger has its own LiteSVM suite and an end-to-end run on a local validator; see [its tests](programs/receipts-ledger/README.md#tests).

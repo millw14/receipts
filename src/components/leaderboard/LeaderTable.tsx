@@ -4,7 +4,7 @@ import Link from "next/link";
 import { Fragment, useMemo, useState, type ReactNode } from "react";
 import { IntNum, PctNum } from "@/components/receipt/nums";
 import { ErrorVoid } from "@/components/ui/ErrorVoid";
-import { ExampleRule, exampleStart, rankOf, sortSegments } from "@/components/ui/ExampleRule";
+import { ExampleRule, exampleStart, rankOf } from "@/components/ui/ExampleRule";
 import { couldntLoad } from "@/components/ui/errorCopy";
 import { Glyph } from "@/components/ui/Glyph";
 import { LoadingSlot } from "@/components/ui/LoadingSlot";
@@ -14,6 +14,7 @@ import { fetchLeaderboard } from "@/lib/client/api";
 import { shortAddr } from "@/lib/client/format";
 import { useApi } from "@/lib/client/useApi";
 import type { CallerStats } from "@/lib/types";
+import { orderBoard, SORTS, type SortKey } from "./boardSort";
 import "@/components/receipt/receipt.css";
 import "./board.css";
 
@@ -34,14 +35,11 @@ import "./board.css";
  * holds live callers only (or, with none, the example three under the rule), and the example rule
  * (`ui/ExampleRule`) sits above the first demo caller in the deal, the field or the rail. Each
  * demo caller keeps its DEMO tag.
+ *
+ * Every sort keeps the server's first rule: a caller with a settled call ranks above callers with
+ * none (`./boardSort`, ERRATA 2026-12-07 15:19).
  */
-const SORTS = [
-  { key: "total", label: "Total return", get: (s: CallerStats) => s.totalReturnPct },
-  { key: "win", label: "Win rate", get: (s: CallerStats) => s.winRate ?? -1 },
-  { key: "avg", label: "Avg / call", get: (s: CallerStats) => s.avgReturnPct ?? -1e9 },
-  { key: "volume", label: "Copied volume", get: (s: CallerStats) => s.followersVolumeUsd },
-] as const;
-export type SortKey = (typeof SORTS)[number]["key"];
+export type { SortKey };
 
 const HEADS = ["#", "Caller", "Calls", "Win rate", "Avg / call", "Total", "Best", "Streak", "Copied vol."];
 /**
@@ -120,7 +118,7 @@ function lastTenWords(s: CallerStats) {
   return s.settled > n ? `${run}, after a ${s.streak > 0 ? "loss" : "win"}` : run;
 }
 
-function Streak({ s, showLast = true }: { s: CallerStats; showLast?: boolean }) {
+function Streak({ s, showLast = true, none = "—" }: { s: CallerStats; showLast?: boolean; none?: string }) {
   const n = s.streak;
   return (
     <span className="lb-streak">
@@ -139,7 +137,7 @@ function Streak({ s, showLast = true }: { s: CallerStats; showLast?: boolean }) 
           {Math.abs(n)}
         </span>
       ) : (
-        <span className="lb-streak-n lb-none">—</span>
+        <span className="lb-streak-n lb-none">{none}</span>
       )}
     </span>
   );
@@ -276,7 +274,10 @@ export function ListRow({ s, rank, sort }: { s: CallerStats; rank: number | null
           <PctNum x={s.totalReturnPct} size={18} />
         )}
       </span>
-      <Streak s={s} />
+      {/* The short board prints no CALLS column, so a caller with nothing settled says so where its
+          streak would be: under any sort it ranks below every settled caller (boardSort), and
+          "0 settled" is why a big figure can sit under a small one. */}
+      <Streak s={s} none={s.settled === 0 ? "0 settled" : undefined} />
     </li>
   );
 }
@@ -350,9 +351,9 @@ export function LeaderTable({ limit, showSorts = true, minSettled = 0 }: { limit
   const [sort, setSort] = useState<SortKey>("total");
   const fill = data?.fill ?? false;
   const rows = useMemo(() => {
-    const get = SORTS.find((s) => s.key === sort)!.get;
     const xs = (data?.callers ?? []).filter((s) => s.settled >= minSettled);
-    return sortSegments(xs, fill, (a, b) => get(b) - get(a)).slice(0, limit ?? xs.length);
+    // Settled callers above callers with none, on every sort, as the server ranks them (boardSort).
+    return orderBoard(xs, fill, sort).slice(0, limit ?? xs.length);
   }, [data, fill, sort, limit, minSettled]);
   // The first example caller (every one after every live caller), or -1.
   const ex = exampleStart(rows, fill);
