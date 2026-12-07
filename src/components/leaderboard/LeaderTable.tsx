@@ -13,6 +13,7 @@ import { Glyph as Icon } from "@/design/glyphs/Glyph";
 import { fetchLeaderboard } from "@/lib/client/api";
 import { shortAddr } from "@/lib/client/format";
 import { useApi } from "@/lib/client/useApi";
+import { FLAT_STREAK_SUB } from "@/lib/flat";
 import type { CallerStats } from "@/lib/types";
 import { orderBoard, SORTS, type SortKey } from "./boardSort";
 import "@/components/receipt/receipt.css";
@@ -126,7 +127,7 @@ function lastTen(s: CallerStats): Mark[] {
 
 function lastTenWords(s: CallerStats) {
   if (!s.settled) return "No settled calls";
-  if (!s.streak) return "the newest closed flat at entry";
+  if (!s.streak) return `the ${FLAT_STREAK_SUB}`;
   const n = Math.abs(s.streak);
   const run = `${n} ${s.streak > 0 ? (n === 1 ? "win" : "wins") : n === 1 ? "loss" : "losses"} in a row`;
   if (s.settled <= n) return run;

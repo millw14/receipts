@@ -41,8 +41,12 @@ export const FLAT_NOTE =
  */
 export const FLAT_NOTE_MARKET =
   "Closed flat at entry: the market was not trading when it landed, so it scores 0 % and counts as a non-win.";
-/** The /u streak's sub-line when the newest settled call closed flat: no run (core20's streak 0), the board's words. */
-export const FLAT_STREAK_SUB = "newest closed flat at entry";
+/**
+ * The /u streak's sub-line when the newest settled call closed flat: no run (core20's streak 0), the board's words.
+ * callerStats counts any exact 0 % as flat: the flat-at-0 rule's close, or (rarely) an expiry at exactly the entry,
+ * so this says "flat", true of both, and never "at entry", which names only the rule's close (r21 recheck nit).
+ */
+export const FLAT_STREAK_SUB = "newest closed flat";
 /** The /u streak's sub-line when the result that ended the run was a flat close (core20 `streakEndsFlat`). */
 export const FLAT_STREAK_AFTER = "after a flat close";
 

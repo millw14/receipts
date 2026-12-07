@@ -260,7 +260,7 @@ describe("/u: the statement, the returns strip, the stat grid", () => {
     const st = (o: Partial<CallerStats & { streakEndsFlat: boolean }>) =>
       ({ calls: 3, settled: 3, streak: 0, ...o }) as CallerStats & { streakEndsFlat?: boolean };
     expect(streakSub(st({ streak: 0 }))).toBe(FLAT_STREAK_SUB);
-    expect(FLAT_STREAK_SUB).toBe("newest closed flat at entry");
+    expect(FLAT_STREAK_SUB).toBe("newest closed flat");
     expect(streakSub(st({ streak: 2, streakEndsFlat: true }))).toBe(FLAT_STREAK_AFTER);
     expect(streakSub(st({ streak: -1, streakEndsFlat: true }))).toBe("after a flat close");
     // controls: a run the opposite result ended, and a record with nothing settled

@@ -100,7 +100,7 @@ describe("the board prints a flat close in ink, never as a loss", () => {
     expect(marks(line)).toBe("nnnnnnnnnf");
     expect(line).not.toMatch(/data-r="l"/);
     expect(line).not.toMatch(/data-win="0"/);
-    expect(aria(line)).toBe("the newest closed flat at entry");
+    expect(aria(line)).toBe("the newest closed flat");
     expect(streakN(line)?.[0]).toContain("lb-none");
   });
 

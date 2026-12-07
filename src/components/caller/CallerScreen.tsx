@@ -354,12 +354,12 @@ export function CallerScreen({ wallet }: { wallet: string }) {
                     <DotoNum value={Math.abs(st.streak)} size={STAT_PX} tone={st.streak > 0 ? "long" : "short"} />
                   </>
                 ) : !blank && st && st.settled > 0 ? (
-                  // settled calls and no run: the newest closed flat at entry (core20, a flat is
+                  // settled calls and no run: the newest closed flat, at 0.00 % (core20, a flat is
                   // neither a win nor a loss), so a known 0 in ink, never the dashes that say
                   // "unavailable" (r21, the board's words)
                   <>
                     <span className={s.affix}>{FLAT_STREAK_WORD}</span>
-                    <DotoNum value={0} size={STAT_PX} tone="ink" label={`no run, the ${FLAT_STREAK_SUB}`} />
+                    <DotoNum value={0} size={STAT_PX} tone="ink" label="0, no run" />
                   </>
                 ) : (
                   <DotoNum value={null} absentWhole={2} size={STAT_PX} />
