@@ -69,6 +69,16 @@ function CallsCount({ s }: { s: CallerStats }) {
   );
 }
 
+/**
+ * A caller's TOTAL: the sum of its settled returns, or, with nothing settled, the absent dash
+ * (read "no settled calls"), as AVG / CALL and BEST already print. Nothing settled is not a 0 %
+ * return, and a real flat 0.00 % (a call closed flat at entry) must not look like it (r20).
+ */
+function TotalNum({ s, size }: { s: CallerStats; size: number }) {
+  if (s.settled > 0) return <PctNum x={s.totalReturnPct} size={size} />;
+  return <DotoNum value={null} absentWhole={1} frac={2} unit="%" size={size} label="no settled calls" />;
+}
+
 /** The dagger that points copied volume at its note. */
 const Dagger = () => (
   <sup className="lb-dagger" aria-hidden="true">
@@ -240,7 +250,7 @@ function ListFigure({ s, sort }: { s: CallerStats; sort: SortKey }) {
   }
   if (sort === "avg") return <PctNum x={s.avgReturnPct} size={18} />;
   if (sort === "volume") return <Usd x={s.followersVolumeUsd} size={18} />;
-  return <PctNum x={s.totalReturnPct} size={18} />;
+  return <TotalNum s={s} size={18} />;
 }
 
 /**
@@ -271,7 +281,7 @@ export function ListRow({ s, rank, sort }: { s: CallerStats; rank: number | null
             <ListFigure s={s} sort={sort} />
           </>
         ) : (
-          <PctNum x={s.totalReturnPct} size={18} />
+          <TotalNum s={s} size={18} />
         )}
       </span>
       {/* The short board prints no CALLS column, so a caller with nothing settled says so where its
@@ -318,7 +328,7 @@ function Dealt({ s, pos, example = false }: { s: CallerStats; pos: number; examp
           </span>
           <span className="lb-card-total">
             <span className="rc-label">Total</span>
-            <PctNum x={s.totalReturnPct} size={30} />
+            <TotalNum s={s} size={30} />
           </span>
         </div>
         <div className="lb-card-who">
@@ -491,7 +501,7 @@ export function LeaderTable({ limit, showSorts = true, minSettled = 0 }: { limit
                             <PctNum x={s.avgReturnPct} size={12} />
                           </td>
                           <td data-num>
-                            <PctNum x={s.totalReturnPct} size={18} />
+                            <TotalNum s={s} size={18} />
                           </td>
                           <td data-num>
                             <PctNum x={s.bestReturnPct} size={12} tone="ink-3" />

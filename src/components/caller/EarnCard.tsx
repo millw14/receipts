@@ -42,7 +42,9 @@ export function EarnCard({ wallet, onChange }: { wallet: string; onChange?: () =
         <div className={s.earnBody}>
           <p className={s.earnTitle}>You earn on every copy.</p>
           <p className={s.earnSmall}>
-            <NumText text={`Flight builder · ${b.feeBps} bps of copied notional, paid by the copier`} size={12} />
+            {/* "paid by the copier" is bound (no-break spaces): at 1440 the line wrapped and left
+                "copier" alone on line 2; now it breaks at the comma. */}
+            <NumText text={`Flight builder · ${b.feeBps} bps of copied notional, paid\u00a0by\u00a0the\u00a0copier`} size={12} />
           </p>
         </div>
         <div className={s.earnStub}>

@@ -40,6 +40,12 @@ describe("EarnCard's builder-fee copy", () => {
     expect(text).not.toMatch(/by Phoenix/);
   });
 
+  it("registered: 'paid by the copier' never wraps apart, so 'copier' is not left alone on line 2 at 1440", () => {
+    h.status = { wallet: W, registered: true, builder: { feeBps: 5, traderKey: "T", active: true } };
+    const raw = renderToStaticMarkup(createElement(EarnCard, { wallet: W })).replace(/<[^>]+>/g, "");
+    expect(raw).toContain("notional, paid\u00a0by\u00a0the\u00a0copier");
+  });
+
   it("the arithmetic it describes: the builder fee is added to Phoenix's fee, both charged to the copier's ticket", () => {
     const f = takerFees(10_000, 0.00035, 1, 5);
     expect(f).toEqual({ phoenixFeeUsd: 3.5, builderFeeUsd: 5, feesUsd: 8.5 });

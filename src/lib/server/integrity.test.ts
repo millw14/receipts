@@ -10,7 +10,7 @@
 //     /api/calls/confirm and through the repair path (POST /api/verify/:wallet).
 //
 // Against mocked chain + Phoenix, on an in-memory PGlite, like receipts.test.ts.
-import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Bar, CallView, Dir } from "@/lib/types";
 import type { ParsedTx, SignatureInfo } from "./solana";
 
@@ -19,7 +19,7 @@ const MIN = 60_000;
 
 const txs = new Map<string, ParsedTx>();
 const sigInfos = new Map<string, SignatureInfo[]>();
-let mark = { price: 100, slot: 500 };
+let mark = { price: 100, slot: 410 };
 let status = "active";
 let bars: Bar[] = [];
 
@@ -103,10 +103,18 @@ describe("index integrity", () => {
     await _truncateAll();
     txs.clear();
     sigInfos.clear();
-    mark = { price: 100, slot: 500 };
+    mark = { price: 100, slot: 410 };
+    // The clock is pinned to 30 s into a minute (Date only; timers stay real): a live mark counts only
+    // when read before the call's stamp minute closes (receipts.liveEntryCounts), and these calls land
+    // 5 s before "now", so a suite that happened to run in a minute's first seconds would flake.
+    vi.useFakeTimers({ toFake: ["Date"], shouldAdvanceTime: true });
+    vi.setSystemTime(Math.floor(Date.now() / 60_000) * 60_000 - 60_000 + 30_000);
     status = "active";
     bars = [];
   }, PGLITE_HOOK_MS);
+  afterEach(() => {
+    vi.useRealTimers();
+  });
   afterAll(() => closeDb());
 
   // ------------------------------------------------------------------ 1. the pending path
@@ -223,7 +231,7 @@ describe("index integrity", () => {
 
   // ------------------------------------------------------------------ 2. the level guard at confirm and repair
 
-  /** Signed calls buildCallTx would refuse, each against a live mark of 100 (slot 500 ≥ tx slot 400). */
+  /** Signed calls buildCallTx would refuse, each against a live mark of 100 (slot 410: at or after tx slot 400, within 25 slots). */
   const BAD: { name: string; lv: Lv; closed?: boolean }[] = [
     { name: "micro-target (0.1 % from the entry)", lv: { dir: "long", tp: 100.1, sl: 95 } },
     { name: "micro-stop (0.1 % from the entry)", lv: { dir: "short", tp: 90, sl: 100.1 } },
@@ -274,7 +282,7 @@ describe("index integrity", () => {
   it("control: a valid call via confirm (and via repair) still indexes open at the live mark", async () => {
     const sig = nextSig();
     chainTx(sig, walletOf("C"), { dir: "long", tp: 110, sl: 95 });
-    expect(await confirmCall(sig)).toMatchObject({ status: "open", entry: 100, entrySlot: 500, returnPct: 1 });
+    expect(await confirmCall(sig)).toMatchObject({ status: "open", entry: 100, entrySlot: 410, returnPct: 1 });
     const wallet = walletOf("R");
     const sig2 = nextSig();
     chainTx(sig2, wallet, { dir: "short", tp: 99.7, sl: 100.3 }); // 0.3 % each way: inside the guard

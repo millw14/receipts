@@ -1,5 +1,5 @@
 // confirm → index → verify, against mocked chain + Phoenix (PGlite in memory).
-import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ParsedTx, SignatureInfo } from "./solana";
 
 // PGlite boots (WASM + migrations) in the first hook: under a loaded machine (load average 26, four
@@ -11,7 +11,7 @@ const W = "CaLLer1111111111111111111111111111111111111";
 const EVIL = "Evi11111111111111111111111111111111111111111";
 const txs = new Map<string, ParsedTx>();
 const sigInfos: SignatureInfo[] = [];
-let mark = { price: 100, slot: 500 };
+let mark = { price: 100, slot: 410 };
 
 vi.mock("./solana", async (orig) => {
   const real = await orig<typeof import("./solana")>();
@@ -65,15 +65,23 @@ describe("confirm + verify", () => {
     await _truncateAll();
     txs.clear();
     sigInfos.length = 0;
-    mark = { price: 100, slot: 500 };
+    mark = { price: 100, slot: 410 };
+    // The clock is pinned to 30 s into a minute (Date only; timers stay real): a live mark counts only
+    // when read before the call's stamp minute closes (receipts.liveEntryCounts), and these calls land
+    // 5 s before "now", so a suite that happened to run in a minute's first seconds would flake.
+    vi.useFakeTimers({ toFake: ["Date"], shouldAdvanceTime: true });
+    vi.setSystemTime(Math.floor(Date.now() / 60_000) * 60_000 - 60_000 + 30_000);
   }, PGLITE_HOOK_MS);
+  afterEach(() => {
+    vi.useRealTimers();
+  });
   afterAll(() => closeDb());
 
   it("indexes a fresh receipt at the live mark (slot ≥ tx slot), idempotently", async () => {
     const sig = sigOf(1);
     chainTx(sig);
     const v = await confirmCall(sig);
-    expect(v).toMatchObject({ id: sig.slice(0, 12), caller: W, market: "SOL", dir: "long", entry: 100, entrySlot: 500, tp: 110, sl: 95, status: "open", note: "hi" });
+    expect(v).toMatchObject({ id: sig.slice(0, 12), caller: W, market: "SOL", dir: "long", entry: 100, entrySlot: 410, tp: 110, sl: 95, status: "open", note: "hi" });
     expect(v.markPrice).toBe(101);
     expect(v.returnPct).toBe(1);
     expect(Date.parse(v.expiresAt) - Date.parse(v.createdAt)).toBe(86400_000);
@@ -82,7 +90,7 @@ describe("confirm + verify", () => {
 
   it("voids a receipt priced beyond its own stop", async () => {
     const sig = sigOf(2);
-    mark = { price: 94, slot: 500 };
+    mark = { price: 94, slot: 410 };
     chainTx(sig);
     expect(await confirmCall(sig)).toMatchObject({ status: "closed", returnPct: 0, entry: 94 });
   });

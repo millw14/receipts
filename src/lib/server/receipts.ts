@@ -51,8 +51,13 @@ import { callsByCaller, getCallBySig, insertCall, toCallView, type CallRow } fro
 
 const LAMPORTS_PER_SOL = 1e9;
 const BASE_FEE_LAMPORTS = 5000;
-/** a confirmation later than this after block time is priced from the 1m bar instead of the live mark */
-const LIVE_PRICING_WINDOW_MS = 90_000;
+/**
+ * The live mark is a call's entry only if its update slot is at most this many slots after the
+ * call's own (about 10 s) and it is read before the call's stamp minute closes (`liveEntryCounts`).
+ */
+export const LIVE_ENTRY_MAX_SLOTS = 25;
+/** Past this long after block time the live mark is not asked for at all: 25 slots, plus blockTime's 1 s grain. */
+const LIVE_PRICING_WINDOW_MS = 15_000;
 const LEDGER_PAGES_SCANNED = 4;
 
 export const callIdOf = (sig: string) => sig.slice(0, 12);
@@ -164,16 +169,36 @@ function findCallMemo(tx: ParsedTx): { text: string; memo: CallMemo } | null {
   return null;
 }
 
-/** Entry price for a receipt: live mark (slot ≥ tx slot) when fresh, else the close of its minute bar. */
+/**
+ * Whether a live mark reading may be a call's entry: its update slot is at or after the call's and at
+ * most LIVE_ENTRY_MAX_SLOTS (25, about 10 s) after it, and it was read (`readMs`) before the call's
+ * stamp minute closed. The window used to be 90 s of wall clock, so a confirm posted by hand could
+ * pick its entry moment inside it, and could watch the first scored candle (scoring starts at the
+ * minute after the stamp) touch the target before locking a lower entry. Inside the stamp minute no
+ * scored candle has begun, and the entry stays inside that minute's candle, which the receipt checks.
+ */
+export function liveEntryCounts(txSlot: number, markSlot: number, blockMs: number, readMs: number): boolean {
+  const minuteEnd = Math.floor(blockMs / 60_000) * 60_000 + 60_000;
+  return markSlot >= txSlot && markSlot - txSlot <= LIVE_ENTRY_MAX_SLOTS && readMs < minuteEnd;
+}
+
+/**
+ * Entry price for a receipt: Phoenix's live mark when `liveEntryCounts` allows it, else the close of
+ * the stamp minute's one-minute candle, which no confirm timing can choose. Null while that minute is
+ * still open (the call waits pending and the settle runner prices it).
+ */
 async function priceEntry(market: string, txSlot: number, blockMs: number): Promise<{ entry: number; entrySlot: number | null; source: "mark" | "bar" } | null> {
+  const minute = Math.floor(blockMs / 60_000) * 60_000;
   if (Date.now() - blockMs <= LIVE_PRICING_WINDOW_MS) {
-    for (let i = 0; i < 6; i++) {
+    for (let i = 0; i < 6 && Date.now() < minute + 60_000; i++) {
       const mp = await getMarkPrice(market).catch(() => null);
-      if (mp && mp.slot >= txSlot) return { entry: mp.price, entrySlot: mp.slot, source: "mark" };
+      if (mp && mp.slot >= txSlot) {
+        if (liveEntryCounts(txSlot, mp.slot, blockMs, Date.now())) return { entry: mp.price, entrySlot: mp.slot, source: "mark" };
+        break; // past the window: a later reading is only later
+      }
       await sleep(700);
     }
   }
-  const minute = Math.floor(blockMs / 60_000) * 60_000;
   if (minute + 60_000 > Date.now() - 5_000) return null; // minute still open; settle job prices it
   const bars = await getMarkBars(market, minute - 60_000, minute + 120_000, "1m").catch(() => []);
   const bar = bars.find((b) => b.t === minute);
