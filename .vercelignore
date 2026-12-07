@@ -11,16 +11,19 @@ id.json
 .env*
 
 # the Lean ledger program: not part of the web app (src/ imports nothing from it)
-programs
+/programs
 
-# local databases, build output, tooling
-.data
-.pglite
+# local databases, build output, tooling. Every directory pattern is ANCHORED with a leading
+# slash: an unanchored `build` matched src/app/api/{calls,takes,builders}/build/ too, so
+# production shipped without those three routes and POST /api/calls/build fell through to
+# /api/calls/[id] (405) until 2026-12-07.
+/.data
+/.pglite
 **/.pglite
-.next
-out
-build
-coverage
-node_modules
+/.next
+/out
+/build
+/coverage
+/node_modules
 *.tsbuildinfo
-.claude
+/.claude
