@@ -82,11 +82,15 @@
   outline-offset: 4px;
 }
 /* In the 48 px strip a 4 px offset ran the ring past the bar and its teeth clipped it (A11Y-17):
-   the ring sits just inside the brand's own box instead. */
+   the ring sits just inside the brand's own box instead. The strip is 48 px below 1240 and, from
+   1240, once it compacts on scroll (r18, A18-05: there the ring's top ran to y −2). */
 @media (max-width: 1239.98px) {
   .r-nav-brand:focus-visible {
     outline-offset: -2px;
   }
+}
+.r-nav[data-compact="1"] .r-nav-brand:focus-visible {
+  outline-offset: -2px;
 }
 
 /* Links: Host Grotesk 14, `--r-ink-2`; the active one in ink, ringed by the
@@ -211,10 +215,15 @@
   height: 14px;
   overflow: hidden;
   /* The LED's 1 px outline sits outside its 5 px box, and the LED sits at the
-     label's left edge: a 1 px clip margin keeps the ring whole (a hidden
-     overflow shaved its left side) without moving anything. */
+     label's left edge: a clip margin keeps the ring whole (a hidden overflow
+     shaved its left side) without moving anything. Its pulse spreads 6 px
+     (globals.css pulse-dot), so the box reaches 7 px further left, padding
+     paid back by the margin (r18, ART18-10: the halo drew as a 'D'), and the
+     margin is 2 px for the halo's top and bottom. */
   overflow: clip;
-  overflow-clip-margin: 1px;
+  overflow-clip-margin: 2px;
+  padding-left: 7px;
+  margin-left: -7px;
   font-family: var(--r-ff-mono), ui-monospace, monospace;
   font-variation-settings: "wdth" 100;
   font-size: 11px;

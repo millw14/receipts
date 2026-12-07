@@ -41,9 +41,42 @@ const SORTS = [
   { key: "avg", label: "Avg / call", get: (s: CallerStats) => s.avgReturnPct ?? -1e9 },
   { key: "volume", label: "Copied volume", get: (s: CallerStats) => s.followersVolumeUsd },
 ] as const;
-type SortKey = (typeof SORTS)[number]["key"];
+export type SortKey = (typeof SORTS)[number]["key"];
 
 const HEADS = ["#", "Caller", "Calls", "Win rate", "Avg / call", "Total", "Best", "Streak", "Copied vol."];
+/**
+ * The field's column classes, one per head (board.css sets their widths): the table is laid out
+ * fixed, so the spare width goes to CALLER, not into a gap between BEST and STREAK (r18, ART18-11).
+ */
+const COLS = ["rank", "who", "calls", "win", "avg", "total", "best", "streak", "vol"];
+
+/**
+ * What the board's copied volume is (r18, honesty): the notional Flight logged for a copy routed
+ * through it, otherwise the copier's ticket (margin × leverage), which is bounded but not read
+ * from a fill. Beside "No self-reported PnL." the figure carries its source.
+ */
+export const COPIED_VOLUME_NOTE =
+  "Copied volume: Flight’s logged notional for a copy routed through Flight, otherwise the copy ticket’s margin × leverage.";
+
+/** "4 · 3 settled": calls, then how many of them have settled (r18, ART18-11; "4 / 3" read as a score). */
+function CallsCount({ s }: { s: CallerStats }) {
+  return (
+    <>
+      <IntNum n={s.calls} />
+      <span className="lb-of">
+        {" · "}
+        <IntNum n={s.settled} /> settled
+      </span>
+    </>
+  );
+}
+
+/** The dagger that points copied volume at its note. */
+const Dagger = () => (
+  <sup className="lb-dagger" aria-hidden="true">
+    †
+  </sup>
+);
 
 function WinBar({ rate }: { rate: number | null }) {
   if (rate == null) return <DotoNum value={null} absentWhole={1} size={12} label="no settled calls" className="lb-none" />;
@@ -148,16 +181,16 @@ function Who({ s, seal = 26 }: { s: CallerStats; seal?: number }) {
   );
 }
 
-function Usd({ x }: { x: number }) {
+function Usd({ x, size = 12 }: { x: number; size?: number }) {
   return (
     <>
       ${/* the copied volume in whole dollars, grouped from 1,000 */}
-      <DotoNum value={Math.round(x)} frac={0} group={groupsFrom1000(x, 0)} size={12} />
+      <DotoNum value={Math.round(x)} frac={0} group={groupsFrom1000(x, 0)} size={size} />
     </>
   );
 }
 
-function Row({ k, v }: { k: string; v: ReactNode }) {
+function Row({ k, v }: { k: ReactNode; v: ReactNode }) {
   return (
     <div className="rc-row">
       <span className="rc-k">{k}</span>
@@ -173,6 +206,78 @@ function RankNum({ rank, size }: { rank: number | null; size: number }) {
     <DotoNum value={null} absentWhole={1} frac={0} size={size} tone="ink-3" label="Example, not ranked" />
   ) : (
     <DotoNum value={rank} frac={0} size={size} label={`Rank ${rank}`} />
+  );
+}
+
+/**
+ * The short board's figure under a sort, and the name it goes by: the ledger's own column head.
+ * Under 600 px the field is this list, and it printed the total, unnamed, whatever the sort:
+ * sorted by win rate the rows moved and the number beside each stayed the total (r18 appF polish).
+ * The name heads the list once, as the ledger's column does ('#  CALLER ....... WIN RATE'); a name
+ * on every line pushed the caller's address onto two lines at 390.
+ */
+const FIGURE_K: Record<SortKey, string> = { total: "Total", win: "Win rate", avg: "Avg / call", volume: "Copied vol." };
+
+/** The field list's column head: rank, caller, and the figure the board is sorted by. */
+function ListHead({ sort }: { sort: SortKey }) {
+  return (
+    <div className="lb-li lb-li-head" aria-hidden="true">
+      <span className="lb-li-rank">#</span>
+      <span className="lb-li-who">Caller</span>
+      <span className="lb-li-total">
+        {FIGURE_K[sort]}
+        {sort === "volume" && <Dagger />}
+      </span>
+    </div>
+  );
+}
+
+function ListFigure({ s, sort }: { s: CallerStats; sort: SortKey }) {
+  if (sort === "win") {
+    return s.winRate == null ? (
+      <DotoNum value={null} absentWhole={1} size={18} label="no settled calls" className="lb-none" />
+    ) : (
+      <DotoNum value={Math.round(s.winRate * 100)} frac={0} unit="%" size={18} />
+    );
+  }
+  if (sort === "avg") return <PctNum x={s.avgReturnPct} size={18} />;
+  if (sort === "volume") return <Usd x={s.followersVolumeUsd} size={18} />;
+  return <PctNum x={s.totalReturnPct} size={18} />;
+}
+
+/**
+ * One line of the short board: rank, caller (with its DEMO tag), its figure, and the last results.
+ * The rail (no sorts) prints the total as it always has; the field's list under 600 px passes its
+ * `sort`, and the line prints that sort's figure, named for a screen reader ('Win rate 67%') under
+ * the list's visible head.
+ */
+export function ListRow({ s, rank, sort }: { s: CallerStats; rank: number | null; sort?: SortKey }) {
+  return (
+    <li className="lb-li" data-demo={s.demo || undefined}>
+      <span className="lb-li-rank">
+        <RankNum rank={rank} size={22} />
+      </span>
+      {s.demo ? (
+        // The short board's one demo mark: the board's DEMO tag beside the wallet.
+        <span className="lb-li-who">
+          <Who s={s} seal={20} />
+          <Tags s={{ ...s, builderRegistered: false }} />
+        </span>
+      ) : (
+        <Who s={s} seal={20} />
+      )}
+      <span className="lb-li-total">
+        {sort ? (
+          <>
+            <span className="sr-only">{FIGURE_K[sort]} </span>
+            <ListFigure s={s} sort={sort} />
+          </>
+        ) : (
+          <PctNum x={s.totalReturnPct} size={18} />
+        )}
+      </span>
+      <Streak s={s} />
+    </li>
   );
 }
 
@@ -220,20 +325,19 @@ function Dealt({ s, pos, example = false }: { s: CallerStats; pos: number; examp
           <Tags s={s} />
         </div>
         <div className="rc-rule" aria-hidden="true" />
-        <Row
-          k="Calls"
-          v={
-            <>
-              <IntNum n={s.calls} />
-              <span className="lb-of"> / </span>
-              <IntNum n={s.settled} />
-            </>
-          }
-        />
+        <Row k="Calls" v={<CallsCount s={s} />} />
         <Row k="Win rate" v={<WinBar rate={s.winRate} />} />
         <Row k="Avg / call" v={<PctNum x={s.avgReturnPct} size={12} />} />
         <Row k="Best" v={<PctNum x={s.bestReturnPct} size={12} tone="ink-2" />} />
-        <Row k="Copied vol." v={<Usd x={s.followersVolumeUsd} />} />
+        <Row
+          k={
+            <>
+              Copied vol.
+              <Dagger />
+            </>
+          }
+          v={<Usd x={s.followersVolumeUsd} />}
+        />
         <div className="rc-rule" aria-hidden="true" />
         <Row k="Streak" v={<Streak s={s} />} />
       </article>
@@ -311,24 +415,7 @@ export function LeaderTable({ limit, showSorts = true, minSettled = 0 }: { limit
                     <ExampleRule />
                   </li>
                 ) : null}
-                <li className="lb-li" data-demo={s.demo || undefined}>
-                  <span className="lb-li-rank">
-                    <RankNum rank={rankOf(i, ex)} size={22} />
-                  </span>
-                  {s.demo ? (
-                    // The rail's one demo mark: the board's DEMO tag beside the wallet.
-                    <span className="lb-li-who">
-                      <Who s={s} seal={20} />
-                      <Tags s={{ ...s, builderRegistered: false }} />
-                    </span>
-                  ) : (
-                    <Who s={s} seal={20} />
-                  )}
-                  <span className="lb-li-total">
-                    <PctNum x={s.totalReturnPct} size={18} />
-                  </span>
-                  <Streak s={s} />
-                </li>
+                <ListRow s={s} rank={rankOf(i, ex)} />
               </Fragment>
             ))
           )}
@@ -347,15 +434,21 @@ export function LeaderTable({ limit, showSorts = true, minSettled = 0 }: { limit
           </ol>
         )}
         {(field.length > 0 || rows.length === 0) && (
-          <div className="lb-sheet">
+          <div className="lb-sheet lb-field-table">
             <div className="lb-scroll scroll-thin">
               <table className="lb-table">
                 <caption className="sr-only">{fieldCaption(offset, ex)}</caption>
+                <colgroup>
+                  {COLS.map((c) => (
+                    <col key={c} className={`lb-c-${c}`} />
+                  ))}
+                </colgroup>
                 <thead>
                   <tr>
                     {HEADS.map((h, i) => (
                       <th key={h} scope="col" data-num={i >= 2 || undefined} className={i === 0 ? "lb-rank" : undefined}>
                         {h}
+                        {i === HEADS.length - 1 && <Dagger />}
                       </th>
                     ))}
                   </tr>
@@ -388,11 +481,7 @@ export function LeaderTable({ limit, showSorts = true, minSettled = 0 }: { limit
                             </span>
                           </td>
                           <td data-num>
-                            <IntNum n={s.calls} />
-                            <span className="lb-of">
-                              {" / "}
-                              <IntNum n={s.settled} />
-                            </span>
+                            <CallsCount s={s} />
                           </td>
                           <td data-num>
                             <WinBar rate={s.winRate} />
@@ -420,6 +509,32 @@ export function LeaderTable({ limit, showSorts = true, minSettled = 0 }: { limit
               </table>
             </div>
           </div>
+        )}
+        {/* Under 600 px the field is the short board's list, not a 900 px table scrolled sideways
+            with TOTAL, the column it ranks by, off-screen (r18, ART18-12). One or the other shows
+            (board.css), so a reader meets the field once. */}
+        {field.length > 0 && (
+          <div className="lb-sheet lb-field-list">
+            <ListHead sort={sort} />
+            <ol className="lb-list" aria-label={fieldCaption(offset, ex)}>
+              {field.map((s, i) => (
+                <Fragment key={s.wallet}>
+                  {offset + i === ex && ex > 0 ? (
+                    <li className="lb-li lb-li--exr">
+                      <ExampleRule />
+                    </li>
+                  ) : null}
+                  <ListRow s={s} rank={rankOf(offset + i, ex)} sort={sort} />
+                </Fragment>
+              ))}
+            </ol>
+          </div>
+        )}
+        {rows.length > 0 && (
+          <p className="lb-note">
+            <span aria-hidden="true">† </span>
+            {COPIED_VOLUME_NOTE}
+          </p>
         )}
       </>
     );

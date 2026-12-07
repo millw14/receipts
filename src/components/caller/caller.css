@@ -57,7 +57,11 @@
   font-family: var(--r-ff-mono), ui-monospace, monospace;
   font-variation-settings: "wdth" 100;
   font-weight: 500;
-  font-size: 22px;
+  /* The short address is always 13 mono glyphs, 200 px at 22. Its box is the viewport less 162
+     (shell 2 x 16, card 2 x 24, seal 64 + 18), so under ~370 the address steps down with the
+     width and stays in its box: at 320 it printed to 322, past the card and the page edge, and
+     scrolled the page sideways (r18, A18-10). 22 from 373 up, as before. */
+  font-size: clamp(16px, 11vw - 19px, 22px);
   line-height: 28px;
   letter-spacing: 0;
   color: var(--r-ink);
@@ -165,7 +169,7 @@
   color: var(--r-violet-deep);
 }
 
-/* the six stats: 3 × 2 on desktop, 2 columns at 36 px below 1240 px */
+/* the six stats: 3 × 2 on desktop, 2 columns at 36 px below 1240 px (the media block follows .ru-statVal) */
 .ru-stats {
   margin: 0;
   display: grid;
@@ -174,20 +178,10 @@
   row-gap: 20px;
   padding: 20px 24px 24px;
 }
-@media (max-width: 1239px) {
-  .ru-stats {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  /* DotoNum 44 -> 36 (both in the 820 weight band) */
-  .ru-statVal {
-    font-size: 36px;
-  }
-  .ru-statVal [data-doto="1"] {
-    --r-fs: 36px !important;
-  }
-}
 .ru-stat {
   min-width: 0;
+  /* the value steps down to its cell (r18, ART18-04): see .ru-statVal's --ru-fit */
+  container-type: inline-size;
   padding-top: 12px;
   background: repeating-linear-gradient(90deg, var(--r-rule) 0 1px, transparent 1px 4px) left top / 100% 1px no-repeat;
 }
@@ -195,13 +189,39 @@
   margin-bottom: 10px;
 }
 .ru-statVal {
+  /* One size for the whole grid (r18 appF polish): the largest at which `--ru-n` characters fill a
+     cell, `--ru-n` being the LONGEST value as printed (CallerScreen's statFitChars, set on the
+     <dl>). Measured at 44 px: a Doto digit is 0.60 em, and a value with its point, sign or unit
+     averages under 0.55 em a character ('100%' 2.28 em, '+6.00%' 3.23, '$50.00' 3.13), plus 0.1
+     for the affix gap. Every cell is the same width in both layouts, so the six values print at
+     one size and every sub-line sits on one line per row; sized per cell they printed 44 / 30.8 /
+     36.5 px side by side at 390, sub-lines up to 14 px apart. The design's 44 / 36 px hold for the
+     seeded records down to 360; a long record steps down (a triple-digit total at 360 printed into
+     STREAK beside it). No `--ru-n`, no fit. */
+  --ru-max: 44px;
+  --ru-fit: calc(100cqi / (var(--ru-n, 0) * 0.55 + 0.1));
+  --ru-fs: min(var(--ru-max), var(--ru-fit));
   margin: 0;
   display: flex;
   align-items: baseline;
   gap: 0.08em;
-  font-size: 44px;
+  font-size: var(--ru-fs);
   line-height: 1;
   white-space: nowrap;
+}
+/* DotoNum writes its own `--r-fs` inline (STAT_PX, 44): the cell's size wins over it */
+.ru-statVal [data-doto="1"] {
+  --r-fs: var(--ru-fs) !important;
+}
+/* 2 columns at 36 px below 1240 (DotoNum 44 -> 36, both in the 820 weight band). AFTER the base
+   rule on purpose: before it, the base's 44 won on source order and the 36 never applied. */
+@media (max-width: 1239px) {
+  .ru-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .ru-statVal {
+    --ru-max: 36px;
+  }
 }
 .ru-affix {
   font-family: var(--r-ff-mono), ui-monospace, monospace;
@@ -236,11 +256,11 @@
   font-size: 11px;
   color: var(--r-ink-3);
 }
-/* each bar's hit column is a tab stop: the house focus ring (DESIGN §9.4), never none */
-.ru-barHit {
+/* the strip is one tab stop (r18, A18-08): the house focus ring (DESIGN §9.4), never none */
+.ru-barsSvg {
   outline: none;
 }
-.ru-barHit:focus-visible {
+.ru-barsSvg:focus-visible {
   outline: 2px solid var(--r-ink);
   outline-offset: 2px;
 }
@@ -298,9 +318,20 @@
   column-gap: 8px;
   align-items: baseline;
 }
+/* At 320 (400 % zoom) the market had 20 px and every ticker printed as 'E…' / 'N…' (r18, A18-10).
+   Each fixed column is cut to its widest print (date 40.7, header SD 16.1, a two-decimal return
+   ~50, STOP 30 px) and the gaps to 6 px, which leaves the market ~49 px: a five-letter ticker. */
+@media (max-width: 359.98px) {
+  .ru-cols {
+    grid-template-columns: 42px minmax(0, 1fr) 16px 58px 31px;
+    column-gap: 6px;
+  }
+}
 /* Each line is a link to its receipt. Stacked at 20 px they were 2.5.8 misses at a desk (axe
    target-size, x4 on /u at 1440): 24 px is the floor, and the print stays centred in it (app10 r2). */
 .ru-line {
+  /* holds the line's sr-only name (Statement, A18-16) */
+  position: relative;
   min-height: 24px;
   align-content: center;
   padding-block: 2px;

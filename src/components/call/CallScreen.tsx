@@ -3,7 +3,7 @@
 import { motion } from "motion/react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { type ReactNode, useCallback, useEffect, useState } from "react";
+import { type ReactNode, Suspense, use, useCallback, useEffect, useState } from "react";
 import { fromCall } from "@/components/receipt/model";
 import { Printer } from "@/components/receipt/Printer";
 import { Receipt } from "@/components/receipt/Receipt";
@@ -22,7 +22,7 @@ import { fetchCall, fetchMarkets, type CallDetail } from "@/lib/client/api";
 import { fmtHorizon, fmtPct, fmtPrice, fmtUsd, shortAddr, timeAgo } from "@/lib/client/format";
 import { siteOrigin, xIntent } from "@/lib/client/links";
 import { isFresh, useApi, useNow } from "@/lib/client/useApi";
-import type { CallView } from "@/lib/types";
+import type { Bar, CallView } from "@/lib/types";
 import { CallChart, CallChartTable } from "./CallChart";
 import { CallLoading } from "./CallLoading";
 import { candleWords, tfStepMs } from "./entryCheck";
@@ -297,11 +297,47 @@ export function MissingReceipt({ id, children }: { id: string; children?: ReactN
 }
 
 /**
+ * The chart's bars (r18, PERF18-F3). While the shown detail is the server's first read, they are
+ * the promise the server streams behind the receipt, read here inside the caller's Suspense
+ * boundary, so the receipt above never waits on Phoenix; after that, the detail's own. One
+ * component either way, so the chart and the checks keep their state when the first poll lands.
+ * `null` is the server giving up on the read; the screen then asks /api/calls/<id> once
+ * (`onLate`), which finds the same Phoenix read in the candle cache.
+ */
+function Bars({
+  late,
+  bars,
+  onLate,
+  children,
+}: {
+  late: Promise<Bar[] | null> | null;
+  bars: Bar[];
+  onLate: () => void;
+  children: (bars: Bar[] | null) => ReactNode;
+}) {
+  const b = late ? use(late) : bars;
+  useEffect(() => {
+    if (b === null) onLate();
+  }, [b, onLate]);
+  return children(b);
+}
+
+/**
  * `initial` is the server's read of this receipt (c/[id]/page.tsx, perf-01): with it the receipt is
  * in the server's HTML and paints before hydration, where it used to wait for hydration and then
  * its own /api/calls fetch. Without it (a slow or failed server read) the screen fetches as before.
+ * `lateBars` is the chart's half of that read, streaming behind the receipt (PERF18-F3): it is read
+ * while the shown detail is still `initial`; the first poll's answer carries its own bars.
  */
-export function CallScreen({ id, initial }: { id: string; initial?: CallDetail }) {
+export function CallScreen({
+  id,
+  initial,
+  lateBars,
+}: {
+  id: string;
+  initial?: CallDetail;
+  lateBars?: Promise<Bar[] | null>;
+}) {
   const params = useSearchParams();
   const fresh = params.get("fresh") === "1";
   const wellFormed = isCallId(id);
@@ -355,6 +391,20 @@ export function CallScreen({ id, initial }: { id: string; initial?: CallDetail }
   // "live" only while the 15 s poll is answering (HON-05): a dropped connection stops the dot.
   const live = now == null ? !detail.error : isFresh(detail, now, CALL_POLL_MS);
   const candles = `${candleWords(tfStepMs(detail.data.timeframe))} candles`;
+  const tf = detail.data.timeframe;
+  // the server's streamed bars, while the detail shown is still the server's (no bars of its own)
+  const late = lateBars && detail.data === initial ? lateBars : null;
+  // still reading: the server's stream, or (after it gave up) the client's own read, until that fails
+  const reading = (b: Bar[] | null) => b === null && !detail.error;
+  const chart = (b: Bar[] | null) => (
+    <>
+      <div className={s.sheetBody}>
+        <CallChart call={call} bars={b ?? []} now={now} timeframe={tf} pending={reading(b)} />
+      </div>
+      {b && <CallChartTable call={call} bars={b} timeframe={tf} />}
+    </>
+  );
+  const verify = (b: Bar[] | null) => <VerifyPanel call={call} bars={b ?? []} timeframe={tf} now={now} pending={reading(b)} />;
 
   return (
     <div className="shell pt-8 lg:pt-12">
@@ -463,10 +513,11 @@ export function CallScreen({ id, initial }: { id: string; initial?: CallDetail }
                   </span>
                 )}
               </div>
-              <div className={s.sheetBody}>
-                <CallChart call={call} bars={bars} now={now} timeframe={detail.data.timeframe} />
-              </div>
-              <CallChartTable call={call} bars={bars} timeframe={detail.data.timeframe} />
+              <Suspense fallback={chart(null)}>
+                <Bars late={late} bars={bars} onLate={detail.refresh}>
+                  {chart}
+                </Bars>
+              </Suspense>
             </div>
           </section>
 
@@ -519,7 +570,7 @@ export function CallScreen({ id, initial }: { id: string; initial?: CallDetail }
                     <span className="w-14 text-right">
                       <DotoNum value={t.leverage} frac={0} unit="×" size={18} tone="ink-2" />
                     </span>
-                    <span className="label w-20 text-right">
+                    <span className={`label w-20 text-right ${s.takeAge}`}>
                       <Ago iso={t.createdAt} now={now} />
                     </span>
                   </li>
@@ -538,7 +589,11 @@ export function CallScreen({ id, initial }: { id: string; initial?: CallDetail }
                 </span>
               }
             />
-            <VerifyPanel call={call} bars={bars} timeframe={detail.data.timeframe} now={now} />
+            <Suspense fallback={verify(null)}>
+              <Bars late={late} bars={bars} onLate={detail.refresh}>
+                {verify}
+              </Bars>
+            </Suspense>
           </section>
         </div>
       </div>

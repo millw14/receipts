@@ -16,7 +16,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Suspense, useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
+import { Suspense, useCallback, useEffect, useRef, useState, type CSSProperties, type RefObject } from "react";
 import { RING_VIEWBOX } from "@/components/ui/ringMask";
 import { useNavClick } from "@/components/ui/useNavClick";
 import { ConnectButton } from "@/components/wallet/ConnectButton";
@@ -282,11 +282,14 @@ function MenuPanel({
   requestClose,
   finishClose,
   closeNow,
+  menuBtn,
 }: {
   leaving: boolean;
   requestClose: (restoreFocus: boolean) => void;
   finishClose: () => void;
   closeNow: () => void;
+  /** The strip's Menu button: where focus lands when the wallet sheet this menu hands off to closes. */
+  menuBtn: RefObject<HTMLButtonElement | null>;
 }) {
   const panel = useRef<HTMLDivElement | null>(null);
   const { slot, state } = useHud();
@@ -367,7 +370,7 @@ function MenuPanel({
             </li>
           </ul>
           <div className="r-menu-cta">
-            <ConnectButton block onBeforeOpen={closeNow} />
+            <ConnectButton block onBeforeOpen={closeNow} returnFocus={menuBtn} />
             <PaperButton label="Post a call" href="/new" scale="app" onClick={post} />
           </div>
         </div>
@@ -470,6 +473,7 @@ export function Nav() {
             requestClose={requestClose}
             finishClose={finishClose}
             closeNow={closeNow}
+            menuBtn={menuBtn}
           />
         </div>
       )}

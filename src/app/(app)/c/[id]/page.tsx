@@ -4,9 +4,10 @@ import { cache, Suspense } from "react";
 import { CallLoading } from "@/components/call/CallLoading";
 import { CallScreen, MissingReceipt } from "@/components/call/CallScreen";
 import type { CallDetail } from "@/lib/client/api";
+import type { Bar } from "@/lib/types";
 import { zCallId } from "@/lib/server/http";
 import { getCall, type CallRow } from "@/lib/server/store";
-import { callDetail } from "@/lib/server/views";
+import { callDetailParts } from "@/lib/server/views";
 
 /**
  * Whether the server KNOWS there is no such receipt (ERRATA 2026-12-04 19:45): an id that cannot
@@ -25,21 +26,48 @@ const lookup = cache(async (id: string): Promise<CallRow | null | "unknown"> => 
   }
 });
 
-/** How long the page waits for the server's read before it lets the client fetch instead. */
+/** How long the page waits for the server's read of the receipt before it lets the client fetch instead. */
 const SERVER_READ_MS = 2_500;
+/**
+ * How long the chart's boundary waits for Phoenix's candles before it hands the read to the client
+ * (CallScreen then asks /api/calls/<id>, which finds the same read in the candle cache).
+ */
+const SERVER_BARS_MS = 6_000;
+
+/** The server's read: the receipt, and its chart bars streaming behind it. */
+interface ServerRead {
+  initial: CallDetail;
+  /** null: the server stopped waiting (SERVER_BARS_MS); the client reads the bars itself. */
+  bars: Promise<Bar[] | null>;
+}
 
 /**
  * The receipt as /api/calls/<id> serves it, read while the page renders (app10, perf-01), so the
  * receipt is in the HTML instead of waiting for hydration and a second round trip. A read slower
  * than SERVER_READ_MS, or one that fails, is dropped: the screen then fetches it itself, as before.
  * JSON-round-tripped so the client gets exactly the API's shape.
+ *
+ * The chart's bars are NOT part of that wait (r18, PERF18-F3): they come as a promise the screen
+ * reads inside its own Suspense boundary, so the receipt streams at once and the chart follows in
+ * the same response when Phoenix answers. The first render carries `bars: []` in `initial` only as
+ * the shape; CallScreen reads the promise while the shown detail is still this one.
  */
-async function serverDetail(id: string): Promise<CallDetail | undefined> {
+async function serverRead(id: string): Promise<ServerRead | undefined> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<undefined>((r) => (timer = setTimeout(() => r(undefined), SERVER_READ_MS)));
   try {
-    const d = await Promise.race([callDetail(id).catch(() => undefined), late]);
-    return d ? (JSON.parse(JSON.stringify(d)) as CallDetail) : undefined;
+    const parts = await Promise.race([callDetailParts(id).catch(() => undefined), late]);
+    if (!parts) return undefined;
+    const initial = JSON.parse(JSON.stringify({ ...parts.detail, bars: [] })) as CallDetail;
+    let barsTimer: ReturnType<typeof setTimeout> | undefined;
+    const bars = Promise.race([
+      parts.bars,
+      new Promise<null>((r) => (barsTimer = setTimeout(() => r(null), SERVER_BARS_MS))),
+    ]).then((b) => {
+      clearTimeout(barsTimer);
+      return b ? (JSON.parse(JSON.stringify(b)) as Bar[]) : null;
+    });
+    return { initial, bars };
   } finally {
     clearTimeout(timer);
   }
@@ -90,7 +118,8 @@ async function Screen({ params }: { params: PageProps<"/c/[id]">["params"] }) {
   const { id } = await params;
   const row = await lookup(id);
   if (row === null) return <MissingReceipt id={id} />;
-  return <CallScreen id={id} initial={row === "unknown" ? undefined : await serverDetail(id)} />;
+  const read = row === "unknown" ? undefined : await serverRead(id);
+  return <CallScreen id={id} initial={read?.initial} lateBars={read?.bars} />;
 }
 
 export default function CallPage({ params }: PageProps<"/c/[id]">) {

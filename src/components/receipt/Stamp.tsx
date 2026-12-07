@@ -53,11 +53,23 @@ export function stampFor(r: ReceiptData): StampSpec | null {
 }
 
 /**
+ * The ink's way onto the paper (r18, ART18-01; ERRATA 2026-12-06 21:36, no stamp slams): the
+ * stamp is already at its size and its angle, and is laid down top to bottom like the print head
+ * passing its lines. The insets reach past the box so a rotated corner is never cut, and the wipe
+ * starts and ends there.
+ */
+export const STAMP_INK = {
+  from: "inset(-80% -14% 180% -14%)",
+  to: "inset(-80% -14% -80% -14%)",
+  duration: 0.24,
+} as const;
+
+/**
  * `size` is the stamp's type size in px; below 24 it takes StampMark's `sm`
  * form, whose speckle-sm mask keeps small letterforms intact (§5.6). `rotate`
  * is the angle the caller asks for (pass `stampRotation(id)` for the §7.12 id
- * hash). `delay` animates the strike: a `slam` drop from 1.5× with the 60 ms
- * squash of §5.5, landing at `delay` seconds; null renders it already struck.
+ * hash). `delay` inks the stamp in place (`STAMP_INK`), done at `delay` +
+ * 0.24 s; null renders it already struck.
  */
 export function Stamp({
   spec,
@@ -69,7 +81,7 @@ export function Stamp({
   spec: StampSpec;
   size?: number;
   rotate?: number;
-  /** seconds before the stamp lands; null renders it already stamped */
+  /** seconds before the stamp is inked; null renders it already stamped */
   delay?: number | null;
   className?: string;
 }) {
@@ -89,18 +101,19 @@ export function Stamp({
   );
   if (delay == null) {
     return (
-      <span className={`rc-stamp-slam ${className}`} style={vars}>
+      <span className={`rc-stamp-ink ${className}`} style={vars}>
         {mark}
       </span>
     );
   }
   return (
     <motion.span
-      className={`rc-stamp-slam ${className}`}
+      className={`rc-stamp-ink ${className}`}
       style={vars}
-      initial={{ scale: 1.5, opacity: 0 }}
-      animate={{ scale: [1.5, 0.96, 1], opacity: [0, 1, 1] }}
-      transition={{ delay, duration: 0.24, times: [0, 0.75, 1], ease: [EASE.slam, EASE.pen] }}
+      initial={{ clipPath: STAMP_INK.from }}
+      // at rest the clip comes off, so the struck stamp is the same node as a stamp served struck
+      animate={{ clipPath: STAMP_INK.to, transitionEnd: { clipPath: "none" } }}
+      transition={{ delay, duration: STAMP_INK.duration, ease: EASE.ink }}
     >
       {mark}
     </motion.span>

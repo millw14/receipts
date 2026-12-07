@@ -1,7 +1,7 @@
 "use client";
 
 import { useWallet } from "@solana/wallet-adapter-react";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { useDemoOn } from "@/components/chrome/DemoPill";
 import { useToast } from "@/components/ui/Toast";
 import { useNavClick } from "@/components/ui/useNavClick";
@@ -200,6 +200,9 @@ export function TakePanel({
   const maxLev = Math.max(1, Math.floor(market?.maxLeverage ?? 10));
   const [margin, setMargin] = useState("25");
   const [lev, setLev] = useState(Math.min(3, maxLev));
+  // the leverage ruler's input and the press on its hit area (WK18-10; see levAt below)
+  const levInput = useRef<HTMLInputElement>(null);
+  const press = useRef<{ id: number; x: number; y: number; touch: boolean; drag: boolean } | null>(null);
   const [quote, setQuote] = useState<TakeQuote | null>(null);
   // A failed quote's reason, kept with the inputs it was asked for: a new margin, leverage or
   // wallet asks afresh, so the old failure no longer speaks for the ticket (the stub reads
@@ -347,6 +350,47 @@ export function TakePanel({
 
   const liqPct = shown.estLiquidation != null && shown.estEntry ? ((shown.estLiquidation - shown.estEntry) / shown.estEntry) * 100 : null;
   const pos = (v: number) => (maxLev > 1 ? ((v - 1) / (maxLev - 1)) * 100 : 0);
+  // The ruler's own hit area (r18, WK18-10): a press anywhere on the drawn scale or its labels
+  // sets the leverage under the finger, by the same mapping the drawn thumb uses, and a drag
+  // follows it. iOS never jumped its native slider to a tapped point, so a tap on "10×" did
+  // nothing, and the native thumb sat ~14 px inside the drawn one at the ends. The range input
+  // stays the control for the keyboard and VoiceOver, and takes focus on a press.
+  // A touch sets it on a tap (on lift) or once it is plainly a sideways drag, so a vertical swipe
+  // that starts on the ruler scrolls the page and changes nothing.
+  const levAt = (e: ReactPointerEvent<HTMLElement>) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    const f = r.width > 0 ? Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)) : 0;
+    return Math.round(1 + f * (maxLev - 1));
+  };
+  const onRulerDown = (e: ReactPointerEvent<HTMLElement>) => {
+    if (e.pointerType === "mouse" && e.button !== 0) return;
+    const touch = e.pointerType !== "mouse";
+    press.current = { id: e.pointerId, x: e.clientX, y: e.clientY, touch, drag: !touch };
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+    if (!touch) {
+      e.preventDefault();
+      levInput.current?.focus({ preventScroll: true });
+      setLev(levAt(e));
+    }
+  };
+  const onRulerMove = (e: ReactPointerEvent<HTMLElement>) => {
+    const p = press.current;
+    if (!p || p.id !== e.pointerId) return;
+    if (!p.drag) {
+      const dx = Math.abs(e.clientX - p.x);
+      if (dx < 6 || dx < Math.abs(e.clientY - p.y)) return;
+      p.drag = true;
+      levInput.current?.focus({ preventScroll: true });
+    }
+    setLev(levAt(e));
+  };
+  const onRulerUp = (e: ReactPointerEvent<HTMLElement>) => {
+    const p = press.current;
+    press.current = null;
+    if (!p || p.id !== e.pointerId || !p.touch || p.drag) return;
+    levInput.current?.focus({ preventScroll: true });
+    setLev(levAt(e));
+  };
   const majors = majorTicks(maxLev);
   const long = call.dir === "long";
 
@@ -461,6 +505,7 @@ export function TakePanel({
                   ))}
                   <span className={s.rulerThumb} style={{ left: `${pos(lev)}%` }} aria-hidden="true" />
                   <input
+                    ref={levInput}
                     id="take-lev"
                     type="range"
                     min={1}
@@ -471,6 +516,16 @@ export function TakePanel({
                     className={s.rulerInput}
                   />
                   <span className={s.rulerFocus} aria-hidden="true" />
+                  <span
+                    className={s.rulerHit}
+                    aria-hidden="true"
+                    onPointerDown={onRulerDown}
+                    onPointerMove={onRulerMove}
+                    onPointerUp={onRulerUp}
+                    onPointerCancel={() => {
+                      press.current = null;
+                    }}
+                  />
                 </div>
               </div>
             </div>

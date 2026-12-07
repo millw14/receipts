@@ -1,11 +1,12 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState, type KeyboardEvent, type PointerEvent } from "react";
+import { useCallback, useEffect, useId, useMemo, useState, type KeyboardEvent, type PointerEvent } from "react";
+import { CHART_KEYSHORTCUTS, chartKeyStep } from "@/components/ui/chartKeys";
 import { DotoNum, groupsFrom1000 } from "@/design/DotoNum";
 import { directionalPct, fmtPct, fmtPrice, priceDecimals } from "@/lib/client/format";
 import type { Bar, BarTimeframe, CallView } from "@/lib/types";
 import { candleWords, tfStepMs } from "./entryCheck";
-import { railRoom } from "./chartRoom";
+import { axisRoom, railRoom } from "./chartRoom";
 import { NumText, Price } from "./NumText";
 import { s } from "./styles";
 
@@ -64,6 +65,74 @@ export function entryTagBox(x: number, entryY: number, below: boolean, chars: nu
   const w = chars * 8.4 + 12;
   const t = below ? entryY + 4 : entryY - 22;
   return { l: x, r: x + w, t, b: t + 17 };
+}
+
+/**
+ * Which side of its rail the ENTRY tag prints on. Above by default; below when there is no room
+ * above (within 30 px of the plot's top), or when a TARGET or STOP rail would run within 6 px of
+ * the tag above and below is clear of both and inside the plot (r18, ART18-16). Neither clear: the
+ * side whose nearest rail is farther off, above on a tie. It kept above, so a STOP running THROUGH
+ * the tag beat a TARGET 6 px under it (3gvLANgB4Sc8 at every width; r18 appF polish).
+ */
+export function entryTagSide(o: {
+  entryY: number;
+  top: number;
+  bottom: number;
+  rails: readonly number[];
+  box: (below: boolean) => Box;
+}): "above" | "below" {
+  if (o.entryY - o.top < 30) return "below";
+  const clear = (b: Box) => o.rails.every((ry) => ry < b.t - 6 || ry > b.b + 6);
+  const above = o.box(false);
+  if (clear(above)) return "above";
+  const under = o.box(true);
+  if (under.b > o.bottom - 2) return "above";
+  if (clear(under)) return "below";
+  const room = (b: Box) => Math.min(...o.rails.map((ry) => (ry < b.t ? b.t - ry : ry > b.b ? ry - b.b : 0)));
+  return room(under) > room(above) ? "below" : "above";
+}
+
+/**
+ * Where the ENTRY tag prints: its side (entryTagSide, by the rails) and its left edge. It starts
+ * 8 px into the plot, where a call settled in its first candles has its ballpoint ring: the side
+ * went by the rails alone, so the tag (paper-backed) printed over the ring (57WrnSjtrUKe at 1440,
+ * 3R9t9afiDoNe, 65GWEMELfW4F; r18 appF polish). Over the ring, the tag takes the other side if that
+ * one is clear of the rails and the ring, else it slides right past the ring on its side (the
+ * rails run the plot's width, so they are as clear there), else it stays.
+ */
+export function entryTagPlace(o: {
+  entryY: number;
+  top: number;
+  bottom: number;
+  rails: readonly number[];
+  x: number;
+  right: number;
+  chars: number;
+  ring: Box | null;
+}): { below: boolean; x: number } {
+  const at = (x: number) =>
+    entryTagSide({ entryY: o.entryY, top: o.top, bottom: o.bottom, rails: o.rails, box: (b) => entryTagBox(x, o.entryY, b, o.chars) }) === "below";
+  const below = at(o.x);
+  const ring = o.ring;
+  if (!ring || !overlaps(entryTagBox(o.x, o.entryY, below, o.chars), ring, 2)) return { below, x: o.x };
+  const other = entryTagBox(o.x, o.entryY, !below, o.chars);
+  const otherOk =
+    (below ? o.entryY - o.top >= 30 : other.b <= o.bottom - 2) &&
+    o.rails.every((ry) => ry < other.t - 6 || ry > other.b + 6) &&
+    !overlaps(other, ring, 2);
+  if (otherOk) return { below: !below, x: o.x };
+  // entryTagBox's 8.4 px a glyph is the wide end of what prints (7.9-8.3 measured at 1440 and 360),
+  // so the room past the ring is judged with 6 px of that slack: 3gvLANgB4Sc8 at 360 has 5 px
+  // more than the model says, and the tag then stayed on the ring
+  const past = ring.r + 6;
+  const box = entryTagBox(past, o.entryY, below, o.chars);
+  if (box.r <= o.right + 6) return { below: at(past), x: past };
+  return { below, x: o.x };
+}
+
+/** The box a ballpoint ring is drawn in: ringPath's second pass runs 7 % wide of rx / ry. */
+export function ringBox(ring: { x: number; y: number; rx: number; ry: number }): Box {
+  return { l: ring.x - ring.rx * 1.07, r: ring.x + ring.rx * 1.07, t: ring.y - ring.ry * 1.07, b: ring.y + ring.ry * 1.07 };
 }
 
 /**
@@ -139,6 +208,22 @@ export function placeReturn(o: {
       best = c;
     }
   });
+  if (!best && tag) {
+    // Nothing in the usual places clears the tag (a 164 px plot at 360, the ring under the tag's
+    // rail): the chit printed across the ENTRY tag (2rdjTHZA6J5K at 360; r18 appF polish). It goes
+    // just over or just under the tag, at the ring's x, where that is inside the plot.
+    const over = { side: "above" as RetSide, left: cx, top: tag.t + 6, box: { l: cx - w / 2, r: cx + w / 2, t: tag.t - 4 - h, b: tag.t - 4 } };
+    const under = { side: "below" as RetSide, left: cx, top: tag.b + 4, box: { l: cx - w / 2, r: cx + w / 2, t: tag.b + 4, b: tag.b + 4 + h } };
+    let near = Infinity;
+    for (const [i, c] of [over, under].entries()) {
+      if (!clear(c.box)) continue;
+      const score = crosses(c.box) * 1000 + ink(c.box) + i * 0.01;
+      if (score < near) {
+        near = score;
+        best = c;
+      }
+    }
+  }
   const pick: { side: RetSide; left: number; top: number } = best ?? at[order[0]];
   return { side: pick.side, left: pick.left, top: pick.top };
 }
@@ -161,16 +246,20 @@ export function CallChart({
   bars,
   now,
   timeframe,
+  pending = false,
 }: {
   call: CallView;
   bars: Bar[];
   now: number | null;
   /** The detail's bar width ("1m", "5m", …): the chart names its candles by it (app10, HON-03). */
   timeframe?: BarTimeframe;
+  /** The bars are still streaming from the server (r18, PERF18-F3): the empty plot says it is reading. */
+  pending?: boolean;
 }) {
   const [wrap, setWrap] = useState<HTMLDivElement | null>(null);
   const [w, setW] = useState(720);
   const [hover, setHover] = useState<number | null>(null);
+  const hintId = useId();
 
   // measured as the wrapper attaches (in the commit), so the first paint is
   // already at the column's width and never a 720 px chart overflowing a phone
@@ -186,11 +275,32 @@ export function CallChart({
   }, [wrap]);
 
   const narrow = w < 560;
-  const M = { l: narrow ? 54 : 64, r: railRoom([call.tp, call.sl], narrow), t: 16 };
   const settled = call.status === "target" || call.status === "stopped" || call.status === "closed";
   const t0 = new Date(call.createdAt).getTime();
   const tExp = new Date(call.expiresAt).getTime();
   const sorted = useMemo(() => [...bars].filter((b) => b.t >= t0 - 60_000).sort((a, b) => a.t - b.t), [bars, t0]);
+
+  // The price range and its ticks come first: the left margin is sized to the widest tick label
+  // (ART18-05). Bucketing keeps every high and low, so the raw bars' range is the plotted one.
+  const levels = [call.entry, call.tp, call.sl, call.markPrice, call.exitPrice].filter((x): x is number => x != null);
+  const lo = Math.min(...sorted.map((d) => d.l), ...levels);
+  const hi = Math.max(...sorted.map((d) => d.h), ...levels);
+  const padY = (hi - lo || Math.abs(hi) * 0.01 || 1) * 0.1;
+  const y0 = lo - padY;
+  const y1 = hi + padY;
+  const step = niceStep(y1 - y0);
+  const ticks: number[] = [];
+  for (let v = Math.ceil(y0 / step) * step; v <= y1; v += step) ticks.push(+v.toPrecision(12));
+  const dp = Math.min(priceDecimals(call.entry ?? hi), Math.max(0, -Math.floor(Math.log10(step)) + 1));
+
+  const M = {
+    l: axisRoom(
+      ticks.map((v) => v.toFixed(dp)),
+      narrow,
+    ),
+    r: railRoom([call.tp, call.sl], narrow),
+    t: 16,
+  };
   const plotW = w - M.l - M.r;
   const data = useMemo(() => bucketize(sorted, Math.max(24, Math.floor(plotW / 7))), [sorted, plotW]);
 
@@ -201,20 +311,8 @@ export function CallChart({
     : Math.min(tExp, Math.max(lastT + Math.max((lastT - t0) * 0.35, 20 * 60_000), t0 + 30 * 60_000));
   const showExpiry = !settled && tExp <= t1 + 1;
 
-  const levels = [call.entry, call.tp, call.sl, call.markPrice, call.exitPrice].filter((x): x is number => x != null);
-  const lo = Math.min(...data.map((d) => d.l), ...levels);
-  const hi = Math.max(...data.map((d) => d.h), ...levels);
-  const padY = (hi - lo || Math.abs(hi) * 0.01 || 1) * 0.1;
-  const y0 = lo - padY;
-  const y1 = hi + padY;
-
   const x = (t: number) => M.l + ((t - t0) / Math.max(1, t1 - t0)) * plotW;
   const y = (v: number) => M.t + (1 - (v - y0) / (y1 - y0)) * PLOT_H;
-
-  const step = niceStep(y1 - y0);
-  const ticks: number[] = [];
-  for (let v = Math.ceil(y0 / step) * step; v <= y1; v += step) ticks.push(+v.toPrecision(12));
-  const dp = Math.min(priceDecimals(call.entry ?? hi), Math.max(0, -Math.floor(Math.log10(step)) + 1));
 
   const span = t1 - t0;
   const nX = narrow ? 3 : 5;
@@ -273,13 +371,13 @@ export function CallChart({
     });
     setHover(best);
   };
+  // The arrows walk the candles (Shift: ten), Home / End go to the ends, Escape lets go: the
+  // returns strip on /u takes the same keys (ui/chartKeys).
   const onKey = (e: KeyboardEvent<SVGSVGElement>) => {
-    if (!data.length) return;
-    if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
-      e.preventDefault();
-      const d = e.key === "ArrowRight" ? 1 : -1;
-      setHover((h) => Math.min(data.length - 1, Math.max(0, (h ?? data.length - 1) + d * (e.shiftKey ? 10 : 1))));
-    } else if (e.key === "Escape") setHover(null);
+    const next = chartKeyStep(e.key, hover, data.length, e.shiftKey ? 10 : 1);
+    if (next === undefined) return;
+    if (next !== null) e.preventDefault();
+    setHover(next);
   };
 
   const hv = hover != null ? data[hover] : null;
@@ -288,12 +386,28 @@ export function CallChart({
   const cx = (d: Bucket) => x(d.t) + pitch / 2;
   const futureX = x(lastT);
   const entryY = call.entry != null ? y(call.entry) : null;
-  // keep the ENTRY tag inside the plot: above its rail, or below it near the top
-  const entryTagBelow = entryY != null && entryY - M.t < 30;
   const entryChars =
     6 +
     fmtPrice(call.entry).length +
     (narrow ? 0 : call.demo ? 9 : 15 + (call.entrySlot ? 8 + call.entrySlot.toLocaleString("en-US").length : 0));
+  // keep the ENTRY tag inside the plot: above its rail, or below it near the top; off the TARGET
+  // and STOP rails (ART18-16: a short call's STOP ran along the tag's top edge), and never over
+  // the settle ring (entryTagPlace)
+  const entryTag =
+    entryY != null
+      ? entryTagPlace({
+          entryY,
+          top: M.t,
+          bottom: M.t + PLOT_H,
+          rails: [call.tp, call.sl].filter((v): v is number => v != null).map(y),
+          x: M.l + 8,
+          right: M.l + plotW,
+          chars: entryChars,
+          ring: ring ? ringBox(ring) : null,
+        })
+      : null;
+  const entryTagBelow = entryTag?.below ?? false;
+  const entryTagX = entryTag?.x ?? M.l + 8;
   // the return, written where it clears the ENTRY tag (placeReturn)
   const ret =
     settle && ring && call.returnPct != null
@@ -301,7 +415,7 @@ export function CallChart({
           ring,
           highY: y(settle.h),
           plot: { l: M.l, r: M.l + plotW, t: M.t, b: M.t + PLOT_H },
-          tag: entryY != null ? entryTagBox(M.l + 8, entryY, entryTagBelow, entryChars) : null,
+          tag: entryY != null ? entryTagBox(entryTagX, entryY, entryTagBelow, entryChars) : null,
           w: fmtPct(call.returnPct).length * 13.2 + 2,
           rails: [entryY, call.tp != null ? y(call.tp) : null, call.sl != null ? y(call.sl) : null].filter(
             (v): v is number => v != null,
@@ -318,10 +432,14 @@ export function CallChart({
       <svg
         width={w}
         height={PLOT_H + M.t + AXIS_H}
-        role="img"
+        // A control, so not an img (r18, A18-07): a chart group that says which keys step it.
+        role="group"
+        aria-roledescription="chart"
         aria-label={`Phoenix mark price for ${call.market} since the call. Entry ${fmtPrice(call.entry)}, ${
           settled ? `exit ${fmtPrice(call.exitPrice)}` : `now ${fmtPrice(call.markPrice)}`
         }.`}
+        aria-describedby={data.length ? hintId : undefined}
+        aria-keyshortcuts={data.length ? CHART_KEYSHORTCUTS : undefined}
         tabIndex={0}
         onKeyDown={onKey}
         onBlur={() => setHover(null)}
@@ -452,7 +570,7 @@ export function CallChart({
       {entryY != null && (
         <span
           className={s.entryLab}
-          style={{ left: M.l + 8, top: entryTagBelow ? entryY + 26 : entryY }}
+          style={{ left: entryTagX, top: entryTagBelow ? entryY + 26 : entryY }}
           aria-hidden="true"
         >
           ENTRY <Price v={call.entry} size={11} tone="violet" />
@@ -520,14 +638,29 @@ export function CallChart({
         >
           {/* No bars two candles after the stamp is no longer "waiting": the detail's bar read
               failed (Phoenix unreachable), and the chart says so (app10, HON-06). */}
-          {now != null && now - new Date(call.createdAt).getTime() > 2 * tfStepMs(timeframe) + 60_000
+          {pending
+            ? `Reading Phoenix’s ${candleWords(tfStepMs(timeframe))} candles…`
+            : now != null && now - new Date(call.createdAt).getTime() > 2 * tfStepMs(timeframe) + 60_000
             ? "Phoenix candles unavailable right now"
             : `Waiting for the first ${candleWords(tfStepMs(timeframe))} candle…`}
         </p>
       )}
 
+      <span id={hintId} className="sr-only">
+        Left and right arrows step through the candles, Shift for ten at a time, Home and End go to the
+        first and the last, Escape lets go; each one is read out below.
+      </span>
+      {/* the readout, mounted from the first frame and changed in place, so the first step is
+          announced too; a plain sentence, without the dot-matrix digits' layers */}
+      <span className="sr-only" role="status">
+        {hv
+          ? `${timeLabel(hv.t, span)} UTC: close ${fmtPrice(hv.c)}, high ${fmtPrice(hv.h)}, low ${fmtPrice(hv.l)}${
+              hvRet != null ? `, ${fmtPct(hvRet)} from entry` : ""
+            }`
+          : ""}
+      </span>
       {hv && (
-        <div className={s.tip} style={{ left: tipLeft }} role="status">
+        <div className={s.tip} style={{ left: tipLeft }} aria-hidden="true">
           <Price v={hv.c} size={20} burn={false} />
           <p className="mt-1.5">
             H <Price v={hv.h} size={11} tone="ink-2" burn={false} /> · L <Price v={hv.l} size={11} tone="ink-2" burn={false} />

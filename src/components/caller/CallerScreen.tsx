@@ -2,7 +2,7 @@
 
 import { useWallet } from "@solana/wallet-adapter-react";
 import Link from "next/link";
-import { useState, type ReactNode } from "react";
+import { useState, type CSSProperties, type ReactNode } from "react";
 import { NumText } from "@/components/call/NumText";
 import { CallCard } from "@/components/feed/CallCard";
 import { Printer } from "@/components/receipt/Printer";
@@ -25,12 +25,17 @@ import type { VerifyResponse } from "@/lib/types";
 import { EarnCard } from "./EarnCard";
 import { ReturnsChart } from "./ReturnsChart";
 import { Statement } from "./Statement";
+import { statFitChars } from "./statFit";
 import { s } from "./styles";
 
 const STAT_PX = 44;
 const pctTone = (v: number | null | undefined) => (v == null || v === 0 ? "ink" : v > 0 ? "long" : "short");
 
-/** One cell of the 3 × 2 grid: a Martian 11 label over a DotoNum 44 (36 below 1240 px). */
+/**
+ * One cell of the 3 × 2 grid: a Martian 11 label over a DotoNum 44 (36 below 1240 px). The grid
+ * steps all six values down together when the longest would not fit a cell (the <dl>'s `--ru-n`,
+ * statFitChars), so a triple-digit total never prints into its neighbour at 360 (r18 ART18-04).
+ */
 function Stat({ k, sub, children }: { k: string; sub?: ReactNode; children: ReactNode }) {
   return (
     <div className={s.stat}>
@@ -203,6 +208,8 @@ export function CallerScreen({ wallet }: { wallet: string }) {
   const calls = detail.data?.calls ?? [];
   // The empty statement prints every stat as `—` (DESIGN §8.4); so does the statement still loading.
   const blank = !st || st.calls === 0;
+  // the grid's one value size: its longest value as printed (caller.css --ru-n)
+  const statN = statFitChars(st, blank);
 
   const top = <ScorecardTop mine={mine} />;
 
@@ -290,7 +297,7 @@ export function CallerScreen({ wallet }: { wallet: string }) {
               <VerifyBadge wallet={wallet} onRepaired={detail.refresh} />
             )}
             <div className={s.rule} />
-            <dl className={s.stats}>
+            <dl className={s.stats} style={statN ? ({ "--ru-n": statN } as CSSProperties) : undefined}>
               <Stat
                 k="Win rate"
                 sub={st && !blank ? <NumText text={`${fmtInt(st.wins)} of ${fmtInt(st.settled)} settled`} size={11} /> : undefined}
@@ -333,15 +340,16 @@ export function CallerScreen({ wallet }: { wallet: string }) {
                 k="Best / worst"
                 sub={
                   !blank && st ? (
-                    <NumText text={`worst ${fmtPct(st.worstReturnPct, 1)}`} size={11} />
+                    <NumText text={`worst ${fmtPct(st.worstReturnPct, 2)}`} size={11} />
                   ) : (
                     "worst —"
                   )
                 }
               >
+                {/* two decimals for every return on the page, as the receipt and the board (r18, ART18-08) */}
                 <DotoNum
                   value={blank ? null : (st?.bestReturnPct ?? null)}
-                  frac={1}
+                  frac={2}
                   absentWhole={1}
                   sign="always"
                   unit="%"
@@ -349,7 +357,10 @@ export function CallerScreen({ wallet }: { wallet: string }) {
                   tone={pctTone(st?.bestReturnPct)}
                 />
               </Stat>
-              <Stat k="Copied volume" sub={st && !blank ? <NumText text={`${fmtInt(st.takes)} copies`} size={11} /> : undefined}>
+              <Stat
+                k="Copied volume"
+                sub={st && !blank ? <NumText text={`${fmtInt(st.takes)} copies`} size={11} /> : undefined}
+              >
                 <Money v={blank ? null : (st?.followersVolumeUsd ?? null)} />
               </Stat>
             </dl>

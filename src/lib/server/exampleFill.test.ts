@@ -12,6 +12,11 @@
  */
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+// PGlite boots (WASM + migrations) in the first hook: under a loaded machine (load average 26, four
+// PGlite files in parallel) that took over vitest's default 10 s hook budget and failed the file's
+// first test with a HookTimeoutError (r18 appF polish, scr/out/appF/p1/vitest-full-1.txt).
+const PGLITE_HOOK_MS = 60_000;
+
 vi.mock("./phoenix", async (orig) => {
   const real = await orig<typeof import("./phoenix")>();
   return {
@@ -124,7 +129,7 @@ beforeEach(async () => {
   await getDb();
   await _truncateAll();
   seq = 0;
-});
+}, PGLITE_HOOK_MS);
 afterAll(() => closeDb());
 
 describe("demoMode: the three ways a read treats demo rows", () => {
@@ -154,7 +159,7 @@ describe.each([0, 1, 5, 6, 7])("with %i live calls and the demo seed", (n) => {
   beforeEach(async () => {
     await seedDemo();
     await seedLive(n);
-  });
+  }, PGLITE_HOOK_MS);
   const fills = n < FILL_BELOW;
 
   it("the live count never includes a demo row", async () => {

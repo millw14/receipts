@@ -454,15 +454,28 @@
   height: 40px;
 }
 
+/* Rows of chips sit 16 px apart (r18, A18-09): each chip's ::after slop reaches 44 px, 8 px past
+   its 28, and at 6 px the next row's slop took the shared band (SOL hit 34 px tall at 390). */
 .rn-popular {
+  container-type: inline-size;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: 16px 6px;
   margin-top: 12px;
 }
 .rn-popularKey {
   margin-right: 6px;
+}
+/* Where POPULAR and the six chips cannot share one line but the six can (the 498 px field at
+   1440), the key takes its own line, so HYPE is not left alone under SOL (r18, ART18-13). The six
+   need 480 px (3 × 71 + 3 × 79 + 5 gaps); below that the key stays inline and they break 4 + 2
+   (1024, 1280) or 3 + 3 (390), never 5 + 1. */
+@container (min-width: 480px) and (max-width: 559.98px) {
+  .rn-popularKey {
+    flex-basis: 100%;
+    margin: 0 0 -8px;
+  }
 }
 
 /* ── ② side: two big stamps; the chosen one slams its ink ─────────────── */
@@ -499,7 +512,6 @@
   box-shadow:
     inset 0 0 0 1.5px var(--r-ink),
     var(--r-sh-1);
-  animation: rn-jolt 0.16s var(--r-ease-slam) 0.2s both;
 }
 .rn-side:focus-visible {
   outline: 2px solid var(--r-ink);
@@ -508,7 +520,6 @@
 .rn-sideStamp {
   --r-stamp-rot: -6deg !important;
   margin-left: 2px;
-  transform-origin: 50% 60%;
 }
 .rn-side[data-dir="short"] .rn-sideStamp {
   --r-stamp-rot: -3deg !important;
@@ -526,9 +537,12 @@
 .rn-side[aria-pressed="false"]:hover .rn-sideStamp .stamp {
   opacity: 0.86;
 }
-/* inked: the press comes down. Re-runs every time the attribute flips. */
-.rn-side[aria-pressed="true"] .rn-sideStamp {
-  animation: rn-slam 0.3s var(--r-ease-slam) both;
+/* inked (r18, ART18-02; ERRATA 2026-12-06 21:36, no stamp slams): the chosen face takes its ink in
+   place, at its size and its angle, laid down top to bottom like a printed line. Only when the
+   reader switches sides (`data-ink`, set by the click), never on the page's first frame; it re-runs
+   each switch because the side that loses the press loses the attribute. */
+.rn-side[data-ink] .rn-sideStamp {
+  animation: rn-ink 0.24s var(--r-ease-ink) backwards;
 }
 .rn-sideSub {
   display: flex;
@@ -550,27 +564,12 @@
 .rn-sideTri {
   color: var(--r-ink-3);
 }
-@keyframes rn-slam {
-  0% {
-    transform: translateY(-18px) scale(1.22);
-    opacity: 0;
+@keyframes rn-ink {
+  from {
+    clip-path: inset(-40% -8% 140% -8%);
   }
-  62% {
-    transform: translateY(0) scale(0.95);
-    opacity: 1;
-  }
-  100% {
-    transform: none;
-    opacity: 1;
-  }
-}
-@keyframes rn-jolt {
-  0%,
-  100% {
-    transform: none;
-  }
-  40% {
-    transform: translateY(2px);
+  to {
+    clip-path: inset(-40% -8% -40% -8%);
   }
 }
 @media (max-width: 479px) {
@@ -590,8 +589,7 @@
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .rn-side[aria-pressed="true"],
-  .rn-side[aria-pressed="true"] .rn-sideStamp {
+  .rn-side[data-ink] .rn-sideStamp {
     animation: rn-fade 0.15s linear both;
   }
   @keyframes rn-fade {

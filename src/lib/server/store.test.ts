@@ -16,6 +16,11 @@ import {
   type NewCall,
 } from "./store";
 
+// PGlite boots (WASM + migrations) in the first hook: under a loaded machine (load average 26, four
+// PGlite files in parallel) that took over vitest's default 10 s hook budget and failed the file's
+// first test with a HookTimeoutError (r18 appF polish, scr/out/appF/p1/vitest-full-1.txt).
+const PGLITE_HOOK_MS = 60_000;
+
 const T0 = Date.UTC(2026, 11, 1, 12, 0, 0);
 const call = (i: number, o: Partial<NewCall> = {}): NewCall => ({
   id: `Call${String(i).padStart(8, "x")}`.slice(0, 12),
@@ -42,7 +47,7 @@ describe("store (PGlite)", () => {
   beforeEach(async () => {
     await getDb();
     await _truncateAll();
-  });
+  }, PGLITE_HOOK_MS);
   afterAll(() => closeDb());
 
   it("inserts idempotently and maps rows", async () => {

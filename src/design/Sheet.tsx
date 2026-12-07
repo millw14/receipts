@@ -43,6 +43,12 @@ export interface SheetProps {
    * sheet keeps its own scroll handling; the wallet sheet passes it.
    */
   lockScroll?: boolean;
+  /**
+   * Where focus goes on close when the control that opened the sheet is gone (r18, A18-04): the
+   * phone menu's CONNECT unmounts with the menu as the wallet sheet opens, and focus used to fall
+   * to <body>. The node that had focus at open still wins whenever it is still on the page.
+   */
+  returnFocus?: () => HTMLElement | null | undefined;
   children?: ReactNode;
   className?: string;
 }
@@ -70,6 +76,7 @@ function SheetPanel({
   size = "lg",
   autoFocus = true,
   lockScroll = false,
+  returnFocus,
   children,
   className,
 }: SheetProps) {
@@ -130,9 +137,12 @@ function SheetPanel({
     document.addEventListener("keydown", onKey);
     return () => {
       document.removeEventListener("keydown", onKey);
-      if (autoFocus) restore.current?.focus();
+      if (!autoFocus) return;
+      const t = restore.current;
+      // the opener, if it is still on the page; else the host's fallback (A18-04)
+      (t && t.isConnected && t !== document.body ? t : returnFocus?.())?.focus();
     };
-  }, [begin, autoFocus]);
+  }, [begin, autoFocus, returnFocus]);
 
   useEffect(() => {
     if (!lockScroll) return;
